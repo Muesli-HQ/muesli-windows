@@ -59,6 +59,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string StatusMessage { get; private set; } = "";
     [ObservableProperty] public partial bool IsStatusOpen { get; set; }
     [ObservableProperty] public partial bool IsStatusError { get; private set; }
+    [ObservableProperty] public partial bool IsStatusWarning { get; private set; }
     [ObservableProperty] public partial bool HasMeeting { get; private set; }
     [ObservableProperty] public partial bool HasRecording { get; private set; }
     [ObservableProperty] public partial bool HasGeneratedSummary { get; private set; }
@@ -427,7 +428,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
             // The notes appearing is the confirmation. Only say something when the outcome is not
             // what the user asked for: the chosen provider failed and the local fallback wrote them.
             if (result.UsedLocalFallback && result.SafeFailureReason is not null)
-                ShowStatus($"Notes generated locally because the selected provider was unavailable ({result.SafeFailureReason}).");
+                ShowStatus($"Notes generated locally because the selected provider was unavailable ({result.SafeFailureReason}).", isWarning: true);
             else
                 ClearStatus();
         }
@@ -822,6 +823,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         {
             StatusMessage = status;
             IsStatusError = false;
+            IsStatusWarning = false;
         }
 
         NotifyCommands();
@@ -850,10 +852,11 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanFollowUp));
     }
 
-    private void ShowStatus(string message, bool isError = false)
+    private void ShowStatus(string message, bool isError = false, bool isWarning = false)
     {
         StatusMessage = message;
         IsStatusError = isError;
+        IsStatusWarning = isWarning;
         IsStatusOpen = true;
     }
 
