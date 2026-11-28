@@ -655,6 +655,13 @@ public sealed class WinUiDictationContext : IDisposable
                 _operationCancellation.Token,
                 keepLatestDictationAlias: !isPrivate);
             latency = stop.Latency;
+            // Privacy mode turned on while the capture was stopping and transcribing: the audio copy
+            // was already kept, so it goes now, before any early return below.
+            if (!isPrivate && _settings.Load().PrivateMode)
+            {
+                _coordinator.DeleteLatestDictationAudio();
+                isPrivate = true;
+            }
             var result = stop.Transcription;
             audioDurationMs = result.DurationMs;
             asrPath = result.Diagnostic?.Split('\n')[0].TrimEnd('\r') ?? "";
@@ -698,9 +705,12 @@ public sealed class WinUiDictationContext : IDisposable
             }
 
             stageStarted.Restart();
-            // Checked again here: privacy mode switched on while this dictation was transcribing
-            // still keeps it out of history.
-            isPrivate = DictationPrivacy.IsPrivate(_privateAtStart, settings.PrivateMode);
+            // Checked again here, from the live setting rather than the snapshot taken before
+            // transcription and cleanup: privacy mode switched on at any point until now keeps this
+            // dictation out of history, and removes the audio copy kept when it stopped.
+            var keptAudio = !isPrivate;
+            isPrivate = isPrivate || DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
+            if (isPrivate && keptAudio) _coordinator.DeleteLatestDictationAudio();
             if (!isPrivate)
             {
                 _library.History.AppendDictation(new PersistedDictation(

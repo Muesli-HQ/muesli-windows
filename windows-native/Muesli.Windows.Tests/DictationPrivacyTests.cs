@@ -46,6 +46,10 @@ public sealed class DictationPrivacyTests
         var prompts = File.ReadAllText(TestRepositoryLayout.Combine("windows-native", "Muesli.Windows.WinUI", "Services", "DictionarySuggestionPrompts.cs"));
 
         Assert.Contains("keepLatestDictationAlias: !isPrivate", context, StringComparison.Ordinal);
+        // Turned on after the audio was kept or after cleanup started: the live setting decides,
+        // and the kept copy is removed.
+        Assert.Contains("_coordinator.DeleteLatestDictationAudio();", context, StringComparison.Ordinal);
+        Assert.Contains("isPrivate = isPrivate || DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);", context, StringComparison.Ordinal);
         Assert.Contains("if (!isPrivate)\r\n            {\r\n                _library.History.AppendDictation(", context.Replace("\r\n", "\n").Replace("\n", "\r\n"), StringComparison.Ordinal);
         Assert.Contains("if (!isPrivate) DictationPasted?.Invoke(", context, StringComparison.Ordinal);
         Assert.Contains("if (settings.PrivateMode) _monitor.Cancel();", prompts, StringComparison.Ordinal);

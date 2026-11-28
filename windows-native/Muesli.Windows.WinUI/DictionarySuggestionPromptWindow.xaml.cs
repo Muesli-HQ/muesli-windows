@@ -8,7 +8,6 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Muesli.Windows.Services;
 using System.Runtime.InteropServices;
 using Windows.Graphics;
-using Windows.System;
 using Windows.UI.ViewManagement;
 using WinRT.Interop;
 
@@ -102,13 +101,9 @@ public sealed partial class DictionarySuggestionPromptWindow : Window
         AddButton.Click += (_, _) => Answer(_onAdd);
         IgnoreButton.Click += (_, _) => Answer(_onIgnore);
         DismissButton.Click += (_, _) => Close(fade: true, notify: true);
-        var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
-        escape.Invoked += (_, args) =>
-        {
-            args.Handled = true;
-            Close(fade: true, notify: true);
-        };
-        Root.KeyboardAccelerators.Add(escape);
+        // No keyboard shortcut: the card never takes focus from the app being typed in, so it never
+        // receives keys. The macOS panel is the same (canBecomeKey is false); the close button,
+        // Ignore, Add and the countdown are the ways to dismiss it.
         Root.PointerEntered += OnHoverEnter;
         Root.PointerExited += OnHoverExit;
         _timer.Tick += OnTick;

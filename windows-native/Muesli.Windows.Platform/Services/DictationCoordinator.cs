@@ -47,6 +47,9 @@ public sealed class DictationCoordinator : IDisposable
     public string ModelDisplayName => _transcriptionClient.ModelDisplayName;
     public bool IsModelReady => _transcriptionClient.IsSelectedModelReady;
     public CaptureCleanupResult StartupCaptureCleanup => _audioCaptureService.StartupCleanupResult;
+
+    /// <summary>Removes the kept latest-dictation audio (privacy mode turned on after it was kept).</summary>
+    public void DeleteLatestDictationAudio() => _audioCaptureService.DeleteLatestDictationAlias();
     public SoundFeedbackService SoundFeedback { get; }
 
     public DictationCoordinator(
