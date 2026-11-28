@@ -24,7 +24,6 @@ public sealed class DictionarySuggestionPrompts : IDisposable
     private readonly AppLogService _log = new();
     private readonly DictationCorrectionMonitor _monitor;
     private readonly List<string> _queue = [];
-    private readonly Dictionary<string, string?> _producingRules = new(StringComparer.Ordinal);
     private DictionarySuggestionPromptWindow? _prompt;
     private string? _activeKey;
     private bool _advancePending;
@@ -50,10 +49,10 @@ public sealed class DictionarySuggestionPrompts : IDisposable
 
     private void OnDictationStarting() => _monitor.Cancel();
 
-    private void OnDictationPasted(string text, string recognized, IntPtr target)
+    private void OnDictationPasted(string text, string dictionaryInput, IntPtr target)
     {
         if (_disposed || !_settings.Load().EnableDictionaryCorrectionPrompts) return;
-        _monitor.Start(text, target, suggestion => _dispatcher.TryEnqueue(() => Record(suggestion, recognized)));
+        _monitor.Start(text, target, suggestion => _dispatcher.TryEnqueue(() => Record(suggestion, dictionaryInput)));
     }
 
     /// <summary>Turning the setting off stops watching and closes any card, as on macOS.</summary>
@@ -92,21 +91,19 @@ public sealed class DictionarySuggestionPrompts : IDisposable
         ScheduleNext();
     }
 
-    private void Record(DictionarySuggestion suggestion, string recognized)
+    private void Record(DictionarySuggestion suggestion, string dictionaryInput)
     {
         if (_disposed || _settings.Load().PrivateMode) return;
         try
         {
             var dictionary = _library.LoadDictionary();
-            var (updated, prompt) = DictionarySuggestionLedger.Add(_settings.Load(), suggestion, dictionary);
-            if (updated is not null) _settings.Save(updated);
-            if (prompt is null) return;
             // Which rule produced the corrected word is only knowable now, while this dictation's
-            // recognition result is at hand; the card's Add uses it. Kept in memory only.
-            var key = DictionarySuggestionLedger.Key(prompt.Observed, prompt.Replacement);
-            if (_producingRules.Count >= DictionarySuggestionLedger.MaxSuggestions) _producingRules.Clear();
-            _producingRules[key] =DictionarySuggestionLedger.ProducingRule(dictionary, prompt.Observed, recognized);
-            Enqueue(prompt);
+            // dictionary input is at hand; it is saved with the suggestion so both the card's and the
+            // Dictionary page's Add use it.
+            var producer = DictionarySuggestionLedger.ProducingRule(dictionary, suggestion.Observed, dictionaryInput);
+            var (updated, prompt) = DictionarySuggestionLedger.Add(_settings.Load(), suggestion with { ProducingRuleId = producer }, dictionary);
+            if (updated is not null) _settings.Save(updated);
+            if (prompt is not null) Enqueue(prompt);
         }
         catch (Exception exception)
         {
@@ -189,10 +186,8 @@ public sealed class DictionarySuggestionPrompts : IDisposable
 
     private void Accept(DictionarySuggestion suggestion)
     {
-        var key = DictionarySuggestionLedger.Key(suggestion.Observed, suggestion.Replacement);
-        _producingRules.TryGetValue(key, out var producingRule);
-        _producingRules.Remove(key);
-        var (settings, dictionary) = DictionarySuggestionLedger.Accept(_settings.Load(), suggestion, _library.LoadDictionary(), producingRule);
+        // The suggestion carries the producing rule saved when it was recorded.
+        var (settings, dictionary) = DictionarySuggestionLedger.Accept(_settings.Load(), suggestion, _library.LoadDictionary());
         if (dictionary is not null) _library.SaveDictionary(dictionary);
         _settings.Save(settings);
     }

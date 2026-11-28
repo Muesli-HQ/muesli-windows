@@ -40,23 +40,33 @@ public static class DictionarySuggestionLedger
         if (dictionary.Any(entry => Key(entry.Phrase, entry.Replacement) == key)) return (null, null);
 
         var existing = (settings.DictionarySuggestions ?? []).FirstOrDefault(item => Key(item.Observed, item.Replacement) == key);
-        var prompt = existing ?? new DictionarySuggestion(observed, replacement);
+        // The producing rule found for this dictation is kept with the suggestion; an older copy that
+        // had none picks it up.
+        var prompt = existing is null
+            ? new DictionarySuggestion(observed, replacement, suggestion.ProducingRuleId)
+            : existing.ProducingRuleId is null && suggestion.ProducingRuleId is not null
+                ? existing with { ProducingRuleId = suggestion.ProducingRuleId }
+                : existing;
         var list = new List<DictionarySuggestion> { prompt };
         list.AddRange((settings.DictionarySuggestions ?? []).Where(item => Key(item.Observed, item.Replacement) != key));
         return (settings with { DictionarySuggestions = list.Take(MaxSuggestions).ToArray() }, prompt);
     }
 
-    /// <summary>Add: the correction becomes a dictionary entry and leaves the suggestion list.</summary>
     /// <summary>
-    /// The dictionary rule that produced <paramref name="observed"/> in this dictation, if one can be
-    /// identified: the word is not in what speech recognition returned (<paramref name="recognized"/>),
-    /// and exactly one rule outputs it. Otherwise null, and no existing rule is changed on Add.
+    /// The dictionary rule that produced <paramref name="observed"/> in this dictation, if it can be
+    /// shown from <paramref name="dictionaryInput"/>, the text the dictionary pass actually ran on
+    /// (after cleanup and filler removal): the word is not in that input, and exactly one rule both
+    /// outputs it and, applied to that input, produces it. Otherwise null, and Add changes no rule.
     /// </summary>
-    public static string? ProducingRule(IEnumerable<DictionaryEntryRecord> dictionary, string observed, string? recognized)
+    public static string? ProducingRule(IEnumerable<DictionaryEntryRecord> dictionary, string observed, string? dictionaryInput)
     {
-        if (string.IsNullOrWhiteSpace(observed) || string.IsNullOrWhiteSpace(recognized)) return null;
-        if (DictionaryCorrectionDetector.ContainsPhrase(recognized, observed)) return null;
-        var producers = dictionary.Where(entry => Normalize(entry.Replacement) == Normalize(observed)).Take(2).ToList();
+        if (string.IsNullOrWhiteSpace(observed) || string.IsNullOrWhiteSpace(dictionaryInput)) return null;
+        if (DictionaryCorrectionDetector.ContainsPhrase(dictionaryInput, observed)) return null;
+        var producers = dictionary
+            .Where(entry => Normalize(entry.Replacement) == Normalize(observed))
+            .Where(entry => DictionaryCorrectionDetector.ContainsPhrase(DictionaryCorrectionService.Apply(dictionaryInput, [entry]), observed))
+            .Take(2)
+            .ToList();
         return producers.Count == 1 ? producers[0].Id : null;
     }
 
@@ -71,6 +81,8 @@ public static class DictionarySuggestionLedger
         IReadOnlyList<DictionaryEntryRecord> dictionary,
         string? producingRuleId = null)
     {
+        // The card and the Dictionary page both pass the stored suggestion, which carries its producer.
+        producingRuleId ??= suggestion.ProducingRuleId;
         var key = Key(suggestion.Observed, suggestion.Replacement);
         var replacement = (suggestion.Replacement ?? "").Trim();
         var observed = Normalize(suggestion.Observed);

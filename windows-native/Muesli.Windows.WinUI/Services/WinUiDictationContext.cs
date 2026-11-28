@@ -68,8 +68,8 @@ public sealed class WinUiDictationContext : IDisposable
     /// <summary>
     /// A dictation's text (without the trailing separator) was pasted into this window. Raised on the
     /// UI thread after the paste succeeded, for the dictionary correction monitor. The second value
-    /// is what speech recognition returned before cleanup and dictionary rules, so a corrected word
-    /// can be traced to the rule that produced it.
+    /// is the dictionary pass's input (after cleanup and filler removal; empty for hosted text), so a
+    /// corrected word can be traced to the rule that produced it.
     /// </summary>
     public event Action<string, string, IntPtr>? DictationPasted;
 
@@ -629,6 +629,9 @@ public sealed class WinUiDictationContext : IDisposable
         var deliveryInputMs = 0L;
         var deliveryClipboardMs = 0L;
         var persisted = false;
+        // The bounded latest-dictation audio copy was kept when this capture stopped. If privacy
+        // mode is on by the time this method leaves, by any path, the copy is deleted in finally.
+        var audioKept = false;
         // Anything that leaves this method without setting an outcome was an unexpected failure.
         var analyticsOutcome = AnalyticsOutcome.Failed;
         var analyticsDelivery = AnalyticsValue.None;
@@ -655,13 +658,7 @@ public sealed class WinUiDictationContext : IDisposable
                 _operationCancellation.Token,
                 keepLatestDictationAlias: !isPrivate);
             latency = stop.Latency;
-            // Privacy mode turned on while the capture was stopping and transcribing: the audio copy
-            // was already kept, so it goes now, before any early return below.
-            if (!isPrivate && _settings.Load().PrivateMode)
-            {
-                _coordinator.DeleteLatestDictationAudio();
-                isPrivate = true;
-            }
+            audioKept = !isPrivate;
             var result = stop.Transcription;
             audioDurationMs = result.DurationMs;
             asrPath = result.Diagnostic?.Split('\n')[0].TrimEnd('\r') ?? "";
@@ -688,13 +685,16 @@ public sealed class WinUiDictationContext : IDisposable
 
             var settings = _settings.Load();
             var stageStarted = Stopwatch.StartNew();
-            var text = hostedText
-                ? recognized.Trim()
-                : await _pipeline.PrepareDictationTextAsync(
+            // The dictionary pass's own input (after cleanup and filler removal) is kept so a
+            // corrected word can be traced to the rule that produced it. Hosted text skips the pass.
+            var prepared = hostedText
+                ? new PreparedDictationText(recognized.Trim(), "")
+                : await _pipeline.PrepareDictationTextWithInputAsync(
                     recognized,
                     settings.EnableLocalCleanup,
                     settings.RemoveFillerWords,
                     _library.LoadDictionary());
+            var text = prepared.Text;
             pipelineMs = stageStarted.ElapsedMilliseconds;
             _operationCancellation.Token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(text))
@@ -707,10 +707,8 @@ public sealed class WinUiDictationContext : IDisposable
             stageStarted.Restart();
             // Checked again here, from the live setting rather than the snapshot taken before
             // transcription and cleanup: privacy mode switched on at any point until now keeps this
-            // dictation out of history, and removes the audio copy kept when it stopped.
-            var keptAudio = !isPrivate;
+            // dictation out of history. Its kept audio copy is removed in finally.
             isPrivate = isPrivate || DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
-            if (isPrivate && keptAudio) _coordinator.DeleteLatestDictationAudio();
             if (!isPrivate)
             {
                 _library.History.AppendDictation(new PersistedDictation(
@@ -741,7 +739,7 @@ public sealed class WinUiDictationContext : IDisposable
                         : fellBack ? "Dictation inserted (transcribed on this PC)" : "Dictation inserted";
                     analyticsDelivery = AnalyticsValue.Success;
                     // As on macOS, no dictionary suggestions are made from a private dictation.
-                    if (!isPrivate) DictationPasted?.Invoke(text, recognized, _pasteTarget);
+                    if (!isPrivate) DictationPasted?.Invoke(text, prepared.DictionaryInput, _pasteTarget);
                 }
                 catch (OperationCanceledException) when (_operationCancellation.IsCancellationRequested)
                 {
@@ -783,6 +781,14 @@ public sealed class WinUiDictationContext : IDisposable
         }
         finally
         {
+            // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed): if privacy
+            // mode is on now and this dictation's audio copy was kept, it goes.
+            if (audioKept && DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode))
+            {
+                try { _coordinator.DeleteLatestDictationAudio(); }
+                catch (Exception exception) { _log.Error("Could not remove the kept dictation audio.", exception); }
+            }
+
             // Only a dictation that was delivered normally gets the explanation; a failure or a
             // cancellation keeps its own status. A hosted provider's wait is the network's, not
             // this PC's memory, so it never gets one either.

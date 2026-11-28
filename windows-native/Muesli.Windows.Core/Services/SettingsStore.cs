@@ -331,7 +331,10 @@ public sealed class SettingsStore
             ? []
             : suggestions
                 .Where(item => item is not null)
-                .Select(item => new DictionarySuggestion(item.Observed ?? "", item.Replacement ?? ""))
+                .Select(item => new DictionarySuggestion(
+                    item.Observed ?? "",
+                    item.Replacement ?? "",
+                    string.IsNullOrWhiteSpace(item.ProducingRuleId) ? null : item.ProducingRuleId))
                 // Both sides: a blank replacement would offer a rule that deletes the word.
                 .Where(item => !string.IsNullOrWhiteSpace(item.Observed) && !string.IsNullOrWhiteSpace(item.Replacement))
                 .ToArray();

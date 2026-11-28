@@ -393,14 +393,35 @@ public sealed class DictionarySuggestionLedgerTests
     }
 
     [Fact]
+    public void The_producer_is_saved_with_the_suggestion_so_the_dictionary_page_add_retargets_too()
+    {
+        var rule = new DictionaryEntryRecord { Id = "d1", Phrase = "museli", Replacement = "Musli" };
+        var producer = DictionarySuggestionLedger.ProducingRule([rule], "Musli", "I like museli");
+        var (settings, prompt) = DictionarySuggestionLedger.Add(Enabled, new DictionarySuggestion("Musli", "Muesli", producer), [rule]);
+        Assert.Equal("d1", prompt!.ProducingRuleId);
+
+        // The Dictionary page passes the stored suggestion only, with no producer argument.
+        var stored = settings!.DictionarySuggestions.Single();
+        var (_, dictionary) = DictionarySuggestionLedger.Accept(settings, stored, [rule]);
+        Assert.Equal("I like Muesli", DictionaryCorrectionService.Apply("I like museli", dictionary!));
+
+        // Settings files keep it, and older files without it still load.
+        var normalized = SettingsStore.NormalizeAfterDeserialization(settings);
+        Assert.Equal("d1", normalized.DictionarySuggestions.Single().ProducingRuleId);
+    }
+
+    [Fact]
     public void Rules_that_merely_share_the_output_are_left_alone()
     {
         var foo = new DictionaryEntryRecord { Id = "foo", Phrase = "foo", Replacement = "bar" };
         var baz = new DictionaryEntryRecord { Id = "baz", Phrase = "baz", Replacement = "bar" };
-        // Recognition produced "bar" itself, and two rules output "bar": no producer can be named.
+        // "bar" was already in the dictionary's input (from recognition or from cleanup): no rule made it.
         Assert.Null(DictionarySuggestionLedger.ProducingRule([foo, baz], "bar", "the bar is open"));
-        Assert.Null(DictionarySuggestionLedger.ProducingRule([foo, baz], "bar", "the foo is open"));
         Assert.Null(DictionarySuggestionLedger.ProducingRule([foo], "bar", "the bar is open"));
+        // Neither rule fires on this input, so neither is blamed.
+        Assert.Null(DictionarySuggestionLedger.ProducingRule([foo, baz], "bar", "the qux is open"));
+        // Only foo fires on "the foo is open": foo is shown to have produced "bar".
+        Assert.Equal("foo", DictionarySuggestionLedger.ProducingRule([foo, baz], "bar", "the foo is open"));
 
         var (_, dictionary) = DictionarySuggestionLedger.Accept(Enabled, new DictionarySuggestion("bar", "bard"), [foo, baz]);
         Assert.Contains(dictionary!, entry => entry.Id == "foo" && entry.Replacement == "bar");
