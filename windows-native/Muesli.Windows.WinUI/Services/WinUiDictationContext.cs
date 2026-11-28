@@ -653,12 +653,14 @@ public sealed class WinUiDictationContext : IDisposable
             // Private if privacy mode was on at the start or is on now (macOS revokes saving the
             // moment the mode is enabled). A private dictation keeps no audio.
             var isPrivate = DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
+            // Set before the await: the copy is written before transcription, so an Escape or a
+            // failure during transcription must still let finally remove it.
+            audioKept = !isPrivate;
             var stop = await _coordinator.StopAsync(
                 _captureTraceId ?? Guid.NewGuid().ToString("N")[..12],
                 _operationCancellation.Token,
                 keepLatestDictationAlias: !isPrivate);
             latency = stop.Latency;
-            audioKept = !isPrivate;
             var result = stop.Transcription;
             audioDurationMs = result.DurationMs;
             asrPath = result.Diagnostic?.Split('\n')[0].TrimEnd('\r') ?? "";

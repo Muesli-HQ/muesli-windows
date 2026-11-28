@@ -116,7 +116,22 @@ public static class DictionarySuggestionLedger
         }
 
         // The word can also come straight from speech recognition, so it gets its own rule as well.
-        if (!entries.Any(entry => Key(entry.Phrase, entry.Replacement) == key))
+        // A rule for the same phrase that says something else (musli -> cereal, say, reachable when
+        // hosted text skipped the dictionary) is updated rather than shadowed: the dictionary pass
+        // takes the first rule for a phrase, so a second one would never apply. Phrases are matched
+        // as the dictionary stores them (DictionaryCorrectionService.PhraseKey).
+        var phraseKey = DictionaryCorrectionService.PhraseKey(suggestion.Observed);
+        var samePhrase = false;
+        for (var index = 0; index < entries.Count; index++)
+        {
+            if (DictionaryCorrectionService.PhraseKey(entries[index].Phrase) != phraseKey) continue;
+            samePhrase = true;
+            if (entries[index].Replacement == replacement) continue;
+            entries[index] = entries[index] with { Replacement = replacement };
+            changed = true;
+        }
+
+        if (!samePhrase)
         {
             entries.Add(new DictionaryEntryRecord
             {

@@ -411,6 +411,17 @@ public sealed class DictionarySuggestionLedgerTests
     }
 
     [Fact]
+    public void Accepting_updates_a_rule_for_the_same_phrase_instead_of_shadowing_it()
+    {
+        var cereal = new DictionaryEntryRecord { Id = "c1", Phrase = "Musli", Replacement = "cereal", MatchingThreshold = 0.88 };
+        var (_, dictionary) = DictionarySuggestionLedger.Accept(Enabled, new DictionarySuggestion("musli", "muesli"), [cereal]);
+
+        var only = Assert.Single(dictionary!);
+        Assert.Equal(("c1", "muesli", 0.88), (only.Id, only.Replacement, only.MatchingThreshold));
+        Assert.Equal("I like muesli", DictionaryCorrectionService.Apply("I like musli", dictionary!));
+    }
+
+    [Fact]
     public void Rules_that_merely_share_the_output_are_left_alone()
     {
         var foo = new DictionaryEntryRecord { Id = "foo", Phrase = "foo", Replacement = "bar" };
