@@ -284,13 +284,18 @@ public sealed class LiveMeetingDiarizationSession : IDisposable
         var local = await _diarizeBlock(block.Samples).ConfigureAwait(false);
         _cancellation.Token.ThrowIfCancellationRequested();
         var blockSegments = new List<DiarizedSegment>();
-        foreach (var speaker in local.GroupBy(segment => segment.Speaker))
+        var speakers = local.GroupBy(segment => segment.Speaker).ToList();
+        var embeddings = speakers
+            .Select(speaker => CollectSpeakerAudio(block.Samples, speaker))
+            .Select(audio => (
+                Embedding: audio.Length >= MinEmbeddingSamples ? ComputeEmbedding(audio) : null,
+                Seconds: audio.Length / (double)SampleRate))
+            .ToList();
+        var globalSpeakers = _linker.AssignBlock(embeddings);
+        for (var index = 0; index < speakers.Count; index++)
         {
-            var audio = CollectSpeakerAudio(block.Samples, speaker);
-            var globalSpeaker = audio.Length >= MinEmbeddingSamples
-                ? _linker.Assign(ComputeEmbedding(audio), audio.Length / (double)SampleRate)
-                : _linker.AddUnmatched();
-            foreach (var segment in speaker)
+            var globalSpeaker = globalSpeakers[index];
+            foreach (var segment in speakers[index])
             {
                 blockSegments.Add(new DiarizedSegment(
                     $"speaker_{globalSpeaker}",
@@ -437,40 +442,70 @@ public sealed class LiveSpeakerLinker
 
     public int SpeakerCount => _centroids.Count;
 
-    public int Assign(float[] embedding, double seconds)
+    public int Assign(float[] embedding, double seconds) => AssignBlock([(embedding, seconds)])[0];
+
+    /// <summary>
+    /// Assigns every local speaker of one block together. The block diarizer already decided
+    /// these are different people, so two of them never share a global speaker: candidate pairs
+    /// are taken in order of similarity, each global speaker at most once per block. A local
+    /// speaker without an embedding (too little audio) or without a free match above the
+    /// threshold becomes a new speaker.
+    /// </summary>
+    public int[] AssignBlock(IReadOnlyList<(float[]? Embedding, double Seconds)> speakers)
     {
-        var normalized = Normalize(embedding);
-        var best = -1;
-        var bestSimilarity = float.MinValue;
-        for (var index = 0; index < _centroids.Count; index++)
+        var assigned = Enumerable.Repeat(-1, speakers.Count).ToArray();
+        var normalized = speakers.Select(speaker => speaker.Embedding is null ? null : Normalize(speaker.Embedding)).ToArray();
+        var candidates = new List<(float Similarity, int Local, int Global)>();
+        for (var local = 0; local < normalized.Length; local++)
         {
-            var centroid = _centroids[index];
-            if (centroid is null)
+            if (normalized[local] is not { } embedding)
             {
                 continue;
             }
-            var similarity = Dot(normalized, Normalize(centroid));
-            if (similarity > bestSimilarity)
+            for (var global = 0; global < _centroids.Count; global++)
             {
-                bestSimilarity = similarity;
-                best = index;
+                if (_centroids[global] is not { } centroid)
+                {
+                    continue;
+                }
+                var similarity = Dot(embedding, Normalize(centroid));
+                if (similarity >= _threshold)
+                {
+                    candidates.Add((similarity, local, global));
+                }
             }
         }
 
-        var weight = (float)Math.Clamp(seconds, 0.1, MaxWeightSeconds);
-        if (best >= 0 && bestSimilarity >= _threshold)
+        var taken = new HashSet<int>();
+        foreach (var (_, local, global) in candidates.OrderByDescending(candidate => candidate.Similarity))
         {
-            var centroid = _centroids[best]!;
+            if (assigned[local] >= 0 || !taken.Add(global))
+            {
+                continue;
+            }
+            assigned[local] = global;
+            var centroid = _centroids[global]!;
+            var weight = Weight(speakers[local].Seconds);
             for (var index = 0; index < centroid.Length; index++)
             {
-                centroid[index] += normalized[index] * weight;
+                centroid[index] += normalized[local]![index] * weight;
             }
-            return best;
         }
 
-        _centroids.Add(normalized.Select(value => value * weight).ToArray());
-        return _centroids.Count - 1;
+        for (var local = 0; local < assigned.Length; local++)
+        {
+            if (assigned[local] >= 0)
+            {
+                continue;
+            }
+            var weight = Weight(speakers[local].Seconds);
+            _centroids.Add(normalized[local]?.Select(value => value * weight).ToArray());
+            assigned[local] = _centroids.Count - 1;
+        }
+        return assigned;
     }
+
+    private static float Weight(double seconds) => (float)Math.Clamp(seconds, 0.1, MaxWeightSeconds);
 
     /// <summary>A speaker with too little audio to embed; kept separate like the whole-file path does.</summary>
     public int AddUnmatched()

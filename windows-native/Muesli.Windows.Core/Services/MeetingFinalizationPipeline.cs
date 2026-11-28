@@ -281,8 +281,10 @@ internal sealed class MeetingFinalizationPipeline
         }
         finally
         {
-            // A failed transcription must not leave a whole-file fallback waiting on it.
-            transcriptionFinished.TrySetResult();
+            // The signal only ever completes successfully after transcription succeeded (above).
+            // Any other exit (failure, cancellation) cancels it, so a waiting whole-file fallback
+            // never starts and cleanup below does not wait for it.
+            transcriptionFinished.TrySetCanceled();
             await AwaitDiarizationBeforeCleanupAsync(
                 diarizationTask,
                 diarizationObserved,

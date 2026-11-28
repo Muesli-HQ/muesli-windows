@@ -25,6 +25,19 @@ public sealed class LiveMeetingDiarizationTests
     }
 
     [Fact]
+    public void LinkerNeverMergesSpeakersTheBlockDiarizerSeparated()
+    {
+        var linker = new LiveSpeakerLinker();
+        linker.Assign([1f, 0f, 0f], 10);
+
+        // Both resemble speaker 0; the closer one takes it, the other becomes a new speaker.
+        var block = linker.AssignBlock([([0.8f, 0.3f, 0f], 5), ([0.95f, 0.05f, 0f], 5), (null, 0.2)]);
+
+        Assert.Equal([1, 0, 2], block);
+        Assert.Equal(3, linker.SpeakerCount);
+    }
+
+    [Fact]
     public void LinkerUsesDurationWeightedCentroid()
     {
         var linker = new LiveSpeakerLinker(threshold: 0.8f);
