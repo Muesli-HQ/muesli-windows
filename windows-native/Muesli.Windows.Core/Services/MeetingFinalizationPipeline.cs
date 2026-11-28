@@ -104,6 +104,8 @@ internal sealed class MeetingFinalizationPipeline
         {
             await transcriptionFinished.ConfigureAwait(false);
         }
+        // The whole-file pass cannot be interrupted, so a Stop cancelled meanwhile must not start it.
+        cancellationToken.ThrowIfCancellationRequested();
         return (await _diarizationClient.DiarizeFileAsync(systemPath).ConfigureAwait(false), "file");
     }
 
