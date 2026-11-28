@@ -132,6 +132,31 @@ public sealed class LiveMeetingDiarizationTests
     }
 
     [Fact]
+    public async Task CompleteFallsBackWhenQueuedBlocksWereNeverDiarized()
+    {
+        using var directory = new TestDirectory();
+        var path = WriteSilence(directory.Path, 16_000 * 2);
+        using var client = new NativeDiarizationClient();
+        var release = new TaskCompletionSource();
+        var session = new LiveMeetingDiarizationSession(
+            client,
+            blockSeconds: 1,
+            async _ =>
+            {
+                await release.Task;
+                return [];
+            });
+
+        session.Feed(new float[16_000 * 2]);
+        session.Dispose();
+        release.SetResult();
+        var completion = await session.CompleteAsync(path, CancellationToken.None);
+
+        Assert.Null(completion.Result);
+        Assert.Equal("incomplete", completion.FallbackReason);
+    }
+
+    [Fact]
     public async Task CompleteOffsetsBlockSegmentsIntoTrackTime()
     {
         using var directory = new TestDirectory();

@@ -617,7 +617,9 @@ public sealed class NativeDiarizationClient : IDisposable
         }
         _diarizer?.Dispose();
         _diarizer = null;
-        _gate.Dispose();
+        // Released, not disposed: a caller already waiting would otherwise hang forever. Every
+        // native call rechecks _disposed under the gate and throws ObjectDisposedException.
+        _gate.Release();
     }
 }
 

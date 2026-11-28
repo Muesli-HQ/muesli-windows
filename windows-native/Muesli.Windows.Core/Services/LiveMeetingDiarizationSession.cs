@@ -47,6 +47,7 @@ public sealed class LiveMeetingDiarizationSession : IDisposable
     private int _pendingCount;
     private long _fedSamples;
     private long _queuedSamples;
+    private long _coveredSamples;
     private bool _accepting = true;
     private SpeakerEmbeddingExtractor? _extractor;
     private Exception? _failure;
@@ -161,6 +162,18 @@ public sealed class LiveMeetingDiarizationSession : IDisposable
         if (_failure is not null)
         {
             return Fallback($"block-failed-{_failure.GetType().Name}", fed, null);
+        }
+
+        // The single invariant behind every early stop (dispose, cancellation, skipped blocks):
+        // the live result stands in for the track only if every queued sample was diarized.
+        long queued;
+        lock (_feedGate)
+        {
+            queued = _queuedSamples;
+        }
+        if (Interlocked.Read(ref _coveredSamples) != queued)
+        {
+            return Fallback("incomplete", fed, null);
         }
 
         var trackSamples = MeasureTrackSamples(systemTrackPath, out var formatProblem);
@@ -291,6 +304,7 @@ public sealed class LiveMeetingDiarizationSession : IDisposable
             _segments.AddRange(blockSegments);
         }
         stopwatch.Stop();
+        Interlocked.Add(ref _coveredSamples, block.Samples.Length);
         Interlocked.Increment(ref _blocksProcessed);
         Interlocked.Add(ref _blockProcessingMs, stopwatch.ElapsedMilliseconds);
     }

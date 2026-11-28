@@ -17,6 +17,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
     private CancellationTokenSource? _lifecycleCancellation;
     private Task<ModelOperationResult>? _modelWarmupTask;
     private LiveMeetingDiarizationSession? _liveDiarization;
+    private string? _liveDiarizationMeetingId;
     private DateTime _startedAt;
     private string _meetingId = "";
     private int? _targetProcessId;
@@ -539,6 +540,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
         EndLiveDiarization();
         try
         {
+            _liveDiarizationMeetingId = _meetingId;
             Volatile.Write(ref _liveDiarization, _finalization.TryBeginLiveDiarization());
         }
         catch (Exception exception)
@@ -611,7 +613,8 @@ public sealed class MeetingRecordingCoordinator : IDisposable
             CurrentHealthWarnings(),
             _capture.LiveResult,
             cancellationToken,
-            Volatile.Read(ref _liveDiarization))).ConfigureAwait(false);
+            // A recovered journal may belong to another meeting than the live session heard.
+            _liveDiarizationMeetingId == _journal.SessionId ? Volatile.Read(ref _liveDiarization) : null)).ConfigureAwait(false);
         _journal = outcome.Journal;
         if (outcome.TerminalState == MeetingSessionState.Failed &&
             _stateMachine.CanApply(MeetingSessionTrigger.Fail))
