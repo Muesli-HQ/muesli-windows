@@ -133,8 +133,44 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     private void OnMeetingRuntimeChanged(object? sender, EventArgs args) => _dispatcher.TryEnqueue(() =>
     {
-        if (Volatile.Read(ref _disposed) == 0) { NotifyCommands(); NotifyPresentation(); }
+        if (Volatile.Read(ref _disposed) != 0) return;
+        RefreshBackgroundFields();
+        NotifyCommands();
+        NotifyPresentation();
     });
+
+    /// <summary>
+    /// Auto-export, the post-meeting program and a "Don't Keep Audio" answer update a meeting after
+    /// its page may already be open. Only those fields are refreshed; the editors are left alone.
+    /// </summary>
+    private void RefreshBackgroundFields()
+    {
+        if (_meeting is null || _library.FindMeeting(_meeting.Id) is not { } stored) return;
+        var refreshed = WithStoredBackgroundFields(_meeting, stored);
+        if (refreshed == _meeting) return;
+        _meeting = refreshed;
+        ApplyAutomationDiagnostics(_meeting);
+        PlaybackTracks = _runtime.GetTracks(_meeting);
+        HasRecording = PlaybackTracks.Count > 0;
+        if (SelectedPlaybackTrack is null || !PlaybackTracks.Any(track => track.Path == SelectedPlaybackTrack.Path))
+            SelectedPlaybackTrack = PlaybackTracks.FirstOrDefault();
+        RefreshWaveform();
+    }
+
+    /// <summary>
+    /// The fields only background work writes, taken from the stored meeting. Every save from this
+    /// page goes through here so a stale copy never restores deleted audio or an older result.
+    /// </summary>
+    private static PersistedMeeting WithStoredBackgroundFields(PersistedMeeting shown, PersistedMeeting stored) => shown with
+    {
+        AutomationResult = stored.AutomationResult,
+        SourcePath = stored.SourcePath,
+        MicrophoneAudioPath = stored.MicrophoneAudioPath,
+        SystemAudioPath = stored.SystemAudioPath
+    };
+
+    private PersistedMeeting WithStoredBackgroundFields(PersistedMeeting shown) =>
+        _library.FindMeeting(shown.Id) is { } stored ? WithStoredBackgroundFields(shown, stored) : shown;
 
     public IReadOnlyList<string> TemplateNames { get; }
     public bool CanWork => HasMeeting && !IsWorking;
@@ -203,6 +239,14 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ExportCurrentLabel));
     }
 
+    /// <summary>
+    /// Generated notes are read-only while notes are being generated, which replaces them: typing
+    /// then would be autosaved and silently overwritten when generation finishes.
+    /// </summary>
+    public bool IsSummaryReadOnly => IsWorking;
+
+    partial void OnIsWorkingChanged(bool value) => OnPropertyChanged(nameof(IsSummaryReadOnly));
+
     /// <summary>macOS "Copy" copies whichever document is showing, Notes or Transcript.</summary>
     public string CopyHint => ShowNotesTab ? "Copy notes" : "Copy transcript";
 
@@ -241,7 +285,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         _notesPending = false;
         try
         {
-            var updated = MeetingNotesComposer.ApplyManualNotes(target, ManualNotes);
+            var updated = MeetingNotesComposer.ApplyManualNotes(WithStoredBackgroundFields(target), ManualNotes);
             // Edited generated notes are saved as they are; an untouched editor leaves the stored
             // notes alone so a regeneration that landed meanwhile is not overwritten.
             if (_meeting is { } shown && Summary != (shown.Summary ?? "")) updated = updated with { Summary = Summary };
@@ -284,8 +328,9 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     {
         if (_meeting is null) return;
         var title = string.IsNullOrWhiteSpace(Title) ? "Untitled meeting" : Title.Trim();
+        var shown = WithStoredBackgroundFields(_meeting);
         var updated = MeetingNotesComposer.ApplyManualNotes(
-            title == _meeting.Title ? _meeting : MeetingNotesComposer.ApplyManualTitle(_meeting, title), ManualNotes) with
+            title == shown.Title ? shown : MeetingNotesComposer.ApplyManualTitle(shown, title), ManualNotes) with
         {
             FolderId = string.IsNullOrWhiteSpace(SelectedFolder?.Id) ? null : SelectedFolder.Id
         };
@@ -304,7 +349,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     private void SaveTranscript()
     {
         if (_meeting is null) return;
-        var result = _runtime.SaveTranscript(_meeting, Transcript);
+        var result = _runtime.SaveTranscript(WithStoredBackgroundFields(_meeting), Transcript);
         if (result.Meeting is not null)
         {
             _meeting = result.Meeting;
@@ -323,7 +368,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         SetWorking(true, "Generating meeting notes…");
         try
         {
-            var result = await _runtime.GenerateSummaryAsync(_meeting, SelectedTemplate, cancellationToken);
+            var result = await _runtime.GenerateSummaryAsync(WithStoredBackgroundFields(_meeting), SelectedTemplate, cancellationToken);
             _meeting = _library.FindMeeting(_meeting.Id);
             if (_meeting is not null) ApplyMeeting(_meeting);
             // The notes appearing is the confirmation. Only say something when the outcome is not
@@ -448,6 +493,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         {
             Title = string.IsNullOrWhiteSpace(Title) ? item.Title : Title.Trim(),
             Transcript = unchanged ? item.Transcript : Transcript ?? "",
+            // The header's word count describes the transcript being written out.
+            WordCount = unchanged ? item.WordCount : Muesli.Windows.Core.Insights.LibraryMetrics.CountWords(Transcript),
             Summary = HasGeneratedSummary ? Summary ?? "" : item.Summary,
             ManualNotes = ManualNotes ?? ""
         };
@@ -537,7 +584,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         if (_meeting is null || string.IsNullOrWhiteSpace(AliasSource) || string.IsNullOrWhiteSpace(AliasReplacement)) return;
         try
         {
-            _meeting = _runtime.SaveSpeakerAlias(_meeting, AliasSource, AliasReplacement);
+            _meeting = _runtime.SaveSpeakerAlias(WithStoredBackgroundFields(_meeting), AliasSource, AliasReplacement);
             AliasSource = "";
             AliasReplacement = "";
             ApplyMeeting(_meeting);
@@ -550,7 +597,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     private void DeleteAlias(SpeakerAliasItem? alias)
     {
         if (_meeting is null || alias is null) return;
-        _meeting = _runtime.DeleteSpeakerAlias(_meeting, alias.Source);
+        _meeting = _runtime.DeleteSpeakerAlias(WithStoredBackgroundFields(_meeting), alias.Source);
         ApplyMeeting(_meeting);
         ClearStatus();
     }

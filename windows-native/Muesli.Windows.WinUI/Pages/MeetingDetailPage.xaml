@@ -520,6 +520,7 @@
                                                          Visibility="{x:Bind BoolToVisibility(ViewModel.HasGeneratedSummary), Mode=OneWay}" />
                             <controls:MarkdownNotesEditor x:Name="SummaryEditor"
                                        Markdown="{x:Bind ViewModel.Summary, Mode=TwoWay}"
+                                       IsReadOnly="{x:Bind ViewModel.IsSummaryReadOnly, Mode=OneWay}"
                                        TextWrapping="Wrap" AcceptsReturn="True" BorderThickness="0" Padding="0"
                                        Background="Transparent" MinHeight="80"
                                        Visibility="{x:Bind BoolToVisibility(ViewModel.HasGeneratedSummary), Mode=OneWay}"

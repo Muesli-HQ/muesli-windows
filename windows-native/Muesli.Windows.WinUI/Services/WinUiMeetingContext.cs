@@ -313,12 +313,13 @@ public sealed class WinUiMeetingContext : IDisposable
             throw;
         }
         FinalizationFailed = false;
+        var prior = _coordinator.ResumedMeeting;
         var persisted = Persist(result);
         var unchangedSpeech = IsResumingFinishedMeeting && string.IsNullOrWhiteSpace(result.Transcript);
         _coordinator.AcknowledgePersisted(result.MeetingId);
         ActiveMeetingId = null;
         IsSourceMissing = false;
-        var meeting = await FinalizeWithRecordingChoiceAsync(persisted, savePolicy, unchangedSpeech, cancellationToken);
+        var meeting = await FinalizeWithRecordingChoiceAsync(persisted, prior, savePolicy, unchangedSpeech, cancellationToken);
         LiveTranscript = "";
         LatestLiveSnapshot = null;
         CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
@@ -332,9 +333,6 @@ public sealed class WinUiMeetingContext : IDisposable
     /// </summary>
     public Func<string, Task<bool>>? AskToKeepRecordingAsync { get; set; }
 
-    private static bool HasOwnAudio(PersistedMeeting meeting) =>
-        !string.IsNullOrWhiteSpace(meeting.MicrophoneAudioPath) || !string.IsNullOrWhiteSpace(meeting.SystemAudioPath);
-
     /// <summary>
     /// Makes the notes for a stopped or recovered recording. Under "Ask every time" it also asks
     /// macOS's "Keep meeting audio?" straight away. The answer never holds up the notes or the
@@ -342,21 +340,34 @@ public sealed class WinUiMeetingContext : IDisposable
     /// </summary>
     private Task<PersistedMeeting> FinalizeWithRecordingChoiceAsync(
         PersistedMeeting persisted,
+        PersistedMeeting? prior,
         string savePolicy,
         bool unchangedSpeech,
         CancellationToken cancellationToken)
     {
-        // A resume that recorded no new speech has nothing new to ask about.
-        var keepAudio = savePolicy == MeetingRecordingSavePolicies.Prompt && !unchangedSpeech &&
-                        HasOwnAudio(persisted) && AskToKeepRecordingAsync is { } ask
+        // The question is about this capture's audio only: a resume keeps the earlier recording
+        // whatever the answer. It is asked whenever audio was captured, even with no speech in it.
+        var captureFiles = MeetingRecordingCapture.CaptureFiles(persisted, prior);
+        var keepAudio = savePolicy == MeetingRecordingSavePolicies.Prompt && captureFiles.Count > 0 &&
+                        AskToKeepRecordingAsync is { } ask
             ? ask(persisted.Title)
             : null;
         var finalizing = unchangedSpeech ? Task.FromResult(persisted) : FinalizeMeetingAsync(persisted, cancellationToken);
-        if (keepAudio is not null) _ = ApplyRecordingChoiceAsync(persisted.Id, keepAudio, finalizing);
+        if (keepAudio is not null)
+        {
+            _ = ApplyRecordingChoiceAsync(
+                persisted.Id, MeetingRecordingPaths.Of(persisted), MeetingRecordingPaths.Of(prior), captureFiles, keepAudio, finalizing);
+        }
         return finalizing;
     }
 
-    private async Task ApplyRecordingChoiceAsync(string meetingId, Task<bool> keepAudio, Task finalizing)
+    private async Task ApplyRecordingChoiceAsync(
+        string meetingId,
+        MeetingRecordingPaths captured,
+        MeetingRecordingPaths earlier,
+        IReadOnlyCollection<string> captureFiles,
+        Task<bool> keepAudio,
+        Task finalizing)
     {
         bool keep;
         try { keep = await keepAudio; }
@@ -364,11 +375,19 @@ public sealed class WinUiMeetingContext : IDisposable
         // The hook may still be handed the files; delete only after notes and automation are done.
         try { await finalizing; }
         catch { /* the notes failed; the answer still stands */ }
-        if (keep) return;
+        if (keep || Volatile.Read(ref _disposed) != 0) return;
         try
         {
-            var (_, failed) = _library.RemoveMeetingAudio(meetingId);
-            _log.Info($"Meeting audio not kept, as answered. failedFiles={failed}");
+            // Only while the meeting still plays this capture: if it was deleted, or resumed again
+            // while the question was open, those files may now belong to newer audio.
+            if (_library.FindMeeting(meetingId) is not { } current || !captured.SameFilesAs(current) ||
+                (ActiveMeetingId == meetingId && (IsRecording || IsPaused || IsBusy)))
+            {
+                _log.Info("Meeting audio kept: the meeting changed before the keep-audio answer was applied.");
+                return;
+            }
+            var failed = _library.RemoveCaptureAudio(meetingId, earlier, captureFiles);
+            _log.Info($"Meeting audio not kept, as answered. files={captureFiles.Count}; failedFiles={failed}; earlierKept={earlier.MicrophonePath is not null || earlier.SystemPath is not null}");
             RaiseChanged();
         }
         catch (Exception exception)
@@ -490,7 +509,7 @@ public sealed class WinUiMeetingContext : IDisposable
         _coordinator.AcknowledgePersisted(result.MeetingId);
         // A recovered recording gets the same "Keep meeting audio?" question as a stopped one.
         var meeting = await FinalizeWithRecordingChoiceAsync(
-            persisted, MeetingRecordingSavePolicies.Resolve(_settings), unchangedSpeech, cancellationToken);
+            persisted, recovery.Journal.ResumedMeeting, MeetingRecordingSavePolicies.Resolve(_settings), unchangedSpeech, cancellationToken);
         LiveTranscript = "";
         LatestLiveSnapshot = null;
         CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
@@ -663,6 +682,9 @@ public sealed class WinUiMeetingContext : IDisposable
 
     private void RaiseMeetingCompleted(PersistedMeeting meeting)
     {
+        // "Transcription complete" is a success notice: a meeting that produced no transcript is
+        // marked Failed and gets no notice (macOS raises it only after a successful save too).
+        if (meeting.SessionState != MeetingSessionState.Completed) return;
         if (_dispatcher is null) MeetingCompleted?.Invoke(this, meeting);
         else _dispatcher.TryEnqueue(() => MeetingCompleted?.Invoke(this, meeting));
     }
