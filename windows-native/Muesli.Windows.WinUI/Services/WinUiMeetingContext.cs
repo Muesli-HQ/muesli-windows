@@ -299,6 +299,11 @@ public sealed class WinUiMeetingContext : IDisposable
         if (!AreNotesSaved) SaveManualNotesCore();
         RecordedMeetingResult result;
         var savePolicy = MeetingRecordingSavePolicies.Resolve(_settings);
+        // macOS asks "Keep meeting audio?" as the recording stops, not after transcription. If the
+        // stop fails and the session stays recoverable, this answer is dropped and Finalize asks again.
+        var askedAtStop = savePolicy == MeetingRecordingSavePolicies.Prompt && AskToKeepRecordingAsync is { } askNow
+            ? askNow(_title)
+            : null;
         try
         {
             result = await _coordinator.StopAsync(
@@ -319,7 +324,7 @@ public sealed class WinUiMeetingContext : IDisposable
         _coordinator.AcknowledgePersisted(result.MeetingId);
         ActiveMeetingId = null;
         IsSourceMissing = false;
-        var meeting = await FinalizeWithRecordingChoiceAsync(persisted, prior, savePolicy, unchangedSpeech, cancellationToken);
+        var meeting = await FinalizeWithRecordingChoiceAsync(persisted, prior, savePolicy, askedAtStop, unchangedSpeech, cancellationToken);
         LiveTranscript = "";
         LatestLiveSnapshot = null;
         CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
@@ -334,24 +339,25 @@ public sealed class WinUiMeetingContext : IDisposable
     public Func<string, Task<bool>>? AskToKeepRecordingAsync { get; set; }
 
     /// <summary>
-    /// Makes the notes for a stopped or recovered recording. Under "Ask every time" it also asks
-    /// macOS's "Keep meeting audio?" straight away. The answer never holds up the notes or the
-    /// app: it is applied once the notes are saved or have failed, on every outcome.
+    /// Makes the notes for a stopped or recovered recording and, under "Ask every time", applies
+    /// the "Keep meeting audio?" answer: the one asked at Stop, or for a recovered recording one
+    /// asked now. The answer never holds up the notes or the app: it is applied once the notes
+    /// are saved or have failed, on every outcome.
     /// </summary>
     private Task<PersistedMeeting> FinalizeWithRecordingChoiceAsync(
         PersistedMeeting persisted,
         PersistedMeeting? prior,
         string savePolicy,
+        Task<bool>? askedAtStop,
         bool unchangedSpeech,
         CancellationToken cancellationToken)
     {
         // The question is about this capture's audio only: a resume keeps the earlier recording
-        // whatever the answer. It is asked whenever audio was captured, even with no speech in it.
+        // whatever the answer. It applies whenever audio was captured, even with no speech in it.
         var captureFiles = MeetingRecordingCapture.CaptureFiles(persisted, prior);
-        var keepAudio = savePolicy == MeetingRecordingSavePolicies.Prompt && captureFiles.Count > 0 &&
-                        AskToKeepRecordingAsync is { } ask
-            ? ask(persisted.Title)
-            : null;
+        var keepAudio = savePolicy != MeetingRecordingSavePolicies.Prompt || captureFiles.Count == 0
+            ? null
+            : askedAtStop ?? (AskToKeepRecordingAsync is { } ask ? ask(persisted.Title) : null);
         var finalizing = unchangedSpeech ? Task.FromResult(persisted) : FinalizeMeetingAsync(persisted, cancellationToken);
         if (keepAudio is not null)
         {
@@ -509,7 +515,8 @@ public sealed class WinUiMeetingContext : IDisposable
         _coordinator.AcknowledgePersisted(result.MeetingId);
         // A recovered recording gets the same "Keep meeting audio?" question as a stopped one.
         var meeting = await FinalizeWithRecordingChoiceAsync(
-            persisted, recovery.Journal.ResumedMeeting, MeetingRecordingSavePolicies.Resolve(_settings), unchangedSpeech, cancellationToken);
+            persisted, recovery.Journal.ResumedMeeting, MeetingRecordingSavePolicies.Resolve(_settings), askedAtStop: null,
+            unchangedSpeech, cancellationToken);
         LiveTranscript = "";
         LatestLiveSnapshot = null;
         CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
