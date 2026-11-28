@@ -176,7 +176,7 @@ internal static class WindowsInputInterop
                 ScanCode = 0,
                 Flags = flags,
                 Time = 0,
-                ExtraInfo = UIntPtr.Zero
+                ExtraInfo = MuesliInjectedInput.Marker
             }
         }
     };
@@ -192,7 +192,7 @@ internal static class WindowsInputInterop
                 ScanCode = character,
                 Flags = flags | KeyeventfUnicode,
                 Time = 0,
-                ExtraInfo = UIntPtr.Zero
+                ExtraInfo = MuesliInjectedInput.Marker
             }
         }
     };

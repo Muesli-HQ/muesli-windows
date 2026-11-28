@@ -31,6 +31,10 @@ public sealed class FocusedTextReader : IDisposable
         if (targetWindow == IntPtr.Zero) return [];
         _ = GetWindowThreadProcessId(targetWindow, out var targetProcessId);
         if (targetProcessId == 0) return [];
+        // Only while the window the dictation went into is in front: another window of the same app
+        // (a second Word document, say) must never be read as an edit of this dictation.
+        if (GetAncestor(GetForegroundWindow(), GaRoot) is var foreground &&
+            (foreground == IntPtr.Zero || foreground != GetAncestor(targetWindow, GaRoot))) return [];
 
         var snapshots = new List<string>();
         try
@@ -81,6 +85,14 @@ public sealed class FocusedTextReader : IDisposable
 
     public void Dispose() => _automation.Dispose();
 
+    private const uint GaRoot = 2;
+
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr window, uint flags);
 }

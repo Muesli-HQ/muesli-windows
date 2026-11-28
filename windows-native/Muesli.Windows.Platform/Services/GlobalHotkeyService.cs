@@ -134,7 +134,9 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && !_paused)
+        // Muesli's own paste chord and typed text pass straight through: they are output, never a
+        // shortcut press, even when the paste chord equals the dictation shortcut.
+        if (nCode >= 0 && !_paused && !MuesliInjectedInput.IsMarked(lParam))
         {
             var message = wParam.ToInt32();
             var virtualKey = Marshal.ReadInt32(lParam);
