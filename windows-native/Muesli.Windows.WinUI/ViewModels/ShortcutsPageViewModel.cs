@@ -61,6 +61,75 @@ public partial class ShortcutsPageViewModel(
 
     public bool IsHoldToTalk => !IsPressToToggle;
 
+    /// <summary>macOS "Push to talk dictation": the shortcut is listened for.</summary>
+    [NotifyPropertyChangedFor(nameof(CanEditDictationShortcut), nameof(CanEditHoldThreshold))]
+    [ObservableProperty] public partial bool PushToTalkEnabled { get; private set; } = true;
+
+    /// <summary>As on macOS, a switched-off shortcut's controls are dimmed until it is on again.</summary>
+    public bool CanEditDictationShortcut => PushToTalkEnabled && !IsCapturing;
+
+    public bool CanEditHoldThreshold => PushToTalkEnabled && !IsCapturing;
+
+    /// <summary>macOS "Reset to Defaults" is only offered when something differs from the defaults.</summary>
+    [ObservableProperty] public partial bool CanResetToDefaults { get; private set; }
+
+    /// <summary>
+    /// Turns the dictation shortcut on or off. The dictation context listens for settings changes,
+    /// so its keys reach other apps straight away when it is off; dictation still starts from the
+    /// dashboard and the tray.
+    /// </summary>
+    public void SetPushToTalkEnabled(bool enabled)
+    {
+        if (enabled == PushToTalkEnabled) return;
+        _settings = settingsContext.Load() with { EnablePushToTalk = enabled };
+        settingsContext.Save(_settings);
+        PushToTalkEnabled = enabled;
+        ShowStatus(enabled
+            ? $"Dictation shortcut on. {DictationRecordingModes.StartVerb(IsPressToToggle)} {Hotkey} to dictate."
+            : $"Dictation shortcut off. {Hotkey} works as usual in other apps; start dictation from the dashboard or the tray.");
+    }
+
+    /// <summary>
+    /// macOS resetShortcutDefaults for the shortcuts Windows has: the dictation shortcut, Hold to
+    /// talk and the activation delay. Push to talk and hands-free keep their switches, as on macOS.
+    /// </summary>
+    public void ResetToDefaults()
+    {
+        var defaults = new MuesliSettings();
+        _settings = settingsContext.Load() with
+        {
+            Hotkey = defaults.Hotkey,
+            DictationRecordingMode = defaults.DictationRecordingMode,
+            HotkeyTriggerThresholdMs = defaults.HotkeyTriggerThresholdMs
+        };
+        settingsContext.Save(_settings);
+        ApplyHotkey(_settings.Hotkey);
+        IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
+        HoldThresholdMs = _settings.HotkeyTriggerThresholdMs;
+        RefreshCanReset();
+        var failure = reapplyHotkey?.Invoke();
+        ShowStatus(failure is null
+                ? $"Shortcuts reset. Hold {Hotkey} to dictate."
+                : $"Shortcuts reset, but {Hotkey} is not listening yet: {failure}",
+            isError: failure is not null);
+    }
+
+    private void RefreshCanReset()
+    {
+        var defaults = new MuesliSettings();
+        CanResetToDefaults = !IsCapturing && (
+            !string.Equals(_settings.Hotkey, defaults.Hotkey, StringComparison.OrdinalIgnoreCase) ||
+            DictationRecordingModes.Normalize(_settings.DictationRecordingMode) != defaults.DictationRecordingMode ||
+            _settings.HotkeyTriggerThresholdMs != defaults.HotkeyTriggerThresholdMs);
+    }
+
+    partial void OnIsCapturingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanEditDictationShortcut));
+        OnPropertyChanged(nameof(CanEditHoldThreshold));
+        RefreshCanReset();
+    }
+
     public string PushToTalkDescription => IsPressToToggle
         ? "Press to start recording, press again to transcribe"
         : HandsFreeEnabled
@@ -84,6 +153,7 @@ public partial class ShortcutsPageViewModel(
         _settings = settingsContext.Load() with { DictationRecordingMode = mode };
         settingsContext.Save(_settings);
         IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
+        RefreshCanReset();
         ShowStatus(pressToToggle
             ? $"Press to toggle: press {Hotkey} to start dictating and again to stop."
             : $"Hold to talk: hold {Hotkey} to dictate.");
@@ -170,6 +240,8 @@ public partial class ShortcutsPageViewModel(
         HandsFreeEnabled = _settings.EnableDoubleTapDictation;
         IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
         HoldThresholdMs = _settings.HotkeyTriggerThresholdMs;
+        PushToTalkEnabled = _settings.EnablePushToTalk;
+        RefreshCanReset();
         RefreshComputerUseConfiguration();
     }
 
@@ -285,6 +357,7 @@ public partial class ShortcutsPageViewModel(
             settingsContext.Save(_settings);
             ApplyHotkey(parsed.DisplayName);
             IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
+            RefreshCanReset();
             var failure = reapplyHotkey?.Invoke();
             ShowStatus(
                 failure is null
@@ -314,6 +387,7 @@ public partial class ShortcutsPageViewModel(
         _settings = _settings with { HotkeyTriggerThresholdMs = threshold };
         settingsContext.Save(_settings);
         HoldThresholdMs = threshold;
+        RefreshCanReset();
         ShowStatus($"Hold threshold set to {threshold} ms.");
     }
 

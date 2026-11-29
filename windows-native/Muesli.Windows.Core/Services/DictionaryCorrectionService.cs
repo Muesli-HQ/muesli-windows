@@ -19,11 +19,13 @@ public static partial class DictionaryCorrectionService
             return text;
         }
 
+        // An entry with no replacement ("Recognize as spoken") is a vocabulary word: near misses are
+        // written as the phrase itself, as macOS seeds muesli -> muesli.
         var candidates = entries
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.Phrase) && !string.IsNullOrWhiteSpace(entry.Replacement))
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Phrase))
             .Select(entry => new Candidate(
                 TokenizePhrase(entry.Phrase),
-                entry.Replacement.Trim(),
+                string.IsNullOrWhiteSpace(entry.Replacement) ? entry.Phrase.Trim() : entry.Replacement.Trim(),
                 ClampThreshold(entry.MatchingThreshold)))
             .Where(candidate => candidate.PhraseTokens.Count > 0)
             .OrderByDescending(candidate => candidate.PhraseTokens.Count)

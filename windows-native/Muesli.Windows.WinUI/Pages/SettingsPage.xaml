@@ -421,7 +421,7 @@
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Microphone" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Automatic uses the Windows default input device." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Used for dictation; meetings have their own. Automatic uses the Windows default input device." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1"
                                           Style="{StaticResource PickerStyle}"
@@ -429,6 +429,31 @@
                                           SelectedItem="{x:Bind ViewModel.SelectedMicrophone, Mode=TwoWay}"
                                           AutomationProperties.Name="Microphone"
                                           AutomationProperties.AutomationId="DictationMicrophonePicker" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <!-- macOS Dictations > Audio: both opt-in, both skipped on headphones and during meetings. -->
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Pause media while dictating" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Pauses music and videos playing through speakers, and resumes them when you stop." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              Style="{StaticResource SettingsToggleStyle}"
+                                              IsOn="{x:Bind ViewModel.PauseMediaDuringDictation, Mode=TwoWay}"
+                                              AutomationProperties.Name="Pause media while dictating"
+                                              AutomationProperties.AutomationId="PauseMediaToggle" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Mute system audio while dictating" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Mutes your speakers so their sound isn't transcribed, and unmutes them when you stop. Not on headphones." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              Style="{StaticResource SettingsToggleStyle}"
+                                              IsOn="{x:Bind ViewModel.MuteSystemAudioDuringDictation, Mode=TwoWay}"
+                                              AutomationProperties.Name="Mute system audio while dictating"
+                                              AutomationProperties.AutomationId="MuteSystemAudioToggle" />
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
@@ -463,7 +488,8 @@
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Local transcript cleanup" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Polish transcripts on this PC. Nothing is sent to the cloud." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="{x:Bind ViewModel.LocalCleanupHelp, Mode=OneWay}" Style="{StaticResource RowHelpStyle}"
+                                               AutomationProperties.AutomationId="LocalCleanupHelp" />
                                 </StackPanel>
                                 <ToggleSwitch Grid.Column="1"
                                               Style="{StaticResource SettingsToggleStyle}"
@@ -497,9 +523,26 @@
                                 </ComboBox>
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
+                            <!-- macOS voice notes: the shortcut records and saves without pasting. -->
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
-                                    <TextBlock Text="Push-to-talk shortcut" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Shortcut action" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Voice notes are saved to Dictations without pasting into the app in front."
+                                               Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1"
+                                          Style="{StaticResource PickerStyle}"
+                                          SelectedIndex="{x:Bind ViewModel.DictationOutputModeIndex, Mode=TwoWay}"
+                                          AutomationProperties.Name="Shortcut action"
+                                          AutomationProperties.AutomationId="DictationOutputModePicker">
+                                    <ComboBoxItem Content="Paste into the app in front" />
+                                    <ComboBoxItem Content="Save as a voice note" />
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Dictation shortcut" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock Text="Change the shortcut and its recording mode (hold or press to toggle) on the Shortcuts page." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <StackPanel x:Name="PushToTalkHost" Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Right">
@@ -515,8 +558,9 @@
                                                    AutomationProperties.Name="Current push-to-talk shortcut" />
                                     </Border>
                                     <NumberBox Value="{x:Bind ViewModel.HotkeyTriggerThresholdMs, Mode=TwoWay}"
-                                               Minimum="0"
-                                               Maximum="1000"
+                                               Minimum="50"
+                                               Maximum="2000"
+                                               Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsHoldToTalk), Mode=OneWay}"
                                                SpinButtonPlacementMode="Hidden"
                                                FontFamily="Consolas"
                                                FontSize="13"
@@ -749,12 +793,12 @@
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Microphone" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Only affects Muesli. Automatic uses the Windows default input." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Used for meetings; dictation has its own. Automatic uses the Windows default input." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1"
                                           Style="{StaticResource PickerStyle}"
                                           ItemsSource="{x:Bind ViewModel.Microphones, Mode=OneWay}"
-                                          SelectedItem="{x:Bind ViewModel.SelectedMicrophone, Mode=TwoWay}"
+                                          SelectedItem="{x:Bind ViewModel.SelectedMeetingMicrophone, Mode=TwoWay}"
                                           AutomationProperties.Name="Meeting microphone"
                                           AutomationProperties.AutomationId="MeetingMicrophonePicker" />
                             </Grid>
@@ -1287,6 +1331,18 @@
                                               IsOn="{x:Bind ViewModel.ShowFloatingIndicator, Mode=TwoWay}"
                                               AutomationProperties.Name="Floating dictation indicator"
                                               AutomationProperties.AutomationId="FloatingIndicatorToggle" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Show keyboard shortcut on hover" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Hovering the indicator shows how to start dictating." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              Style="{StaticResource SettingsToggleStyle}"
+                                              IsOn="{x:Bind ViewModel.ShowHotkeyOnFloatingIndicator, Mode=TwoWay}"
+                                              AutomationProperties.Name="Show keyboard shortcut on hover"
+                                              AutomationProperties.AutomationId="ShowHotkeyOnHoverToggle" />
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">

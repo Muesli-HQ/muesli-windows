@@ -253,7 +253,7 @@ public partial class App : Application
         _desktopInstance.StartListening(() => UiDispatcher.TryEnqueue(() => ((MainWindow)Window).ShowDashboard()));
         Meetings = new WinUiMeetingContext(Library, Settings, UiDispatcher);
         Models = new WinUiModelsContext(Library, Settings);
-        Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher);
+        Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher, () => Meetings.IsRecording || Meetings.IsPaused);
         ComputerUse = new WinUiComputerUseContext(Library, Settings, Dictation);
         ComputerUse.ConfirmActionAsync = ConfirmComputerUseActionAsync;
         ComputerUse.CaptureStarted = () => ((MainWindow)Window).HideDashboard();
@@ -290,7 +290,14 @@ public partial class App : Application
             Meetings.ResumeAsync,
             () => ShowOnboarding(explicitResume: true),
             ShowFeatureTour,
-            Path.Combine(AppContext.BaseDirectory, "Assets", "TrayIconLightTaskbar.ico"));
+            Path.Combine(AppContext.BaseDirectory, "Assets", "TrayIconLightTaskbar.ico"),
+            // macOS "Recent Dictations": the last ten, clicking one copies it.
+            () => Library.RecentDictations(10).Select(dictation => dictation.Text).ToList(),
+            text =>
+            {
+                try { _ = Clipboard.SetTextAsync(text); }
+                catch (Exception exception) { _log.Error("Could not copy a recent dictation.", exception); }
+            });
         Dictation.Changed += (_, _) =>
         {
             Tray.Refresh();

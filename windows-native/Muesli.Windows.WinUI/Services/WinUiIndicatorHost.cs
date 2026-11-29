@@ -249,6 +249,8 @@ public sealed class WinUiIndicatorHost : IDisposable
             // Double-tap does nothing while the shortcut toggles, so the hint does not offer it.
             PressToToggle = DictationRecordingModes.IsToggleActive(settings),
             HandsFree = settings.EnableDoubleTapDictation && !DictationRecordingModes.IsToggleActive(settings),
+            // A switched-off shortcut does nothing, so the pill does not advertise it.
+            ShowHotkeyHint = settings.ShowHotkeyOnFloatingIndicator && settings.EnablePushToTalk,
             IndicatorAnchor = _indicatorAnchor,
             SavedLeft = _savedLeft,
             SavedTop = _savedTop,

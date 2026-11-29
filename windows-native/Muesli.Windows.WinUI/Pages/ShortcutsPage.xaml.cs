@@ -84,6 +84,20 @@ public sealed partial class ShortcutsPage : Page
         ViewModel.SetHandsFreeEnabled(HandsFreeToggle.IsOn);
     }
 
+    /// <summary>Turns the dictation shortcut on or off.</summary>
+    private void PushToTalk_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        ViewModel.SetPushToTalkEnabled(PushToTalkToggle.IsOn);
+    }
+
+    /// <summary>Puts the dictation shortcut, its mode and its delay back to the defaults.</summary>
+    private void ResetShortcuts_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.ResetToDefaults();
+        RecordingModePicker.SelectedIndex = ViewModel.IsPressToToggle ? 1 : 0;
+    }
+
     /// <summary>Saves "Hold to talk" or "Press to toggle"; a refused toggle snaps the picker back.</summary>
     private void RecordingMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {

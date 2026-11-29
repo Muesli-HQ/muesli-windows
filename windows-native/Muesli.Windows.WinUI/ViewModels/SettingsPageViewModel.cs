@@ -122,7 +122,27 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool RemoveFillerWords { get; set; }
     [ObservableProperty] public partial bool EnableDictionaryCorrectionPrompts { get; set; }
     [ObservableProperty] public partial int PasteShortcutIndex { get; set; }
+    [NotifyPropertyChangedFor(nameof(LocalCleanupHelp))]
     [ObservableProperty] public partial bool EnableLocalCleanup { get; set; }
+    [ObservableProperty] public partial bool PauseMediaDuringDictation { get; set; }
+    [ObservableProperty] public partial bool MuteSystemAudioDuringDictation { get; set; }
+    [ObservableProperty] public partial bool ShowHotkeyOnFloatingIndicator { get; set; }
+
+    /// <summary>What the shortcut does: 0 pastes into the app in front, 1 saves a voice note.</summary>
+    [ObservableProperty] public partial int DictationOutputModeIndex { get; set; }
+
+    /// <summary>The activation delay only applies to Hold to talk; Press to toggle starts at once.</summary>
+    [ObservableProperty] public partial bool IsHoldToTalk { get; private set; } = true;
+
+    /// <summary>
+    /// Cleanup needs a downloaded cleanup model; without one the switch would do nothing, so the
+    /// row says so instead of staying silent.
+    /// </summary>
+    // A file lookup only: Status() would load the model's vocabulary on the UI thread.
+    public string LocalCleanupHelp =>
+        EnableLocalCleanup && !NativeTextCleanupService.IsModelCached
+            ? "No cleanup model is downloaded, so transcripts are not polished yet. Download one in Models."
+            : "Polish transcripts on this PC. Nothing is sent to the cloud.";
     [ObservableProperty] public partial bool ComputerUseEnabled { get; set; }
     [ObservableProperty] public partial bool ShareUsageAnalytics { get; set; }
     [ObservableProperty] public partial bool ShowFloatingIndicator { get; set; }
@@ -151,6 +171,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial IReadOnlyList<SettingsPermissionItem> Permissions { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<string> Microphones { get; private set; } = [];
     [ObservableProperty] public partial string? SelectedMicrophone { get; set; }
+    [ObservableProperty] public partial string? SelectedMeetingMicrophone { get; set; }
     [ObservableProperty] public partial IReadOnlyList<string> DictationModels { get; private set; } = [];
     [ObservableProperty] public partial string SelectedDictationModel { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<string> MeetingModels { get; private set; } = [];
@@ -550,6 +571,11 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         nameof(RemoveFillerWords) => settings with { RemoveFillerWords = RemoveFillerWords },
         nameof(EnableDictionaryCorrectionPrompts) => settings with { EnableDictionaryCorrectionPrompts = EnableDictionaryCorrectionPrompts },
         nameof(EnableLocalCleanup) => settings with { EnableLocalCleanup = EnableLocalCleanup },
+        nameof(PauseMediaDuringDictation) => settings with { PauseMediaDuringDictation = PauseMediaDuringDictation },
+        nameof(MuteSystemAudioDuringDictation) => settings with { MuteSystemAudioDuringDictation = MuteSystemAudioDuringDictation },
+        nameof(ShowHotkeyOnFloatingIndicator) => settings with { ShowHotkeyOnFloatingIndicator = ShowHotkeyOnFloatingIndicator },
+        nameof(DictationOutputModeIndex) when DictationOutputModeIndex is 0 or 1 =>
+            settings with { DictationOutputMode = DictationOutputModeIndex == 1 ? DictationOutputModes.VoiceNote : DictationOutputModes.Paste },
         nameof(ShareUsageAnalytics) => settings with { ShareUsageAnalytics = ShareUsageAnalytics },
         nameof(ShowFloatingIndicator) => settings with { ShowFloatingIndicator = ShowFloatingIndicator },
         nameof(SoundEnabled) => settings with { SoundEnabled = SoundEnabled },
@@ -569,7 +595,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         nameof(RecordingColorIndex) when RecordingColorIndex >= 0 && RecordingColorIndex < RecordingColors.Length =>
             settings with { RecordingColorHex = RecordingColors[RecordingColorIndex].Hex },
         nameof(SelectedMicrophone) when SelectedMicrophone is { Length: > 0 } microphone && Microphones.Contains(microphone) =>
-            settings with { MicrophoneName = microphone == "Automatic" ? null : microphone },
+            settings with { MicrophoneName = MicrophoneChoices.Normalize(microphone) },
+        nameof(SelectedMeetingMicrophone) when SelectedMeetingMicrophone is { Length: > 0 } meetingMicrophone && Microphones.Contains(meetingMicrophone) =>
+            settings with { MeetingMicrophoneName = MicrophoneChoices.Normalize(meetingMicrophone) ?? "" },
         nameof(SelectedDictationModel) when TranscriptionModelId(SelectedDictationModel) is { } id =>
             settings with { DictationModelId = id },
         nameof(SelectedMeetingModel) when TranscriptionModelId(SelectedMeetingModel) is { } id =>
@@ -757,6 +785,11 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         RemoveFillerWords = settings.RemoveFillerWords;
         EnableDictionaryCorrectionPrompts = settings.EnableDictionaryCorrectionPrompts;
         EnableLocalCleanup = settings.EnableLocalCleanup;
+        PauseMediaDuringDictation = settings.PauseMediaDuringDictation;
+        MuteSystemAudioDuringDictation = settings.MuteSystemAudioDuringDictation;
+        ShowHotkeyOnFloatingIndicator = settings.ShowHotkeyOnFloatingIndicator;
+        DictationOutputModeIndex = DictationOutputModes.IsVoiceNote(settings) ? 1 : 0;
+        IsHoldToTalk = !DictationRecordingModes.IsToggleActive(settings);
         ComputerUseEnabled = settings.ComputerUseEnabled;
         _fillingAnalyticsChoice = true;
         try { ShareUsageAnalytics = settings.ShareUsageAnalytics; }
@@ -772,8 +805,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         IndicatorPositionChoices = FloatingIndicatorLayout.PositionChoices(settings);
         IndicatorPosition = FloatingIndicatorLayout.PositionChoice(settings);
         RecordingColorIndex = Array.FindIndex(RecordingColors, color => color.Hex == settings.RecordingColorHex);
-        Microphones = new[] { "Automatic" }.Concat(_dictation.ListMicrophones()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        SelectedMicrophone = string.IsNullOrWhiteSpace(settings.MicrophoneName) ? "Automatic" : settings.MicrophoneName;
+        Microphones = MicrophoneChoices.PickerRows(_dictation.ListMicrophones());
+        SelectedMicrophone = MicrophoneChoices.PickerRow(settings.MicrophoneName);
+        SelectedMeetingMicrophone = MicrophoneChoices.PickerRow(settings.MeetingMicrophoneName);
         // macOS lists only installed models; the Models page owns downloads. The saved selections
         // stay listed so the picker never shows blank (dictation then fails closed with guidance).
         DictationModels = TranscriptionModelCatalog.Models
@@ -830,7 +864,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private async Task TestMicrophoneAsync()
     {
         MicrophoneProbeResult probe;
-        try { probe = await _microphone.ProbeAsync(SelectedMicrophone == "Automatic" ? null : SelectedMicrophone); }
+        try { probe = await _microphone.ProbeAsync(MicrophoneChoices.Normalize(SelectedMicrophone)); }
         catch (Exception exception) { ShowStatus($"Microphone test failed: {exception.Message}", true); return; }
         AssignPermissions(WindowsPermissionStatus.Build(
             true,
@@ -918,7 +952,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         try
         {
             var live = string.IsNullOrWhiteSpace(SelectedLiveModel) ? "Off" : SelectedLiveModel;
-            var microphone = string.IsNullOrWhiteSpace(SelectedMicrophone) ? "Automatic" : SelectedMicrophone;
+            var microphone = string.IsNullOrWhiteSpace(SelectedMicrophone) ? MicrophoneChoices.Automatic : SelectedMicrophone;
+            var meetingMicrophone = string.IsNullOrWhiteSpace(SelectedMeetingMicrophone) ? MicrophoneChoices.Automatic : SelectedMeetingMicrophone;
             var dictation = SelectedDictationModel;
             var meeting = SelectedMeetingModel;
             var template = MeetingSummaryService.NormalizeTemplateName(MeetingSummaryTemplate);
@@ -931,6 +966,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             IndicatorPosition = IndicatorPositionChoices.Contains(indicatorPosition) ? indicatorPosition : "Middle Right";
             SelectedLiveModel = "";
             SelectedMicrophone = "";
+            SelectedMeetingMicrophone = "";
             SelectedDictationModel = "";
             SelectedMeetingModel = "";
             MeetingSummaryTemplate = "";
@@ -939,7 +975,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             SelectedOpenAIDictationModel = null;
             SelectedAnthropicModel = null;
             SelectedLiveModel = LiveModels.Contains(live) ? live : "Off";
-            SelectedMicrophone = Microphones.Contains(microphone) ? microphone : "Automatic";
+            SelectedMicrophone = Microphones.Contains(microphone) ? microphone : MicrophoneChoices.Automatic;
+            SelectedMeetingMicrophone = Microphones.Contains(meetingMicrophone) ? meetingMicrophone : MicrophoneChoices.Automatic;
             if (!string.IsNullOrWhiteSpace(dictation)) SelectedDictationModel = dictation;
             if (!string.IsNullOrWhiteSpace(meeting)) SelectedMeetingModel = meeting;
             MeetingSummaryTemplate = MeetingTemplates.Contains(template)
@@ -983,7 +1020,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     {
         try
         {
-            var probe = await _microphone.ProbeAsync(SelectedMicrophone == "Automatic" ? null : SelectedMicrophone);
+            var probe = await _microphone.ProbeAsync(MicrophoneChoices.Normalize(SelectedMicrophone));
             AssignPermissions(WindowsPermissionStatus.Build(
                 true,
                 probe.Captured,
@@ -1156,8 +1193,13 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     public bool IsDictationHosted => DictationProviders.IsHosted(SelectedDictationProvider?.Id);
     public bool ShowOpenAIDictationSettings => SelectedDictationProvider?.Id == DictationProviders.OpenAI;
     public bool ShowOpenRouterDictationSettings => SelectedDictationProvider?.Id == DictationProviders.OpenRouter;
+    // Hosted text is delivered as it came (WinUiDictationContext.StopAsync), so the cleanup settings
+    // below do not touch it; the row says so rather than letting them look broken.
     public string DictationDisclosure =>
-        DictationProviders.Disclosure(SelectedDictationProvider?.Id, IsFallbackModelInstalled);
+        DictationProviders.Disclosure(SelectedDictationProvider?.Id, IsFallbackModelInstalled) +
+        (IsDictationHosted
+            ? $" Text from {DictationProviders.Label(SelectedDictationProvider?.Id)} is pasted as it comes: filler removal, cleanup and your dictionary are not applied."
+            : "");
     public string DictationModelRowTitle => IsDictationHosted ? "Fallback model" : "Dictation model";
     public string DictationModelHelp => IsFallbackModelInstalled
         ? $"Used on this PC if {DictationProviders.Label(SelectedDictationProvider?.Id)} transcription fails."

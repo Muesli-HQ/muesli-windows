@@ -103,16 +103,10 @@ public sealed partial class OnboardingModelRoleItem : ObservableObject
 
 public partial class OnboardingViewModel : ObservableObject, IDisposable
 {
-    private static readonly string[] IndicatorPositions =
-    [
-        "Top Left", "Top Center", "Top Right",
-        "Middle Left", "Middle Right",
-        "Bottom Left", "Bottom Center", "Bottom Right", "Custom"
-    ];
-
     private readonly WinUiSettingsContext _settings;
     private readonly IStartupRegistrationService _startup;
     private readonly WinUiDictationContext _dictation;
+    private readonly bool _meetingsFollowDictation;
     private readonly WinUiModelsContext _models;
     private readonly OnboardingProgressStore _progressStore;
     private readonly WindowsMicrophoneAccessService _microphone = new();
@@ -141,6 +135,12 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         _models = models;
         _progressStore = progressStore;
         _draft = settings.Load();
+        // Setup asks for one microphone. Meetings follow it unless Settings had already given them
+        // their own; decided once here, because every step saves the draft as it goes.
+        _meetingsFollowDictation = string.Equals(
+            MicrophoneChoices.Normalize(_draft.MeetingMicrophoneName) ?? "",
+            MicrophoneChoices.Normalize(_draft.MicrophoneName) ?? "",
+            StringComparison.OrdinalIgnoreCase);
         UseCase = OnboardingUseCases.Resolve(_draft.OnboardingUseCase);
         _progress = progressStore.Load();
         _liveLifecycle = new StreamingModelLifecycleService(
@@ -166,7 +166,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             .ToList();
         LiveModels = [OnboardingLiveChoice.Off, .. StreamingModelCatalog.Models.Select(model => new OnboardingLiveChoice(model.Id, model.PickerLabel))];
         SummaryProviders = SummaryProviderDisclosure.Available;
-        IndicatorPositionChoices = IndicatorPositions;
 
         ApplyDraftToFields();
         var startupSnapshots = OfflineSnapshotsById();
@@ -206,8 +205,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string SelectedHotkey { get; set; } = "F8";
     [ObservableProperty] public partial IReadOnlyList<SummaryProviderInfo> SummaryProviders { get; private set; } = [];
     [ObservableProperty] public partial SummaryProviderInfo? SelectedSummaryProvider { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<string> IndicatorPositionChoices { get; private set; } = [];
-    [ObservableProperty] public partial string SelectedIndicatorPosition { get; set; } = "Middle Right";
     [ObservableProperty] public partial bool StartAtLogin { get; set; }
     [ObservableProperty] public partial bool ShowIndicator { get; set; } = true;
     [ObservableProperty] public partial bool IsStartupAvailable { get; private set; } = true;
@@ -470,20 +467,20 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         CancelActiveOperations();
         _progress = _progress with { Completed = true, Deferred = false, LastStatus = "Setup finished." };
         PersistProgress();
-        var current = _settings.Load() with
+        var withMicrophone = WithMicrophone(_settings.Load(), _draft.MicrophoneName);
+        var current = withMicrophone with
         {
             OnboardingCompleted = true,
             LastCompletedFeatureTourVersion = 0,
             UserName = _draft.UserName,
             OnboardingUseCase = UseCase,
-            MicrophoneName = NormalizeMicrophone(_draft.MicrophoneName),
             DictationModelId = _draft.DictationModelId,
             FinalMeetingModelId = _draft.FinalMeetingModelId,
             LiveMeetingModelId = _draft.LiveMeetingModelId,
             Hotkey = _draft.Hotkey,
             StartAtLogin = StartAtLogin,
             ShowFloatingIndicator = ShowIndicator,
-            IndicatorAnchor = SelectedIndicatorPosition,
+            IndicatorAnchor = _draft.IndicatorAnchor,
             MeetingSummaryProvider = SelectedSummaryProvider?.Id ?? _draft.MeetingSummaryProvider
         };
         _settings.Save(current);
@@ -827,32 +824,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>
-    /// Saves the chosen anchor. It does not open a mock indicator: the real
-    /// indicator is driven by dictation state and by the "Show floating
-    /// indicator" setting, and setup must not stage a window that is not the live one.
-    /// </summary>
-    /// <remarks>
-    /// The button used to read "Preview floating indicator" while the status it produced said no
-    /// preview exists — the control promised something the command deliberately refuses to fake.
-    /// The label now states what actually happens (P8-05's status-language class).
-    /// </remarks>
-    [RelayCommand]
-    private void PreviewIndicator()
-    {
-        PersistDraft();
-        ApplyStatus("");
-    }
-
-    [RelayCommand]
-    private void ResetIndicatorPosition()
-    {
-        SelectedIndicatorPosition = "Middle Right";
-        _draft = _draft with { IndicatorAnchor = "Middle Right", IndicatorLeft = null, IndicatorTop = null };
-        SaveDraft();
-        ApplyStatus("");
-    }
-
     private static string MicrophoneFailureText(MicrophoneProbeFailure failure) => failure switch
     {
         MicrophoneProbeFailure.Denied => "Windows is blocking the microphone. Allow it in Settings, then test again.",
@@ -881,7 +852,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     partial void OnSelectedMicrophoneChanged(string? value)
     {
         if (_isRendering) return;
-        ApplySelectionChange(_draft with { MicrophoneName = NormalizeMicrophone(value) });
+        ApplySelectionChange(WithMicrophone(_draft, value));
         if (_meter is not null) StartMicrophoneMeter();
     }
 
@@ -916,13 +887,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         SaveDraft();
         OnPropertyChanged(nameof(SummaryDisclosure));
         RefreshCloudKeyStatus();
-    }
-
-    partial void OnSelectedIndicatorPositionChanged(string value)
-    {
-        if (_isRendering || string.IsNullOrWhiteSpace(value)) return;
-        _draft = _draft with { IndicatorAnchor = value };
-        SaveDraft();
     }
 
     partial void OnStartAtLoginChanged(bool value)
@@ -965,7 +929,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
                 ?? OnboardingLiveChoice.Off;
             SelectedHotkey = string.IsNullOrWhiteSpace(_draft.Hotkey) ? "F8" : _draft.Hotkey;
             SelectedSummaryProvider = SummaryProviderDisclosure.For(_draft.MeetingSummaryProvider);
-            SelectedIndicatorPosition = IndicatorPositions.Contains(_draft.IndicatorAnchor) ? _draft.IndicatorAnchor : "Middle Right";
             StartAtLogin = _draft.StartAtLogin;
             ShowIndicator = _draft.ShowFloatingIndicator;
             RefreshCloudKeyStatus();
@@ -975,18 +938,17 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void PersistDraft()
     {
-        _draft = _draft with
+        _draft = WithMicrophone(_draft, SelectedMicrophone) with
         {
             UserName = UserName.Trim(),
             OnboardingUseCase = UseCase,
-            MicrophoneName = NormalizeMicrophone(SelectedMicrophone),
             DictationModelId = SelectedDictationModel?.Id ?? _draft.DictationModelId,
             FinalMeetingModelId = SelectedMeetingModel?.Id ?? _draft.FinalMeetingModelId,
             LiveMeetingModelId = SelectedLiveModel.Id,
             Hotkey = SelectedHotkey,
             StartAtLogin = StartAtLogin,
             ShowFloatingIndicator = ShowIndicator,
-            IndicatorAnchor = SelectedIndicatorPosition,
+            IndicatorAnchor = _draft.IndicatorAnchor,
             MeetingSummaryProvider = SelectedSummaryProvider?.Id ?? _draft.MeetingSummaryProvider
         };
         SaveDraft();
@@ -1371,6 +1333,17 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         }
 
         return selected;
+    }
+
+    /// <summary>The dictation microphone setup chose, and the meeting one with it when meetings follow.</summary>
+    private MuesliSettings WithMicrophone(MuesliSettings settings, string? choice)
+    {
+        var microphone = NormalizeMicrophone(choice);
+        return settings with
+        {
+            MicrophoneName = microphone,
+            MeetingMicrophoneName = _meetingsFollowDictation ? microphone ?? "" : settings.MeetingMicrophoneName
+        };
     }
 
     private static string? NormalizeMicrophone(string? name)

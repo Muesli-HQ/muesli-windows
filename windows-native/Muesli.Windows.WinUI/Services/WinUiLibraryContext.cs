@@ -58,6 +58,12 @@ public sealed class WinUiLibraryContext : IDisposable
         ? sqlite.Store.Database.ChangeCount
         : Interlocked.Increment(ref _untrackedRevision);
 
+    /// <summary>The newest dictations, newest first.</summary>
+    public IReadOnlyList<PersistedDictation> RecentDictations(int limit) =>
+        History is SqliteLibraryHistoryAdapter sqlite
+            ? sqlite.RecentDictations(limit)
+            : History.LoadDictations().OrderByDescending(item => item.Timestamp).Take(limit).ToList();
+
     public DictationCorrectionResult CorrectDictation(DictationCorrectionSelection selection, string replacement,
         bool remember, IReadOnlyList<DictionaryEntryRecord>? confirmedConflicts = null) =>
         new DictationCorrectionService(History).Save(selection, replacement, remember, confirmedConflicts);
