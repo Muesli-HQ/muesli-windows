@@ -1,6 +1,13 @@
 namespace Muesli.Windows.Services;
 
-public sealed record DictionarySuggestion(string Observed, string Replacement)
+/// <param name="Observed">The word as it was pasted.</param>
+/// <param name="Replacement">What the user corrected it to.</param>
+/// <param name="ProducingRuleId">
+/// The dictionary rule that turned the dictation into <paramref name="Observed"/>, when that could be
+/// shown at the time; accepting the suggestion points that rule at the correction. Saved with the
+/// suggestion so the Dictionary page's Add does the same as the card's.
+/// </param>
+public sealed record DictionarySuggestion(string Observed, string Replacement, string? ProducingRuleId = null)
 {
     public string Display => $"{Observed} → {Replacement}";
 }

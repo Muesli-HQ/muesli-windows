@@ -665,6 +665,13 @@ public sealed class AudioCaptureService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Deletes the bounded latest-dictation benchmark copy. Used when privacy mode was turned on
+    /// after a dictation's audio had already been kept; transcription has finished reading it by then.
+    /// </summary>
+    public void DeleteLatestDictationAlias() =>
+        CapturedAudio.TryDelete(Path.Combine(_captureDirectory, "last-dictation.wav"));
+
     private static string DefaultCaptureDirectory()
     {
         // The profile's own folder: start-up cleanup deletes interrupted captures here, which must

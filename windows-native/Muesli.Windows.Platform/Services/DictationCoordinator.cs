@@ -47,6 +47,9 @@ public sealed class DictationCoordinator : IDisposable
     public string ModelDisplayName => _transcriptionClient.ModelDisplayName;
     public bool IsModelReady => _transcriptionClient.IsSelectedModelReady;
     public CaptureCleanupResult StartupCaptureCleanup => _audioCaptureService.StartupCleanupResult;
+
+    /// <summary>Removes the kept latest-dictation audio (privacy mode turned on after it was kept).</summary>
+    public void DeleteLatestDictationAudio() => _audioCaptureService.DeleteLatestDictationAlias();
     public SoundFeedbackService SoundFeedback { get; }
 
     public DictationCoordinator(
@@ -328,7 +331,11 @@ public sealed class DictationCoordinator : IDisposable
         return await StopAsync(traceId, cancellationToken, keepLatestDictationAlias: true);
     }
 
-    private async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken, bool keepLatestDictationAlias)
+    /// <summary>
+    /// Stops a dictation. With <paramref name="keepLatestDictationAlias"/> false (privacy mode, setup
+    /// tests) the bounded latest-dictation benchmark copy of the audio is not kept.
+    /// </summary>
+    public async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken, bool keepLatestDictationAlias)
     {
         await _gate.WaitAsync();
         CapturedAudio? capturedAudio = null;
