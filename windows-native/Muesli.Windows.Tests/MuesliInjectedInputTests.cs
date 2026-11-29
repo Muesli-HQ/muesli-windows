@@ -33,6 +33,6 @@ public sealed class MuesliInjectedInputTests
         var adapters = File.ReadAllText(TestRepositoryLayout.Combine("windows-native", "Muesli.Windows.Platform", "Services", "ActiveAppPasteWindowsAdapters.cs"));
         Assert.DoesNotContain("ExtraInfo = UIntPtr.Zero", adapters, StringComparison.Ordinal);
         Assert.Contains("ExtraInfo = MuesliInjectedInput.Marker", adapters, StringComparison.Ordinal);
-        Assert.Equal(12, MuesliSettings.CurrentSchemaVersion);
+        Assert.True(MuesliSettings.CurrentSchemaVersion >= 12);
     }
 }

@@ -461,8 +461,11 @@ public sealed record MuesliSettings
     /// 12 added the dictation parity fields (correction suggestions, recording mode, paste shortcut,
     /// privacy mode). Older builds see a newer schema and leave the file unchanged instead of
     /// rewriting it without those fields.
+    /// 13 added the meeting choices (recording save policy, auto-export file format, apps muted for
+    /// meeting detection). An older build would drop them and rebuild different choices from the
+    /// legacy fields: "Ask every time" would come back as "Always".
     /// </summary>
-    public const int CurrentSchemaVersion = 12;
+    public const int CurrentSchemaVersion = 13;
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public string UserName { get; init; } = "";
 
