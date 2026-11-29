@@ -77,6 +77,7 @@ public sealed class SettingsStore
             AutoExportMarkdownDirectory = settings.AutoExportMarkdownDirectory?.Trim() ?? "",
             AutoExportMarkdownContent = NormalizeAutoExportContent(settings.AutoExportMarkdownContent),
             MutedMeetingDetectionApps = settings.MutedMeetingDetectionApps ?? [],
+            MeetingRecordingHotkey = MeetingRecordingShortcut.Normalize(settings.MeetingRecordingHotkey),
             ComputerUsePlannerProvider = NormalizeComputerUseProvider(settings.ComputerUsePlannerProvider),
             ComputerUsePlannerModel = settings.ComputerUsePlannerModel?.Trim() ?? "",
             ComputerUsePlannerTimeoutSeconds = Math.Clamp(settings.ComputerUsePlannerTimeoutSeconds, 5, 120),
@@ -170,6 +171,7 @@ public sealed class SettingsStore
             AutoExportMarkdownDirectory = settings.AutoExportMarkdownDirectory?.Trim() ?? "",
             AutoExportMarkdownContent = NormalizeAutoExportContent(settings.AutoExportMarkdownContent),
             MutedMeetingDetectionApps = settings.MutedMeetingDetectionApps ?? [],
+            MeetingRecordingHotkey = MeetingRecordingShortcut.Normalize(settings.MeetingRecordingHotkey),
             ComputerUsePlannerProvider = NormalizeComputerUseProvider(settings.ComputerUsePlannerProvider),
             ComputerUsePlannerModel = settings.ComputerUsePlannerModel?.Trim() ?? "",
             ComputerUsePlannerTimeoutSeconds = Math.Clamp(settings.ComputerUsePlannerTimeoutSeconds, 5, 120),
@@ -235,6 +237,7 @@ public sealed class SettingsStore
             AutoExportMarkdownDirectory = settings.AutoExportMarkdownDirectory?.Trim() ?? "",
             AutoExportMarkdownContent = NormalizeAutoExportContent(settings.AutoExportMarkdownContent),
             MutedMeetingDetectionApps = settings.MutedMeetingDetectionApps ?? [],
+            MeetingRecordingHotkey = MeetingRecordingShortcut.Normalize(settings.MeetingRecordingHotkey),
             ComputerUsePlannerProvider = NormalizeComputerUseProvider(settings.ComputerUsePlannerProvider),
             ComputerUsePlannerModel = settings.ComputerUsePlannerModel?.Trim() ?? "",
             ComputerUsePlannerTimeoutSeconds = Math.Clamp(settings.ComputerUsePlannerTimeoutSeconds, 5, 120),
@@ -464,8 +467,9 @@ public sealed record MuesliSettings
     /// 13 added the meeting choices (recording save policy, auto-export file format, apps muted for
     /// meeting detection). An older build would drop them and rebuild different choices from the
     /// legacy fields: "Ask every time" would come back as "Always".
+    /// 14 added the meeting recording shortcut; an older build would silently turn it off.
     /// </summary>
-    public const int CurrentSchemaVersion = 13;
+    public const int CurrentSchemaVersion = 14;
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public string UserName { get; init; } = "";
 
@@ -578,6 +582,15 @@ public sealed record MuesliSettings
     /// "Meeting detected" prompt (macOS <c>mutedMeetingDetectionAppBundleIDs</c>). Empty by default.
     /// </summary>
     public IReadOnlyList<string> MutedMeetingDetectionApps { get; init; } = [];
+
+    /// <summary>
+    /// macOS <c>enableMeetingRecordingHotkey</c>: a global shortcut that starts a meeting, or stops
+    /// the one recording. Off by default, as on macOS.
+    /// </summary>
+    public bool MeetingRecordingHotkeyEnabled { get; init; }
+
+    /// <summary>macOS <c>meetingRecordingHotkey</c> (⌘⇧R there, Ctrl+Shift+R here).</summary>
+    public string MeetingRecordingHotkey { get; init; } = MeetingRecordingShortcut.DefaultGesture;
     public bool PostMeetingHookEnabled { get; init; }
     public string PostMeetingHookExecutablePath { get; init; } = "";
     public string PostMeetingHookTranscriptPolicy { get; init; } = "metadata-only";

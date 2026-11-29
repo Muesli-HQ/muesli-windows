@@ -134,10 +134,43 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     private void OnMeetingRuntimeChanged(object? sender, EventArgs args) => _dispatcher.TryEnqueue(() =>
     {
         if (Volatile.Read(ref _disposed) != 0) return;
+        SyncBackgroundNotes();
         RefreshBackgroundFields();
         NotifyCommands();
         NotifyPresentation();
     });
+
+    private bool _notesInBackground;
+
+    // The generated notes as last loaded into, or saved from, the editor. An edit is a difference
+    // from this, never from the stored meeting, which notes written in the background may update.
+    private string _shownSummary = "";
+
+    /// <summary>
+    /// Stop frees the app as soon as the transcript is saved and writes the notes afterwards. While
+    /// they are written this page is busy ("Writing notes…": the notes are read-only and Generate,
+    /// Save and Resume wait), and when they land the page shows them. A transcript edited here
+    /// meanwhile is kept as a draft rather than replaced by the cleaned one.
+    /// </summary>
+    private void SyncBackgroundNotes()
+    {
+        if (_meeting is null) return;
+        var writing = _meetings.IsWritingNotes(_meeting.Id);
+        if (writing == _notesInBackground) return;
+        _notesInBackground = writing;
+        if (writing)
+        {
+            SetWorking(true, "Writing notes…");
+            return;
+        }
+
+        SetWorking(false);
+        if (_library.FindMeeting(_meeting.Id) is not { } stored) return;
+        var transcriptEdited = Transcript != SpeakerAliasService.Apply(_meeting.Transcript, _meeting.SpeakerAliases);
+        FlushNotes(stored);
+        _meeting = _library.FindMeeting(stored.Id) ?? stored;
+        ApplyMeeting(_meeting, keepTranscriptDraft: transcriptEdited);
+    }
 
     /// <summary>
     /// Auto-export, the post-meeting program and a "Don't Keep Audio" answer update a meeting after
@@ -221,6 +254,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         }
 
         ApplyMeeting(_meeting);
+        _notesInBackground = false;
+        SyncBackgroundNotes();
         var recovery = _runtime.RecoverCandidate(_meeting.Id);
         if (recovery?.Candidate is { } recovered)
         {
@@ -261,7 +296,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     partial void OnSummaryChanged(string value)
     {
-        if (_meeting is null || value == (_meeting.Summary ?? "")) return;
+        if (_meeting is null || value == _shownSummary) return;
         ScheduleNotesSave();
     }
 
@@ -285,11 +320,19 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         _notesPending = false;
         try
         {
-            var updated = MeetingNotesComposer.ApplyManualNotes(WithStoredBackgroundFields(target), ManualNotes);
+            // Writing is saved onto the stored meeting, not this page's copy: notes written in the
+            // background (a cleaned transcript, a title) may have landed since the page loaded.
+            var baseline = _library.FindMeeting(target.Id) ?? target;
+            var updated = MeetingNotesComposer.ApplyManualNotes(baseline, ManualNotes);
             // Edited generated notes are saved as they are; an untouched editor leaves the stored
             // notes alone so a regeneration that landed meanwhile is not overwritten.
-            if (_meeting is { } shown && Summary != (shown.Summary ?? "")) updated = updated with { Summary = Summary };
-            if (_library.UpdateMeeting(updated)) _meeting = updated;
+            var summaryEdited = Summary != _shownSummary;
+            if (summaryEdited) updated = updated with { Summary = Summary };
+            if (_library.UpdateMeeting(updated))
+            {
+                _meeting = updated;
+                if (summaryEdited) _shownSummary = Summary;
+            }
             else ShowStatus("The meeting no longer exists. Your writing has not been saved.", true);
         }
         catch (Exception exception) { ShowStatus($"Could not save notes: {exception.Message}", true); }
@@ -637,7 +680,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
             ? "Your title · kept when notes are regenerated"
             : "";
         HasGeneratedSummary = !string.IsNullOrWhiteSpace(meeting.Summary);
-        Summary = meeting.Summary ?? "";
+        _shownSummary = meeting.Summary ?? "";
+        Summary = _shownSummary;
         if (!keepTranscriptDraft) Transcript = SpeakerAliasService.Apply(meeting.Transcript, meeting.SpeakerAliases);
         HasTranscriptText = !string.IsNullOrWhiteSpace(Transcript);
         HasSavedTranscript = !string.IsNullOrWhiteSpace(meeting.Transcript);

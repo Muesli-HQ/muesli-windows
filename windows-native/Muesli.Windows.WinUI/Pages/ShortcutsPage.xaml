@@ -69,7 +69,7 @@
                         Padding="{StaticResource MuesliPageContentPadding}"
                         Spacing="24">
                 <TextBlock Text="Shortcuts" Style="{StaticResource MuesliPageTitleStyle}" />
-                <TextBlock Text="Choose your preferred shortcuts for dictation and computer use commands."
+                <TextBlock Text="Choose your preferred shortcuts for dictation and meeting recording."
                            FontSize="14" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" Margin="0,-12,0,0" />
 
                 <!-- Dictation: the configurable push-to-talk shortcut and its activation delay. -->
@@ -87,12 +87,13 @@
                                   AutomationProperties.LiveSetting="Polite">
                                 <Border Style="{StaticResource ShortcutBadgeStyle}" Padding="0" VerticalAlignment="Stretch" />
                                 <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="6"
-                                        Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturing), Mode=OneWay}" />
+                                        Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingPush), Mode=OneWay}" />
                                 <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.HotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
                             </Grid>
                             <Button x:Name="ChangePushToTalkButton" Grid.Column="1"
                                     Click="ChangeShortcut_Click"
                                     Content="{x:Bind ViewModel.CapturePrompt, Mode=OneWay}"
+                                    IsEnabled="{x:Bind local:ShortcutsPage.Not(ViewModel.IsCapturingMeeting), Mode=OneWay}"
                                     Style="{StaticResource ShortcutLinkStyle}"
                                     AutomationProperties.Name="Change push-to-talk shortcut"
                                     AutomationProperties.AutomationId="ChangePushToTalkButton"
@@ -114,7 +115,7 @@
                             <TextBlock Grid.Row="1" Grid.ColumnSpan="4"
                                        Text="Press a key, a modifier + key, or tap Right Ctrl, Alt, Shift or Win on its own. Escape cancels."
                                        Style="{StaticResource ShortcutCaptionStyle}"
-                                       Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturing), Mode=OneWay}"
+                                       Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingPush), Mode=OneWay}"
                                        AutomationProperties.LiveSetting="Assertive" />
                         </Grid>
                         <!-- macOS "Recording mode": Hold to talk or Press to toggle (modifier + key only). -->
@@ -168,22 +169,47 @@
                 <!-- Quill (macOS: highlight text, hold to speak an edit) has no Windows runtime,
                      so it has no card here until it does. -->
 
-                <!-- Meeting Recording: no dedicated Windows global shortcut yet. -->
+                <!-- macOS Meeting Recording: a global shortcut that starts or stops a meeting.
+                     Off by default; a modifier + key only, never the dictation shortcut. -->
                 <Border Style="{StaticResource ShortcutSectionStyle}" AutomationProperties.Name="Meeting Recording shortcut">
                     <StackPanel Spacing="16">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Meeting Recording" Style="{StaticResource ShortcutTitleStyle}" />
-                            <TextBlock Text="Toggle meeting recording on/off" Style="{StaticResource ShortcutCaptionStyle}" />
-                        </StackPanel>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Meeting Recording" Style="{StaticResource ShortcutTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.MeetingHotkeyDescription, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="MeetingShortcutToggle" Grid.Column="1"
+                                          Style="{StaticResource ShortcutToggleStyle}"
+                                          IsOn="{x:Bind ViewModel.MeetingHotkeyEnabled, Mode=OneWay}"
+                                          IsEnabled="{x:Bind local:ShortcutsPage.Not(ViewModel.IsCapturing), Mode=OneWay}"
+                                          Toggled="MeetingShortcut_Toggled"
+                                          AutomationProperties.Name="Meeting recording shortcut enabled"
+                                          AutomationProperties.AutomationId="MeetingShortcutToggle"
+                                          AutomationProperties.HelpText="Turn on a global shortcut that starts a meeting and stops it." />
+                        </Grid>
                         <Rectangle Style="{StaticResource ShortcutDividerStyle}" />
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                            <Border Style="{StaticResource ShortcutBadgeStyle}" Opacity="0.7">
-                                <TextBlock Text="None" Style="{StaticResource ShortcutBadgeTextStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
-                            </Border>
-                            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.MeetingRecordingUnavailableReason, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}" />
-                            <Button Grid.Column="2" Content="Open Meetings" Click="OpenMeetings_Click"
+                        <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="8">
+                            <Grid VerticalAlignment="Center"
+                                  AutomationProperties.Name="Current meeting recording shortcut"
+                                  AutomationProperties.LiveSetting="Polite">
+                                <Border Style="{StaticResource ShortcutBadgeStyle}" Padding="0" VerticalAlignment="Stretch" />
+                                <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="6"
+                                        Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingMeeting), Mode=OneWay}" />
+                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.MeetingHotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
+                            </Grid>
+                            <Button x:Name="ChangeMeetingShortcutButton" Grid.Column="1"
+                                    Click="ChangeMeetingShortcut_Click"
+                                    Content="{x:Bind ViewModel.MeetingCapturePrompt, Mode=OneWay}"
+                                    IsEnabled="{x:Bind local:ShortcutsPage.Not(ViewModel.IsCapturingPush), Mode=OneWay}"
                                     Style="{StaticResource ShortcutLinkStyle}"
-                                    AutomationProperties.Name="Open the Meetings page to start or stop recording" />
+                                    AutomationProperties.Name="Change meeting recording shortcut"
+                                    AutomationProperties.AutomationId="ChangeMeetingShortcutButton"
+                                    ToolTipService.ToolTip="Press to capture a new modifier + key shortcut. Escape cancels." />
+                            <TextBlock Grid.Row="1" Grid.ColumnSpan="3"
+                                       Text="Press a modifier + key, such as Ctrl+Shift+R. Escape cancels."
+                                       Style="{StaticResource ShortcutCaptionStyle}"
+                                       Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingMeeting), Mode=OneWay}"
+                                       AutomationProperties.LiveSetting="Assertive" />
                         </Grid>
                     </StackPanel>
                 </Border>
