@@ -422,6 +422,21 @@ public sealed class DictionarySuggestionLedgerTests
     }
 
     [Fact]
+    public void Accepting_a_capitalization_fix_adds_a_rule()
+    {
+        var pending = Enabled with { DictionarySuggestions = [new DictionarySuggestion("github", "GitHub")] };
+        var (updated, dictionary) = DictionarySuggestionLedger.Accept(pending, new DictionarySuggestion("github", "GitHub"), []);
+
+        var only = Assert.Single(dictionary!);
+        Assert.Equal(("github", "GitHub"), (only.Phrase, only.Replacement));
+        Assert.Empty(updated.DictionarySuggestions!);
+        Assert.Equal("I pushed to GitHub", DictionaryCorrectionService.Apply("I pushed to github", dictionary!));
+
+        // Accepting a suggestion that changes nothing at all is still a no-op.
+        Assert.Null(DictionarySuggestionLedger.Accept(Enabled, new DictionarySuggestion("GitHub", "GitHub"), []).Dictionary);
+    }
+
+    [Fact]
     public void Rules_that_merely_share_the_output_are_left_alone()
     {
         var foo = new DictionaryEntryRecord { Id = "foo", Phrase = "foo", Replacement = "bar" };

@@ -93,8 +93,10 @@ public static class DictionarySuggestionLedger
         };
 
         // A suggestion with a blank side (only possible from a damaged settings file) would become a
-        // rule that deletes words. It is dropped without touching the dictionary.
-        if (observed.Length == 0 || replacement.Length == 0 || observed == Normalize(replacement)) return (remaining, null);
+        // rule that deletes words. It is dropped without touching the dictionary. The no-op check is
+        // case-sensitive: a capitalization fix (github -> GitHub, api -> API) is a real rule.
+        if (observed.Length == 0 || replacement.Length == 0 ||
+            string.Equals(suggestion.Observed.Trim(), replacement, StringComparison.Ordinal)) return (remaining, null);
 
         var entries = dictionary.ToList();
         var changed = false;
