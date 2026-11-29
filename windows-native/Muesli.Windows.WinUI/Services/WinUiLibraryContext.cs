@@ -137,6 +137,35 @@ public sealed class WinUiLibraryContext : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Takes one capture's audio out of a meeting: the meeting is pointed back at
+    /// <paramref name="keep"/> (the recording it had before a resume, or nothing) first, so a file
+    /// that cannot be deleted is no longer offered for playback, then the capture's Muesli-owned
+    /// files under recordings/&lt;id&gt; are deleted (never an imported original). Notes and transcript
+    /// are kept. Returns how many files could not be removed.
+    /// </summary>
+    public int RemoveCaptureAudio(string id, MeetingRecordingPaths keep, IReadOnlyCollection<string> captureFiles)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentNullException.ThrowIfNull(captureFiles);
+        if (FindMeeting(id) is not { } meeting) return 0;
+        if (History is SqliteLibraryHistoryAdapter sqlite)
+        {
+            sqlite.SetMeetingAudio(id, keep.SourcePath, keep.MicrophonePath, keep.SystemPath);
+        }
+        else
+        {
+            SaveMeeting(meeting with
+            {
+                SourcePath = keep.SourcePath,
+                MicrophoneAudioPath = keep.MicrophonePath,
+                SystemAudioPath = keep.SystemPath
+            });
+        }
+        var cleanup = new CaptureStorageService(Profile.CaptureDirectory).DeleteOwnedMeetingAudio(id, captureFiles);
+        return cleanup.FailedPaths.Count;
+    }
+
     public bool SupportsMeetingThreads => History is SqliteLibraryHistoryAdapter;
 
     public void LinkFollowUp(PersistedMeeting predecessor, PersistedMeeting successor)

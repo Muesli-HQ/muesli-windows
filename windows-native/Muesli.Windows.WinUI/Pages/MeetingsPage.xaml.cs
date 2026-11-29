@@ -258,16 +258,22 @@ public sealed partial class MeetingsPage : Page
     }
 
     /// <summary>macOS source badge: "Imported" in accent text on accent 12%, others textSecondary at 12%.</summary>
-    public static Brush SourceTint(string label)
+    /// <remarks>
+    /// x:Bind still calls these for a meeting with no badge (no audio kept), passing null; the
+    /// badge itself is collapsed then.
+    /// </remarks>
+    public static Brush SourceTint(string? label)
     {
-        var imported = label.Contains("import", StringComparison.OrdinalIgnoreCase);
-        var key = imported ? "MuesliAccentBrush" : "MuesliTextSecondaryBrush";
+        var key = IsImportedSource(label) ? "MuesliAccentBrush" : "MuesliTextSecondaryBrush";
         var color = ThemeBrushes.Get(key) is SolidColorBrush solid ? solid.Color : Microsoft.UI.Colors.Gray;
         return new SolidColorBrush(global::Windows.UI.Color.FromArgb(0x1F, color.R, color.G, color.B));
     }
 
-    public static Brush SourceForeground(string label) => ThemeBrushes.Get(
-        label.Contains("import", StringComparison.OrdinalIgnoreCase) ? "MuesliAccentTextBrush" : "MuesliTextSecondaryBrush");
+    public static Brush SourceForeground(string? label) => ThemeBrushes.Get(
+        IsImportedSource(label) ? "MuesliAccentTextBrush" : "MuesliTextSecondaryBrush");
+
+    private static bool IsImportedSource(string? label) =>
+        label?.Contains("import", StringComparison.OrdinalIgnoreCase) == true;
 
     private void MeetingList_ItemClick(object sender, ItemClickEventArgs e)
     {

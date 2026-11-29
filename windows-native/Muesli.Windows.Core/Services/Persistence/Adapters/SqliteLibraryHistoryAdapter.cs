@@ -176,6 +176,31 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
         return true;
     }
 
+    /// <summary>
+    /// Sets a meeting's recording paths exactly, including clearing them. A normal save cannot,
+    /// because <see cref="LibraryHistoryMapper.MergeHead"/> reads empty audio fields as
+    /// "unchanged" so list-shaped saves never drop a recording by accident.
+    /// </summary>
+    public bool SetMeetingAudio(string id, string sourcePath, string? microphoneAudioPath, string? systemAudioPath)
+    {
+        using var transaction = _store.BeginTransaction();
+        if (_store.Meetings.FindDetail(id) is not { } existing) return false;
+        _store.Meetings.Upsert(existing.Meeting with
+        {
+            Audio = existing.Meeting.Audio with
+            {
+                SourcePath = sourcePath ?? "",
+                MicrophoneAudioPath = microphoneAudioPath,
+                SystemAudioPath = systemAudioPath
+            }
+        });
+        transaction.Commit();
+        return true;
+    }
+
+    /// <summary>Forgets a meeting's recording: source, microphone and system-audio paths.</summary>
+    public bool ClearMeetingAudio(string id) => SetMeetingAudio(id, "", null, null);
+
     /// <summary>One meeting by id, without loading the whole library.</summary>
     public PersistedMeeting? FindMeeting(string id) =>
         _store.Meetings.FindDetail(id) is { } detail ? LibraryHistoryMapper.ToPersisted(detail) : null;
