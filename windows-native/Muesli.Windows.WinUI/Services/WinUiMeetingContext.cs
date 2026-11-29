@@ -82,6 +82,22 @@ public sealed class WinUiMeetingContext : IDisposable
         if (label.Length > 0) _log.Info($"Meeting processing stage. stage={stage}");
         RaiseChanged();
     }
+
+    /// <summary>
+    /// The step the notes written after a Stop are on ("Titling", "Summarizing", …), or empty
+    /// before the first step. Kept apart from <see cref="ProcessingStage"/> so a meeting started
+    /// meanwhile reports its own stages without overwriting these.
+    /// </summary>
+    public string NotesStage { get; private set; } = "";
+
+    private void SetNotesStage(MeetingProcessingStage? stage)
+    {
+        var label = stage is { } value ? MeetingProcessingStages.Label(value) : "";
+        if (label == NotesStage) return;
+        NotesStage = label;
+        RaiseChanged();
+    }
+
     public event EventHandler? SourceWarningDismissed;
 
     public MeetingSessionState State => _coordinator.State;
@@ -447,6 +463,7 @@ public sealed class WinUiMeetingContext : IDisposable
         }
         finally
         {
+            if (!reportStages) NotesStage = "";
             lock (_notesGate) _writingNotes.Remove(meeting.Id);
             if (Volatile.Read(ref _disposed) == 0) RaiseChanged();
         }
@@ -795,7 +812,12 @@ public sealed class WinUiMeetingContext : IDisposable
         bool reportStages,
         CancellationToken cancellationToken)
     {
-        void Stage(MeetingProcessingStage stage) { if (reportStages) SetStage(stage); }
+        // An import waits for its notes, so they are its own stages; notes after a Stop have theirs.
+        void Stage(MeetingProcessingStage stage)
+        {
+            if (reportStages) SetStage(stage);
+            else SetNotesStage(stage);
+        }
 
         // The caller saved the transcript already. Notes run after Stop has freed the app, so the
         // meeting page may be open: every save starts from the stored copy, keeping writing typed

@@ -136,6 +136,8 @@ public static class IndicatorOwnerKind
     public const string None = "none";
     public const string Dictation = "dictation";
     public const string Meeting = "meeting";
+    /// <summary>A stopped meeting's notes being written while nothing newer needs the pill.</summary>
+    public const string MeetingNotes = "meeting-notes";
     public const string ComputerUse = "computer-use";
 }
 

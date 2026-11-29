@@ -148,6 +148,14 @@ public sealed class WinUiIndicatorHost : IDisposable
             state = FloatingIndicatorState.Idle;
         }
 
+        // Notes written after a Stop have the pill only while nothing newer wants it: a meeting
+        // started or a dictation made meanwhile shows instead, and the notes come back after it.
+        if (state == FloatingIndicatorState.Idle && _probeState is null && _meetings.HasNotesInProgress)
+        {
+            owner = IndicatorOwnerKind.MeetingNotes;
+            state = FloatingIndicatorState.Transcribing;
+        }
+
         if (state != _state || owner != _owner || meetingPaused != _meetingPaused)
         {
             _sessionId++;
@@ -229,7 +237,12 @@ public sealed class WinUiIndicatorHost : IDisposable
             Owner = _owner,
             Visible = _state != FloatingIndicatorState.Idle || settings.ShowFloatingIndicator,
             HotkeyLabel = string.IsNullOrWhiteSpace(settings.Hotkey) ? "shortcut" : settings.Hotkey,
-            Message = ComposeMessage(_state, _dictation.Status ?? "", _owner == IndicatorOwnerKind.Meeting ? _meetings.ProcessingStage : null),
+            Message = ComposeMessage(_state, _dictation.Status ?? "", _owner switch
+            {
+                IndicatorOwnerKind.Meeting => _meetings.ProcessingStage,
+                IndicatorOwnerKind.MeetingNotes => string.IsNullOrEmpty(_meetings.NotesStage) ? "Writing Notes" : _meetings.NotesStage,
+                _ => null
+            }),
             RecordingColorHex = settings.RecordingColorHex,
             IndicatorStyle = settings.IndicatorStyle,
             MeetingPaused = _meetingPaused,
