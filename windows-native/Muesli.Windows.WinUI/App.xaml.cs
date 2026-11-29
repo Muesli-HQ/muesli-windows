@@ -450,7 +450,7 @@ public partial class App : Application
         _signalLossPromptId = null;
         var title = string.IsNullOrWhiteSpace(meeting.Title) ? "Meeting" : meeting.Title.Trim();
         var request = new MeetingNotificationRequest($"meeting-completed:{meeting.Id}", MeetingNotificationKind.MeetingCompleted,
-            "Transcription complete", title, "Muesli", "", "#34C759", "", "View Notes", null);
+            "Transcription complete", title, "Muesli", "", "#34C759", "", "View Notes", null);
         _meetingNotifications.Forget(request.PromptId);
         _meetingNotifications.Present(request, new MeetingNotificationCallbacks(
             OnAction: action =>
