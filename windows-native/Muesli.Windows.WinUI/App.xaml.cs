@@ -459,7 +459,8 @@ public partial class App : Application
             {
                 if (action != MeetingNotificationAction.ViewNotes) return;
                 var mainWindow = (MainWindow)Window;
-                mainWindow.ShowDashboard("meetings");
+                var inFront = mainWindow.BringToFront();
+                _log.Info($"Meeting completed notice: View Notes. windowInFront={inFront}");
                 mainWindow.ShellPage?.OpenMeeting(meeting.Id);
             },
             OnDismiss: () => { },
@@ -865,6 +866,17 @@ public partial class App : Application
     private void ShowMeetingNotificationPreview(string state)
     {
         if (_meetingNotifications is null) return;
+        // "completed" replays the real completion notice for the newest saved meeting, so View Notes
+        // can be checked without recording. It shows a meeting that exists; it never invents one.
+        if (string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Library.History.LoadMeetings().MaxBy(meeting => meeting.CreatedAt) is { } newest)
+                PresentMeetingCompleted(newest);
+            else
+                _log.Info("Meeting notification preview skipped: there is no saved meeting to show.");
+            return;
+        }
+
         var requests = MeetingNotificationRequestFactory.Preview(state);
         _log.Info($"Meeting notification preview requested. state={state}; count={requests.Count}");
         var callbacks = new MeetingNotificationCallbacks(

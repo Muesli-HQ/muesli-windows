@@ -33,6 +33,10 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
     public MainWindow()
     {
         InitializeComponent();
@@ -226,14 +230,19 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// Shows the window and puts it in front. Show and Activate leave a minimized window on the
-    /// taskbar, so a minimized window is restored first.
+    /// taskbar, so a minimized window is restored first. Activate alone only activates the window
+    /// within Muesli; when the request comes from a panel that never takes focus (the meeting
+    /// notice) another app stays in front, so the window also asks Windows to make it foreground.
+    /// Windows grants that because the user's click on the panel was the last input.
     /// </summary>
-    public void BringToFront()
+    /// <returns>Whether Windows put the window in front.</returns>
+    public bool BringToFront()
     {
         AppWindow.Show(true);
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore(activateWindow: true);
         Activate();
+        return SetForegroundWindow(_hwnd);
     }
 
     public void HideDashboard() => AppWindow.Hide();
