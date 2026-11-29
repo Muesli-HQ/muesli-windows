@@ -477,7 +477,7 @@ public partial class App : Application
             {
                 try
                 {
-                    if (Window is MainWindow main) { main.AppWindow.Show(true); main.Activate(); }
+                    if (Window is MainWindow main) main.BringToFront();
                     var name = string.IsNullOrWhiteSpace(title) ? "this meeting" : $"“{title.Trim()}”";
                     var choice = await Dialogs.ConfirmAsync(
                         $"Save an audio file for {name} for playback and re-transcription. Your notes and transcript are saved either way.",

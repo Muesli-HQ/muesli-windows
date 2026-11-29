@@ -36,7 +36,7 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
     private readonly object _gate = new();
     private readonly IWaveformPeakCache _waveformCache;
     private WaveOutEvent? _output;
-    private AudioFileReader? _reader;
+    private WaveStream? _reader;
     private IReadOnlyList<double> _waveformPeaks = [];
     private MeetingPlaybackState _state = MeetingPlaybackState.Empty;
     private int _disposed;
@@ -142,11 +142,11 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        AudioFileReader? preparedReader = null;
+        WaveStream? preparedReader = null;
         WaveOutEvent? preparedOutput = null;
         try
         {
-            preparedReader = await Task.Run(() => new AudioFileReader(path), cancellationToken).ConfigureAwait(false);
+            preparedReader = await Task.Run(() => OpenReader(path), cancellationToken).ConfigureAwait(false);
             preparedReader.Position = 0;
             preparedOutput = new WaveOutEvent();
             preparedOutput.PlaybackStopped += OnPlaybackStopped;
@@ -382,4 +382,38 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
 
     private void ThrowIfDisposed() =>
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+    /// <summary>
+    /// Opens a recording for playback without stopping the library from deleting it. The meeting
+    /// page loads its recording as soon as it is shown, so a reader that locked the file would make
+    /// "Don't Keep Audio" or a retention cleanup fail for the meeting the user is looking at. A WAV
+    /// is opened with delete sharing; Windows removes it once this reader closes. Imported media in
+    /// other formats goes through NAudio's own readers.
+    /// </summary>
+    private static WaveStream OpenReader(string path)
+    {
+        if (!string.Equals(Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase))
+            return new AudioFileReader(path);
+
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        try
+        {
+            return new DeletableWaveFileReader(stream);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>NAudio's stream constructor leaves the stream open; this reader owns it.</summary>
+    private sealed class DeletableWaveFileReader(FileStream stream) : WaveFileReader(stream)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) stream.Dispose();
+        }
+    }
 }

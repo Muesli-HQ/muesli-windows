@@ -220,9 +220,20 @@ public sealed partial class MainWindow : Window
 
     public void ShowDashboard(string destination = "timeline")
     {
-        AppWindow.Show(true);
-        Activate();
+        BringToFront();
         if (RootFrame.Content is MainPage page) page.NavigateTo(destination);
+    }
+
+    /// <summary>
+    /// Shows the window and puts it in front. Show and Activate leave a minimized window on the
+    /// taskbar, so a minimized window is restored first.
+    /// </summary>
+    public void BringToFront()
+    {
+        AppWindow.Show(true);
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore(activateWindow: true);
+        Activate();
     }
 
     public void HideDashboard() => AppWindow.Hide();
