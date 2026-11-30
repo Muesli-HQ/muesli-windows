@@ -342,6 +342,16 @@ public sealed class WinUiDictationContext : IDisposable
 
     private void Post(Action callback) => _dispatcher.TryEnqueue(callback);
 
+    /// <summary>
+    /// A meeting that starts while a dictation is running records system audio on purpose:
+    /// unpause and unmute at once and stay silent, instead of waiting for the dictation to end.
+    /// </summary>
+    public void OnMeetingStarted()
+    {
+        _coordinator.SoundFeedback.Enabled = false;
+        _ = Task.Run(_quieting.RestoreAsync);
+    }
+
     public Task CancelAsync()
     {
         RequestCancellation();
@@ -657,7 +667,12 @@ public sealed class WinUiDictationContext : IDisposable
         RaiseChanged();
         // After the start sound, so the user still hears that recording began.
         if (_coordinator.IsRecording)
+        {
             await _quieting.BeginAsync(current.PauseMediaDuringDictation, current.MuteSystemAudioDuringDictation, meetingActive);
+            // A meeting that went live while the media sessions were being paused already asked
+            // for a restore, which ran before this pause landed.
+            if (_meetingActive()) await _quieting.RestoreAsync();
+        }
     }
 
     private async Task StopAsync()

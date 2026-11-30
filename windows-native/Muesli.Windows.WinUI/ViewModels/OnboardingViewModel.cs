@@ -106,7 +106,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private readonly WinUiSettingsContext _settings;
     private readonly IStartupRegistrationService _startup;
     private readonly WinUiDictationContext _dictation;
-    private readonly bool _meetingsFollowDictation;
+    private bool _meetingsFollowDictation;
+    private string _followedMeetingMicrophone = "";
     private readonly WinUiModelsContext _models;
     private readonly OnboardingProgressStore _progressStore;
     private readonly WindowsMicrophoneAccessService _microphone = new();
@@ -141,6 +142,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             MicrophoneChoices.Normalize(_draft.MeetingMicrophoneName) ?? "",
             MicrophoneChoices.Normalize(_draft.MicrophoneName) ?? "",
             StringComparison.OrdinalIgnoreCase);
+        _followedMeetingMicrophone = _draft.MeetingMicrophoneName ?? "";
         UseCase = OnboardingUseCases.Resolve(_draft.OnboardingUseCase);
         _progress = progressStore.Load();
         _liveLifecycle = new StreamingModelLifecycleService(
@@ -1338,12 +1340,17 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     /// <summary>The dictation microphone setup chose, and the meeting one with it when meetings follow.</summary>
     private MuesliSettings WithMicrophone(MuesliSettings settings, string? choice)
     {
+        // Setup links to the live Settings page. A meeting microphone chosen there since setup last
+        // wrote one is the user's own choice: stop following and keep it.
+        var saved = _settings.Load().MeetingMicrophoneName ?? "";
+        if (_meetingsFollowDictation && !string.Equals(saved, _followedMeetingMicrophone, StringComparison.OrdinalIgnoreCase))
+            _meetingsFollowDictation = false;
+        if (!_meetingsFollowDictation)
+            return settings with { MicrophoneName = NormalizeMicrophone(choice), MeetingMicrophoneName = saved };
+
         var microphone = NormalizeMicrophone(choice);
-        return settings with
-        {
-            MicrophoneName = microphone,
-            MeetingMicrophoneName = _meetingsFollowDictation ? microphone ?? "" : settings.MeetingMicrophoneName
-        };
+        _followedMeetingMicrophone = microphone ?? "";
+        return settings with { MicrophoneName = microphone, MeetingMicrophoneName = _followedMeetingMicrophone };
     }
 
     private static string? NormalizeMicrophone(string? name)

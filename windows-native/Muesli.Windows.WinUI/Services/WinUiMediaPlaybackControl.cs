@@ -17,21 +17,27 @@ public sealed class WinUiMediaPlaybackControl : IMediaPlaybackControl
         foreach (var session in manager.GetSessions())
         {
             if (session.GetPlaybackInfo()?.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) continue;
-            if (await session.TryPauseAsync().AsTask().ConfigureAwait(false)) paused.Add(session.SourceAppUserModelId);
+            // The session itself, not its app id: one app can expose several sessions, and only the
+            // ones paused here may be played again.
+            if (await session.TryPauseAsync().AsTask().ConfigureAwait(false)) paused.Add(session);
         }
         return paused;
     }
 
     public async Task ResumeAsync(IReadOnlyList<object> paused)
     {
-        var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
-        var ids = paused.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var session in manager.GetSessions())
+        foreach (var session in paused.OfType<GlobalSystemMediaTransportControlsSession>())
         {
-            if (!ids.Contains(session.SourceAppUserModelId)) continue;
-            // A player that is playing again (the user resumed it meanwhile) is left alone.
-            if (session.GetPlaybackInfo()?.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused) continue;
-            await session.TryPlayAsync().AsTask().ConfigureAwait(false);
+            try
+            {
+                // A player that is playing again (the user resumed it meanwhile) is left alone.
+                if (session.GetPlaybackInfo()?.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused) continue;
+                await session.TryPlayAsync().AsTask().ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // The player closed while dictating; there is nothing left to resume.
+            }
         }
     }
 }

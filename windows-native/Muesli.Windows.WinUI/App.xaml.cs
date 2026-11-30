@@ -320,6 +320,7 @@ public partial class App : Application
             if (live && !_meetingWasLive)
             {
                 _meetingWasLive = true;
+                Dictation.OnMeetingStarted();
                 mainWindow.ShellPage?.NavigateTo(MainPage.RecordingRoute);
             }
             // Resuming from a pause passes through a busy, not-live moment; that is not a new start.

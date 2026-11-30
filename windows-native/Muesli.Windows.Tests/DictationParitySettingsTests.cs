@@ -86,6 +86,17 @@ public sealed class DictationParitySettingsTests
         Assert.Equal("Nothing to fix here", DictionaryCorrectionService.Apply("Nothing to fix here", entries));
     }
 
+    [Theory]
+    [InlineData("C++")]
+    [InlineData("C#")]
+    [InlineData(".NET")]
+    public void A_vocabulary_word_with_punctuation_never_rewrites_its_plain_prefix(string phrase)
+    {
+        var entries = new[] { new DictionaryEntryRecord { Phrase = phrase, Replacement = "" } };
+
+        Assert.Equal("I wrote it in C and net", DictionaryCorrectionService.Apply("I wrote it in C and net", entries));
+    }
+
     [Fact]
     public void Quieting_pauses_and_mutes_then_restores_only_what_it_changed()
     {
