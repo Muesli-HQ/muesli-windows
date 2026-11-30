@@ -66,6 +66,9 @@ public partial class App : Application
 
     public static MeetingLiveTranscriptWindow LiveTranscript { get; private set; } = null!;
 
+    /// <summary>The global shortcut that starts or stops a meeting (off unless turned on in Shortcuts).</summary>
+    public static WinUiMeetingHotkey MeetingHotkey { get; private set; } = null!;
+
     internal static TelemetryDeckClient? Telemetry { get; private set; }
     private static readonly System.Net.Http.HttpClient TelemetryHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
 
@@ -278,15 +281,7 @@ public partial class App : Application
             () => Dictation.IsRecording,
             () => Meetings.IsRecording,
             () => Dictation.IsRecording ? Dictation.StopFromDashboardAsync() : Dictation.StartFromDashboardAsync(),
-            async () =>
-            {
-                if (Meetings.IsRecording || Meetings.IsPaused) await Meetings.StopAndSaveAsync();
-                else
-                {
-                    await Meetings.StartQuickNoteAsync();
-                    mainWindow.ShowDashboard(MainPage.RecordingRoute);
-                }
-            },
+            ToggleMeetingRecordingAsync,
             mainWindow.ShowDashboard,
             () => _ = RequestExitAsync(),
             Path.Combine(AppContext.BaseDirectory, "Assets", "TrayIcon.ico"),
@@ -403,6 +398,7 @@ public partial class App : Application
                 LiveTranscript.Dispose();
                 MeetingDetection.Dispose();
                 ComputerUse.Dispose();
+                MeetingHotkey?.Dispose();
                 Meetings.Dispose();
                 Dictation.Dispose();
                 Models.Dispose();
@@ -413,6 +409,8 @@ public partial class App : Application
         _ = telemetry.SessionStarted();
         _log.Info($"Muesli WinUI starting. AppVersion={typeof(App).Assembly.GetName().Version}. Profile={Library.Profile.RootDirectory}.");
         Dictation.RegisterHotkey();
+        MeetingHotkey = new WinUiMeetingHotkey(Settings, UiDispatcher, ToggleMeetingRecordingAsync);
+        MeetingHotkey.Register();
         ApplyMeetingDetection(Settings.Load().AutoMeetingDetectionEnabled);
         StartFirstRunFlows();
         if (Settings.Load().OnboardingCompleted &&
@@ -452,7 +450,7 @@ public partial class App : Application
         _signalLossPromptId = null;
         var title = string.IsNullOrWhiteSpace(meeting.Title) ? "Meeting" : meeting.Title.Trim();
         var request = new MeetingNotificationRequest($"meeting-completed:{meeting.Id}", MeetingNotificationKind.MeetingCompleted,
-            "Transcription complete", title, "Muesli", "", "#34C759", "", "View Notes", null);
+            "Transcription complete", title, "Muesli", "", "#34C759", "", "View Notes", null);
         _meetingNotifications.Forget(request.PromptId);
         _meetingNotifications.Present(request, new MeetingNotificationCallbacks(
             OnAction: action =>
@@ -510,6 +508,23 @@ public partial class App : Application
         return timer;
     }
 
+    /// <summary>
+    /// The tray's Start/Stop Meeting and the meeting shortcut (macOS <c>toggleMeetingRecording</c>):
+    /// stop the recording meeting, or start a Quick Note and open its page. A press while a meeting
+    /// is starting or saving does nothing rather than queueing a second operation.
+    /// </summary>
+    private async Task ToggleMeetingRecordingAsync()
+    {
+        if (Meetings.IsRecording || Meetings.IsPaused)
+        {
+            if (!Meetings.IsBusy) await Meetings.StopAndSaveAsync();
+            return;
+        }
+        if (Meetings.IsBusy) return;
+        await Meetings.StartQuickNoteAsync();
+        ((MainWindow)Window).ShowDashboard(MainPage.RecordingRoute);
+    }
+
     private async Task StopDetectedMeetingAsync()
     {
         try { await Meetings.StopAndSaveAsync(); }
@@ -555,6 +570,12 @@ public partial class App : Application
                 await Dialogs.ShowInfoAsync("Wait for the current meeting operation to finish before quitting.", "Meeting in progress");
                 return;
             }
+            // Notes are written after Stop; quitting stops them, but the transcript is already saved.
+            if (Meetings.HasNotesInProgress &&
+                await Dialogs.ConfirmAsync(
+                    "Meeting notes are still being written. If you quit now the transcript is kept, and you can generate the notes again from the meeting.",
+                    "Notes in progress", "Quit anyway", "Keep Muesli open") != AppDialogChoice.Primary)
+                return;
             if (Dictation.IsRecording || Dictation.IsBusy) await Dictation.CancelAsync();
             await Meetings.PreserveForShutdownAsync();
             ((MainWindow)Window).CloseForExit();

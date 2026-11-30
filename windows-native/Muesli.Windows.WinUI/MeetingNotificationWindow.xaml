@@ -64,7 +64,7 @@
                             x:Name="PlatformGlyph"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
-                            FontFamily="{StaticResource MuesliFontFamily}"
+                            FontFamily="{ThemeResource SymbolThemeFontFamily}"
                             FontSize="14"
                             Foreground="{StaticResource MeetingNotificationActionTextBrush}" />
                         <TextBlock

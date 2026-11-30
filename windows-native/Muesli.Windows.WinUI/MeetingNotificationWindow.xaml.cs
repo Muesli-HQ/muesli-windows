@@ -257,7 +257,9 @@ public sealed partial class MeetingNotificationWindow : Window
         PlatformGlyph.Foreground = AccentBrush(_request.AccentHex, 0xFF);
         PlatformShortLabel.Foreground = AccentBrush(_request.AccentHex, 0xFF);
 
+        // A notice that is not about a call app ("Transcription complete") has no badge, as on macOS.
         var hasIcon = !string.IsNullOrEmpty(_request.Glyph);
+        PlatformBadge.Visibility = hasIcon ? Visibility.Visible : Visibility.Collapsed;
         var textX = MeetingNotificationLayout.TextX(hasIcon);
 
         var titleWidth = MeasureTextDip(_request.Title, 13, semibold: true);

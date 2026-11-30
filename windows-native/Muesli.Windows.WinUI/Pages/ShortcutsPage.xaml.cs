@@ -12,7 +12,7 @@ public sealed partial class ShortcutsPage : Page
     private bool _ready;
     private readonly HotkeyRecorder _recorder = new();
 
-    public ShortcutsPageViewModel ViewModel { get; } = new(App.Settings, ReapplyDictationHotkey);
+    public ShortcutsPageViewModel ViewModel { get; } = new(App.Settings, ReapplyDictationHotkey, () => App.MeetingHotkey.Register());
 
     /// <summary>
     /// Re-installs the global push-to-talk hook from the saved gesture. Returns null when the hook
@@ -37,8 +37,9 @@ public sealed partial class ShortcutsPage : Page
 
             if (args.PropertyName is nameof(ViewModel.IsCapturing) or null)
             {
-                // Pressing the current shortcut must record it, not start a dictation.
+                // Pressing the current shortcut must record it, not start a dictation or a meeting.
                 App.Dictation.PauseHotkey(ViewModel.IsCapturing);
+                App.MeetingHotkey.Paused = ViewModel.IsCapturing;
             }
         };
         // Leaving the page mid-capture must give the shortcut back.
@@ -105,12 +106,22 @@ public sealed partial class ShortcutsPage : Page
         Frame?.Navigate(typeof(SettingsPage), "computer-use");
     }
 
-    /// <summary>Meeting recording has no global shortcut yet; open the page that starts it.</summary>
-    private void OpenMeetings_Click(object sender, RoutedEventArgs e)
+    private void ChangeMeetingShortcut_Click(object sender, RoutedEventArgs e)
     {
-        (App.Window as MainWindow)?.ShellPage?.SyncRailSelection("meetings");
-        Frame?.Navigate(typeof(MeetingsPage));
+        _recorder.Reset();
+        ViewModel.BeginCapture("meeting");
+        Focus(FocusState.Programmatic);
     }
+
+    /// <summary>Turns the meeting shortcut on or off; a refused switch snaps back.</summary>
+    private void MeetingShortcut_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || MeetingShortcutToggle.IsOn == ViewModel.MeetingHotkeyEnabled) return;
+        ViewModel.SetMeetingHotkeyEnabled(MeetingShortcutToggle.IsOn);
+        MeetingShortcutToggle.IsOn = ViewModel.MeetingHotkeyEnabled;
+    }
+
+    private Button CaptureButton => ViewModel.IsMeetingCaptureTarget ? ChangeMeetingShortcutButton : ChangePushToTalkButton;
 
     protected override void OnKeyDown(KeyRoutedEventArgs e)
     {
@@ -123,8 +134,9 @@ public sealed partial class ShortcutsPage : Page
         e.Handled = true;
         if (e.Key == VirtualKey.Escape)
         {
+            var button = CaptureButton;
             ViewModel.CancelCapture();
-            ChangePushToTalkButton.Focus(FocusState.Programmatic);
+            button.Focus(FocusState.Programmatic);
             return;
         }
         Apply(_recorder.KeyDown(e));
@@ -145,8 +157,9 @@ public sealed partial class ShortcutsPage : Page
     private void Apply(string? gesture)
     {
         if (gesture is null) return;
+        var button = CaptureButton;
         ViewModel.ApplyCapturedGesture(gesture);
-        ChangePushToTalkButton.Focus(FocusState.Programmatic);
+        button.Focus(FocusState.Programmatic);
     }
 
     private void HoldThreshold_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)

@@ -17,9 +17,14 @@ namespace Muesli.Windows.WinUI.ViewModels;
 /// called again, so without this the page would report a new gesture while the old one stayed live
 /// until restart - and the old gesture, still hooked, was swallowed before it could be captured.
 /// </param>
+/// <param name="reapplyMeetingHotkey">
+/// Re-installs (or removes) the meeting shortcut's hook from the saved settings; null on success or
+/// when it is off, otherwise why it is not listening.
+/// </param>
 public partial class ShortcutsPageViewModel(
     WinUiSettingsContext settingsContext,
-    Func<string?>? reapplyHotkey = null) : ObservableObject
+    Func<string?>? reapplyHotkey = null,
+    Func<string?>? reapplyMeetingHotkey = null) : ObservableObject
 {
     private MuesliSettings _settings = new();
     private string _captureTarget = "push";
@@ -27,7 +32,16 @@ public partial class ShortcutsPageViewModel(
     [ObservableProperty] public partial string Hotkey { get; private set; } = "F8";
     [ObservableProperty] public partial IReadOnlyList<string> HotkeyParts { get; private set; } = ["F8"];
     [ObservableProperty] public partial string CapturePrompt { get; private set; } = "Change…";
+    [NotifyPropertyChangedFor(nameof(IsCapturingPush), nameof(IsCapturingMeeting))]
     [ObservableProperty] public partial bool IsCapturing { get; private set; }
+    [ObservableProperty] public partial bool MeetingHotkeyEnabled { get; private set; }
+    [ObservableProperty] public partial string MeetingHotkey { get; private set; } = MeetingRecordingShortcut.DefaultGesture;
+    [ObservableProperty] public partial IReadOnlyList<string> MeetingHotkeyParts { get; private set; } = ["Ctrl", "Shift", "R"];
+    [ObservableProperty] public partial string MeetingCapturePrompt { get; private set; } = "Change…";
+
+    /// <summary>Which shortcut a key press is being recorded for: the keycap that shows the wash.</summary>
+    public bool IsCapturingPush => IsCapturing && _captureTarget == "push";
+    public bool IsCapturingMeeting => IsCapturing && _captureTarget == "meeting";
     [ObservableProperty] public partial string StatusMessage { get; private set; } = "";
     [ObservableProperty] public partial bool IsStatusOpen { get; set; }
     [ObservableProperty] public partial bool IsStatusError { get; private set; }
@@ -101,13 +115,57 @@ public partial class ShortcutsPageViewModel(
 
     public bool ComputerUseNeedsConfiguration => !ComputerUseConfigured;
 
-    public string MeetingRecordingUnavailableReason =>
-        "No global shortcut yet. Start and stop recording from Meetings or the tray.";
+    /// <summary>macOS "Toggle meeting recording on/off", with what the shortcut is doing now.</summary>
+    public string MeetingHotkeyDescription => MeetingHotkeyEnabled
+        ? $"Press {MeetingHotkey} anywhere to start a meeting, and again to stop it."
+        : "Toggle meeting recording on/off";
+
+    partial void OnMeetingHotkeyEnabledChanged(bool value) => OnPropertyChanged(nameof(MeetingHotkeyDescription));
+    partial void OnMeetingHotkeyChanged(string value) => OnPropertyChanged(nameof(MeetingHotkeyDescription));
+
+    /// <summary>
+    /// Turns the meeting shortcut on or off. Turning it on is refused when the saved keys clash
+    /// with dictation; a shortcut Windows will not install is turned back off with the reason.
+    /// </summary>
+    public void SetMeetingHotkeyEnabled(bool enabled)
+    {
+        _settings = settingsContext.Load();
+        if (enabled == _settings.MeetingRecordingHotkeyEnabled)
+        {
+            MeetingHotkeyEnabled = enabled;
+            return;
+        }
+        if (enabled && MeetingRecordingShortcut.Problem(_settings.MeetingRecordingHotkey, _settings.Hotkey) is { } problem)
+        {
+            MeetingHotkeyEnabled = false;
+            ShowStatus(problem, isError: true);
+            return;
+        }
+
+        _settings = _settings with { MeetingRecordingHotkeyEnabled = enabled };
+        settingsContext.Save(_settings);
+        var failure = reapplyMeetingHotkey?.Invoke();
+        if (enabled && failure is not null)
+        {
+            _settings = _settings with { MeetingRecordingHotkeyEnabled = false };
+            settingsContext.Save(_settings);
+            reapplyMeetingHotkey?.Invoke();
+            MeetingHotkeyEnabled = false;
+            ShowStatus($"The meeting shortcut could not be turned on: {failure}", isError: true);
+            return;
+        }
+        MeetingHotkeyEnabled = enabled;
+        ShowStatus(enabled
+            ? $"Meeting shortcut on. Press {MeetingHotkey} to start a meeting and again to stop it."
+            : "Meeting shortcut off.");
+    }
 
     public void Load()
     {
         _settings = settingsContext.Load();
         ApplyHotkey(_settings.Hotkey);
+        ApplyMeetingHotkey(_settings.MeetingRecordingHotkey);
+        MeetingHotkeyEnabled = _settings.MeetingRecordingHotkeyEnabled;
         ComputerUseEnabled = _settings.ComputerUseEnabled;
         HandsFreeEnabled = _settings.EnableDoubleTapDictation;
         IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
@@ -168,7 +226,8 @@ public partial class ShortcutsPageViewModel(
     {
         _captureTarget = target;
         IsCapturing = true;
-        CapturePrompt = "Press shortcut…";
+        if (target == "meeting") MeetingCapturePrompt = "Press shortcut…";
+        else CapturePrompt = "Press shortcut…";
         IsStatusOpen = false;
     }
 
@@ -176,7 +235,11 @@ public partial class ShortcutsPageViewModel(
     {
         IsCapturing = false;
         CapturePrompt = "Change…";
+        MeetingCapturePrompt = "Change…";
     }
+
+    /// <summary>The key the page is recording is for the meeting shortcut.</summary>
+    public bool IsMeetingCaptureTarget => _captureTarget == "meeting";
 
     /// <summary>On layouts with AltGr, Right Alt types characters, so holding it to dictate takes that away.</summary>
     public const string AltGrNote =
@@ -186,12 +249,21 @@ public partial class ShortcutsPageViewModel(
     {
         try
         {
+            if (_captureTarget == "meeting")
+            {
+                ApplyMeetingGesture(gesture);
+                return;
+            }
             if (_captureTarget != "push")
             {
-                throw new InvalidOperationException("Only the push-to-talk shortcut can currently be customized.");
+                throw new InvalidOperationException("Only the dictation and meeting shortcuts can be customized.");
             }
 
             var parsed = HotkeyGestureParser.Parse(gesture);
+            if (MeetingRecordingShortcut.TakesMeetingShortcut(parsed.DisplayName, _settings))
+            {
+                throw new InvalidOperationException($"{parsed.DisplayName} is the meeting shortcut. Choose a different dictation shortcut.");
+            }
             if (HotkeyGestureParser.IsEscape(parsed.VirtualKey))
             {
                 throw new InvalidOperationException("Escape is reserved for cancelling an active dictation.");
@@ -243,6 +315,45 @@ public partial class ShortcutsPageViewModel(
         settingsContext.Save(_settings);
         HoldThresholdMs = threshold;
         ShowStatus($"Hold threshold set to {threshold} ms.");
+    }
+
+    /// <summary>
+    /// Saves a recorded meeting shortcut. It must be a modifier + key that dictation does not use;
+    /// when the shortcut is on, the live hook moves to the new keys at once.
+    /// </summary>
+    private void ApplyMeetingGesture(string gesture)
+    {
+        _settings = settingsContext.Load();
+        if (MeetingRecordingShortcut.Problem(gesture, _settings.Hotkey) is { } problem)
+            throw new InvalidOperationException(problem);
+        var parsed = HotkeyGestureParser.Parse(gesture);
+        if (!HotkeyConflictProbe.IsAdvisoryRegistrationAvailable(parsed.DisplayName))
+            throw new InvalidOperationException("Windows reports that this shortcut is already registered by another app.");
+
+        _settings = _settings with { MeetingRecordingHotkey = parsed.DisplayName };
+        settingsContext.Save(_settings);
+        ApplyMeetingHotkey(parsed.DisplayName);
+        var failure = _settings.MeetingRecordingHotkeyEnabled ? reapplyMeetingHotkey?.Invoke() : null;
+        ShowStatus(
+            failure is not null ? $"{MeetingHotkey} was saved, but it is not listening yet: {failure}"
+            : _settings.MeetingRecordingHotkeyEnabled ? $"Meeting shortcut changed to {MeetingHotkey}."
+            : $"Meeting shortcut set to {MeetingHotkey}. Turn it on to use it.",
+            isError: failure is not null);
+    }
+
+    private void ApplyMeetingHotkey(string value)
+    {
+        try
+        {
+            var parsed = HotkeyGestureParser.Parse(value);
+            MeetingHotkey = parsed.DisplayName;
+            MeetingHotkeyParts = SplitHotkey(parsed.DisplayName);
+        }
+        catch (InvalidOperationException)
+        {
+            MeetingHotkey = value;
+            MeetingHotkeyParts = SplitHotkey(value);
+        }
     }
 
     private void ApplyHotkey(string value)
