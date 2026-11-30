@@ -114,6 +114,7 @@
 
                     <StackPanel x:Name="TitleBlock" MinWidth="0" Spacing="4">
                         <TextBox Text="{x:Bind ViewModel.Title, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                 IsReadOnly="{x:Bind ViewModel.IsTitleReadOnly, Mode=OneWay}"
                                  Style="{StaticResource MeetingTitleEditorStyle}"
                                  PlaceholderText="Untitled meeting"
                                  ToolTipService.ToolTip="Click to rename this meeting"

@@ -280,7 +280,17 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool IsSummaryReadOnly => IsWorking;
 
-    partial void OnIsWorkingChanged(bool value) => OnPropertyChanged(nameof(IsSummaryReadOnly));
+    /// <summary>
+    /// The title is read-only for the same reason: generation writes a title, and it is saved only
+    /// through Save, which waits until the work is done.
+    /// </summary>
+    public bool IsTitleReadOnly => IsWorking;
+
+    partial void OnIsWorkingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsSummaryReadOnly));
+        OnPropertyChanged(nameof(IsTitleReadOnly));
+    }
 
     /// <summary>macOS "Copy" copies whichever document is showing, Notes or Transcript.</summary>
     public string CopyHint => ShowNotesTab ? "Copy notes" : "Copy transcript";

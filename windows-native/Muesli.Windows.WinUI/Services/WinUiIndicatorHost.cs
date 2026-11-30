@@ -298,6 +298,8 @@ public sealed class WinUiIndicatorHost : IDisposable
     private void OnCommand(IndicatorCommand command)
     {
         if (Volatile.Read(ref _disposed) != 0 || IndicatorProtocol.IsStaleSession(command.SessionId, _sessionId)) return;
+        // The notes pill only reports progress: nothing on it stops, cancels or pauses anything.
+        if (_owner == IndicatorOwnerKind.MeetingNotes && command.Type != IndicatorCommandType.Drag) return;
 
         switch (command.Type)
         {

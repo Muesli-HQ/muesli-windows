@@ -31,10 +31,12 @@ public sealed class WinUiMeetingContext : IDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly object _notesGate = new();
     private Task _notesQueue = Task.CompletedTask;
-    private readonly HashSet<string> _writingNotes = new(StringComparer.Ordinal);
+    private readonly List<NotesRun> _writingNotes = new();
     // A "Keep meeting audio?" answer given at a Stop that then failed; the retry or recovery of the
     // same meeting uses it instead of asking twice.
     private (string MeetingId, Task<bool> Answer)? _pendingKeepAnswer;
+    // Keep-audio choices waiting for their meeting's notes; quitting finishes the answered ones.
+    private readonly List<(Task<bool> Answer, Task Applied)> _recordingChoices = new();
 
     public WinUiMeetingContext(WinUiLibraryContext library, WinUiSettingsContext? settings = null, IUiDispatcher? dispatcher = null)
     {
@@ -107,7 +109,7 @@ public sealed class WinUiMeetingContext : IDisposable
     /// <summary>Whether this meeting's notes are being written after its Stop or recovery.</summary>
     public bool IsWritingNotes(string meetingId)
     {
-        lock (_notesGate) return _writingNotes.Contains(meetingId);
+        lock (_notesGate) return _writingNotes.Exists(run => run.MeetingId == meetingId);
     }
 
     /// <summary>Whether any meeting's notes are still being written.</summary>
@@ -412,9 +414,14 @@ public sealed class WinUiMeetingContext : IDisposable
         var notes = unchangedSpeech ? Task.FromResult(persisted) : QueueNotes(persisted);
         if (keepAudio is not null)
         {
-            _ = ApplyRecordingChoiceAsync(
+            var applied = ApplyRecordingChoiceAsync(
                 persisted.Id, MeetingRecordingPaths.Of(persisted), MeetingRecordingPaths.Of(prior), captureFiles, keepAudio, notes,
                 savePolicy == MeetingRecordingSavePolicies.Never ? "the recording setting is Never" : "as answered");
+            lock (_notesGate)
+            {
+                _recordingChoices.RemoveAll(choice => choice.Applied.IsCompleted);
+                _recordingChoices.Add((keepAudio, applied));
+            }
         }
     }
 
@@ -427,22 +434,33 @@ public sealed class WinUiMeetingContext : IDisposable
     {
         var settings = _settings;
         var token = _lifetime.Token;
+        var run = new NotesRun(meeting.Id, reportStages);
         Task<PersistedMeeting> notes;
         lock (_notesGate)
         {
-            _writingNotes.Add(meeting.Id);
-            notes = WriteNotesAfterAsync(_notesQueue, meeting, settings, reportStages, token);
+            _writingNotes.Add(run);
+            notes = WriteNotesAfterAsync(_notesQueue, meeting, settings, run, token);
             _notesQueue = notes;
         }
         RaiseChanged();
         return notes;
     }
 
+    /// <summary>
+    /// One queued write of a meeting's notes. Tracked by run, not by meeting: a meeting resumed
+    /// while its last run's automation is finishing queues a second run of its own.
+    /// </summary>
+    private sealed class NotesRun(string meetingId, bool reportStages)
+    {
+        public string MeetingId { get; } = meetingId;
+        public bool ReportStages { get; } = reportStages;
+    }
+
     private async Task<PersistedMeeting> WriteNotesAfterAsync(
         Task previous,
         PersistedMeeting meeting,
         MuesliSettings settings,
-        bool reportStages,
+        NotesRun run,
         CancellationToken cancellationToken)
     {
         // Return to the caller (and out of the queue lock) before any work runs.
@@ -451,7 +469,7 @@ public sealed class WinUiMeetingContext : IDisposable
         catch { /* the previous meeting's failure was logged there */ }
         try
         {
-            return await FinalizeMeetingAsync(meeting, settings, reportStages, cancellationToken);
+            return await FinalizeMeetingAsync(meeting, settings, run, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -463,11 +481,23 @@ public sealed class WinUiMeetingContext : IDisposable
         }
         finally
         {
-            if (!reportStages) NotesStage = "";
-            lock (_notesGate) _writingNotes.Remove(meeting.Id);
-            if (Volatile.Read(ref _disposed) == 0) RaiseChanged();
+            EndNotes(run);
         }
         return Volatile.Read(ref _disposed) == 0 ? _library.FindMeeting(meeting.Id) ?? meeting : meeting;
+    }
+
+    /// <summary>
+    /// The run's notes are saved (or will not be): the meeting page, the pill and quitting stop
+    /// waiting. Runs before post-meeting automation, which can take a minute and needs nothing from
+    /// them; the run stays in the queue until the automation is done.
+    /// </summary>
+    private void EndNotes(NotesRun run)
+    {
+        bool ended;
+        lock (_notesGate) ended = _writingNotes.Remove(run);
+        if (!ended) return;
+        if (!run.ReportStages) NotesStage = "";
+        if (Volatile.Read(ref _disposed) == 0) RaiseChanged();
     }
 
     private async Task ApplyRecordingChoiceAsync(
@@ -738,10 +768,24 @@ public sealed class WinUiMeetingContext : IDisposable
 
     public async Task PreserveForShutdownAsync()
     {
-        if (Volatile.Read(ref _disposed) == 0)
+        if (Volatile.Read(ref _disposed) != 0) return;
+        await _coordinator.PreserveForShutdownAsync();
+
+        // Quitting stops the notes. Audio the user already declined (or the Never setting rejected)
+        // waits for those notes before it is removed, so it is removed here, while the library is
+        // still open; disposal would skip it. An unanswered question keeps the audio, as on macOS.
+        _lifetime.Cancel();
+        Task[] answered;
+        lock (_notesGate)
         {
-            await _coordinator.PreserveForShutdownAsync();
+            answered = _recordingChoices
+                .Where(choice => choice.Answer.IsCompleted && !choice.Applied.IsCompleted)
+                .Select(choice => choice.Applied)
+                .ToArray();
         }
+        if (answered.Length == 0) return;
+        // Cancelled notes end within moments; the bound only keeps a stuck file from holding Quit.
+        await Task.WhenAny(Task.WhenAll(answered), Task.Delay(TimeSpan.FromSeconds(10)));
     }
 
     public void Dispose()
@@ -809,13 +853,13 @@ public sealed class WinUiMeetingContext : IDisposable
     private async Task<PersistedMeeting> FinalizeMeetingAsync(
         PersistedMeeting meeting,
         MuesliSettings settings,
-        bool reportStages,
+        NotesRun run,
         CancellationToken cancellationToken)
     {
         // An import waits for its notes, so they are its own stages; notes after a Stop have theirs.
         void Stage(MeetingProcessingStage stage)
         {
-            if (reportStages) SetStage(stage);
+            if (run.ReportStages) SetStage(stage);
             else SetNotesStage(stage);
         }
 
@@ -872,6 +916,8 @@ public sealed class WinUiMeetingContext : IDisposable
             settings.MeetingSummaryTemplate,
             generatedTitle);
         SaveMeeting(finalized);
+        // Ended before the notice, so View Notes opens a page that is no longer waiting.
+        EndNotes(run);
         RaiseMeetingCompleted(finalized);
         var automationOptions = PostMeetingAutomationOptions.FromSettings(settings);
         if (finalized.SessionState == MeetingSessionState.Completed &&
