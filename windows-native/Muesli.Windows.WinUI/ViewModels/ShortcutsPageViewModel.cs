@@ -62,11 +62,14 @@ public partial class ShortcutsPageViewModel(
     public bool IsHoldToTalk => !IsPressToToggle;
 
     /// <summary>macOS "Push to talk dictation": the shortcut is listened for.</summary>
-    [NotifyPropertyChangedFor(nameof(CanEditDictationShortcut), nameof(CanEditHoldThreshold))]
+    [NotifyPropertyChangedFor(nameof(CanEditDictationShortcut), nameof(CanEditHoldThreshold), nameof(CanChangeDictationShortcut))]
     [ObservableProperty] public partial bool PushToTalkEnabled { get; private set; } = true;
 
     /// <summary>As on macOS, a switched-off shortcut's controls are dimmed until it is on again.</summary>
     public bool CanEditDictationShortcut => PushToTalkEnabled && !IsCapturing;
+
+    /// <summary>The change button also cancels its own capture, so only a meeting capture disables it.</summary>
+    public bool CanChangeDictationShortcut => PushToTalkEnabled && !IsCapturingMeeting;
 
     public bool CanEditHoldThreshold => PushToTalkEnabled && !IsCapturing;
 
@@ -127,6 +130,7 @@ public partial class ShortcutsPageViewModel(
     {
         OnPropertyChanged(nameof(CanEditDictationShortcut));
         OnPropertyChanged(nameof(CanEditHoldThreshold));
+        OnPropertyChanged(nameof(CanChangeDictationShortcut));
         RefreshCanReset();
     }
 

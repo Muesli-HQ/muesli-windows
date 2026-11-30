@@ -103,9 +103,8 @@
                             </Grid>
                             <Button x:Name="ChangePushToTalkButton" Grid.Column="1"
                                     Click="ChangeShortcut_Click"
-                                    IsEnabled="{x:Bind ViewModel.PushToTalkEnabled, Mode=OneWay}"
                                     Content="{x:Bind ViewModel.CapturePrompt, Mode=OneWay}"
-                                    IsEnabled="{x:Bind local:ShortcutsPage.Not(ViewModel.IsCapturingMeeting), Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.CanChangeDictationShortcut, Mode=OneWay}"
                                     Style="{StaticResource ShortcutLinkStyle}"
                                     AutomationProperties.Name="Change push-to-talk shortcut"
                                     AutomationProperties.AutomationId="ChangePushToTalkButton"
