@@ -75,9 +75,15 @@ public sealed class DictationAudioQuieting(IMediaPlaybackControl? media, ISystem
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (Interlocked.Exchange(ref _muteToken, null) is { } token)
+            // The token is dropped only once the unmute lands, so a failed restore is retried by the
+            // next stop or cancel instead of leaving the speakers muted for good.
+            if (_muteToken is { } token)
             {
-                try { output?.Restore(token); }
+                try
+                {
+                    output?.Restore(token);
+                    _muteToken = null;
+                }
                 catch (Exception exception) { report?.Invoke("Could not restore system audio after dictation.", exception); }
             }
 

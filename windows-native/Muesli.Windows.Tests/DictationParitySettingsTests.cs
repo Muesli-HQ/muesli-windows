@@ -136,6 +136,21 @@ public sealed class DictationParitySettingsTests
         Assert.Equal(0, output.RestoreCalls);
     }
 
+    [Fact]
+    public void A_failed_unmute_is_retried_by_the_next_restore()
+    {
+        var output = new FakeOutput { FailRestores = 1 };
+        var quieting = new DictationAudioQuieting(null, output, (_, _) => { });
+
+        quieting.BeginAsync(false, true, false).GetAwaiter().GetResult();
+        quieting.RestoreAsync().GetAwaiter().GetResult();
+        Assert.True(output.Muted);
+
+        quieting.RestoreAsync().GetAwaiter().GetResult();
+        Assert.False(output.Muted);
+        Assert.Equal(2, output.RestoreCalls);
+    }
+
     [Theory]
     [InlineData(true, false)] // a meeting is recording that audio on purpose
     [InlineData(false, true)] // nothing on headphones reaches the microphone
@@ -222,9 +237,12 @@ public sealed class DictationParitySettingsTests
             return "speakers";
         }
 
+        public int FailRestores { get; set; }
+
         public void Restore(object token)
         {
             RestoreCalls++;
+            if (FailRestores-- > 0) throw new InvalidOperationException("endpoint gone");
             Muted = false;
         }
     }

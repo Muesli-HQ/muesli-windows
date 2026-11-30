@@ -16,10 +16,17 @@ public sealed class WinUiMediaPlaybackControl : IMediaPlaybackControl
         var paused = new List<object>();
         foreach (var session in manager.GetSessions())
         {
-            if (session.GetPlaybackInfo()?.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) continue;
-            // The session itself, not its app id: one app can expose several sessions, and only the
-            // ones paused here may be played again.
-            if (await session.TryPauseAsync().AsTask().ConfigureAwait(false)) paused.Add(session);
+            try
+            {
+                if (session.GetPlaybackInfo()?.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) continue;
+                // The session itself, not its app id: one app can expose several sessions, and only
+                // the ones paused here may be played again.
+                if (await session.TryPauseAsync().AsTask().ConfigureAwait(false)) paused.Add(session);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // A player closing mid-loop must not lose the sessions already paused before it.
+            }
         }
         return paused;
     }
