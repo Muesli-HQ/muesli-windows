@@ -31,6 +31,8 @@ public sealed class WinUiDictationContext : IDisposable
     private IHostedDictationSession? _hostedSession;
     private volatile DictationTestRoute? _testRoute;
     private volatile bool _testKeyHeld;
+    // A press of a switched-off shortcut, heard only because setup's test step keeps the hook on.
+    private volatile bool _pressIgnored;
     private int _disposed;
 
     // WPF dispatched every shortcut callback with DispatcherPriority.Send, so shortcut down, up,
@@ -115,6 +117,9 @@ public sealed class WinUiDictationContext : IDisposable
                         _testKeyHeld = true;
                         EnqueueHotkeyWork(() => StartTestAsync(route), "test-down");
                     }
+                    // Setup keeps the hook listening for its test step even with the shortcut
+                    // switched off; on every other step a switched-off shortcut never dictates.
+                    else if (!_settings.Load().EnablePushToTalk) _pressIgnored = true;
                     else EnqueueHotkeyWork(() =>
                     {
                         var current = _settings.Load();
@@ -129,6 +134,7 @@ public sealed class WinUiDictationContext : IDisposable
                         _testKeyHeld = false;
                         EnqueueHotkeyWork(() => StopTestAsync(route), "test-up");
                     }
+                    else if (_pressIgnored) _pressIgnored = false;
                     else EnqueueHotkeyWork(() => ExecuteActionAsync(
                         _hotkeyState.KeyUp(_settings.Load().EnableDoubleTapDictation)), "up");
                 },
@@ -163,6 +169,7 @@ public sealed class WinUiDictationContext : IDisposable
                         EnqueueHotkeyWork(CancelCoreAsync, "test-other-key");
                         Post(() => route.Failed("Another key was pressed. Hold only the shortcut to test."));
                     }
+                    else if (_pressIgnored) _pressIgnored = false;
                     else EnqueueHotkeyWork(() => ExecuteActionAsync(_hotkeyState.OtherKeyWhileArmed()), "other-key");
                 });
             IsHotkeyRegistered = true;
