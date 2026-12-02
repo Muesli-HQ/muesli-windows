@@ -119,7 +119,7 @@ public sealed record MeetingDetailPayload : MeetingListRow
         ManualNotes = detail.Note(MeetingNoteKind.Manual) ?? "";
         MicAudioPath = NullIfEmpty(detail.Meeting.Audio.MicrophoneAudioPath);
         SystemAudioPath = NullIfEmpty(detail.Meeting.Audio.SystemAudioPath);
-        SavedRecordingPath = NullIfEmpty(detail.Meeting.Audio.SourcePath);
+        SavedRecordingPath = MeetingPayloadMapping.SingleRecordingPath(detail.Meeting.Audio.SourcePath);
         SelectedTemplatePrompt = NullIfEmpty(template?.Prompt);
         SpeakerAliases = detail.SpeakerAliases.ToDictionary(alias => alias.SpeakerKey, alias => alias.Alias);
     }
@@ -142,11 +142,23 @@ public sealed record MeetingDetailPayload : MeetingListRow
 
 public static class MeetingPayloadMapping
 {
-    public static string CurrentTranscript(MeetingDetail detail)
-    {
-        var edited = detail.Transcript(MeetingTranscriptKind.Edited);
-        return string.IsNullOrWhiteSpace(edited) ? detail.Transcript(MeetingTranscriptKind.Raw) ?? "" : edited;
-    }
+    /// <summary>
+    /// The app's own rule (LibraryHistoryMapper.DisplayedTranscript): an edited transcript wins
+    /// whenever one is stored, even a blank one, so this never shows text the app does not.
+    /// </summary>
+    public static string CurrentTranscript(MeetingDetail detail) =>
+        detail.Transcript(MeetingTranscriptKind.Edited)
+        ?? detail.Transcript(MeetingTranscriptKind.Raw)
+        ?? "";
+
+    /// <summary>
+    /// The app stores a meeting's source as every file it was made from, joined with "; " when
+    /// there are several (a microphone and a system track, or a resumed meeting). Only a single
+    /// file is a path a caller can open; the tracks have their own fields.
+    /// </summary>
+    public static string? SingleRecordingPath(string? sourcePath) =>
+        (sourcePath ?? "").Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            is [var only] ? only : null;
 
     /// <summary>macOS's three values, derived here because Windows stores the notes themselves.</summary>
     public static string NotesState(string? generatedNotes, bool hasTranscript) =>

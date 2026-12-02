@@ -474,6 +474,54 @@ public sealed class MuesliCliTests
     }
 
     [Fact]
+    public void ABlankEditedTranscriptIsShownAsTheAppShowsIt()
+    {
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Meetings.Upsert(Meeting("blanked", 1));
+            store.Meetings.SetTranscript("blanked", MeetingTranscriptKind.Raw, "what the model heard");
+            store.Meetings.SetTranscript("blanked", MeetingTranscriptKind.Edited, " \n");
+        }
+
+        var detail = Run(profile, "meetings", "get", "blanked").Data;
+
+        Assert.Equal(" \n", detail.GetProperty("rawTranscript").GetString());
+        Assert.DoesNotContain("what the model heard", detail.GetRawText());
+    }
+
+    [Fact]
+    public void SavedRecordingPathIsOnlyEverOneFile()
+    {
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Meetings.Upsert(Meeting("imported", 2) with
+            {
+                Audio = new MeetingAudioOwnership { SourcePath = @"C:\calls\import.m4a" }
+            });
+            store.Meetings.Upsert(Meeting("two-tracks", 1) with
+            {
+                Audio = new MeetingAudioOwnership
+                {
+                    SourcePath = @"C:\captures\mic.wav; C:\captures\system.wav",
+                    MicrophoneAudioPath = @"C:\captures\mic.wav",
+                    SystemAudioPath = @"C:\captures\system.wav"
+                }
+            });
+        }
+
+        Assert.Equal(
+            @"C:\calls\import.m4a",
+            Run(profile, "meetings", "get", "imported").Data.GetProperty("savedRecordingPath").GetString());
+
+        var twoTracks = Run(profile, "meetings", "get", "two-tracks").Data;
+        Assert.False(twoTracks.TryGetProperty("savedRecordingPath", out _));
+        Assert.Equal(@"C:\captures\mic.wav", twoTracks.GetProperty("micAudioPath").GetString());
+        Assert.Equal(@"C:\captures\system.wav", twoTracks.GetProperty("systemAudioPath").GetString());
+    }
+
+    [Fact]
     public void SpecNamesTheOptionsThatChooseTheLibrary()
     {
         using var profile = new TestDirectory();
