@@ -268,11 +268,23 @@ public sealed class WinUiDictationContext : IDisposable
         if (_hotkey.GestureEnabled == enabled) return;
         _hotkey.GestureEnabled = enabled;
         _log.Info($"Dictation shortcut {(enabled ? "enabled" : "disabled")}.");
-        // A press the hook already delivered has no release coming; drop it unless it is recording.
-        if (!enabled) EnqueueHotkeyWork(() =>
+        // One rule: switching the shortcut off finishes whatever the shortcut started, because no
+        // further press or release will reach it. A recording (held, hands-free or toggled) is
+        // stopped and pasted as its own stop would; a press still in its activation delay is
+        // dropped. A dictation started from the dashboard or the tray is not the shortcut's.
+        if (!enabled) EnqueueHotkeyWork(async () =>
         {
-            if (!_coordinator.IsRecording && !_coordinator.IsBusy) ResetHotkeyDictationState();
-            return Task.CompletedTask;
+            if (_hotkeyState.State == DictationHotkeyState.Idle || _auxiliarySession)
+            {
+                if (!_coordinator.IsRecording && !_coordinator.IsBusy) ResetHotkeyDictationState();
+            }
+            else if (_hotkeyState.IsArmed)
+            {
+                if (_coordinator.IsRecording) await CancelCoreAsync();
+                else if (!_coordinator.IsBusy) ResetHotkeyDictationState();
+            }
+            else if (_coordinator.IsRecording) await StopAsync();
+            else if (!_coordinator.IsBusy) ResetHotkeyDictationState();
         }, "shortcut-disabled");
         RaiseChanged();
     }

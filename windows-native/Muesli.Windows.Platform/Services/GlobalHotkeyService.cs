@@ -113,12 +113,9 @@ public sealed class GlobalHotkeyService : IDisposable
         {
             _gestureEnabled = value;
             if (value) return;
-            // A shortcut switched off while held still completes its gesture: its release will not
-            // reach this hook any more, so a hold-to-talk dictation would otherwise keep recording.
-            var held = _isDown || (_modifierHold?.IsActive ?? false);
+            // The owner finishes any dictation the gesture started; the hook only forgets the press.
             _isDown = false;
             _modifierHold?.Reset();
-            if (held) _onUp?.Invoke();
         }
     }
 
