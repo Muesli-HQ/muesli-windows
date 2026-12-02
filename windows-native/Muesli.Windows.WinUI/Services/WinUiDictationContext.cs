@@ -804,6 +804,10 @@ public sealed class WinUiDictationContext : IDisposable
             // transcription and cleanup: privacy mode switched on at any point until now keeps this
             // dictation out of history. Its kept audio copy is removed in finally.
             isPrivate = isPrivate || DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
+            // The app it is pasted into, named here rather than at start to keep the start path
+            // short; that window still exists. Null for voice notes and dashboard dictations, which
+            // paste nowhere, and never looked up for a private dictation.
+            var app = isPrivate ? null : WindowAppResolver.Resolve(_pasteTarget);
             if (!isPrivate)
             {
                 _library.History.AppendDictation(new PersistedDictation(
@@ -811,7 +815,9 @@ public sealed class WinUiDictationContext : IDisposable
                     DateTime.Now,
                     text,
                     result.DurationMs,
-                    hostedText ? HostedDictationTranscriber.ModelLabel(result) : _coordinator.ModelId));
+                    hostedText ? HostedDictationTranscriber.ModelLabel(result) : _coordinator.ModelId,
+                    app?.Id,
+                    app?.Name));
                 persisted = true;
             }
             analyticsOutcome = AnalyticsOutcome.Success;

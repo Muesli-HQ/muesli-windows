@@ -6,7 +6,7 @@ public sealed class SqliteDictationRepository : IDictationRepository
 {
     private const string Columns =
         "id, created_at_utc, updated_at_utc, title, text, duration_ms, model_profile, " +
-        "folder_id, word_count, audio_path, audio_retained";
+        "folder_id, word_count, audio_path, audio_retained, app_id, app_name";
 
     private readonly MuesliDatabase _database;
 
@@ -124,10 +124,10 @@ public sealed class SqliteDictationRepository : IDictationRepository
                 """
                 INSERT INTO dictations (
                     id, created_at_utc, updated_at_utc, title, text, duration_ms,
-                    model_profile, folder_id, word_count, audio_path, audio_retained)
+                    model_profile, folder_id, word_count, audio_path, audio_retained, app_id, app_name)
                 VALUES (
                     $id, $createdAt, $updatedAt, $title, $text, $durationMs,
-                    $modelProfile, $folderId, $wordCount, $audioPath, $audioRetained)
+                    $modelProfile, $folderId, $wordCount, $audioPath, $audioRetained, $appId, $appName)
                 ON CONFLICT (id) DO UPDATE SET
                     created_at_utc = excluded.created_at_utc,
                     updated_at_utc = excluded.updated_at_utc,
@@ -138,7 +138,9 @@ public sealed class SqliteDictationRepository : IDictationRepository
                     folder_id = excluded.folder_id,
                     word_count = excluded.word_count,
                     audio_path = excluded.audio_path,
-                    audio_retained = excluded.audio_retained;
+                    audio_retained = excluded.audio_retained,
+                    app_id = excluded.app_id,
+                    app_name = excluded.app_name;
                 """)
             .Bind("$id", dictation.Id)
             .Bind("$createdAt", dictation.CreatedAtUtc)
@@ -151,6 +153,8 @@ public sealed class SqliteDictationRepository : IDictationRepository
             .Bind("$wordCount", dictation.WordCount)
             .Bind("$audioPath", dictation.AudioPath)
             .Bind("$audioRetained", dictation.AudioRetained)
+            .Bind("$appId", dictation.AppId)
+            .Bind("$appName", dictation.AppName)
             .Execute();
         SearchIndexWriter.IndexDictation(connection, dictation.Id);
     }
@@ -176,6 +180,8 @@ public sealed class SqliteDictationRepository : IDictationRepository
             FolderId = reader.Text(7),
             WordCount = reader.Int32(8),
             AudioPath = reader.Text(9),
-            AudioRetained = reader.Flag(10)
+            AudioRetained = reader.Flag(10),
+            AppId = reader.Text(11),
+            AppName = reader.Text(12)
         };
 }
