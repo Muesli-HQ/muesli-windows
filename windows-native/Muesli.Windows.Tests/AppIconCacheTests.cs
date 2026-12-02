@@ -85,6 +85,35 @@ public sealed class AppIconCacheTests
     }
 
     [Fact]
+    public void A_store_app_keeps_its_package_logo_once_even_when_the_logo_file_is_old()
+    {
+        using var directory = new TestDirectory();
+        var package = directory.File("WhatsApp_1.0_x64");
+        Directory.CreateDirectory(Path.Combine(package, "Assets"));
+        File.WriteAllText(Path.Combine(package, "AppxManifest.xml"), """
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+                     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+              <Applications>
+                <Application Id="App" Executable="WhatsApp.exe">
+                  <uap:VisualElements Square44x44Logo="Assets\AppList.png" />
+                </Application>
+              </Applications>
+            </Package>
+            """);
+        var executable = Path.Combine(package, "WhatsApp.exe");
+        File.WriteAllBytes(executable, []);
+        var logo = Path.Combine(package, "Assets", "AppList.targetsize-48_altform-unplated.png");
+        File.WriteAllBytes(logo, [0x89, (byte)'P', (byte)'N', (byte)'G', 1, 2, 3]);
+        File.SetLastWriteTimeUtc(logo, DateTime.UtcNow.AddYears(-1));
+        var cache = new AppIconCache(directory.File("app-icons"));
+        var app = new DictationApp("whatsapp", "WhatsApp", executable);
+
+        Assert.True(cache.Save(app));
+        Assert.Equal(File.ReadAllBytes(logo), File.ReadAllBytes(cache.PathFor("whatsapp")!));
+        Assert.False(cache.Save(app));
+    }
+
+    [Fact]
     public void An_app_without_a_known_executable_saves_nothing()
     {
         using var directory = new TestDirectory();

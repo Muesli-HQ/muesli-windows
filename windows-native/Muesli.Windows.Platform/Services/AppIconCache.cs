@@ -44,6 +44,9 @@ public sealed class AppIconCache(string directory)
             try
             {
                 if (!WriteIcon(app.ExecutablePath, temporary)) return false;
+                // A copied package logo keeps the logo's own date, which would make it look stale
+                // and be copied again on every dictation; the refresh is timed from when it was kept.
+                File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow);
                 File.Move(temporary, destination, overwrite: true);
                 return true;
             }
