@@ -34,7 +34,19 @@ public static class CliApp
             ["muesli-cli dictations get <id from dictations list>"])
     ];
 
-    public static SpecPayload Spec { get; } = new(Commands);
+    // The usage strings above are the macOS tool's, which leaves these out of most of them. A
+    // client that learns the tool from `spec` alone still has to be able to find them.
+    private static readonly SpecOptionPayload[] GlobalOptions =
+    [
+        new("--db-path", "--db-path <path>",
+            "Read this database file. Accepted by every command; overrides MUESLI_DB_PATH."),
+        new("--support-dir", "--support-dir <dir>",
+            "Read the library in this profile folder (its data\\muesli.db). Accepted by every command; overrides MUESLI_SUPPORT_DIR."),
+        new("--profile-root", "--profile-root <dir>",
+            "The app's own name for --support-dir.")
+    ];
+
+    public static SpecPayload Spec { get; } = new(Commands, GlobalOptions);
 
     public static int Run(IReadOnlyList<string> arguments, TextWriter stdout, CliHost host)
     {
@@ -112,21 +124,31 @@ public static class CliApp
                 NoPositionals(arguments);
                 return (Spec, []);
             case "info":
+            {
                 NoPositionals(arguments);
+                var exists = CliLibraryLocation.Probe(location.DatabasePath, host.ReadAttributes, out var problem);
                 return (new InfoPayload
                 {
                     SupportDirectory = location.SupportDirectory,
                     DatabasePath = location.DatabasePath,
-                    DatabaseExists = location.DatabaseExists,
+                    DatabaseExists = exists,
                     ExecutablePath = host.ExecutablePath,
                     AppVersion = host.AppVersion
-                }, []);
+                }, problem is null ? [] : [problem]);
+            }
             case "meetings list":
             {
                 NoPositionals(arguments);
                 var limit = Limit(arguments);
                 var folderId = arguments.Option("--folder-id");
-                return List(location, store => store.Meetings
+                if (folderId is not null && string.IsNullOrWhiteSpace(folderId))
+                {
+                    throw CliException.InvalidInput(
+                        "--folder-id was given an empty value.",
+                        "Pass a folder ID, or leave the option out to list every meeting.");
+                }
+
+                return List(location, host, store => store.Meetings
                     .List(new MeetingQuery { Limit = limit, FolderId = folderId, FilterByFolder = folderId is not null })
                     .Select(meeting => MeetingRow(store, meeting))
                     .ToList());
@@ -135,7 +157,7 @@ public static class CliApp
             {
                 NoPositionals(arguments);
                 var limit = Limit(arguments);
-                return List(location, store => store.Dictations
+                return List(location, host, store => store.Dictations
                     .List(new DictationQuery { Limit = limit })
                     .Select(dictation => new DictationListRow(dictation))
                     .ToList());
@@ -143,7 +165,7 @@ public static class CliApp
             case "meetings get":
             {
                 var id = SingleId(arguments, "meeting");
-                return (Read(RequireLibrary(location), store =>
+                return (Read(RequireLibrary(location, host), store =>
                 {
                     var detail = store.Meetings.FindDetail(id) ?? throw CliException.NotFound(
                         $"No meeting exists with id {id}.",
@@ -154,7 +176,7 @@ public static class CliApp
             case "dictations get":
             {
                 var id = SingleId(arguments, "dictation");
-                return (Read(RequireLibrary(location), store =>
+                return (Read(RequireLibrary(location, host), store =>
                 {
                     var dictation = store.Dictations.Find(id) ?? throw CliException.NotFound(
                         $"No dictation exists with id {id}.",
@@ -173,24 +195,41 @@ public static class CliApp
     /// </summary>
     private static (object Data, IReadOnlyList<string> Warnings) List<T>(
         CliLibraryLocation location,
+        CliHost host,
         Func<MuesliPersistenceStore, List<T>> read) =>
-        location.DatabaseExists
+        Exists(location, host)
             ? (Read(location, read), [])
             : (new List<T>(), ["No muesli database exists at the resolved path."]);
 
-    private static CliLibraryLocation RequireLibrary(CliLibraryLocation location) =>
-        location.DatabaseExists
+    private static CliLibraryLocation RequireLibrary(CliLibraryLocation location, CliHost host) =>
+        Exists(location, host)
             ? location
             : throw CliException.DatabaseUnavailable(
                 "No muesli database exists at the resolved path.",
                 "Launch Muesli once or pass --db-path/--support-dir to point at the correct data directory.");
 
+    /// <summary>
+    /// False only when the library is really not there. One that is there but cannot be looked at
+    /// is an error, never an empty library.
+    /// </summary>
+    private static bool Exists(CliLibraryLocation location, CliHost host)
+    {
+        var exists = CliLibraryLocation.Probe(location.DatabasePath, host.ReadAttributes, out var problem);
+        return problem is null
+            ? exists
+            : throw CliException.DatabaseUnavailable(
+                problem,
+                "Check the path and that this account may read it, or pass --db-path/--support-dir.");
+    }
+
     private static T Read<T>(CliLibraryLocation location, Func<MuesliPersistenceStore, T> read)
     {
         try
         {
+            // One snapshot per command: the app may commit between the queries a single answer
+            // is built from, and the answer must still describe one state of the library.
             using var store = MuesliPersistenceStore.OpenReadOnly(location.DatabasePath);
-            return read(store);
+            return store.ReadSnapshot(() => read(store));
         }
         catch (PersistenceSchemaException exception)
         {

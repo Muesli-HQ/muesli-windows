@@ -377,6 +377,114 @@ public sealed class MuesliCliTests
         Assert.Equal(0, new FileInfo(DatabasePath(profile)).Length);
     }
 
+    [Theory]
+    [InlineData("--db-path")]
+    [InlineData("--support-dir")]
+    [InlineData("--profile-root")]
+    public void AnEmptyLibraryOptionIsInvalidInputAndNeverFallsBackToAnotherLibrary(string option)
+    {
+        // What a script gets from `--db-path "$UNSET"`. The default profile here has records, so
+        // falling through to it would answer with the wrong library.
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Dictations.Upsert(new DictationRecord { Id = "d1", CreatedAtUtc = Anchor, UpdatedAtUtc = Anchor, Text = "private" });
+        }
+
+        foreach (var arguments in new[] { new[] { option, "" }, [$"{option}="], [option, "  "] })
+        {
+            var result = Run(profile, ["dictations", "list", .. arguments]);
+
+            Assert.Equal(4, result.ExitCode);
+            Assert.Equal("invalid_input", result.Error.GetProperty("code").GetString());
+            Assert.DoesNotContain("private", result.Text);
+        }
+
+        Assert.Equal(4, Run(profile, "meetings", "list", "--folder-id", "").ExitCode);
+    }
+
+    [Fact]
+    public void ALibraryThatCannotBeLookedAtIsAnErrorAndNotAnEmptyLibrary()
+    {
+        using var profile = new TestDirectory();
+        Func<string, FileAttributes> denied = _ => throw new UnauthorizedAccessException("Access to the path is denied.");
+
+        foreach (var arguments in new[] { new[] { "meetings", "list" }, ["dictations", "list"], ["meetings", "get", "m1"] })
+        {
+            var result = Run(profile, denied, arguments);
+
+            Assert.Equal(5, result.ExitCode);
+            Assert.Equal("database_unavailable", result.Error.GetProperty("code").GetString());
+            Assert.Contains("cannot be read", result.Error.GetProperty("message").GetString());
+        }
+
+        // info still answers, and says why it cannot vouch for the library.
+        var info = Run(profile, denied, "info");
+        Assert.Equal(0, info.ExitCode);
+        Assert.False(info.Data.GetProperty("databaseExists").GetBoolean());
+        Assert.Contains("cannot be read", Assert.Single(info.Meta.GetProperty("warnings").EnumerateArray()).GetString());
+
+        // A folder where the database should be is not a missing library either.
+        Directory.CreateDirectory(DatabasePath(profile));
+        Assert.Equal(5, Run(profile, "dictations", "list").ExitCode);
+    }
+
+    [Fact]
+    public void OneAnswerIsReadFromOneStateOfTheLibrary()
+    {
+        using var profile = new TestDirectory();
+        using var app = MuesliPersistenceStore.Open(DatabasePath(profile));
+        app.Dictations.Upsert(new DictationRecord { Id = "d1", CreatedAtUtc = Anchor, UpdatedAtUtc = Anchor, Text = "first" });
+        using var reader = MuesliPersistenceStore.OpenReadOnly(DatabasePath(profile));
+
+        var (before, after) = reader.ReadSnapshot(() =>
+        {
+            var first = reader.Dictations.Count();
+
+            // The app commits in the middle of the reader's answer.
+            app.Dictations.Upsert(new DictationRecord { Id = "d2", CreatedAtUtc = Anchor, UpdatedAtUtc = Anchor, Text = "second" });
+            return (first, reader.Dictations.Count());
+        });
+
+        Assert.Equal((1, 1), (before, after));
+
+        // The snapshot ends with the answer: the next read sees the write, and nothing is held.
+        Assert.Equal(2, reader.Dictations.Count());
+        Assert.Equal(2, Run(profile, "dictations", "list").Data.GetArrayLength());
+    }
+
+    [Fact]
+    public void AMeetingWhoseCustomTemplateWasDeletedIsStillCustom()
+    {
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Meetings.Upsert(Meeting("deleted-template", 2) with { TemplateName = "Board prep" });
+            store.Meetings.Upsert(Meeting("built-in", 1) with
+            {
+                TemplateName = Muesli.Windows.Services.MeetingSummaryService.BuiltInTemplateNames[0]
+            });
+        }
+
+        var rows = Run(profile, "meetings", "list").Data;
+
+        Assert.Equal("custom", rows[0].GetProperty("selectedTemplateKind").GetString());
+        Assert.Equal("", rows[0].GetProperty("selectedTemplateID").GetString());
+        Assert.Equal("builtin", rows[1].GetProperty("selectedTemplateKind").GetString());
+    }
+
+    [Fact]
+    public void SpecNamesTheOptionsThatChooseTheLibrary()
+    {
+        using var profile = new TestDirectory();
+
+        var options = Run(profile, "spec").Data.GetProperty("globalOptions");
+
+        Assert.Equal(
+            CliArguments.LibraryOptions,
+            options.EnumerateArray().Select(option => option.GetProperty("name").GetString()));
+    }
+
     [Fact]
     public void AReadOnlyDatabaseRefusesEveryWrite()
     {
@@ -442,10 +550,21 @@ public sealed class MuesliCliTests
     private static CliResult Run(TestDirectory profile, params string[] arguments) =>
         Run(profile, new Dictionary<string, string>(), arguments);
 
-    private static CliResult Run(TestDirectory profile, Dictionary<string, string> variables, params string[] arguments)
+    private static CliResult Run(TestDirectory profile, Func<string, FileAttributes> readAttributes, params string[] arguments) =>
+        Run(profile, new Dictionary<string, string>(), readAttributes, arguments);
+
+    private static CliResult Run(TestDirectory profile, Dictionary<string, string> variables, params string[] arguments) =>
+        Run(profile, variables, File.GetAttributes, arguments);
+
+    private static CliResult Run(
+        TestDirectory profile,
+        Dictionary<string, string> variables,
+        Func<string, FileAttributes> readAttributes,
+        string[] arguments)
     {
         var host = new CliHost
         {
+            ReadAttributes = readAttributes,
             Environment = variables.GetValueOrDefault,
             DefaultProfileRoot = () => profile.Path,
             Now = () => Now,

@@ -13,8 +13,14 @@ public sealed record SpecCommandPayload(
     [property: JsonPropertyName("summary")] string Summary,
     [property: JsonPropertyName("examples")] IReadOnlyList<string> Examples);
 
+public sealed record SpecOptionPayload(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("usage")] string Usage,
+    [property: JsonPropertyName("summary")] string Summary);
+
 public sealed record SpecPayload(
-    [property: JsonPropertyName("commands")] IReadOnlyList<SpecCommandPayload> Commands)
+    [property: JsonPropertyName("commands")] IReadOnlyList<SpecCommandPayload> Commands,
+    [property: JsonPropertyName("globalOptions")] IReadOnlyList<SpecOptionPayload> GlobalOptions)
 {
     [JsonPropertyName("schemaVersion")]
     public int SchemaVersion => CliOutput.ContractVersion;
@@ -158,8 +164,12 @@ public static class MeetingPayloadMapping
         _ => "recording"
     };
 
+    /// <summary>
+    /// A meeting keeps its template's name after the template is renamed or deleted, so a name
+    /// with no template behind it is still a custom one unless it is one of the built-ins.
+    /// </summary>
     public static string TemplateKind(string templateName, TemplateRecord? template) =>
-        template is not null ? "custom"
-        : string.IsNullOrWhiteSpace(templateName) ? "auto"
-        : "builtin";
+        string.IsNullOrWhiteSpace(templateName) ? "auto"
+        : template is null && MeetingSummaryService.IsBuiltInTemplate(templateName) ? "builtin"
+        : "custom";
 }

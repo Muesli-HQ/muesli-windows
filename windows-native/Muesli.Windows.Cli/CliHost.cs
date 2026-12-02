@@ -17,6 +17,12 @@ public sealed record CliHost
 
     public required Func<DateTimeOffset> Now { get; init; }
 
+    /// <summary>
+    /// Reads a path's attributes, throwing as <see cref="File.GetAttributes(string)"/> does. It is
+    /// how the tool tells a missing library from one it is not allowed to see.
+    /// </summary>
+    public Func<string, FileAttributes> ReadAttributes { get; init; } = File.GetAttributes;
+
     public required string ExecutablePath { get; init; }
 
     public required string AppVersion { get; init; }

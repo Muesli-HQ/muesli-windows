@@ -79,6 +79,12 @@ public sealed class MuesliPersistenceStore : IDisposable
     /// </summary>
     public IPersistenceTransaction BeginTransaction() => Database.BeginTransaction();
 
+    /// <summary>
+    /// Runs reads across any number of repositories against one committed state of the library.
+    /// See <see cref="MuesliDatabase.ReadSnapshot{T}"/>.
+    /// </summary>
+    public T ReadSnapshot<T>(Func<T> work) => Database.ReadSnapshot(work);
+
     public void Dispose()
     {
         if (_disposed)

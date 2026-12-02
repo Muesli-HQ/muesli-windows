@@ -317,6 +317,39 @@ public sealed class MuesliDatabase : IDisposable
     }
 
     /// <summary>
+    /// Runs every repository read <paramref name="work"/> makes against one committed state of
+    /// the library. Without it each query sees whatever was committed when it ran, so an answer
+    /// built from several queries (a meeting, then its notes) can straddle a write made by
+    /// another process. The transaction is deferred and never commits anything, so it is as
+    /// valid on a read-only database as on the app's own.
+    /// </summary>
+    public T ReadSnapshot<T>(Func<T> work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            if (_ambient is not null || _inReadSnapshot)
+            {
+                return work();
+            }
+
+            using var transaction = _connection.BeginTransaction(deferred: true);
+            _inReadSnapshot = true;
+            try
+            {
+                return work();
+            }
+            finally
+            {
+                _inReadSnapshot = false;
+            }
+        }
+    }
+
+    private bool _inReadSnapshot;
+
+    /// <summary>
     /// Runs <paramref name="work"/> inside the ambient transaction if there is one, and otherwise
     /// inside a transaction of its own. Multi-statement writes are therefore atomic by default.
     /// </summary>
