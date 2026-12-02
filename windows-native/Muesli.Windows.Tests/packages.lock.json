@@ -411,6 +411,12 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "muesli-cli": {
+        "type": "Project",
+        "dependencies": {
+          "Muesli.Windows.Core": "[0.1.1, )"
+        }
+      },
       "muesli.windows.core": {
         "type": "Project",
         "dependencies": {

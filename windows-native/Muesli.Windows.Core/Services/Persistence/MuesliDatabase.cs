@@ -62,10 +62,15 @@ public sealed class MuesliDatabase : IDisposable
     private AmbientTransaction? _ambient;
     private bool _disposed;
 
-    private MuesliDatabase(SqliteConnection connection, string databasePath, bool isFileDatabase)
+    private MuesliDatabase(
+        SqliteConnection connection,
+        string databasePath,
+        bool isFileDatabase,
+        bool isReadOnly = false)
     {
         _connection = connection;
         _isFileDatabase = isFileDatabase;
+        IsReadOnly = isReadOnly;
         DatabasePath = databasePath;
     }
 
@@ -73,6 +78,9 @@ public sealed class MuesliDatabase : IDisposable
     public string DatabasePath { get; }
 
     public bool IsFileDatabase => _isFileDatabase;
+
+    /// <summary>True for a database opened with <see cref="OpenReadOnly"/>; every write is refused.</summary>
+    public bool IsReadOnly { get; }
 
     public int SchemaVersion => Read(SchemaMigrator.ReadVersion);
 
@@ -105,6 +113,69 @@ public sealed class MuesliDatabase : IDisposable
         };
 
         return Create(builder.ToString(), fullPath, isFileDatabase: true, mustBeInitialized: !create);
+    }
+
+    /// <summary>
+    /// Opens an existing library for reading only, for a process that is not the app (the command
+    /// line tool). Nothing about the file is changed: no directory is created, no journal mode is
+    /// set, and no migration runs, so it is safe beside a running app, which stays the only writer.
+    /// <para>
+    /// Because nothing is migrated, the schema must be exactly the one this build understands. A
+    /// newer one is refused like everywhere else; an older one is refused too, since the
+    /// repositories' queries assume the current tables, and only the app may upgrade a library.
+    /// </para>
+    /// </summary>
+    public static MuesliDatabase OpenReadOnly(string databasePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        var fullPath = Path.GetFullPath(databasePath);
+        if (!File.Exists(fullPath))
+        {
+            throw new PersistenceException($"No database exists at '{fullPath}'.");
+        }
+
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = fullPath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false
+        };
+
+        var connection = new SqliteConnection(builder.ToString());
+        try
+        {
+            connection.Open();
+            var version = SchemaMigrator.ReadVersion(connection);
+            if (version == 0)
+            {
+                throw new PersistenceException(
+                    "The database file exists but is empty or was never initialized.");
+            }
+
+            RejectForeignDatabase(connection);
+            if (version < PersistenceSchema.CurrentVersion)
+            {
+                throw new PersistenceSchemaException(
+                    $"The database is at schema version {version}, which is older than the version " +
+                    $"{PersistenceSchema.CurrentVersion} this build reads. Open Muesli once to update it.");
+            }
+
+            // A connection setting, not a change to the file: wait for the app's writer rather
+            // than fail the instant a read overlaps a checkpoint.
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "PRAGMA busy_timeout=5000;";
+                command.ExecuteNonQuery();
+            }
+
+            return new MuesliDatabase(connection, fullPath, isFileDatabase: true, isReadOnly: true);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     /// <summary>A private in-memory database that lives exactly as long as this object.</summary>
@@ -206,6 +277,7 @@ public sealed class MuesliDatabase : IDisposable
         try
         {
             ThrowIfDisposed();
+            ThrowIfReadOnly();
             if (_ambient is not null)
             {
                 return new JoinedTransaction(_ambient, _gate);
@@ -253,6 +325,7 @@ public sealed class MuesliDatabase : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
+            ThrowIfReadOnly();
             if (_ambient is not null)
             {
                 return work(_connection);
@@ -283,6 +356,7 @@ public sealed class MuesliDatabase : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
+            ThrowIfReadOnly();
             using var command = _connection.CreateCommand();
             command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
             command.ExecuteNonQuery();
@@ -293,6 +367,14 @@ public sealed class MuesliDatabase : IDisposable
 
     private void ThrowIfDisposed() =>
         ObjectDisposedException.ThrowIf(_disposed, this);
+
+    private void ThrowIfReadOnly()
+    {
+        if (IsReadOnly)
+        {
+            throw new PersistenceException("This database was opened read-only and cannot be written.");
+        }
+    }
 
     public void Dispose()
     {
