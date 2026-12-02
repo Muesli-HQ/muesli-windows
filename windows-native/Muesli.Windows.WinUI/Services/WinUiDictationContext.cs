@@ -63,6 +63,8 @@ public sealed class WinUiDictationContext : IDisposable
         var current = settings.Load();
         _transcription = new NativeTranscriptionClient(current.DictationModelId);
         _coordinator = new DictationCoordinator(_transcription);
+        // Off the stop path: transcription starts at once while media resumes beside it.
+        _coordinator.CaptureEnded += () => _ = Task.Run(_quieting.RestoreAsync);
         _coordinator.LevelChanged += OnRecordingLevelChanged;
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
@@ -697,11 +699,15 @@ public sealed class WinUiDictationContext : IDisposable
     private async Task StopAsync()
     {
         _log.Info($"Dictation stop requested. trace={_captureTraceId ?? "not-started"}; recording={IsRecording}; busy={IsBusy}");
-        // First, before the stop sound and transcription: the user's audio comes back the moment
-        // they stop, even when capture already ended on its own (a microphone unplugged). Nothing is
-        // restored for an auxiliary capture, which never quieted anything.
-        if (!_auxiliarySession) await _quieting.RestoreAsync();
-        if (!_coordinator.IsRecording) return;
+        // The user's audio comes back once the microphone has closed (CaptureEnded), so the end of
+        // the recording never picks up resumed music, and before transcription. A capture that
+        // already ended on its own (a microphone unplugged) has nothing left to record: restore now.
+        // Nothing is restored for an auxiliary capture, which never quieted anything.
+        if (!_coordinator.IsRecording)
+        {
+            if (!_auxiliarySession) await _quieting.RestoreAsync();
+            return;
+        }
         if (_auxiliarySession)
         {
             // A setup test or Computer Use command is stopped by its owner, never saved or pasted.
@@ -870,6 +876,9 @@ public sealed class WinUiDictationContext : IDisposable
         }
         finally
         {
+            // A stop that never reached the microphone (cancelled or failed first) still gives the
+            // audio back; after CaptureEnded this finds nothing left to restore.
+            await _quieting.RestoreAsync();
             // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed): if privacy
             // mode is on now and this dictation's audio copy was kept, it goes.
             if (audioKept && DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode))
