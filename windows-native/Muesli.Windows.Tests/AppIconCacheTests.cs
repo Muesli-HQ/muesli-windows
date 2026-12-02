@@ -1,0 +1,97 @@
+using System.Xml.Linq;
+using Muesli.Windows.Services;
+
+namespace Muesli.Windows.Tests;
+
+/// <summary>The icons kept for the apps dictations are pasted into.</summary>
+public sealed class AppIconCacheTests
+{
+    [Fact]
+    public void A_store_logo_prefers_the_unplated_variant_nearest_the_row_size()
+    {
+        string[] files =
+        [
+            @"C:\pkg\Assets\AppList.png",
+            @"C:\pkg\Assets\AppList.scale-200.png",
+            @"C:\pkg\Assets\AppList.targetsize-24_altform-unplated.png",
+            @"C:\pkg\Assets\AppList.targetsize-48.png",
+            @"C:\pkg\Assets\AppList.targetsize-48_altform-unplated.png",
+            @"C:\pkg\Assets\AppList.targetsize-48_altform-lightunplated.png",
+            @"C:\pkg\Assets\AppList.targetsize-256_altform-unplated.png",
+            @"C:\pkg\Assets\AppList.targetsize-48_contrast-black.png",
+            @"C:\pkg\Assets\AppListWide.targetsize-48.png",
+        ];
+
+        Assert.Equal(@"C:\pkg\Assets\AppList.targetsize-48_altform-unplated.png",
+            AppIconCache.PickPackageLogo(files, "AppList.png", 48));
+    }
+
+    [Fact]
+    public void A_store_logo_falls_back_to_a_scale_then_the_plain_file_and_never_to_high_contrast()
+    {
+        Assert.Equal(@"C:\a\Logo.scale-200.png", AppIconCache.PickPackageLogo(
+            [@"C:\a\Logo.png", @"C:\a\Logo.scale-100.png", @"C:\a\Logo.scale-200.png"], "Logo.png", 48));
+        Assert.Equal(@"C:\a\Logo.png", AppIconCache.PickPackageLogo([@"C:\a\Logo.png"], "Logo.png", 48));
+        Assert.Null(AppIconCache.PickPackageLogo([@"C:\a\Logo.scale-200_contrast-white.png"], "Logo.png", 48));
+    }
+
+    [Fact]
+    public void The_manifest_logo_is_the_one_of_the_application_that_was_pasted_into()
+    {
+        var manifest = XDocument.Parse("""
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+                     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+              <Applications>
+                <Application Id="Helper" Executable="helper.exe">
+                  <uap:VisualElements Square44x44Logo="Assets/Helper.png" />
+                </Application>
+                <Application Id="App" Executable="App\Main.exe">
+                  <uap:VisualElements Square44x44Logo="Assets/Main.png" />
+                </Application>
+              </Applications>
+            </Package>
+            """);
+
+        Assert.Equal(Path.Combine("Assets", "Main.png"), AppIconCache.ManifestLogo(manifest, @"app\main.exe"));
+        Assert.Equal(Path.Combine("Assets", "Helper.png"), AppIconCache.ManifestLogo(manifest, "other.exe"));
+    }
+
+    [Fact]
+    public void Only_a_plain_app_id_names_an_icon_file()
+    {
+        var cache = new AppIconCache(@"C:\profile\app-icons");
+
+        Assert.Equal(@"C:\profile\app-icons\slack.png", cache.PathFor("slack"));
+        Assert.Null(cache.PathFor(null));
+        Assert.Null(cache.PathFor("Slack"));
+        Assert.Null(cache.PathFor(@"..\settings"));
+        Assert.Null(cache.PathFor(".."));
+    }
+
+    [Fact]
+    public void An_executable_icon_is_saved_once_as_a_png()
+    {
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        Assert.True(File.Exists(explorer));
+        using var directory = new TestDirectory();
+        var cache = new AppIconCache(directory.File("app-icons"));
+        var app = DictationApps.FromExecutable(explorer, "Windows Explorer", null)!;
+
+        Assert.True(cache.Save(app));
+        var saved = File.ReadAllBytes(cache.PathFor("explorer")!);
+        Assert.Equal([0x89, (byte)'P', (byte)'N', (byte)'G'], saved[..4]);
+        Assert.False(cache.Save(app));
+        Assert.Empty(Directory.GetFiles(directory.File("app-icons"), "*.tmp"));
+    }
+
+    [Fact]
+    public void An_app_without_a_known_executable_saves_nothing()
+    {
+        using var directory = new TestDirectory();
+        var cache = new AppIconCache(directory.File("app-icons"));
+
+        Assert.False(cache.Save(new DictationApp("slack", "Slack")));
+        Assert.False(cache.Save(new DictationApp("missing", "Missing", @"C:\does-not-exist\missing.exe")));
+        Assert.False(Directory.Exists(directory.File("app-icons")) && Directory.GetFiles(directory.File("app-icons")).Length > 0);
+    }
+}

@@ -250,6 +250,7 @@ public partial class App : Application
         TrackTheme(Window);
         DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         UiDispatcher = new WinUiDispatcher(DispatcherQueue);
+        AppIcons.Initialize(new AppIconCache(Path.Combine(Library.Profile.RootDirectory, "app-icons")), DispatcherQueue);
         Settings.Changed += (_, settings) => DispatcherQueue.TryEnqueue(() => Themes.AccentPalette.Apply(settings.RecordingColorHex));
         _desktopInstance.StartListening(() => UiDispatcher.TryEnqueue(() => ((MainWindow)Window).ShowDashboard()));
         Meetings = new WinUiMeetingContext(Library, Settings, UiDispatcher);

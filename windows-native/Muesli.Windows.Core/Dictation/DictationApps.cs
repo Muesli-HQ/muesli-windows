@@ -2,8 +2,11 @@ using System.IO;
 
 namespace Muesli.Windows.Services;
 
-/// <summary>The app a dictation was pasted into, as stored on the dictation (schema 2).</summary>
-public sealed record DictationApp(string Id, string Name);
+/// <summary>
+/// The app a dictation was pasted into, as stored on the dictation (schema 2). The executable path
+/// is carried only while the dictation is saved, so the app's icon can be kept; it is never stored.
+/// </summary>
+public sealed record DictationApp(string Id, string Name, string? ExecutablePath = null);
 
 /// <summary>
 /// How the receiving app is named. The id is the executable's file name, lower case and without
@@ -31,6 +34,6 @@ public static class DictationApps
     {
         if (NormalizeId(executablePath) is not { } id) return null;
         var name = NormalizeName(fileDescription) ?? NormalizeName(productName) ?? Path.GetFileNameWithoutExtension(executablePath!.Trim());
-        return new DictationApp(id, name);
+        return new DictationApp(id, name, executablePath!.Trim());
     }
 }

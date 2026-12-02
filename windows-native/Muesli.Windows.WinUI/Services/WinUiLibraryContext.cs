@@ -277,7 +277,9 @@ public sealed class WinUiLibraryContext : IDisposable
                 item.DurationMs,
                 item.ModelProfile,
                 null,
-                item.Id))
+                item.Id,
+                item.AppId,
+                item.AppName))
             .Concat(meetings.Select(item => new WinUiTimelineEntry(
                 WinUiTimelineKind.Meeting,
                 item.CreatedAt,
@@ -345,7 +347,9 @@ public sealed record WinUiTimelineEntry(
     int DurationMs,
     string ModelProfile,
     string? Status,
-    string Id)
+    string Id,
+    string? AppId = null,
+    string? AppName = null)
 {
     public bool IsMeeting => Kind == WinUiTimelineKind.Meeting;
 

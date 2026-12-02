@@ -192,7 +192,13 @@
                                                         so trimming works (P2-03).
                                                     -->
                                                     <Grid>
-                                                        <Grid ColumnDefinitions="80,*" ColumnSpacing="20" Padding="20,16">
+                                                        <Grid ColumnDefinitions="80,*,Auto" ColumnSpacing="20" Padding="20,16">
+                                                            <!-- macOS DictationRowView: the icon of the app the dictation was pasted into, on the right. -->
+                                                            <Image Grid.Column="2" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                                   Source="{x:Bind svc:AppIcons.Source(AppId)}"
+                                                                   Visibility="{x:Bind svc:AppIcons.Visibility(AppId)}"
+                                                                   ToolTipService.ToolTip="{x:Bind svc:AppIcons.Description(AppName)}"
+                                                                   AutomationProperties.Name="{x:Bind svc:AppIcons.Description(AppName)}" />
                                                             <TextBlock Text="{x:Bind TimeLabel}" Style="{StaticResource MuesliTimestampStyle}" FontWeight="Medium" VerticalAlignment="Top" Margin="0,2,0,0" />
                                                             <!-- Dictation: the row is its own text, at reading size, up to three lines. -->
                                                             <TextBlock Grid.Column="1"

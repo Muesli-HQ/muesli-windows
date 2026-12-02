@@ -819,6 +819,8 @@ public sealed class WinUiDictationContext : IDisposable
                     app?.Id,
                     app?.Name));
                 persisted = true;
+                // Its icon is kept on a worker thread, off the way to the paste.
+                AppIcons.Remember(app);
             }
             analyticsOutcome = AnalyticsOutcome.Success;
             persistenceMs = stageStarted.ElapsedMilliseconds;
