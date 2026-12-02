@@ -69,6 +69,7 @@ internal sealed class FloatingIndicatorWindow : Window
     private bool _highContrast;
     private bool _handsFree;
     private bool _pressToToggle;
+    private bool _showHotkeyHint = true;
     private bool _minimalStyle;
     private string _recordingAccentHex = "1e1e2e";
     private string _hotkeyLabel = "shortcut";
@@ -280,6 +281,7 @@ internal sealed class FloatingIndicatorWindow : Window
         _visible = snapshot.Visible;
         _handsFree = snapshot.HandsFree;
         _pressToToggle = snapshot.PressToToggle;
+        _showHotkeyHint = snapshot.ShowHotkeyHint;
         _minimalStyle = string.Equals(snapshot.IndicatorStyle, "minimal", StringComparison.OrdinalIgnoreCase);
         _hotkeyLabel = string.IsNullOrWhiteSpace(snapshot.HotkeyLabel) ? "shortcut" : snapshot.HotkeyLabel;
         _recordingAccentHex = string.IsNullOrWhiteSpace(snapshot.RecordingColorHex) ? "1e1e2e" : snapshot.RecordingColorHex;
@@ -334,20 +336,22 @@ internal sealed class FloatingIndicatorWindow : Window
 
     private void Render()
     {
+        // With the shortcut hint off, hovering the idle pill brightens it but does not widen it.
+        var expanded = _hovered && (_state != FloatingIndicatorState.Idle || _showHotkeyHint);
         var size = MinimalResting
             ? FloatingIndicatorLayout.MinimalRestingSize
-            : FloatingIndicatorLayout.SizeFor(_state, _hovered, _message);
+            : FloatingIndicatorLayout.SizeFor(_state, expanded, _message);
         _widthDip = size.Width;
         _heightDip = size.Height;
         _cornerRadiusDip = size.CornerRadius;
 
         _root.Opacity = FloatingIndicatorLayout.WindowAlpha(_state, _hovered);
         _pill.CornerRadius = new CornerRadius(_cornerRadiusDip);
-        _pill.Padding = PaddingFor(_state, _hovered);
+        _pill.Padding = PaddingFor(_state, expanded);
         _pill.Background = GlassBrush(_state, _hovered);
         _pill.BorderBrush = BorderBrushFor(_state, _hovered);
         BuildContent();
-        if (_state == FloatingIndicatorState.Idle && _hovered)
+        if (_state == FloatingIndicatorState.Idle && expanded)
         {
             // The hint's length depends on the shortcut's name and on hands-free being on, so
             // the pill is sized from the text as drawn, not from a fixed width.
@@ -412,7 +416,7 @@ internal sealed class FloatingIndicatorWindow : Window
             return;
         }
 
-        if (!_hovered)
+        if (!_hovered || !_showHotkeyHint)
         {
             _content.Children.Add(BrandMark(FloatingIndicatorLayout.IdleBrandMarkSize));
             return;

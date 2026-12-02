@@ -75,10 +75,21 @@
                 <!-- Dictation: the configurable push-to-talk shortcut and its activation delay. -->
                 <Border Style="{StaticResource ShortcutSectionStyle}" AutomationProperties.Name="Dictation shortcut">
                     <StackPanel Spacing="16">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Dictation" Style="{StaticResource ShortcutTitleStyle}" />
-                            <TextBlock Text="{x:Bind ViewModel.PushToTalkDescription, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}" />
-                        </StackPanel>
+                        <!-- macOS "Push to talk dictation": off lets the key reach other apps. -->
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Dictation" Style="{StaticResource ShortcutTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.PushToTalkDescription, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="PushToTalkToggle" Grid.Column="1"
+                                          Style="{StaticResource ShortcutToggleStyle}"
+                                          IsOn="{x:Bind ViewModel.PushToTalkEnabled, Mode=OneWay}"
+                                          IsEnabled="{x:Bind local:ShortcutsPage.Not(ViewModel.IsCapturing), Mode=OneWay}"
+                                          Toggled="PushToTalk_Toggled"
+                                          ToolTipService.ToolTip="Turn off to let the shortcut's key work normally in other apps."
+                                          AutomationProperties.Name="Dictation shortcut enabled"
+                                          AutomationProperties.AutomationId="PushToTalkToggle" />
+                        </Grid>
                         <Rectangle Style="{StaticResource ShortcutDividerStyle}" />
                         <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="8">
                             <!-- Theme brushes in markup; the accent wash shows while listening for a key. -->
@@ -93,7 +104,7 @@
                             <Button x:Name="ChangePushToTalkButton" Grid.Column="1"
                                     Click="ChangeShortcut_Click"
                                     Content="{x:Bind ViewModel.CapturePrompt, Mode=OneWay}"
-                                    IsEnabled="{x:Bind local:ShortcutsPage.Not(ViewModel.IsCapturingMeeting), Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.CanChangeDictationShortcut, Mode=OneWay}"
                                     Style="{StaticResource ShortcutLinkStyle}"
                                     AutomationProperties.Name="Change push-to-talk shortcut"
                                     AutomationProperties.AutomationId="ChangePushToTalkButton"
@@ -106,7 +117,7 @@
                                            SpinButtonPlacementMode="Hidden"
                                            FontFamily="Consolas" FontSize="13" FontWeight="SemiBold"
                                            Value="{x:Bind ViewModel.HoldThresholdMs, Mode=TwoWay}"
-                                           IsEnabled="{x:Bind local:ShortcutsPage.Not(ViewModel.IsCapturing), Mode=OneWay}"
+                                           IsEnabled="{x:Bind ViewModel.CanEditHoldThreshold, Mode=OneWay}"
                                            ValueChanged="HoldThreshold_ValueChanged"
                                            AutomationProperties.Name="Activation delay in milliseconds"
                                            AutomationProperties.AutomationId="ShortcutHoldThreshold" />
@@ -123,7 +134,7 @@
                             <TextBlock Text="Recording mode" Style="{StaticResource ShortcutCaptionStyle}" VerticalAlignment="Center" />
                             <ComboBox x:Name="RecordingModePicker" Grid.Column="1" Width="200"
                                       SelectedIndex="{x:Bind local:ShortcutsPage.ModeIndex(ViewModel.IsPressToToggle), Mode=OneWay}"
-                                      IsEnabled="{x:Bind local:ShortcutsPage.Not(ViewModel.IsCapturing), Mode=OneWay}"
+                                      IsEnabled="{x:Bind ViewModel.CanEditDictationShortcut, Mode=OneWay}"
                                       SelectionChanged="RecordingMode_SelectionChanged"
                                       ToolTipService.ToolTip="Choose Press to toggle to use a modifier + key shortcut."
                                       AutomationProperties.Name="Dictation recording mode"
@@ -231,6 +242,15 @@
                                       AutomationProperties.HelpText="Double-tap the dictation shortcut to lock recording hands-free." />
                     </Grid>
                 </Border>
+                <!-- macOS "Reset to Defaults": only offered when a shortcut differs from its default. -->
+                <Button x:Name="ResetShortcutsButton"
+                        Content="Reset to defaults"
+                        Click="ResetShortcuts_Click"
+                        Style="{StaticResource MuesliGhostButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanResetToDefaults, Mode=OneWay}"
+                        Margin="-8,-8,0,0"
+                        AutomationProperties.Name="Reset shortcuts to defaults"
+                        AutomationProperties.AutomationId="ResetShortcutsButton" />
                 <InfoBar x:Name="StatusBar"
                          IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
                          Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"

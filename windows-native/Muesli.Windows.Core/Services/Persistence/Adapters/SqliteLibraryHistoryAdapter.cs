@@ -42,6 +42,12 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
             .Select(LibraryHistoryMapper.ToPersisted)
             .ToList();
 
+    /// <summary>The newest <paramref name="limit"/> dictations, newest first (the tray's recent list).</summary>
+    public IReadOnlyList<PersistedDictation> RecentDictations(int limit) =>
+        _store.Dictations.List(new DictationQuery { Sort = HistorySort.NewestFirst, Limit = limit })
+            .Select(LibraryHistoryMapper.ToPersisted)
+            .ToList();
+
     public void AppendDictation(PersistedDictation dictation)
     {
         ArgumentNullException.ThrowIfNull(dictation);

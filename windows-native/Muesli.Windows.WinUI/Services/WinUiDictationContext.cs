@@ -18,16 +18,21 @@ public sealed class WinUiDictationContext : IDisposable
     private readonly ActiveAppPasteService _paste;
     private readonly GlobalHotkeyService _hotkey = new();
     private readonly DictationHotkeyStateMachine _hotkeyState = new();
+    private readonly DictationAudioQuieting _quieting;
+    private readonly Func<bool> _meetingActive;
     private CancellationTokenSource? _timerCancellation;
     private CancellationTokenSource? _operationCancellation;
     private IntPtr _pasteTarget;
     private bool _privateAtStart;
+    private bool _voiceNote;
     private string? _captureTraceId;
     private volatile bool _auxiliarySession;
     private volatile bool _delivering;
     private IHostedDictationSession? _hostedSession;
     private volatile DictationTestRoute? _testRoute;
     private volatile bool _testKeyHeld;
+    // A press of a switched-off shortcut, heard only because setup's test step keeps the hook on.
+    private volatile bool _pressIgnored;
     private int _disposed;
 
     // WPF dispatched every shortcut callback with DispatcherPriority.Send, so shortcut down, up,
@@ -42,14 +47,24 @@ public sealed class WinUiDictationContext : IDisposable
     public WinUiDictationContext(
         WinUiLibraryContext library,
         WinUiSettingsContext settings,
-        IUiDispatcher dispatcher)
+        IUiDispatcher dispatcher,
+        Func<bool>? meetingActive = null)
     {
         _library = library;
         _settings = settings;
         _dispatcher = dispatcher;
+        _meetingActive = meetingActive ?? (() => false);
+        _quieting = new DictationAudioQuieting(
+            new WinUiMediaPlaybackControl(),
+            new WindowsSystemOutputMute(),
+            (message, exception) => _log.Error(message, exception));
+        // Turning the shortcut off in Shortcuts takes effect at once, without re-registering.
+        _settings.Changed += OnSettingsChanged;
         var current = settings.Load();
         _transcription = new NativeTranscriptionClient(current.DictationModelId);
         _coordinator = new DictationCoordinator(_transcription);
+        // Off the stop path: transcription starts at once while media resumes beside it.
+        _coordinator.CaptureEnded += () => _ = Task.Run(_quieting.RestoreAsync);
         _coordinator.LevelChanged += OnRecordingLevelChanged;
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
@@ -104,6 +119,9 @@ public sealed class WinUiDictationContext : IDisposable
                         _testKeyHeld = true;
                         EnqueueHotkeyWork(() => StartTestAsync(route), "test-down");
                     }
+                    // Setup keeps the hook listening for its test step even with the shortcut
+                    // switched off; on every other step a switched-off shortcut never dictates.
+                    else if (!_settings.Load().EnablePushToTalk) _pressIgnored = true;
                     else EnqueueHotkeyWork(() =>
                     {
                         var current = _settings.Load();
@@ -118,6 +136,7 @@ public sealed class WinUiDictationContext : IDisposable
                         _testKeyHeld = false;
                         EnqueueHotkeyWork(() => StopTestAsync(route), "test-up");
                     }
+                    else if (_pressIgnored) _pressIgnored = false;
                     else EnqueueHotkeyWork(() => ExecuteActionAsync(
                         _hotkeyState.KeyUp(_settings.Load().EnableDoubleTapDictation)), "up");
                 },
@@ -152,9 +171,11 @@ public sealed class WinUiDictationContext : IDisposable
                         EnqueueHotkeyWork(CancelCoreAsync, "test-other-key");
                         Post(() => route.Failed("Another key was pressed. Hold only the shortcut to test."));
                     }
+                    else if (_pressIgnored) _pressIgnored = false;
                     else EnqueueHotkeyWork(() => ExecuteActionAsync(_hotkeyState.OtherKeyWhileArmed()), "other-key");
                 });
             IsHotkeyRegistered = true;
+            ApplyGestureEnabled(_settings.Load());
             PrepareMicrophone();
             Status = $"Ready · {_settings.Load().Hotkey}";
             _log.Info($"Dictation shortcut registered. gesture={_settings.Load().Hotkey}");
@@ -233,7 +254,44 @@ public sealed class WinUiDictationContext : IDisposable
     /// test instead of a dictation. Hold to record, release to transcribe; nothing is saved or
     /// pasted. Callbacks run on the UI thread. Pass null to give the shortcut back to dictation.
     /// </summary>
-    public void RouteHotkeyToTest(DictationTestRoute? route) => _testRoute = route;
+    public void RouteHotkeyToTest(DictationTestRoute? route)
+    {
+        _testRoute = route;
+        ApplyGestureEnabled(_settings.Load());
+    }
+
+    /// <summary>
+    /// The shortcut is listened for while push to talk is on, and always while setup's test step
+    /// owns it. Turned off, its keys pass through to other apps; Escape still cancels.
+    /// </summary>
+    private void ApplyGestureEnabled(MuesliSettings settings)
+    {
+        var enabled = settings.EnablePushToTalk || _testRoute is not null;
+        if (_hotkey.GestureEnabled == enabled) return;
+        _hotkey.GestureEnabled = enabled;
+        _log.Info($"Dictation shortcut {(enabled ? "enabled" : "disabled")}.");
+        // One rule: switching the shortcut off finishes whatever the shortcut started, because no
+        // further press or release will reach it. A recording (held, hands-free or toggled) is
+        // stopped and pasted as its own stop would; a press still in its activation delay is
+        // dropped. A dictation started from the dashboard or the tray is not the shortcut's.
+        if (!enabled) EnqueueHotkeyWork(async () =>
+        {
+            if (_hotkeyState.State == DictationHotkeyState.Idle || _auxiliarySession)
+            {
+                if (!_coordinator.IsRecording && !_coordinator.IsBusy) ResetHotkeyDictationState();
+            }
+            else if (_hotkeyState.IsArmed)
+            {
+                if (_coordinator.IsRecording) await CancelCoreAsync();
+                else if (!_coordinator.IsBusy) ResetHotkeyDictationState();
+            }
+            else if (_coordinator.IsRecording) await StopAsync();
+            else if (!_coordinator.IsBusy) ResetHotkeyDictationState();
+        }, "shortcut-disabled");
+        RaiseChanged();
+    }
+
+    private void OnSettingsChanged(object? sender, MuesliSettings settings) => ApplyGestureEnabled(settings);
 
     /// <summary>
     /// Lets every key reach the app while a window records a new shortcut, so pressing the current
@@ -305,6 +363,16 @@ public sealed class WinUiDictationContext : IDisposable
 
     private void Post(Action callback) => _dispatcher.TryEnqueue(callback);
 
+    /// <summary>
+    /// A meeting that starts while a dictation is running records system audio on purpose:
+    /// unpause and unmute at once and stay silent, instead of waiting for the dictation to end.
+    /// </summary>
+    public void OnMeetingStarted()
+    {
+        _coordinator.SoundFeedback.Enabled = false;
+        _ = Task.Run(_quieting.RestoreAsync);
+    }
+
     public Task CancelAsync()
     {
         RequestCancellation();
@@ -318,6 +386,7 @@ public sealed class WinUiDictationContext : IDisposable
         RequestCancellation();
         ReleaseHostedSession();
         await _coordinator.CancelAsync();
+        await _quieting.RestoreAsync();
         _ = _analytics?.Finish(AnalyticsOutcome.Cancelled);
         _analytics = null;
         _hotkeyState.Reset();
@@ -342,7 +411,11 @@ public sealed class WinUiDictationContext : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _settings.Changed -= OnSettingsChanged;
         StopTimers();
+        // Quitting mid-dictation must not leave the user's speakers muted or their music paused.
+        try { Task.Run(_quieting.RestoreAsync).Wait(TimeSpan.FromSeconds(2)); }
+        catch (Exception exception) { _log.Error("Could not restore audio while closing.", exception); }
         _operationCancellation?.Cancel();
         // Closes the provider's socket or request first; the coordinator waits for an in-flight
         // transcription when it is disposed, and would otherwise wait out the provider's timeout.
@@ -554,8 +627,12 @@ public sealed class WinUiDictationContext : IDisposable
 
         // Capture the paste target before any indicator work: the floating pill must never become
         // the foreground window that the transcript is pasted into.
-        _pasteTarget = shouldPasteToActiveApp ? _paste.CaptureForegroundWindow() : IntPtr.Zero;
-        _coordinator.SoundFeedback.Enabled = current.SoundEnabled;
+        // In voice notes mode the shortcut saves to Dictations and pastes nowhere, as macOS does.
+        _voiceNote = shouldPasteToActiveApp && DictationOutputModes.IsVoiceNote(current);
+        _pasteTarget = shouldPasteToActiveApp && !_voiceNote ? _paste.CaptureForegroundWindow() : IntPtr.Zero;
+        // As on macOS, a meeting's recording never picks up Muesli's own dictation sounds.
+        var meetingActive = _meetingActive();
+        _coordinator.SoundFeedback.Enabled = current.SoundEnabled && !meetingActive;
         // macOS captures the privacy state when a dictation begins; turning privacy mode off
         // mid-dictation does not make this one saveable.
         _privateAtStart = current.PrivateMode;
@@ -609,12 +686,28 @@ public sealed class WinUiDictationContext : IDisposable
             _hostedSession is not null ? $"Listening · audio goes to {DictationProviders.Label(provider)}" :
             _coordinator.ModelId == current.DictationModelId ? "Listening" : "Listening with Parakeet (low memory)";
         RaiseChanged();
+        // After the start sound, so the user still hears that recording began.
+        if (_coordinator.IsRecording)
+        {
+            await _quieting.BeginAsync(current.PauseMediaDuringDictation, current.MuteSystemAudioDuringDictation, meetingActive);
+            // A meeting that went live while the media sessions were being paused already asked
+            // for a restore, which ran before this pause landed.
+            if (_meetingActive()) await _quieting.RestoreAsync();
+        }
     }
 
     private async Task StopAsync()
     {
         _log.Info($"Dictation stop requested. trace={_captureTraceId ?? "not-started"}; recording={IsRecording}; busy={IsBusy}");
-        if (!_coordinator.IsRecording) return;
+        // The user's audio comes back once the microphone has closed (CaptureEnded), so the end of
+        // the recording never picks up resumed music, and before transcription. A capture that
+        // already ended on its own (a microphone unplugged) has nothing left to record: restore now.
+        // Nothing is restored for an auxiliary capture, which never quieted anything.
+        if (!_coordinator.IsRecording)
+        {
+            if (!_auxiliarySession) await _quieting.RestoreAsync();
+            return;
+        }
         if (_auxiliarySession)
         {
             // A setup test or Computer Use command is stopped by its owner, never saved or pasted.
@@ -766,7 +859,7 @@ public sealed class WinUiDictationContext : IDisposable
             }
             else
             {
-                Status = "Dictation saved";
+                Status = _voiceNote ? "Voice note saved" : "Dictation saved";
             }
         }
         catch (OperationCanceledException)
@@ -783,6 +876,9 @@ public sealed class WinUiDictationContext : IDisposable
         }
         finally
         {
+            // A stop that never reached the microphone (cancelled or failed first) still gives the
+            // audio back; after CaptureEnded this finds nothing left to restore.
+            await _quieting.RestoreAsync();
             // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed): if privacy
             // mode is on now and this dictation's audio copy was kept, it goes.
             if (audioKept && DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode))
@@ -795,7 +891,7 @@ public sealed class WinUiDictationContext : IDisposable
             // cancellation keeps its own status. A hosted provider's wait is the network's, not
             // this PC's memory, so it never gets one either.
             var slowNotice = latency is not null && !asrPath.StartsWith("hosted", StringComparison.Ordinal) &&
-                Status is "Dictation inserted" or "Dictation saved"
+                Status is "Dictation inserted" or "Dictation saved" or "Voice note saved"
                 ? DictationSlowNotice.For(
                     audioDurationMs,
                     latency.TranscriptionWallMs,

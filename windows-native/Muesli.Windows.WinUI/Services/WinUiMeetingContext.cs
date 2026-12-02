@@ -300,7 +300,7 @@ public sealed class WinUiMeetingContext : IDisposable
         }
 
         var start = await _coordinator.StartAsync(
-            microphoneName: _settings.MicrophoneName,
+            microphoneName: MicrophoneChoices.Normalize(_settings.MeetingMicrophoneName),
             title: _title,
             retainRecording: MeetingRecordingSavePolicies.RetainsAtStop(MeetingRecordingSavePolicies.Resolve(_settings)),
             targetProcessId: processId,

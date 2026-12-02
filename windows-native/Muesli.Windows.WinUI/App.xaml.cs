@@ -78,6 +78,7 @@ public partial class App : Application
     private string _lastMeetingTranscript = "";
     private string? _signalLossPromptId;
     private bool _meetingWasLive;
+    private bool _meetingWasCapturing;
     private bool _ownAudioActive;
     private readonly HashSet<string> _repromptedMeetings = new(StringComparer.OrdinalIgnoreCase);
     private PersistedMeeting? _pendingCompletedMeeting;
@@ -253,7 +254,8 @@ public partial class App : Application
         _desktopInstance.StartListening(() => UiDispatcher.TryEnqueue(() => ((MainWindow)Window).ShowDashboard()));
         Meetings = new WinUiMeetingContext(Library, Settings, UiDispatcher);
         Models = new WinUiModelsContext(Library, Settings);
-        Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher);
+        // Only a meeting that is capturing records system audio; a paused one leaves dictation free to quiet it.
+        Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher, () => Meetings.IsRecording);
         ComputerUse = new WinUiComputerUseContext(Library, Settings, Dictation);
         ComputerUse.ConfirmActionAsync = ConfirmComputerUseActionAsync;
         ComputerUse.CaptureStarted = () => ((MainWindow)Window).HideDashboard();
@@ -290,7 +292,14 @@ public partial class App : Application
             Meetings.ResumeAsync,
             () => ShowOnboarding(explicitResume: true),
             ShowFeatureTour,
-            Path.Combine(AppContext.BaseDirectory, "Assets", "TrayIconLightTaskbar.ico"));
+            Path.Combine(AppContext.BaseDirectory, "Assets", "TrayIconLightTaskbar.ico"),
+            // macOS "Recent Dictations": the last ten, clicking one copies it.
+            () => Library.RecentDictations(10).Select(dictation => dictation.Text).ToList(),
+            text =>
+            {
+                try { _ = Clipboard.SetTextAsync(text); }
+                catch (Exception exception) { _log.Error("Could not copy a recent dictation.", exception); }
+            });
         Dictation.Changed += (_, _) =>
         {
             Tray.Refresh();
@@ -306,6 +315,9 @@ public partial class App : Application
         Meetings.Changed += (_, _) =>
         {
             Tray.Refresh();
+            // Capture going live (a start or a resume) hands the system audio back from dictation.
+            if (Meetings.IsRecording && !_meetingWasCapturing) Dictation.OnMeetingStarted();
+            _meetingWasCapturing = Meetings.IsRecording;
             // macOS opens the meeting document when a recording starts. The shell moves to the
             // meeting's own page as capture goes live; it does not raise or focus the window, so a
             // recording started from a detection prompt stays in the background with the pill.

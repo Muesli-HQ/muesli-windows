@@ -307,6 +307,12 @@ public sealed class DictationCoordinator : IDisposable
         _performanceBoost = null;
     }
 
+    /// <summary>
+    /// Raised when a stop has closed the microphone, before transcription. Anything quieted for the
+    /// dictation can come back now without being recorded, and without waiting for inference.
+    /// </summary>
+    public event Action? CaptureEnded;
+
     public async Task<TranscriptionResult> StopAsync()
     {
         var stopResult = await StopAsync(
@@ -366,6 +372,7 @@ public sealed class DictationCoordinator : IDisposable
             var coordinatorStarted = Stopwatch.StartNew();
             var stopStarted = Stopwatch.StartNew();
             capturedAudio = await _audioCaptureService.StopAsync(keepLatestDictationAlias);
+            CaptureEnded?.Invoke();
             var rolling = DetachRollingTranscriber();
             stopStarted.Stop();
             _log.Info($"Dictation audio finalized. trace={traceId}; heldMs={capturedAudio.HeldMs}; " +

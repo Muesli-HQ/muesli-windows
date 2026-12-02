@@ -71,6 +71,7 @@ public static class IndicatorProtocol
         !string.Equals(previous.IndicatorStyle, current.IndicatorStyle, StringComparison.Ordinal) ||
         previous.HandsFree != current.HandsFree ||
         previous.PressToToggle != current.PressToToggle ||
+        previous.ShowHotkeyHint != current.ShowHotkeyHint ||
         !string.Equals(previous.IndicatorAnchor, current.IndicatorAnchor, StringComparison.Ordinal) ||
         previous.SavedLeft != current.SavedLeft ||
         previous.SavedTop != current.SavedTop ||
@@ -181,6 +182,12 @@ public sealed record IndicatorSnapshot
     /// <c>dictationStartPrompt</c> does; otherwise "Hold … to dictate".
     /// </summary>
     public bool PressToToggle { get; init; }
+
+    /// <summary>
+    /// "Show keyboard shortcut on hover" is on and the shortcut is listened for. Off, hovering the
+    /// idle pill only brightens it.
+    /// </summary>
+    public bool ShowHotkeyHint { get; init; } = true;
 
     public string IndicatorAnchor { get; init; } = "Middle Right";
     public double? SavedLeft { get; init; }

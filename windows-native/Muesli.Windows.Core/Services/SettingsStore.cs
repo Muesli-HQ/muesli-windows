@@ -227,6 +227,10 @@ public sealed class SettingsStore
             IndicatorStyle = string.Equals(settings.IndicatorStyle?.Trim(), "minimal", StringComparison.OrdinalIgnoreCase) ? "minimal" : "classic",
             DictationRecordingMode = DictationRecordingModes.Normalize(settings.DictationRecordingMode),
             PasteShortcut = PasteShortcuts.Normalize(settings.PasteShortcut),
+            DictationOutputMode = DictationOutputModes.Normalize(settings.DictationOutputMode),
+            MicrophoneName = MicrophoneChoices.Normalize(settings.MicrophoneName),
+            // Null only in a file from before the split: meetings keep the dictation microphone.
+            MeetingMicrophoneName = MicrophoneChoices.Normalize(settings.MeetingMicrophoneName ?? settings.MicrophoneName) ?? "",
             MeetingSummaryProvider = DefaultIfBlank(settings.MeetingSummaryProvider, "local").Trim(),
             MeetingSummaryTemplate = DefaultIfBlank(settings.MeetingSummaryTemplate, "standard").Trim(),
             MeetingSummaryPromptOverride = settings.MeetingSummaryPromptOverride ?? "",
@@ -468,8 +472,11 @@ public sealed record MuesliSettings
     /// meeting detection). An older build would drop them and rebuild different choices from the
     /// legacy fields: "Ask every time" would come back as "Always".
     /// 14 added the meeting recording shortcut; an older build would silently turn it off.
+    /// 15 added the dictation settings round two (separate meeting microphone, the push-to-talk
+    /// switch, the hover hint switch, pausing media and muting system audio while dictating, and
+    /// voice notes). An older build would drop them: a turned-off shortcut would come back on.
     /// </summary>
-    public const int CurrentSchemaVersion = 14;
+    public const int CurrentSchemaVersion = 15;
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public string UserName { get; init; } = "";
 
@@ -551,6 +558,37 @@ public sealed record MuesliSettings
     /// private if the mode was on when it started or is on when it finishes. Off by default.
     /// </summary>
     public bool PrivateMode { get; init; }
+
+    /// <summary>
+    /// macOS <c>enable_push_to_talk</c>: the dictation shortcut is listened for. Off lets the key
+    /// reach other apps; dictation still starts from the dashboard and the tray. On by default.
+    /// </summary>
+    public bool EnablePushToTalk { get; init; } = true;
+
+    /// <summary>
+    /// macOS <c>show_hotkey_on_floating_indicator</c> ("Show keyboard shortcut on hover"). macOS
+    /// defaults it off; Windows has always shown the hint, so it stays on here.
+    /// </summary>
+    public bool ShowHotkeyOnFloatingIndicator { get; init; } = true;
+
+    /// <summary>
+    /// macOS <c>pause_media_during_dictation</c>: media that is playing through speakers is paused
+    /// while dictating and resumed afterwards. Not while a meeting records. Off by default.
+    /// </summary>
+    public bool PauseMediaDuringDictation { get; init; }
+
+    /// <summary>
+    /// macOS <c>mute_system_audio_during_dictation</c>: speakers are muted while dictating and
+    /// restored afterwards. Not on headphones, and not while a meeting records. Off by default.
+    /// </summary>
+    public bool MuteSystemAudioDuringDictation { get; init; }
+
+    /// <summary>
+    /// What the dictation shortcut produces: <c>paste</c> (into the app in front, the default) or
+    /// <c>voice_note</c> (saved to Dictations without pasting, macOS voice notes).
+    /// See <see cref="DictationOutputModes"/>.
+    /// </summary>
+    public string DictationOutputMode { get; init; } = DictationOutputModes.Paste;
     public int HotkeyTriggerThresholdMs { get; init; } = HotkeyTriggerTiming.DefaultThresholdMilliseconds;
     public string RecordingColorHex { get; init; } = "1e1e2e";
     /// <summary>Idle indicator style: <c>classic</c> pill or macOS-style <c>minimal</c> grip.</summary>
@@ -695,7 +733,15 @@ public sealed record MuesliSettings
     [JsonIgnore]
     public string ResolvedCustomLlmApiKey { get; init; } = "";
     public string Theme { get; init; } = "dark";
+    /// <summary>The dictation microphone; null is Automatic (the Windows default input).</summary>
     public string? MicrophoneName { get; init; }
+
+    /// <summary>
+    /// The meeting microphone (macOS <c>meeting_input_device_uid</c>); empty is Automatic. Absent
+    /// from files written before the split, which load it as the dictation microphone so meetings
+    /// keep recording from the same device.
+    /// </summary>
+    public string? MeetingMicrophoneName { get; init; }
     public double? IndicatorLeft { get; init; }
     public double? IndicatorTop { get; init; }
     public bool CrashReportingEnabled { get; init; }

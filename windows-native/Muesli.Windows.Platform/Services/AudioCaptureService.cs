@@ -11,7 +11,7 @@ namespace Muesli.Windows.Services;
 
 public sealed class AudioCaptureService : IDisposable
 {
-    public const string SystemDefaultMicrophone = "System default microphone";
+    public const string SystemDefaultMicrophone = MicrophoneChoices.SystemDefault;
 
     private readonly MMDeviceEnumerator _deviceEnumerator = new();
     private readonly SemaphoreSlim _operationGate = new(1, 1);

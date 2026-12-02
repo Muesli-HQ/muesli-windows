@@ -19,11 +19,15 @@ public static partial class DictionaryCorrectionService
             return text;
         }
 
+        // An entry with no replacement ("Recognize as spoken") is a vocabulary word: near misses are
+        // written as the phrase itself, as macOS seeds muesli -> muesli. Only when the matcher's
+        // words spell the whole phrase: C++ tokenizes to "C" and would turn every "C" into C++.
         var candidates = entries
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.Phrase) && !string.IsNullOrWhiteSpace(entry.Replacement))
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Phrase))
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Replacement) || IsWholeWords(entry.Phrase.Trim()))
             .Select(entry => new Candidate(
                 TokenizePhrase(entry.Phrase),
-                entry.Replacement.Trim(),
+                string.IsNullOrWhiteSpace(entry.Replacement) ? entry.Phrase.Trim() : entry.Replacement.Trim(),
                 ClampThreshold(entry.MatchingThreshold)))
             .Where(candidate => candidate.PhraseTokens.Count > 0)
             .OrderByDescending(candidate => candidate.PhraseTokens.Count)
@@ -128,6 +132,8 @@ public static partial class DictionaryCorrectionService
     // Use the matcher's own tokenization for conflict detection, including legacy entries whose
     // punctuation/spacing is ignored by the matcher. Case-only replacement differences still matter.
     internal static string PhraseKey(string phrase) => string.Join(" ", TokenizePhrase(phrase)).ToUpperInvariant();
+
+    private static bool IsWholeWords(string phrase) => CanRememberSelection(phrase, 0, phrase.Length);
 
     internal static bool CanRememberSelection(string text, int start, int length)
     {

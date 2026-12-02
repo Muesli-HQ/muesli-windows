@@ -101,6 +101,26 @@ public sealed class GlobalHotkeyService : IDisposable
         }
     }
 
+    /// <summary>
+    /// False while the dictation shortcut is switched off (macOS <c>enable_push_to_talk</c>): the
+    /// shortcut's keys reach other apps untouched, but Escape still cancels a dictation started
+    /// from the dashboard or the tray. Survives re-registration.
+    /// </summary>
+    public bool GestureEnabled
+    {
+        get => _gestureEnabled;
+        set
+        {
+            _gestureEnabled = value;
+            if (value) return;
+            // The owner finishes any dictation the gesture started; the hook only forgets the press.
+            _isDown = false;
+            _modifierHold?.Reset();
+        }
+    }
+
+    private volatile bool _gestureEnabled = true;
+
     private void RunHook(TaskCompletionSource ready)
     {
         try
@@ -158,6 +178,8 @@ public sealed class GlobalHotkeyService : IDisposable
 
                 return (IntPtr)1;
             }
+
+            if (!_gestureEnabled) return CallNextHookEx(_hookId, nCode, wParam, lParam);
 
             if (_modifierHold is { } hold)
             {

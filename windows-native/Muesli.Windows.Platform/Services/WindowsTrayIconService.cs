@@ -19,7 +19,9 @@ internal enum TrayCommand
     About,
     ResumeSetup,
     FeatureTour,
-    Quit
+    Quit,
+    /// <summary>The "Recent dictations" submenu; its rows use ids from <see cref="TrayMenuModel.RecentDictationBase"/>.</summary>
+    RecentDictations
 }
 
 /// <summary>One row of the tray menu; <see cref="TrayCommand.None"/> is a separator.</summary>
@@ -44,12 +46,28 @@ internal static class TrayMenuModel
             or TrayCommand.PauseMeeting or TrayCommand.ResumeMeeting
         || (command == TrayCommand.ToggleMeeting && meetingActive);
 
+    /// <summary>Menu id of the first recent dictation row; row <c>i</c> is this plus <c>i</c>.</summary>
+    public const int RecentDictationBase = 1000;
+
+    /// <summary>As many recent dictations as the macOS menu bar lists.</summary>
+    public const int RecentDictationLimit = 10;
+
+    /// <summary>macOS truncates a recent dictation to 54 characters on one line.</summary>
+    public static string RecentDictationLabel(string text)
+    {
+        var line = string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (line.Length > 54) line = line[..53].TrimEnd() + "…";
+        // Escaped after cutting: an ampersand would underline the next letter as a menu accelerator.
+        return line.Replace("&", "&&", StringComparison.Ordinal);
+    }
+
     public static IReadOnlyList<TrayMenuEntry> Build(
         bool dictationRecording,
         bool meetingRecording,
         bool meetingPaused,
         bool canResumeSetup,
-        bool canReplayFeatureTour)
+        bool canReplayFeatureTour,
+        bool showRecentDictations = false)
     {
         var entries = new List<TrayMenuEntry>
         {
@@ -71,6 +89,7 @@ internal static class TrayMenuModel
             entries.Add(new(TrayCommand.ToggleMeeting, "Start Quick Note"));
         }
         entries.Add(TrayMenuEntry.Separator);
+        if (showRecentDictations) entries.Add(new(TrayCommand.RecentDictations, "Recent dictations"));
         entries.Add(new(TrayCommand.Dictations, "Dictations"));
         entries.Add(new(TrayCommand.Meetings, "Meetings"));
         entries.Add(new(TrayCommand.Settings, "Settings"));
@@ -114,6 +133,8 @@ public sealed class WindowsTrayIconService : IDisposable
     private readonly Func<Task>? _resumeMeeting;
     private readonly Action? _resumeSetup;
     private readonly Action? _featureTour;
+    private readonly Func<IReadOnlyList<string>>? _recentDictations;
+    private readonly Action<string>? _copyText;
     private readonly string? _iconPath;
     private readonly string? _lightTaskbarIconPath;
     private readonly uint _ownerThreadId;
@@ -137,8 +158,12 @@ public sealed class WindowsTrayIconService : IDisposable
         Func<Task>? resumeMeeting = null,
         Action? resumeSetup = null,
         Action? featureTour = null,
-        string? lightTaskbarIconPath = null)
+        string? lightTaskbarIconPath = null,
+        Func<IReadOnlyList<string>>? recentDictations = null,
+        Action<string>? copyText = null)
     {
+        _recentDictations = recentDictations;
+        _copyText = copyText;
         _dispatcher = dispatcher;
         _dictationRecording = dictationRecording;
         _meetingRecording = meetingRecording;
@@ -314,14 +339,36 @@ public sealed class WindowsTrayIconService : IDisposable
             meetingRecording,
             meetingPaused,
             _resumeSetup is not null,
-            _featureTour is not null);
+            _featureTour is not null,
+            _recentDictations is not null && _copyText is not null);
+        // Read when the menu opens, like the capture state, so the list is never stale.
+        IReadOnlyList<string> recent = [];
+        if (_recentDictations is not null && _copyText is not null)
+        {
+            try { recent = _recentDictations().Take(TrayMenuModel.RecentDictationLimit).ToList(); }
+            catch (Exception) { recent = []; } // An unreadable library still leaves a working menu.
+        }
         var menu = NativeMethods.CreatePopupMenu();
         if (menu == 0) return;
+        // Destroying the main menu destroys an attached submenu with it.
+        nint recentMenu = 0;
         try
         {
             foreach (var entry in entries)
             {
                 if (entry.IsSeparator) NativeMethods.AppendMenuW(menu, NativeMethods.MF_SEPARATOR, 0, null);
+                else if (entry.Command == TrayCommand.RecentDictations)
+                {
+                    recentMenu = NativeMethods.CreatePopupMenu();
+                    if (recentMenu == 0) continue;
+                    if (recent.Count == 0)
+                        NativeMethods.AppendMenuW(recentMenu, NativeMethods.MF_STRING | NativeMethods.MF_GRAYED, 0, "No dictations yet");
+                    for (var index = 0; index < recent.Count; index++)
+                        NativeMethods.AppendMenuW(recentMenu, NativeMethods.MF_STRING,
+                            (nuint)(TrayMenuModel.RecentDictationBase + index), TrayMenuModel.RecentDictationLabel(recent[index]));
+                    if (!NativeMethods.AppendMenuW(menu, NativeMethods.MF_POPUP, (nuint)recentMenu, entry.Label))
+                        NativeMethods.DestroyMenu(recentMenu);
+                }
                 else NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, (nuint)(int)entry.Command, entry.Label);
             }
             // Without foreground ownership the menu would not close when the user clicks elsewhere.
@@ -331,8 +378,15 @@ public sealed class WindowsTrayIconService : IDisposable
                 NativeMethods.TPM_RIGHTBUTTON | NativeMethods.TPM_RETURNCMD | NativeMethods.TPM_NONOTIFY,
                 x, y, _window, 0);
             NativeMethods.PostMessageW(_window, NativeMethods.WM_NULL, 0, 0);
-            var command = (TrayCommand)chosen;
-            if (command != TrayCommand.None) Run(command);
+            var recentIndex = (int)chosen - TrayMenuModel.RecentDictationBase;
+            // A recent dictation is copied, as on macOS; nothing takes the foreground.
+            var command = recentIndex >= 0 && recentIndex < recent.Count ? TrayCommand.None : (TrayCommand)chosen;
+            if (recentIndex >= 0 && recentIndex < recent.Count)
+            {
+                var text = recent[recentIndex];
+                _dispatcher.TryEnqueue(() => _copyText?.Invoke(text));
+            }
+            else if (command != TrayCommand.None) Run(command);
             // Hand keyboard focus back to the notification area, as the shell contract asks, when
             // the menu was cancelled with Escape or the command opens no window. Commands that
             // show a window must keep the foreground or that window could not come to the front.
@@ -436,6 +490,8 @@ public sealed class WindowsTrayIconService : IDisposable
 
         public const uint MF_STRING = 0x0000;
         public const uint MF_SEPARATOR = 0x0800;
+        public const uint MF_GRAYED = 0x0001;
+        public const uint MF_POPUP = 0x0010;
         public const uint TPM_RIGHTBUTTON = 0x0002;
         public const uint TPM_NONOTIFY = 0x0080;
         public const uint TPM_RETURNCMD = 0x0100;

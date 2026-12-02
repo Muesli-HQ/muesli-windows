@@ -252,9 +252,12 @@ public sealed partial class DictationsPage : Page
         _selectedRowList = null;
 
         EmptyStateTitle.Text = "No dictations yet";
-        // macOS: the instruction names the dictation shortcut.
-        var hotkey = App.Settings.Load().Hotkey;
-        EmptyStateBody.Text = string.IsNullOrWhiteSpace(hotkey) ? "No dictations yet" : $"Press {hotkey} to dictate";
+        // macOS dictationStartPrompt: "Hold F8 to dictate", or "Press …" when the shortcut toggles.
+        // A switched-off shortcut is not offered.
+        var settings = App.Settings.Load();
+        EmptyStateBody.Text = !settings.EnablePushToTalk || string.IsNullOrWhiteSpace(settings.Hotkey)
+            ? "No dictations yet"
+            : $"{DictationRecordingModes.StartVerb(DictationRecordingModes.IsToggleActive(settings))} {settings.Hotkey} to dictate";
     }
 
     /// <summary>
