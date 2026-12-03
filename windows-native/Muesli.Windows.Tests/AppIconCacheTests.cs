@@ -132,6 +132,31 @@ public sealed class AppIconCacheTests
     }
 
     [Fact]
+    public void Abandoned_temporary_icons_are_deleted_and_fresh_ones_are_left_to_their_writer()
+    {
+        using var directory = new TestDirectory();
+        var icons = directory.File("app-icons");
+        Directory.CreateDirectory(icons);
+        var abandoned = Path.Combine(icons, "slack.png.1a2b3c4d.tmp");
+        var writing = Path.Combine(icons, "code.png.5e6f7a8b.tmp");
+        File.WriteAllBytes(abandoned, [1]);
+        File.WriteAllBytes(writing, [1]);
+        File.WriteAllBytes(Path.Combine(icons, "slack.png"), [1]);
+        File.SetLastWriteTimeUtc(abandoned, DateTime.UtcNow.AddMinutes(-5));
+        var cache = new AppIconCache(icons);
+
+        // A deletion's pruning takes abandoned temporaries along with unused icons.
+        Assert.Equal(0, cache.Prune(() => ["slack"]));
+        Assert.False(File.Exists(abandoned));
+        Assert.True(File.Exists(writing));
+        Assert.True(File.Exists(Path.Combine(icons, "slack.png")));
+
+        // At startup nothing can be writing, so every temporary goes.
+        Assert.Equal(1, cache.DeleteAbandonedTemporaryFiles(TimeSpan.Zero));
+        Assert.False(File.Exists(writing));
+    }
+
+    [Fact]
     public void An_icon_is_not_kept_for_an_app_whose_dictation_was_deleted_while_it_was_read()
     {
         var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");

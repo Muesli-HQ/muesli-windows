@@ -86,9 +86,36 @@ public sealed class AppIconCache(string directory, Func<string, bool>? isAppInUs
         }
     }
 
+    /// <summary>
+    /// Deletes temporary icon files left by a save that never finished (the app was closed or
+    /// crashed mid-write): their names carry an app id and they may hold the icon. A save holds its
+    /// temporary file for milliseconds, so only files older than <paramref name="olderThan"/> are
+    /// taken; at startup, when nothing can be writing, that is zero.
+    /// </summary>
+    public int DeleteAbandonedTemporaryFiles(TimeSpan olderThan)
+    {
+        if (!System.IO.Directory.Exists(Directory)) return 0;
+        var deleted = 0;
+        foreach (var file in System.IO.Directory.EnumerateFiles(Directory, "*.tmp"))
+        {
+            try
+            {
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < olderThan) continue;
+                File.Delete(file);
+                deleted++;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Still being written, or locked: taken on a later pass.
+            }
+        }
+        return deleted;
+    }
+
     private int PruneLocked(Func<IEnumerable<string?>> appIdsInUse)
     {
         if (!System.IO.Directory.Exists(Directory)) return 0;
+        DeleteAbandonedTemporaryFiles(TimeSpan.FromMinutes(1));
         var keep = appIdsInUse().OfType<string>().ToHashSet(StringComparer.Ordinal);
         var deleted = 0;
         foreach (var file in System.IO.Directory.EnumerateFiles(Directory, "*.png"))

@@ -91,6 +91,24 @@ public sealed class DictationReceivingAppTests
         Assert.Equal("WhatsApp", saved.AppName);
     }
 
+    [Fact]
+    public void The_apps_in_use_are_read_without_loading_dictations()
+    {
+        using var directory = new TestDirectory();
+        using var store = MuesliPersistenceStore.Open(directory.File("muesli.db"));
+        var adapter = new SqliteLibraryHistoryAdapter(store);
+        adapter.AppendDictation(new PersistedDictation("d1", DateTime.Now, "One", 900, "parakeet", "slack", "Slack"));
+        adapter.AppendDictation(new PersistedDictation("d2", DateTime.Now, "Two", 900, "parakeet", "slack", "Slack"));
+        adapter.AppendDictation(new PersistedDictation("d3", DateTime.Now, "Three", 900, "parakeet", "code", "Visual Studio Code"));
+        adapter.AppendDictation(new PersistedDictation("d4", DateTime.Now, "Voice note", 900, "parakeet"));
+
+        Assert.Equal(["code", "slack"], store.Dictations.AppIds().Order(StringComparer.Ordinal));
+        Assert.True(store.Dictations.HasApp("code"));
+        Assert.True(adapter.DeleteDictation("d3"));
+        Assert.False(store.Dictations.HasApp("code"));
+        Assert.Equal(["slack"], store.Dictations.AppIds());
+    }
+
     [Theory]
     [InlineData(@"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google Chrome", "Google Chrome", "chrome", "Google Chrome")]
     [InlineData(@"C:\Users\me\AppData\Local\slack\app-4.41\slack.exe", "", "Slack", "slack", "Slack")]

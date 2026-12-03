@@ -73,6 +73,26 @@ public sealed class SqliteDictationRepository : IDictationRepository
     public int Count() =>
         _database.Read(connection => Db.Command(connection, "SELECT count(*) FROM dictations;").ScalarInt32());
 
+    public IReadOnlyList<string> AppIds() =>
+        _database.Read(connection =>
+        {
+            using var command = Db.Command(connection,
+                "SELECT DISTINCT app_id FROM dictations WHERE app_id IS NOT NULL;");
+            using var reader = command.ExecuteReader();
+            var ids = new List<string>();
+            while (reader.Read()) ids.Add(reader.GetString(0));
+            return (IReadOnlyList<string>)ids;
+        });
+
+    public bool HasApp(string appId) =>
+        _database.Read(connection =>
+        {
+            using var command = Db.Command(connection,
+                    "SELECT EXISTS (SELECT 1 FROM dictations WHERE app_id = $appId);")
+                .Bind("$appId", appId);
+            return command.ScalarInt32() == 1;
+        });
+
     public void Upsert(DictationRecord dictation) =>
         _database.Write(connection => Write(connection, dictation));
 

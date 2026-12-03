@@ -35,6 +35,10 @@ public sealed class WinUiLibraryContext : IDisposable
             History = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
             Profile = paths;
             AppIcons = new AppIconCache(Path.Combine(paths.RootDirectory, "app-icons"), IsAppInUse);
+            // This process holds the profile lease, so no icon is being written: every temporary
+            // icon file left by an earlier run is abandoned.
+            try { AppIcons.DeleteAbandonedTemporaryFiles(TimeSpan.Zero); }
+            catch (Exception exception) when (exception is not OutOfMemoryException) { }
         }
         catch
         {
@@ -228,10 +232,15 @@ public sealed class WinUiLibraryContext : IDisposable
     /// Deleting the last dictation for an app also deletes that app's icon, so the profile keeps no
     /// trace of which apps received dictations that were removed.
     /// </summary>
-    private IEnumerable<string?> AppIdsInUse() => History.LoadDictations().Select(dictation => dictation.AppId);
+    // Targeted queries: icon bookkeeping never reads transcripts. The fallback serves only a store
+    // that is not SQLite, which the app does not ship.
+    private IEnumerable<string?> AppIdsInUse() => History is SqliteLibraryHistoryAdapter sqlite
+        ? sqlite.Store.Dictations.AppIds()
+        : History.LoadDictations().Select(dictation => dictation.AppId);
 
-    private bool IsAppInUse(string appId) =>
-        History.LoadDictations().Any(dictation => string.Equals(dictation.AppId, appId, StringComparison.Ordinal));
+    private bool IsAppInUse(string appId) => History is SqliteLibraryHistoryAdapter sqlite
+        ? sqlite.Store.Dictations.HasApp(appId)
+        : History.LoadDictations().Any(dictation => string.Equals(dictation.AppId, appId, StringComparison.Ordinal));
 
     private void PruneAppIcons()
     {
