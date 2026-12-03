@@ -1,8 +1,10 @@
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Muesli.Windows.Services;
+using Windows.Storage.Streams;
 
 namespace Muesli.Windows.WinUI.Services;
 
@@ -34,9 +36,11 @@ public static class AppIcons
         _ = Task.Run(() =>
         {
             if (!cache.Save(app) || cache.PathFor(app.Id) is not { } path) return;
+            // A new file, or one that replaced an older icon (its refresh, or after it was pruned):
+            // the rows already showing this app are reloaded from it.
             dispatcher.TryEnqueue(() =>
             {
-                if (Images.TryGetValue(app.Id, out var image) && image.UriSource is null) image.UriSource = new Uri(path);
+                if (Images.TryGetValue(app.Id, out var image)) Load(image, path);
             });
         });
     }
@@ -49,10 +53,31 @@ public static class AppIcons
         {
             // Decoded at the 20px row size in logical pixels, so it stays sharp at any display scale.
             image = new BitmapImage { DecodePixelWidth = 20, DecodePixelType = DecodePixelType.Logical };
-            if (File.Exists(path)) image.UriSource = new Uri(path);
+            if (File.Exists(path)) Load(image, path);
             Images[appId] = image;
         }
         return image;
+    }
+
+    /// <summary>
+    /// Decodes the icon from the file's current bytes (UI thread). Not by URI: an image decoded from
+    /// a file address is cached by that address and would keep showing a replaced icon. Reading the
+    /// bytes first also leaves the file unlocked, so pruning can always delete it.
+    /// </summary>
+    private static async void Load(BitmapImage image, string path)
+    {
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(path);
+            using var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(bytes.AsBuffer());
+            stream.Seek(0);
+            await image.SetSourceAsync(stream);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Deleted or unreadable: the row shows no icon, as for an app without one.
+        }
     }
 
     public static Visibility Visibility(string? appId) =>
