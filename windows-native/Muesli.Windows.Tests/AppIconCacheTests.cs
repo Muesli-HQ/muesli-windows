@@ -114,6 +114,24 @@ public sealed class AppIconCacheTests
     }
 
     [Fact]
+    public void Pruning_deletes_only_icons_no_dictation_names_and_leaves_icons_being_written()
+    {
+        using var directory = new TestDirectory();
+        var icons = directory.File("app-icons");
+        Directory.CreateDirectory(icons);
+        foreach (var name in new[] { "slack.png", "chrome.png", "notepad.png", "code.png.1a2b3c4d.tmp" })
+            File.WriteAllBytes(Path.Combine(icons, name), [1]);
+        var cache = new AppIconCache(icons);
+
+        Assert.Equal(2, cache.Prune(["slack", null, "code"]));
+
+        Assert.Equal(
+            ["code.png.1a2b3c4d.tmp", "slack.png"],
+            Directory.GetFiles(icons).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(0, new AppIconCache(directory.File("never-created")).Prune([]));
+    }
+
+    [Fact]
     public void An_app_without_a_known_executable_saves_nothing()
     {
         using var directory = new TestDirectory();

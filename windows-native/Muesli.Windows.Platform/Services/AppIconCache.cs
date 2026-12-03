@@ -61,6 +61,32 @@ public sealed class AppIconCache(string directory)
         }
     }
 
+    /// <summary>
+    /// Deletes the icon of every app no remaining dictation names. Returns how many were deleted.
+    /// An icon being written at the same moment is never touched: it is still a temporary file.
+    /// </summary>
+    public int Prune(IEnumerable<string?> appIdsInUse)
+    {
+        if (!System.IO.Directory.Exists(Directory)) return 0;
+        var keep = appIdsInUse.OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var deleted = 0;
+        foreach (var file in System.IO.Directory.EnumerateFiles(Directory, "*.png"))
+        {
+            if (!string.Equals(Path.GetExtension(file), ".png", StringComparison.OrdinalIgnoreCase) ||
+                keep.Contains(Path.GetFileNameWithoutExtension(file))) continue;
+            try
+            {
+                File.Delete(file);
+                deleted++;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Removed on the next deletion instead.
+            }
+        }
+        return deleted;
+    }
+
     private static bool WriteIcon(string executablePath, string destination)
     {
         if (PackageLogo(executablePath) is { } logo)

@@ -95,7 +95,7 @@ One row per saved dictation.
 | `word_count` | INTEGER | Derived from `text` by `LibraryMetrics.CountWords`. Recompute it whenever `text` changes. |
 | `audio_path` | TEXT NULL | Capture this dictation came from, kept for provenance. |
 | `audio_retained` | INTEGER | 1 while Muesli still owns the file at `audio_path`. |
-| `app_id` | TEXT NULL | Added in version 2. The app the dictation was pasted into: its executable name, lower case and without `.exe` (`slack`, `chrome`). Filters and per-app formatting key on it. NULL for dictations from before version 2, and for voice notes and dashboard dictations, which paste nowhere. Never backfilled. |
+| `app_id` | TEXT NULL | Added in version 2. The app the dictation was pasted into: its executable name, lower case and without `.exe` (`slack`, `chrome`). Filters and per-app formatting key on it. Written only after the paste succeeds, so NULL also when a paste failed or was cancelled. NULL for dictations from before version 2, and for voice notes and dashboard dictations, which paste nowhere. Never backfilled. |
 | `app_name` | TEXT NULL | Added in version 2. That app's display name from its version resource (`Slack`, `Google Chrome`). NULL whenever `app_id` is. |
 
 Indexes: `ix_dictations_created (created_at_utc DESC)`,

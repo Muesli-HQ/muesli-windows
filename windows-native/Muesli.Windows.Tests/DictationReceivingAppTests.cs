@@ -73,6 +73,24 @@ public sealed class DictationReceivingAppTests
         Assert.Equal("Visual Studio Code", saved.AppName);
     }
 
+    [Fact]
+    public void The_app_is_added_to_a_saved_dictation_once_it_was_delivered()
+    {
+        using var directory = new TestDirectory();
+        using var store = MuesliPersistenceStore.Open(directory.File("muesli.db"));
+        var adapter = new SqliteLibraryHistoryAdapter(store);
+        adapter.AppendDictation(new PersistedDictation("d1", DateTime.Now, "Pasted later", 900, "parakeet"));
+        Assert.Null(store.Dictations.Find("d1")!.AppId);
+
+        Assert.True(adapter.TrySetDictationApp("d1", "WhatsApp.exe", "WhatsApp"));
+        Assert.False(adapter.TrySetDictationApp("deleted", "slack", "Slack"));
+
+        var saved = store.Dictations.Find("d1")!;
+        Assert.Equal("Pasted later", saved.Text);
+        Assert.Equal("whatsapp", saved.AppId);
+        Assert.Equal("WhatsApp", saved.AppName);
+    }
+
     [Theory]
     [InlineData(@"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google Chrome", "Google Chrome", "chrome", "Google Chrome")]
     [InlineData(@"C:\Users\me\AppData\Local\slack\app-4.41\slack.exe", "", "Slack", "slack", "Slack")]
