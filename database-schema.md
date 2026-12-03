@@ -36,6 +36,11 @@ while they exist.
   is WAL, `synchronous` is `NORMAL` and the busy timeout is five seconds.
 - A profile lease (`WindowsProfileLeaseFactory`) allows one Muesli process per profile, so the
   database has a single writer.
+- `muesli-cli` (`windows-native/Muesli.Windows.Cli`) is a second process that only reads. It
+  opens the file with `MuesliDatabase.OpenReadOnly`, which sets no journal mode, runs no
+  migration and refuses every write, so it is safe beside the running app. It refuses a library
+  whose schema version is not exactly the one it was built for: a newer one needs a newer
+  Muesli, and an older one is upgraded only by the app.
 - Every table is `STRICT`. A value of the wrong type is an error, not a silent conversion.
 - Timestamps are UTC **ticks** (100 ns units since 0001-01-01) in `INTEGER` columns, converted
   only by `PersistenceTime`. Do not store seconds, milliseconds or text dates.

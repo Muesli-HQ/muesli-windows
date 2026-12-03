@@ -47,6 +47,13 @@ public sealed class MuesliPersistenceStore : IDisposable
     public static MuesliPersistenceStore Open(string databasePath) =>
         new(MuesliDatabase.Open(databasePath));
 
+    /// <summary>
+    /// Opens an existing library for reading only, without migrating or otherwise touching the file.
+    /// See <see cref="MuesliDatabase.OpenReadOnly"/>.
+    /// </summary>
+    public static MuesliPersistenceStore OpenReadOnly(string databasePath) =>
+        new(MuesliDatabase.OpenReadOnly(databasePath));
+
     public static MuesliPersistenceStore OpenInMemory() =>
         new(MuesliDatabase.OpenInMemory());
 
@@ -71,6 +78,12 @@ public sealed class MuesliPersistenceStore : IDisposable
     /// thread joins it until it is committed or disposed.
     /// </summary>
     public IPersistenceTransaction BeginTransaction() => Database.BeginTransaction();
+
+    /// <summary>
+    /// Runs reads across any number of repositories against one committed state of the library.
+    /// See <see cref="MuesliDatabase.ReadSnapshot{T}"/>.
+    /// </summary>
+    public T ReadSnapshot<T>(Func<T> work) => Database.ReadSnapshot(work);
 
     public void Dispose()
     {

@@ -15,6 +15,7 @@
     </PackageReference>
     <ProjectReference Include="..\Muesli.Windows.Core\Muesli.Windows.Core.csproj" />
     <ProjectReference Include="..\Muesli.Windows.Platform\Muesli.Windows.Platform.csproj" />
+    <ProjectReference Include="..\Muesli.Windows.Cli\Muesli.Windows.Cli.csproj" />
     <ProjectReference Include="..\Muesli.Automation.TestHost\Muesli.Automation.TestHost.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <Target Name="CopyAutomationTestHost" AfterTargets="Build">
