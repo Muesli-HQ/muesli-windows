@@ -34,7 +34,7 @@ public sealed class WinUiLibraryContext : IDisposable
             if (!startup.IsReady) throw new LibraryUnavailableException(startup);
             History = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
             Profile = paths;
-            AppIcons = new AppIconCache(Path.Combine(paths.RootDirectory, "app-icons"));
+            AppIcons = new AppIconCache(Path.Combine(paths.RootDirectory, "app-icons"), IsAppInUse);
         }
         catch
         {
@@ -228,11 +228,16 @@ public sealed class WinUiLibraryContext : IDisposable
     /// Deleting the last dictation for an app also deletes that app's icon, so the profile keeps no
     /// trace of which apps received dictations that were removed.
     /// </summary>
+    private IEnumerable<string?> AppIdsInUse() => History.LoadDictations().Select(dictation => dictation.AppId);
+
+    private bool IsAppInUse(string appId) =>
+        History.LoadDictations().Any(dictation => string.Equals(dictation.AppId, appId, StringComparison.Ordinal));
+
     private void PruneAppIcons()
     {
         try
         {
-            AppIcons.Prune(History.LoadDictations().Select(dictation => dictation.AppId));
+            AppIcons.Prune(AppIdsInUse);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

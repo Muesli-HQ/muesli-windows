@@ -9,11 +9,18 @@ namespace Muesli.Windows.Services;
 /// Keeps one PNG icon per receiving app, named by its app id, so a dictation row can show the app it
 /// was pasted into without finding the program again. An icon is saved the first time a dictation
 /// goes to that app and refreshed after a month, which picks up an app's new icon after an update.
-/// The icon stays after the app is uninstalled, like the dictations that name it.
+/// The icon stays after the app is uninstalled, like the dictations that name it, and goes when the
+/// last of them is deleted.
+/// <para>
+/// Publishing an icon and pruning take one lock, and an icon is published only if
+/// <paramref name="isAppInUse"/> still holds under it. Whatever the order of a save and a deletion,
+/// no icon is left for an app no dictation names.
+/// </para>
 /// </summary>
-public sealed class AppIconCache(string directory)
+public sealed class AppIconCache(string directory, Func<string, bool>? isAppInUse = null)
 {
     private static readonly TimeSpan RefreshAfter = TimeSpan.FromDays(30);
+    private readonly Lock _gate = new();
 
     /// <summary>The icon of a Store app comes from its package logo, chosen for this size.</summary>
     private const int IconSize = 48;
@@ -47,7 +54,12 @@ public sealed class AppIconCache(string directory)
                 // A copied package logo keeps the logo's own date, which would make it look stale
                 // and be copied again on every dictation; the refresh is timed from when it was kept.
                 File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow);
-                File.Move(temporary, destination, overwrite: true);
+                lock (_gate)
+                {
+                    // The dictation that asked for this icon may have been deleted while it was read.
+                    if (isAppInUse is not null && !isAppInUse(app.Id)) return false;
+                    File.Move(temporary, destination, overwrite: true);
+                }
                 return true;
             }
             finally
@@ -63,12 +75,21 @@ public sealed class AppIconCache(string directory)
 
     /// <summary>
     /// Deletes the icon of every app no remaining dictation names. Returns how many were deleted.
-    /// An icon being written at the same moment is never touched: it is still a temporary file.
+    /// The ids are read under the publishing lock, after the deletion that called this, so an icon
+    /// published before it is judged against the dictations that remain.
     /// </summary>
-    public int Prune(IEnumerable<string?> appIdsInUse)
+    public int Prune(Func<IEnumerable<string?>> appIdsInUse)
+    {
+        lock (_gate)
+        {
+            return PruneLocked(appIdsInUse);
+        }
+    }
+
+    private int PruneLocked(Func<IEnumerable<string?>> appIdsInUse)
     {
         if (!System.IO.Directory.Exists(Directory)) return 0;
-        var keep = appIdsInUse.OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var keep = appIdsInUse().OfType<string>().ToHashSet(StringComparer.Ordinal);
         var deleted = 0;
         foreach (var file in System.IO.Directory.EnumerateFiles(Directory, "*.png"))
         {

@@ -123,12 +123,29 @@ public sealed class AppIconCacheTests
             File.WriteAllBytes(Path.Combine(icons, name), [1]);
         var cache = new AppIconCache(icons);
 
-        Assert.Equal(2, cache.Prune(["slack", null, "code"]));
+        Assert.Equal(2, cache.Prune(() => ["slack", null, "code"]));
 
         Assert.Equal(
             ["code.png.1a2b3c4d.tmp", "slack.png"],
-            Directory.GetFiles(icons).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(0, new AppIconCache(directory.File("never-created")).Prune([]));
+            Directory.GetFiles(icons).Select(file => Path.GetFileName(file)).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(0, new AppIconCache(directory.File("never-created")).Prune(() => []));
+    }
+
+    [Fact]
+    public void An_icon_is_not_kept_for_an_app_whose_dictation_was_deleted_while_it_was_read()
+    {
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        using var directory = new TestDirectory();
+        var stillUsed = false;
+        var cache = new AppIconCache(directory.File("app-icons"), _ => stillUsed);
+        var app = DictationApps.FromExecutable(explorer, "Windows Explorer", null)!;
+
+        Assert.False(cache.Save(app));
+        Assert.Empty(Directory.GetFiles(directory.File("app-icons")));
+
+        stillUsed = true;
+        Assert.True(cache.Save(app));
+        Assert.True(File.Exists(cache.PathFor("explorer")));
     }
 
     [Fact]
