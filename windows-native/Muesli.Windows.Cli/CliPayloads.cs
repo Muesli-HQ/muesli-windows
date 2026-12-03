@@ -48,7 +48,7 @@ public record DictationListRow
         Timestamp = CliOutput.Timestamp(record.CreatedAtUtc);
         DurationSeconds = record.DurationMs / 1000.0;
         WordCount = record.WordCount;
-        AppContext = record.AppName ?? "";
+        AppContext = record.AppId ?? "";
     }
 
     [JsonPropertyName("id")] public string Id { get; }
@@ -57,8 +57,10 @@ public record DictationListRow
     [JsonPropertyName("wordCount")] public int WordCount { get; }
 
     /// <summary>
-    /// The app the dictation was pasted into, by its display name ("Slack"); empty when none was
-    /// recorded (dictations from before schema 2, voice notes, a paste that failed).
+    /// The app the dictation was pasted into, by its stable id ("slack"), the Windows counterpart of
+    /// the bundle identifier macOS puts here (SharedDictationStore keeps the display name apart, as
+    /// TargetAppName). Empty when none was recorded: dictations from before schema 2, voice notes,
+    /// a paste that failed.
     /// </summary>
     [JsonPropertyName("appContext")] public string AppContext { get; }
 }

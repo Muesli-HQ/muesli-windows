@@ -20,8 +20,10 @@ public static class WindowAppResolver
             if (root == IntPtr.Zero) root = window;
             var path = ExecutablePath(ProcessId(root));
             // Store apps (Calculator, Photos, WhatsApp) are hosted by ApplicationFrameHost; the app
-            // itself owns a child window.
-            if (IsFrameHost(path) && HostedAppPath(root) is { } hosted) path = hosted;
+            // itself owns a child window. A host whose app cannot be found (a protected app, or one
+            // that has just closed) names no app: the host is not what received the text, and every
+            // such app would otherwise share its name and icon.
+            if (IsFrameHost(path)) path = HostedAppPath(root);
             if (path is null) return null;
             var version = TryVersionInfo(path);
             return DictationApps.FromExecutable(path, version?.FileDescription, version?.ProductName);

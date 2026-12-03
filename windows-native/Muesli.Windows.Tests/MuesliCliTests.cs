@@ -153,7 +153,7 @@ public sealed class MuesliCliTests
         Assert.Equal("2026-03-14T09:33:00Z", first.GetProperty("timestamp").GetString());
         Assert.Equal(4.5, first.GetProperty("durationSeconds").GetDouble());
         Assert.Equal(3, first.GetProperty("wordCount").GetInt32());
-        Assert.Equal("Slack", first.GetProperty("appContext").GetString());
+        Assert.Equal("slack", first.GetProperty("appContext").GetString());
         Assert.Equal("", list.Data[1].GetProperty("appContext").GetString());
         Assert.False(first.TryGetProperty("rawText", out _));
 
