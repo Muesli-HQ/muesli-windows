@@ -114,6 +114,34 @@ public sealed class AppIconCacheTests
     }
 
     [Fact]
+    public void A_packaged_desktop_app_deep_in_its_vfs_layout_still_uses_its_package_logo()
+    {
+        using var directory = new TestDirectory();
+        var package = directory.File("Vendor.Product_1.0_x64");
+        var program = Path.Combine(package, "VFS", "ProgramFilesX64", "Vendor", "Product");
+        Directory.CreateDirectory(program);
+        Directory.CreateDirectory(Path.Combine(package, "Assets"));
+        File.WriteAllText(Path.Combine(package, "AppxManifest.xml"), """
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+                     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+              <Applications>
+                <Application Id="App" Executable="VFS\ProgramFilesX64\Vendor\Product\Product.exe">
+                  <uap:VisualElements Square44x44Logo="Assets\Square44x44Logo.png" />
+                </Application>
+              </Applications>
+            </Package>
+            """);
+        var executable = Path.Combine(program, "Product.exe");
+        File.WriteAllBytes(executable, []);
+        var logo = Path.Combine(package, "Assets", "Square44x44Logo.targetsize-48.png");
+        File.WriteAllBytes(logo, [0x89, (byte)'P', (byte)'N', (byte)'G', 9]);
+        var cache = new AppIconCache(directory.File("app-icons"));
+
+        Assert.True(cache.Save(new DictationApp("product", "Product", executable)));
+        Assert.Equal(File.ReadAllBytes(logo), File.ReadAllBytes(cache.PathFor("product")!));
+    }
+
+    [Fact]
     public void Pruning_deletes_only_icons_no_dictation_names_and_leaves_icons_being_written()
     {
         using var directory = new TestDirectory();

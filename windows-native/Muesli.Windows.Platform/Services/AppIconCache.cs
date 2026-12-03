@@ -152,7 +152,9 @@ public sealed class AppIconCache(string directory, Func<string, bool>? isAppInUs
     private static string? PackageLogo(string executablePath)
     {
         var directory = Path.GetDirectoryName(executablePath);
-        for (var depth = 0; directory is not null && depth < 4; depth++, directory = Path.GetDirectoryName(directory))
+        // Up to the package root, however deep the executable sits (a desktop app's VFS layout
+        // puts it under <package>\VFS\ProgramFilesX64\Vendor\Product).
+        for (; directory is not null; directory = Path.GetDirectoryName(directory))
         {
             var manifestPath = Path.Combine(directory, "AppxManifest.xml");
             if (!File.Exists(manifestPath)) continue;

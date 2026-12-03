@@ -39,6 +39,10 @@ public sealed class WinUiLibraryContext : IDisposable
             // icon file left by an earlier run is abandoned.
             try { AppIcons.DeleteAbandonedTemporaryFiles(TimeSpan.Zero); }
             catch (Exception exception) when (exception is not OutOfMemoryException) { }
+            // A deletion's pruning can be cut short (the app closed after the delete committed, or a
+            // file was briefly locked), so every start prunes again, off the startup path. It is
+            // safe beside a dictation being saved: both sides take the cache's lock.
+            _ = Task.Run(PruneAppIcons);
         }
         catch
         {
@@ -215,8 +219,8 @@ public sealed class WinUiLibraryContext : IDisposable
     public int ClearDictations()
     {
         var count = History.LoadDictations().Count;
-        if (count == 0) return 0;
-        History.SaveDictations([], afterExplicitDeletion: true);
+        if (count > 0) History.SaveDictations([], afterExplicitDeletion: true);
+        // Also when nothing was left to delete: an earlier pruning may have been cut short.
         PruneAppIcons();
         return count;
     }
