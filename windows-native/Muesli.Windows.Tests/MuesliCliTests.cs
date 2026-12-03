@@ -137,7 +137,10 @@ public sealed class MuesliCliTests
                     UpdatedAtUtc = Anchor.AddMinutes(index),
                     Text = $"Dictation number {index}",
                     DurationMs = 1500 * index,
-                    WordCount = 3
+                    WordCount = 3,
+                    // Only the newest was pasted into an app (schema 2).
+                    AppId = index == 3 ? "slack" : null,
+                    AppName = index == 3 ? "Slack" : null
                 });
             }
         }
@@ -150,7 +153,8 @@ public sealed class MuesliCliTests
         Assert.Equal("2026-03-14T09:33:00Z", first.GetProperty("timestamp").GetString());
         Assert.Equal(4.5, first.GetProperty("durationSeconds").GetDouble());
         Assert.Equal(3, first.GetProperty("wordCount").GetInt32());
-        Assert.Equal("", first.GetProperty("appContext").GetString());
+        Assert.Equal("Slack", first.GetProperty("appContext").GetString());
+        Assert.Equal("", list.Data[1].GetProperty("appContext").GetString());
         Assert.False(first.TryGetProperty("rawText", out _));
 
         var detail = Run(profile, "dictations", "get", "d2");
