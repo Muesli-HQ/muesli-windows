@@ -76,6 +76,20 @@ touches the release tooling also runs the workflow as a dry run.
 Every stage stops the release on failure, with a message saying what to fix. Only stage 4 makes
 anything public.
 
+## The command line tool in the package
+
+`muesli-cli.exe` ships inside the MSIX beside the app. The WinUI project references
+`Muesli.Windows.Cli`, which is built self-contained for `win-x64` so it starts from the .NET
+runtime the package already carries. The manifest declares a console execution alias, so after
+install `muesli-cli` is on PATH for that user (through `%LOCALAPPDATA%\Microsoft\WindowsApps`)
+with no setup. `test-winui-msix.ps1` fails a package that is missing any of its four files.
+
+A development slot registers the alias as `muesli-cli-dev<slot>` instead, so testing a branch
+never takes `muesli-cli` away from the installed Muesli.
+
+Keep the alias on the app's own `Application` entry. A second `Application` would have to carry
+the Store display name, and the Store packager rejects one that does not.
+
 ## Microsoft Store
 
 ```powershell

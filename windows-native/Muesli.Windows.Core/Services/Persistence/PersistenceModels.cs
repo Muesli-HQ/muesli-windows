@@ -279,6 +279,12 @@ public sealed record SearchQuery
     public SearchRecordKinds Kinds { get; init; } = SearchRecordKinds.All;
     public SearchFields Fields { get; init; } = SearchFields.All;
     public string? FolderId { get; init; }
+
+    /// <summary>Only records created at or after this instant.</summary>
+    public DateTimeOffset? Since { get; init; }
+
+    /// <summary>Only records created at or before this instant.</summary>
+    public DateTimeOffset? Until { get; init; }
     public SearchSort Sort { get; init; } = SearchSort.Relevance;
 
     /// <summary>
