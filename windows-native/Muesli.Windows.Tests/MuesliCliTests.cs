@@ -730,6 +730,63 @@ public sealed class MuesliCliTests
     }
 
     [Fact]
+    public void TheShippedToolIgnoresCaseAndAccentsWhenItMatchesAMeeting()
+    {
+        // The executable itself, because it runs with invariant globalization and the test host
+        // does not: a culture-aware comparison passes here and fails for the user.
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Meetings.Upsert(Meeting("accent", 1));
+            store.Meetings.SetNote("accent", MeetingNoteKind.Manual, "We met at the café.");
+            store.Meetings.Upsert(Meeting("case", 2));
+            store.Meetings.SetNote("case", MeetingNoteKind.Manual, "Visit to the ÉCOLE on Friday.");
+            store.Meetings.Upsert(Meeting("other", 3));
+            store.Meetings.SetNote("other", MeetingNoteKind.Manual, "lunch plans");
+        }
+
+        // The tool's own build output, the only place its runtime sits beside it. The copy in
+        // this test folder has no runtime to start from.
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)).Parent!.Name;
+        var tool = Path.Combine(
+            TestRepositoryLayout.Root, "windows-native", "Muesli.Windows.Cli", "bin", "x64", configuration,
+            "net10.0-windows", "win-x64", "muesli-cli.exe");
+        Assert.True(File.Exists(tool), $"The command line tool was not built at {tool}.");
+
+        string[] Sampled(string query)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(tool)
+            {
+                RedirectStandardOutput = true,
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            foreach (var argument in new[]
+            {
+                "history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
+                "--sources", "meetings", "--query", query, "--support-dir", profile.Path
+            })
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+            using var json = JsonDocument.Parse(output);
+            return [.. json.RootElement.GetProperty("data").GetProperty("meetings").EnumerateArray()
+                .Select(passage => passage.GetProperty("meetingID").GetString()!)];
+        }
+
+        Assert.Equal(["accent"], Sampled("cafe"));
+        Assert.Equal(["accent"], Sampled("CAFÉ"));
+        Assert.Equal(["case"], Sampled("école"));
+        Assert.Equal(["case"], Sampled("ecole"));
+    }
+
+    [Fact]
     public void AHistoryQueryOfSeveralWordsIsAPhraseForDictationsAndEveryWordForMeetings()
     {
         using var profile = new TestDirectory();

@@ -13,7 +13,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Not InvariantGlobalization: without the system's Unicode data a query stops ignoring
+         accents. Program.cs pins the culture instead, so output never depends on the machine. -->
     <!-- Self-contained for the same runtime as the app, because it ships inside the app's package
          and starts from the .NET runtime already there: nothing has to be installed first. The SDK
          also refuses to let the self-contained app reference a framework-dependent executable. -->

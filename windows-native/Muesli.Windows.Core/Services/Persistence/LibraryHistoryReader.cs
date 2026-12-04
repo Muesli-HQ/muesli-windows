@@ -365,32 +365,69 @@ public sealed class LibraryHistoryReader
     /// <summary>Where <paramref name="word"/> first stands in <paramref name="text"/> as a whole word, or -1.</summary>
     private static int Match(string text, string word)
     {
-        var compare = CultureInfo.InvariantCulture.CompareInfo;
-        var from = 0;
-        while (from < text.Length)
+        var (folded, origins) = Fold(text);
+        var (needle, _) = Fold(word);
+        if (needle.Length == 0)
         {
-            var found = compare.IndexOf(
-                text.AsSpan(from),
-                word,
-                CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace,
-                out var length);
-            if (found < 0 || length == 0)
+            return -1;
+        }
+
+        for (var from = 0; from < folded.Length;)
+        {
+            var index = folded.IndexOf(needle, from, StringComparison.Ordinal);
+            if (index < 0)
             {
                 return -1;
             }
 
-            var index = from + found;
-            var end = index + length;
-            if ((index == 0 || !char.IsLetterOrDigit(text[index - 1]))
-                && (end == text.Length || !char.IsLetterOrDigit(text[end])))
+            var end = index + needle.Length;
+            if ((index == 0 || !char.IsLetterOrDigit(folded[index - 1]))
+                && (end == folded.Length || !char.IsLetterOrDigit(folded[end])))
             {
-                return index;
+                return origins[index];
             }
 
             from = index + 1;
         }
 
         return -1;
+    }
+
+    /// <summary>
+    /// The text with case and accents removed, and for each character of the result where it came
+    /// from. Done by hand rather than with a culture-aware comparison, so the rule is the full-text
+    /// index's (drop accents, ignore case) and not a culture's. It needs the system's Unicode
+    /// data: a process built with invariant globalization would leave the accents in.
+    /// </summary>
+    private static (string Folded, int[] Origins) Fold(string text)
+    {
+        var folded = new StringBuilder(text.Length);
+        var origins = new List<int>(text.Length);
+        for (var index = 0; index < text.Length; index++)
+        {
+            var character = text[index];
+            if (character < 0x80)
+            {
+                folded.Append(char.ToUpperInvariant(character));
+                origins.Add(index);
+                continue;
+            }
+
+            // A lone surrogate cannot be normalized; a pair carries no accent to remove.
+            var parts = char.IsSurrogate(character)
+                ? character.ToString()
+                : character.ToString().Normalize(NormalizationForm.FormD);
+            foreach (var part in parts)
+            {
+                if (CharUnicodeInfo.GetUnicodeCategory(part) != UnicodeCategory.NonSpacingMark)
+                {
+                    folded.Append(char.ToUpperInvariant(part));
+                    origins.Add(index);
+                }
+            }
+        }
+
+        return (folded.ToString(), [.. origins]);
     }
 
     /// <summary>
