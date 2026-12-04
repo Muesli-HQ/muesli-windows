@@ -695,14 +695,16 @@ public sealed class MuesliCliTests
     }
 
     [Fact]
-    public void AHistoryQueryMatchesWholeWordsInTheTextThatIsReturned()
+    public void AHistoryQueryMatchesDictationsAsMacOSDoesAndMeetingsByTheTextQuoted()
     {
         using var profile = new TestDirectory();
         using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
         {
-            store.Dictations.Upsert(Dictation("word", 1, "the cat sat"));
-            store.Dictations.Upsert(Dictation("prefix", 2, "see the catalog"));
-            store.Dictations.Upsert(Dictation("accent", 3, "met at the café"));
+            // The macOS rule for a dictation: the query anywhere in its text or title, any case.
+            store.Dictations.Upsert(Dictation("word", 1, "the CAT sat"));
+            store.Dictations.Upsert(Dictation("inside", 11, "see the catalog"));
+            store.Dictations.Upsert(Dictation("titled", 21, "nothing relevant") with { Title = "Cat notes" });
+            store.Dictations.Upsert(Dictation("other", 31, "lunch plans"));
 
             // Each of these is in the full-text index under the word, but not in any text a
             // passage is cut from: a title, a speaker's name, a transcript an edit replaced.
@@ -719,27 +721,27 @@ public sealed class MuesliCliTests
             "--sources", "meetings,dictations", "--query"];
 
         var cat = Run(profile, [.. sample, "cat"]).Data;
-        Assert.Equal(["word"], cat.GetProperty("history").EnumerateArray().Select(source => source.GetProperty("id").GetString()));
+        var history = cat.GetProperty("history").EnumerateArray().ToList();
+        Assert.Equal(["word", "inside", "titled"], history.Select(source => source.GetProperty("id").GetString()));
+        Assert.Equal("Cat notes", history[2].GetProperty("title").GetString());
         var passage = Assert.Single(cat.GetProperty("meetings").EnumerateArray());
         Assert.Equal("spoken", passage.GetProperty("meetingID").GetString());
         Assert.Equal("manualNotes", passage.GetProperty("kind").GetString());
-
-        var cafe = Run(profile, [.. sample, "cafe"]).Data;
-        Assert.Equal(["accent"], cafe.GetProperty("history").EnumerateArray().Select(source => source.GetProperty("id").GetString()));
     }
 
     [Fact]
-    public void AHistoryQueryOfSeveralWordsNeedsEveryWordAndShowsOneOfThem()
+    public void AHistoryQueryOfSeveralWordsIsAPhraseForDictationsAndEveryWordForMeetings()
     {
         using var profile = new TestDirectory();
         var filler = string.Join(' ', Enumerable.Repeat("filler", 4000));
         using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
         {
-            store.Dictations.Upsert(Dictation("both", 1, "the dog chased the cat"));
-            store.Dictations.Upsert(Dictation("one", 2, "the cat sat"));
+            store.Dictations.Upsert(Dictation("phrase", 1, "a cat, dog and bird shop"));
+            store.Dictations.Upsert(Dictation("apart", 2, "the dog chased the cat"));
 
-            // Longer than one source's 16,000 bytes, with the words only after that.
-            store.Dictations.Upsert(Dictation("late", 3, $"{filler} and then the cat met the dog"));
+            // Longer than one source's 16,000 bytes, with the phrase only after that. As on
+            // macOS it is sampled and its beginning is what comes back.
+            store.Dictations.Upsert(Dictation("late", 3, $"{filler} and then the Cat, Dog show"));
 
             // The words are in different texts of the same meeting.
             store.Meetings.Upsert(Meeting("spread", 4));
@@ -752,21 +754,20 @@ public sealed class MuesliCliTests
         string[] sample = ["history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
             "--sources", "meetings,dictations", "--query"];
 
-        // Punctuation separates words exactly as a space does.
         var data = Run(profile, [.. sample, "cat, dog"]).Data;
         var history = data.GetProperty("history").EnumerateArray().ToList();
-        Assert.Equal(["both", "late"], history.Select(source => source.GetProperty("id").GetString()));
+        Assert.Equal(["phrase", "late"], history.Select(source => source.GetProperty("id").GetString()));
 
         var late = history[1];
         Assert.True(late.GetProperty("textIsTruncated").GetBoolean());
-        Assert.Contains("the cat met the dog", late.GetProperty("text").GetString());
-        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(late.GetProperty("text").GetString()!), 1, 16_000);
+        Assert.StartsWith("filler filler", late.GetProperty("text").GetString());
 
+        // For a meeting, punctuation separates words exactly as a space does.
         var passage = Assert.Single(data.GetProperty("meetings").EnumerateArray());
         Assert.Equal("spread", passage.GetProperty("meetingID").GetString());
         Assert.Equal("manualNotes", passage.GetProperty("kind").GetString());
 
-        // Nothing to search for is not the same as no query.
+        // No dictation contains these characters, and a meeting has no word to look for.
         var punctuation = Run(profile, [.. sample, "?!"]).Data;
         Assert.Equal(0, punctuation.GetProperty("history").GetArrayLength());
         Assert.Equal(0, punctuation.GetProperty("meetings").GetArrayLength());

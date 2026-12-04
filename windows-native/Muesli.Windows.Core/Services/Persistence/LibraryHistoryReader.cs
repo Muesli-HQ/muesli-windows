@@ -104,13 +104,13 @@ public sealed class LibraryHistoryReader
     /// (a meeting still recording, an empty dictation) are passed over before the two are counted,
     /// so they cannot hide older records that have some.
     /// <para>
-    /// <paramref name="query"/> narrows the records before they are sampled: a record qualifies
-    /// when the text this reader returns for it contains every word of the query as a whole word,
-    /// ignoring case and accents; for a meeting the words may be spread over its notes and its
-    /// transcript. The full-text index finds the candidates and the returned text confirms each
-    /// one, because the index also covers text this reader does not return. What comes back
-    /// always contains at least one of the words: a meeting's excerpt and a long dictation's
-    /// text start just before the first of them. A query with no letters or digits matches nothing.
+    /// <paramref name="query"/> narrows the records before they are sampled. A dictation qualifies
+    /// exactly as it does on macOS: its text or title contains the whole query, ignoring case.
+    /// macOS finds meetings through a retrieval index Windows does not have, so a meeting
+    /// qualifies here when its notes and displayed transcript together contain every word of the
+    /// query as a whole word, ignoring case and accents; the full-text index finds the candidates
+    /// and those texts confirm each one, because the index also covers text no passage is cut
+    /// from. A meeting's excerpt starts just before the first of the words.
     /// </para>
     /// </summary>
     /// <exception cref="ArgumentException">The interval or the query is outside the limits.</exception>
@@ -129,12 +129,9 @@ public sealed class LibraryHistoryReader
         var words = Words(query);
         var meetings = new List<MeetingPassage>();
         var history = new List<LibraryHistorySource>();
-        if (words.Length == 0 && !string.IsNullOrWhiteSpace(query))
-        {
-            return new LibraryHistoryPacket { From = from, Until = until };
-        }
+        var queried = !string.IsNullOrWhiteSpace(query);
 
-        // The index is asked for the same words the returned text is checked for, so the two
+        // The index is asked for the same words the meeting's texts are checked for, so the two
         // agree on what a multi-word query means: every word, in any order.
         var indexQuery = string.Join(' ', words);
         var span = until - from;
@@ -150,7 +147,8 @@ public sealed class LibraryHistoryReader
                 continue;
             }
 
-            if (kinds.Contains(LibraryHistoryKind.Meetings))
+            // A query with no letters or digits has no words for a meeting to contain.
+            if (kinds.Contains(LibraryHistoryKind.Meetings) && (!queried || words.Length > 0))
             {
                 meetings.AddRange(Ids(SearchRecordKinds.Meeting, start, last, indexQuery)
                     .Select(id => _store.Meetings.FindDetail(id))
@@ -162,12 +160,15 @@ public sealed class LibraryHistoryReader
 
             if (kinds.Contains(LibraryHistoryKind.Dictations))
             {
-                history.AddRange(Ids(SearchRecordKinds.Dictation, start, last, indexQuery)
+                // The portion's dictations are read newest first and matched here, not through
+                // the index: the index matches words, and the macOS rule is a substring.
+                history.AddRange(Ids(SearchRecordKinds.Dictation, start, last, "")
                     .Select(id => _store.Dictations.Find(id))
                     .OfType<DictationRecord>()
                     .Where(dictation => !string.IsNullOrWhiteSpace(dictation.Text)
-                        && words.All(word => Match(dictation.Text, word) >= 0))
-                    .Select(dictation => Source(dictation, fullText: false, FirstMatch(dictation.Text, words)))
+                        && (!queried
+                            || $"{dictation.Text}\n{dictation.Title}".Contains(query, StringComparison.OrdinalIgnoreCase)))
+                    .Select(dictation => Source(dictation, fullText: false))
                     .Take(RecordsPerBucket));
             }
         }
@@ -220,11 +221,9 @@ public sealed class LibraryHistoryReader
                 Text = query,
                 Kinds = kind,
 
-                // Only the columns whose text this reader returns. A match on a title, a folder
-                // or a speaker's name would bring back a record with nothing about the query in it.
-                Fields = kind == SearchRecordKinds.Meeting
-                    ? SearchFields.Transcript | SearchFields.Notes
-                    : SearchFields.DictationText,
+                // Only the columns a passage is cut from. A match on a title, a folder or a
+                // speaker's name would bring back a meeting with nothing about the query in it.
+                Fields = SearchFields.Transcript | SearchFields.Notes,
 
                 // A script asked for this word, not for words that begin with it.
                 PrefixMatchLastTerm = false,
@@ -246,26 +245,27 @@ public sealed class LibraryHistoryReader
     }
 
     /// <summary>
-    /// The record with its text bounded. The text is the record's beginning unless
-    /// <paramref name="match"/>, where a query word stands, falls beyond that; then it starts just
-    /// before the word, so a sampled record always shows why it was sampled.
+    /// The record with its text bounded to its beginning, as on macOS: a query that matched
+    /// further in, or in the title, still returns the beginning, and <c>TextIsTruncated</c> says
+    /// there is more.
     /// </summary>
-    private static LibraryHistorySource Source(DictationRecord dictation, bool fullText, int match = -1)
+    private static LibraryHistorySource Source(DictationRecord dictation, bool fullText)
     {
         var text = fullText ? dictation.Text : Utf8Prefix(dictation.Text, SourceTextLimitBytes);
-        if (match >= text.Length)
-        {
-            text = Utf8Prefix(dictation.Text[StartBefore(dictation.Text, match)..], SourceTextLimitBytes);
-        }
-
         return new LibraryHistorySource
         {
             Kind = LibraryHistoryKind.Dictations,
             Id = dictation.Id,
             ParentId = dictation.Id,
             Date = dictation.CreatedAtUtc,
+            Title = dictation.Title,
             Text = text,
-            Revision = Digest("dictations", dictation.Id, dictation.CreatedAtUtc.UtcTicks.ToString(), dictation.Text),
+            Revision = Digest(
+                "dictations",
+                dictation.Id,
+                dictation.CreatedAtUtc.UtcTicks.ToString(),
+                dictation.Title,
+                dictation.Text),
             TextIsTruncated = text.Length < dictation.Text.Length
         };
     }
