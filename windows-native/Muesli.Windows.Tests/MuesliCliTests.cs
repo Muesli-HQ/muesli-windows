@@ -667,6 +667,68 @@ public sealed class MuesliCliTests
     }
 
     [Fact]
+    public void HistorySamplePassesOverRecordsWithNoTextBeforeCountingTwo()
+    {
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            // More empty records than one page of candidates, all newer than the ones with text.
+            foreach (var minute in Enumerable.Range(20, 12))
+            {
+                store.Dictations.Upsert(Dictation($"blank{minute}", minute, " "));
+                store.Meetings.Upsert(Meeting($"recording{minute}", minute));
+            }
+
+            foreach (var minute in new[] { 1, 2, 3 })
+            {
+                store.Dictations.Upsert(Dictation($"d{minute}", minute, $"said at minute {minute}"));
+                store.Meetings.Upsert(Meeting($"m{minute}", minute));
+                store.Meetings.SetTranscript($"m{minute}", MeetingTranscriptKind.Raw, $"talked at minute {minute}");
+            }
+        }
+
+        var data = Run(profile, "history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
+            "--sources", "meetings,dictations").Data;
+
+        Assert.Equal(["d2", "d3"], data.GetProperty("history").EnumerateArray().Select(source => source.GetProperty("id").GetString()));
+        Assert.Equal(["m2", "m3"], data.GetProperty("meetings").EnumerateArray().Select(passage => passage.GetProperty("meetingID").GetString()));
+    }
+
+    [Fact]
+    public void AHistoryQueryMatchesWholeWordsInTheTextThatIsReturned()
+    {
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Dictations.Upsert(Dictation("word", 1, "the cat sat"));
+            store.Dictations.Upsert(Dictation("prefix", 2, "see the catalog"));
+            store.Dictations.Upsert(Dictation("accent", 3, "met at the café"));
+
+            // Each of these is in the full-text index under the word, but not in any text a
+            // passage is cut from: a title, a speaker's name, a transcript an edit replaced.
+            store.Meetings.Upsert(Meeting("titled", 4) with { Title = "Cat licensing" });
+            store.Meetings.SetTranscript("titled", MeetingTranscriptKind.Raw, "nothing relevant");
+            store.Meetings.Upsert(Meeting("edited", 5));
+            store.Meetings.SetTranscript("edited", MeetingTranscriptKind.Raw, "the cat sat");
+            store.Meetings.SetTranscript("edited", MeetingTranscriptKind.Edited, "the dog sat");
+            store.Meetings.Upsert(Meeting("spoken", 6));
+            store.Meetings.SetNote("spoken", MeetingNoteKind.Manual, "Bring the CAT. Then lunch.");
+        }
+
+        string[] sample = ["history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
+            "--sources", "meetings,dictations", "--query"];
+
+        var cat = Run(profile, [.. sample, "cat"]).Data;
+        Assert.Equal(["word"], cat.GetProperty("history").EnumerateArray().Select(source => source.GetProperty("id").GetString()));
+        var passage = Assert.Single(cat.GetProperty("meetings").EnumerateArray());
+        Assert.Equal("spoken", passage.GetProperty("meetingID").GetString());
+        Assert.Equal("manualNotes", passage.GetProperty("kind").GetString());
+
+        var cafe = Run(profile, [.. sample, "cafe"]).Data;
+        Assert.Equal(["accent"], cafe.GetProperty("history").EnumerateArray().Select(source => source.GetProperty("id").GetString()));
+    }
+
+    [Fact]
     public void HistoryTextIsBoundedInBytesWithoutSplittingACharacter()
     {
         using var profile = new TestDirectory();

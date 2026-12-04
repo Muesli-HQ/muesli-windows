@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -86,6 +87,9 @@ public sealed class LibraryHistoryReader
     private const int Buckets = 6;
     private const int RecordsPerBucket = 2;
 
+    // How many candidates are fetched at a time while looking for a portion's usable records.
+    private const int PageSize = 8;
+
     // How much text before the first matching word a passage keeps, so the match reads in context.
     private const int LeadCharacters = 200;
 
@@ -96,8 +100,15 @@ public sealed class LibraryHistoryReader
     /// <summary>
     /// Samples the half-open interval [<paramref name="from"/>, <paramref name="until"/>): six
     /// equal portions, at most two records of each selected kind from each, newest first within a
-    /// portion. A busy stretch therefore cannot hide a quiet one. <paramref name="query"/> narrows
-    /// the records before they are sampled, using the library's full-text index.
+    /// portion. A busy stretch therefore cannot hide a quiet one. Records with no text to return
+    /// (a meeting still recording, an empty dictation) are passed over before the two are counted,
+    /// so they cannot hide older records that have some.
+    /// <para>
+    /// <paramref name="query"/> narrows the records before they are sampled: a record qualifies
+    /// when the text it would return contains one of the query's words as a whole word, ignoring
+    /// case and accents. The full-text index finds the candidates and the returned text confirms
+    /// each one, because the index also covers text this reader does not return.
+    /// </para>
     /// </summary>
     /// <exception cref="ArgumentException">The interval or the query is outside the limits.</exception>
     public LibraryHistoryPacket Sample(
@@ -112,6 +123,7 @@ public sealed class LibraryHistoryReader
                 "Choose an interval of at most 31 days and a query of at most 300 bytes.");
         }
 
+        var words = Words(query);
         var meetings = new List<MeetingPassage>();
         var history = new List<LibraryHistorySource>();
         var span = until - from;
@@ -132,8 +144,9 @@ public sealed class LibraryHistoryReader
                 meetings.AddRange(Ids(SearchRecordKinds.Meeting, start, last, query)
                     .Select(id => _store.Meetings.FindDetail(id))
                     .OfType<MeetingDetail>()
-                    .Select(detail => Passage(detail, query))
-                    .OfType<MeetingPassage>());
+                    .Select(detail => Passage(detail, words))
+                    .OfType<MeetingPassage>()
+                    .Take(RecordsPerBucket));
             }
 
             if (kinds.Contains(LibraryHistoryKind.Dictations))
@@ -141,8 +154,10 @@ public sealed class LibraryHistoryReader
                 history.AddRange(Ids(SearchRecordKinds.Dictation, start, last, query)
                     .Select(id => _store.Dictations.Find(id))
                     .OfType<DictationRecord>()
-                    .Where(dictation => !string.IsNullOrWhiteSpace(dictation.Text))
-                    .Select(dictation => Source(dictation, fullText: false)));
+                    .Where(dictation => !string.IsNullOrWhiteSpace(dictation.Text)
+                        && (words.Length == 0 || FirstMatch(dictation.Text, words) >= 0))
+                    .Select(dictation => Source(dictation, fullText: false))
+                    .Take(RecordsPerBucket));
             }
         }
 
@@ -164,28 +179,59 @@ public sealed class LibraryHistoryReader
             ? Source(dictation, fullText)
             : null;
 
+    /// <summary>
+    /// Candidate ids for one portion, newest first, fetched a page at a time and only as far as
+    /// the caller reads: it stops once it has its two usable records.
+    /// </summary>
     private IEnumerable<string> Ids(SearchRecordKinds kind, DateTimeOffset since, DateTimeOffset until, string query)
+    {
+        for (var offset = 0; ; offset += PageSize)
+        {
+            var page = Page(kind, since, until, query, offset);
+            foreach (var id in page)
+            {
+                yield return id;
+            }
+
+            if (page.Count < PageSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    private List<string> Page(SearchRecordKinds kind, DateTimeOffset since, DateTimeOffset until, string query, int offset)
     {
         if (!string.IsNullOrWhiteSpace(query))
         {
-            return _store.Search.Search(new SearchQuery
+            return [.. _store.Search.Search(new SearchQuery
             {
                 Text = query,
                 Kinds = kind,
+
+                // Only the columns whose text this reader returns. A match on a title, a folder
+                // or a speaker's name would bring back a record with nothing about the query in it.
+                Fields = kind == SearchRecordKinds.Meeting
+                    ? SearchFields.Transcript | SearchFields.Notes
+                    : SearchFields.DictationText,
+
+                // A script asked for this word, not for words that begin with it.
+                PrefixMatchLastTerm = false,
                 Since = since,
                 Until = until,
                 Sort = SearchSort.NewestFirst,
-                Limit = RecordsPerBucket
-            }).Select(hit => hit.RecordId);
+                Limit = PageSize,
+                Offset = offset
+            }).Select(hit => hit.RecordId)];
         }
 
         return kind == SearchRecordKinds.Meeting
-            ? _store.Meetings
-                .List(new MeetingQuery { Since = since, Until = until, Limit = RecordsPerBucket })
-                .Select(meeting => meeting.Id)
-            : _store.Dictations
-                .List(new DictationQuery { Since = since, Until = until, Limit = RecordsPerBucket })
-                .Select(dictation => dictation.Id);
+            ? [.. _store.Meetings
+                .List(new MeetingQuery { Since = since, Until = until, Limit = PageSize, Offset = offset })
+                .Select(meeting => meeting.Id)]
+            : [.. _store.Dictations
+                .List(new DictationQuery { Since = since, Until = until, Limit = PageSize, Offset = offset })
+                .Select(dictation => dictation.Id)];
     }
 
     private static LibraryHistorySource Source(DictationRecord dictation, bool fullText)
@@ -206,9 +252,10 @@ public sealed class LibraryHistoryReader
     /// <summary>
     /// The one passage a meeting contributes: from its generated notes, else the user's own notes,
     /// else the transcript the app displays. With a query, the first of those that contains one of
-    /// its words is used instead and the passage starts just before that word.
+    /// its words is used instead and the passage starts just before that word; a meeting none of
+    /// whose texts contains one contributes nothing.
     /// </summary>
-    private static MeetingPassage? Passage(MeetingDetail detail, string query)
+    private static MeetingPassage? Passage(MeetingDetail detail, string[] words)
     {
         var generated = detail.Note(MeetingNoteKind.Generated) ?? "";
         var manual = detail.Note(MeetingNoteKind.Manual) ?? "";
@@ -222,12 +269,9 @@ public sealed class LibraryHistoryReader
             (MeetingPassageKind.Transcript, transcript)
         ];
 
-        var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var chosen = texts
             .Select(text => (text.Kind, text.Text, Match: FirstMatch(text.Text, words)))
-            .Where(text => !string.IsNullOrWhiteSpace(text.Text))
-            .OrderBy(text => text.Match < 0)
-            .FirstOrDefault();
+            .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text.Text) && (words.Length == 0 || text.Match >= 0));
         if (chosen.Text is null)
         {
             return null;
@@ -260,12 +304,69 @@ public sealed class LibraryHistoryReader
         };
     }
 
-    private static int FirstMatch(string text, string[] words) =>
-        words
-            .Select(word => text.IndexOf(word, StringComparison.OrdinalIgnoreCase))
-            .Where(index => index >= 0)
-            .DefaultIfEmpty(-1)
-            .Min();
+    /// <summary>
+    /// The query as the full-text index sees it: runs of letters and digits, everything else a
+    /// separator.
+    /// </summary>
+    private static string[] Words(string query)
+    {
+        var words = new List<string>();
+        var start = -1;
+        for (var index = 0; index <= query.Length; index++)
+        {
+            var inWord = index < query.Length && char.IsLetterOrDigit(query[index]);
+            if (inWord && start < 0)
+            {
+                start = index;
+            }
+            else if (!inWord && start >= 0)
+            {
+                words.Add(query[start..index]);
+                start = -1;
+            }
+        }
+
+        return [.. words];
+    }
+
+    /// <summary>
+    /// Where the earliest of <paramref name="words"/> stands in <paramref name="text"/> as a whole
+    /// word, or -1. Case and accents are ignored, as they are by the full-text index.
+    /// </summary>
+    private static int FirstMatch(string text, string[] words)
+    {
+        var compare = CultureInfo.InvariantCulture.CompareInfo;
+        var earliest = -1;
+        foreach (var word in words)
+        {
+            var from = 0;
+            while (from < text.Length)
+            {
+                var found = compare.IndexOf(
+                    text.AsSpan(from),
+                    word,
+                    CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace,
+                    out var length);
+                if (found < 0 || length == 0)
+                {
+                    break;
+                }
+
+                var index = from + found;
+                var end = index + length;
+                if ((index == 0 || !char.IsLetterOrDigit(text[index - 1]))
+                    && (end == text.Length || !char.IsLetterOrDigit(text[end])))
+                {
+                    earliest = earliest < 0 ? index : Math.Min(earliest, index);
+                    break;
+                }
+
+                from = index + 1;
+            }
+        }
+
+        return earliest;
+    }
 
     /// <summary>The longest prefix that fits in <paramref name="limit"/> UTF-8 bytes without splitting a character.</summary>
     private static string Utf8Prefix(string text, int limit)
