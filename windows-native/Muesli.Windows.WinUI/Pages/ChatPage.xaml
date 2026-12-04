@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="Muesli.Windows.WinUI.Pages.ChatPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
+    AutomationProperties.Name="Chat">
+    <!-- Two views in one column, as on macOS. With no chat open: the "Chat" title, the recent
+         chats and the composer. With a chat open: a back link, its title, and only its
+         conversation. The page does not scroll as a whole, so the composer stays in reach. -->
+    <Grid Background="{ThemeResource MuesliBackgroundBrush}"
+          Padding="{StaticResource MuesliPageContentPadding}"
+          RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid MaxWidth="780">
+            <TextBlock Text="Chat"
+                       Style="{StaticResource MuesliPageTitleStyle}"
+                       Margin="4,0,0,0"
+                       VerticalAlignment="Center"
+                       Visibility="{x:Bind Panel.ViewModel.ShowsAllChats, Mode=OneWay}" />
+
+            <Grid ColumnSpacing="8"
+                  MinHeight="40"
+                  Visibility="{x:Bind Panel.ViewModel.HasSavedChat, Mode=OneWay}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button Style="{StaticResource MuesliGhostButtonStyle}"
+                        MinHeight="32" Padding="8,4"
+                        Margin="-4,0,0,0"
+                        Click="BackToChats_Click"
+                        ToolTipService.ToolTip="Back to all chats"
+                        AutomationProperties.Name="Back to all chats"
+                        AutomationProperties.AutomationId="ChatBackButton">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                        <TextBlock Text="Chat" FontSize="13" />
+                    </StackPanel>
+                </Button>
+                <TextBlock Grid.Column="1"
+                           Text="{x:Bind Panel.ViewModel.Title, Mode=OneWay}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                           AutomationProperties.AutomationId="ChatTitle" />
+                <Button Grid.Column="2"
+                        Style="{StaticResource MuesliGhostButtonStyle}"
+                        Width="32" Height="32" MinWidth="0" MinHeight="0" Padding="0"
+                        ToolTipService.ToolTip="Rename or delete this chat"
+                        AutomationProperties.Name="Chat options"
+                        AutomationProperties.AutomationId="ChatOptionsButton">
+                    <FontIcon Glyph="&#xE712;" FontSize="14" />
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem Text="Rename…"
+                                            Click="RenameChat_Click"
+                                            AutomationProperties.AutomationId="ChatRenameItem" />
+                            <MenuFlyoutItem Text="Delete this chat…"
+                                            Click="DeleteChat_Click"
+                                            AutomationProperties.AutomationId="ChatDeleteItem" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+                <Button Grid.Column="3"
+                        Style="{StaticResource MuesliGhostButtonStyle}"
+                        MinHeight="32" Padding="10,4"
+                        Click="NewChat_Click"
+                        ToolTipService.ToolTip="Start a new conversation"
+                        AutomationProperties.Name="Start a new chat"
+                        AutomationProperties.AutomationId="ChatNewButton">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE70F;" FontSize="12" />
+                        <TextBlock Text="New chat" FontSize="13" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Grid>
+
+        <controls:MeetingChatPanel x:Name="Panel" Grid.Row="1" />
+    </Grid>
+</Page>

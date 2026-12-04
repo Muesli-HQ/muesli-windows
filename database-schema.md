@@ -70,6 +70,11 @@ erDiagram
     meetings ||--o{ follow_ups : "resolved by (linked_meeting_id)"
     dictations ||--o{ follow_ups : "resolved by (linked_dictation_id)"
     search_documents ||--|| search_index : "rowid = doc_id"
+    chat_sessions ||--o{ chat_session_meetings : "may read"
+    meetings ||--o{ chat_session_meetings : "readable by"
+    chat_sessions ||--o{ chat_turns : "questions and answers"
+    chat_turns ||--o{ chat_turn_sources : "written from"
+    meetings ||--o{ chat_turn_sources : "shown to the model"
 ```
 
 `templates`, `dictionary_entries` and `schema_migrations` stand alone.
@@ -253,6 +258,40 @@ triggers. Any new write path must call the repository (or `SearchIndexWriter`) i
 transaction, or the record becomes unfindable. FTS5 also creates shadow tables
 (`search_index_data`, `search_index_idx`, ...). They belong to SQLite; never read or write them.
 
+### `chat_sessions`, `chat_session_meetings`, `chat_turns` and `chat_turn_sources`
+
+Chat (schema version 3). A chat is its own record, shown in the Chat section of the sidebar. It
+reads the meetings the user added to it, one or several, and one meeting can be in several chats.
+
+`chat_sessions`: `id`, `title`, `title_is_manual` (1 once the user renames it), `anchor_meeting_id`
+(the meeting it was started from, `ON DELETE SET NULL`) and timestamps.
+
+`chat_session_meetings (session_id, meeting_id)`: the meetings a chat reads from its next question
+on. Both columns `ON DELETE CASCADE`. The user can add and remove meetings between questions
+(`SetSessionMeetings`); a saved chat always keeps at least one.
+
+`chat_turns`: one question and its answer.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `id` | TEXT PK | |
+| `session_id` | TEXT | Owning chat, `ON DELETE CASCADE`. |
+| `ordinal` | INTEGER | Position in the chat, from 1. Unique per chat. |
+| `state` | TEXT | `pending`, `completed`, `failed`, `stopped` or `source_deleted`. |
+| `question` | TEXT | What the user typed. |
+| `answer` | TEXT | Markdown with `[[S1]]`-style citation markers. Empty unless `completed`. |
+| `answer_status` | TEXT | `answered`, `conversation` or `insufficient_evidence`. |
+| `citations_json` | TEXT | The cited passages, each with a short excerpt of meeting text. Written and read only by `MeetingChatAnswerFormatter`. |
+| `provider`, `model` | TEXT | What wrote the answer. |
+| `error_code` | TEXT | A short machine reason for a failed turn. Never provider output. |
+
+`chat_turn_sources (turn_id, meeting_id, revision)`: each meeting whose text was shown to the
+model for a turn, and a hash of the text that was shown. It is a record of what an answer was
+written from, so it does not change when the chat's meetings change later. Both ids `ON DELETE CASCADE`.
+
+Answers and excerpts are copies of meeting text, so they are removed with the meeting (see
+Deletion). Chat text is not in the search index.
+
 ### `schema_migrations`
 
 One row per applied schema step: `version`, `description`, `applied_at_utc`. It is a readable
@@ -261,7 +300,7 @@ history. The authoritative version is `PRAGMA user_version`.
 ## Versioning
 
 - `PRAGMA user_version` is the schema version. This build writes and expects
-  `PersistenceSchema.CurrentVersion`, which is **2**.
+  `PersistenceSchema.CurrentVersion`, which is **3**.
 - `PRAGMA application_id` is `0x4D534C31` (`MSL1`). It marks a file as a Muesli library.
 - `SchemaMigrator.Migrate` applies every step newer than the file's version, each in its own
   transaction together with its version stamp.
@@ -278,12 +317,13 @@ database to upgrade from.
 | --- | --- |
 | 1 | The initial schema. |
 | 2 | `dictations.app_id` and `dictations.app_name`: the app a dictation was pasted into. Both NULL on existing rows. No index: one on `(app_id, created_at_utc)` slowed date-sorted searches. |
+| 3 | The four chat tables (`chat_sessions`, `chat_session_meetings`, `chat_turns`, `chat_turn_sources`). No existing table changes. |
 
 Once a build at version 2 has opened a library, v0.1.0 and v0.1.1 refuse it as coming from a newer Muesli.
 
 ## How to evolve the schema safely
 
-1. **Never edit version 1** once a build carrying it has shipped. A database in the wild has
+1. **Never edit a shipped version** once a build carrying it has shipped. A database in the wild has
    already run it. Add a new `SchemaMigration` with the next number to
    `PersistenceSchema.Migrations` and raise `CurrentVersion`.
 2. Make the step work on a database full of real data: add columns with a `DEFAULT` or as
@@ -332,6 +372,13 @@ has them and no database simply starts with an empty library.
   follow-ups cascade. Follow-ups elsewhere that linked to it have the link set to NULL. Its
   search document is removed. Muesli-owned recording files are deleted by `CaptureStorageService`;
   imported source files are never touched.
+- Deleting a meeting also removes what chat derived from it, in the same transaction
+  (`SqliteChatRepository.RemoveDerivedFromMeeting`). A chat whose only meeting was that one is
+  deleted with its turns. In a chat that reads other meetings too, every answer written from the
+  deleted meeting, and every later answer in that chat (it may repeat the earlier one), becomes
+  `source_deleted` with its answer and citations cleared; the questions stay. A reply that arrives
+  after the delete is not stored: `CompleteTurn` checks that every source meeting still exists.
+- Clearing all meetings clears all chats. Deleting a chat removes its turns and sources.
 - Deleting a folder unfiles its contents (see `folders`).
 - SQLite does not overwrite freed pages. Deleted text can remain in unused space inside
   `muesli.db` and its WAL until SQLite reuses those pages. It is not reachable through the app

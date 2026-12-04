@@ -90,6 +90,43 @@ public sealed partial class MeetingDetailPage : Page
         ViewModel.Load(e.Parameter as string ?? "");
         SyncTabBar();
         UpdateStatusSeverity();
+        if (PendingCitation is { } citation)
+        {
+            PendingCitation = null;
+            if (citation.MeetingId == ViewModel.MeetingId) ShowCitedPassage(citation);
+        }
+    }
+
+    /// <summary>The passage a chat answer cited, set just before navigating here and shown once.</summary>
+    public static Muesli.Windows.Services.Chat.MeetingChatCitation? PendingCitation { get; set; }
+
+    private void AskInChat_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.HasMeeting) (App.Window as MainWindow)?.ShellPage?.OpenChat(ViewModel.MeetingId);
+    }
+
+    /// <summary>
+    /// Opens the passage an answer cited. A transcript citation scrolls to its line and outlines it;
+    /// a notes citation opens Notes. When the transcript has changed so the line cannot be found, the
+    /// tab still opens and the status bar says why nothing is highlighted.
+    /// </summary>
+    private void ShowCitedPassage(Muesli.Windows.Services.Chat.MeetingChatCitation citation)
+    {
+        var transcript = citation.Kind == Muesli.Windows.Services.Chat.MeetingChatPassageKind.Transcript;
+        ViewModel.ShowNotesTab = !transcript;
+        SyncTabBar();
+        if (!transcript)
+        {
+            return;
+        }
+
+        // The transcript panel was collapsed until now; let it lay out before scrolling inside it.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            UpdateLayout();
+            if (!SavedTranscriptFeed.Reveal(citation.Index, citation.Excerpt))
+                ViewModel.ReportCitedPassageChanged();
+        });
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)

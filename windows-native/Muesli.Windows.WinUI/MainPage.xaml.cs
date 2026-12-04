@@ -383,6 +383,7 @@ public sealed partial class MainPage : Page
         {
             "timeline" => typeof(Pages.TimelinePage),
             "dictations" => typeof(Pages.DictationsPage),
+            "chat" => typeof(Pages.ChatPage),
             "dictionary" => typeof(Pages.DictionaryPage),
             "models" => typeof(Pages.ModelsPage),
             "settings" => typeof(Pages.SettingsPage),
@@ -407,6 +408,33 @@ public sealed partial class MainPage : Page
         _selectedTag = "meetings";
         RefreshNavigationVisuals();
         ContentFrame.Navigate(typeof(Pages.MeetingDetailPage), meetingId);
+    }
+
+    /// <summary>
+    /// Opens Chat. With a meeting id it starts a new chat that reads that meeting; without one it
+    /// returns to the chat that was last open.
+    /// </summary>
+    public void OpenChat(string? meetingId = null)
+    {
+        DismissSearchQuery();
+        _selectedTag = "chat";
+        RefreshNavigationVisuals();
+        ContentFrame.Navigate(typeof(Pages.ChatPage), new ViewModels.ChatPageRequest(MeetingId: meetingId));
+    }
+
+    /// <summary>Opens a meeting on the passage a chat answer cited.</summary>
+    public void OpenMeetingAt(Muesli.Windows.Services.Chat.MeetingChatCitation citation)
+    {
+        Pages.MeetingDetailPage.PendingCitation = citation;
+        OpenMeeting(citation.MeetingId);
+    }
+
+    /// <summary>Moves the rail highlight without navigating, for a page reached by Back.</summary>
+    public void MarkSelected(string tag)
+    {
+        if (string.Equals(_selectedTag, tag, StringComparison.OrdinalIgnoreCase)) return;
+        _selectedTag = tag;
+        RefreshNavigationVisuals();
     }
 
     public void NavigateTo(string tag)
@@ -1229,6 +1257,7 @@ public sealed partial class MainPage : Page
             yield return child;
         }
 
+        yield return ChatNav;
         // Insights is not a sidebar destination on macOS; the Timeline stat cards open it.
         yield return DictionaryNav;
         yield return ModelsNav;

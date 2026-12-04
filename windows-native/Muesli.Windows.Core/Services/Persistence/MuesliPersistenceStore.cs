@@ -42,6 +42,7 @@ public sealed class MuesliPersistenceStore : IDisposable
         Templates = new SqliteTemplateRepository(database);
         Dictionary = new SqliteDictionaryRepository(database);
         Search = new SqliteSearchRepository(database);
+        Chats = new SqliteChatRepository(database);
     }
 
     public static MuesliPersistenceStore Open(string databasePath) =>
@@ -70,6 +71,8 @@ public sealed class MuesliPersistenceStore : IDisposable
     public SqliteDictionaryRepository Dictionary { get; }
 
     public ISearchRepository Search { get; }
+
+    public IChatRepository Chats { get; }
 
     public int SchemaVersion => Database.SchemaVersion;
 

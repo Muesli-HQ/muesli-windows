@@ -55,6 +55,16 @@ public sealed class WinUiLibraryContext : IDisposable
 
     public ILibraryHistoryAdapter History { get; }
 
+    /// <summary>
+    /// Meeting chat over this library. It reads meetings through the read-only library reader and
+    /// keeps its sessions in the same database.
+    /// </summary>
+    public Muesli.Windows.Services.Chat.MeetingChatService Chat =>
+        _chat ??= new(((SqliteLibraryHistoryAdapter)History).Store.Chats,
+            Muesli.Windows.Services.Library.LibraryReader.Over(((SqliteLibraryHistoryAdapter)History).Store));
+
+    private Muesli.Windows.Services.Chat.MeetingChatService? _chat;
+
     private long _untrackedRevision;
 
     /// <summary>

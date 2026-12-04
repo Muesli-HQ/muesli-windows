@@ -82,6 +82,35 @@ public sealed class LiveTranscriptFeed : UserControl
         if (scroll) DispatcherQueue.TryEnqueue(() => { UpdateLayout(); _scroll ??= FindScroll(_list); _scroll?.ChangeView(null, _scroll.ScrollableHeight, null, false); });
     }
 
+    /// <summary>
+    /// Scrolls to one committed message and outlines it for a few seconds. <paramref name="index"/> is
+    /// the message's position in the transcript; <paramref name="text"/> is what it said when it was
+    /// cited, used to find it again if the transcript was edited since. Returns false when neither
+    /// finds it, so the caller can say the passage changed.
+    /// </summary>
+    public bool Reveal(int index, string text)
+    {
+        var wanted = text.TrimEnd('…').Trim();
+        bool Matches(int at) => at >= 0 && at < _segments.Length && wanted.Length > 0 &&
+            _segments[at].Text.StartsWith(wanted, StringComparison.Ordinal);
+        if (!Matches(index)) index = Array.FindIndex(_segments, segment => wanted.Length > 0 && segment.Text.StartsWith(wanted, StringComparison.Ordinal));
+        if (index < 0 || index >= _committed.Count || _committed[index] is not Grid row) return false;
+        _list.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+        var bubble = row.Children.OfType<Border>().FirstOrDefault();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
+        {
+            row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.3 });
+            if (bubble is null) return;
+            // A local value sits above the themed style; clearing it hands the border back to the theme.
+            bubble.BorderBrush = ThemeBrushes.Get("MuesliAccentBrush");
+            bubble.BorderThickness = new Thickness(2);
+            await Task.Delay(4000);
+            bubble.ClearValue(Border.BorderBrushProperty);
+            bubble.BorderThickness = new Thickness(1);
+        });
+        return true;
+    }
+
     private static ScrollViewer? FindScroll(DependencyObject parent)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
