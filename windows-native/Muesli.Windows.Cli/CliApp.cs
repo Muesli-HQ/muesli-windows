@@ -31,8 +31,20 @@ public static class CliApp
             ["muesli-cli dictations list --limit 10"]),
         new("dictations get", "muesli-cli dictations get <id>",
             "Return a full dictation record.",
-            ["muesli-cli dictations get <id from dictations list>"])
+            ["muesli-cli dictations get <id from dictations list>"]),
+        new("history sample",
+            "muesli-cli history sample --from <iso8601> --until <iso8601> [--sources meetings,dictations] [--query <text>]",
+            "Sample an interval of at most 31 days: six equal portions, at most two records per source from each. " +
+            "Partial coverage. Name the sources to include; --query narrows them first.",
+            ["muesli-cli history sample --from 2026-12-01T00:00:00+05:30 --until 2026-12-02T00:00:00+05:30 --sources meetings,dictations"]),
+        new("history read", "muesli-cli history read dictations <id>",
+            "Read one current, revisioned text record. For a meeting use meetings get.",
+            ["muesli-cli history read dictations <id from history sample>"])
     ];
+
+    // The sources the macOS tool knows that Windows records nothing for. Asking for one is not a
+    // mistake, so a skill written for both platforms keeps working here.
+    private static readonly string[] SourcesNotOnWindows = ["commands", "quill", "cotypist", "chat", "vidshots"];
 
     // The usage strings above are the macOS tool's, which leaves these out of most of them. A
     // client that learns the tool from `spec` alone still has to be able to find them.
@@ -100,6 +112,13 @@ public static class CliApp
                 }
 
                 throw CliException.Usage($"'{arguments[0]}' needs a subcommand: list or get.");
+            case "history":
+                if (arguments.Count > 1 && arguments[1] is "sample" or "read")
+                {
+                    return ($"history {arguments[1]}", arguments.Skip(2));
+                }
+
+                throw CliException.Usage("'history' needs a subcommand: sample or read.");
             default:
                 throw CliException.Usage($"Unknown command '{arguments[0]}'.");
         }
@@ -109,6 +128,7 @@ public static class CliApp
     {
         "meetings list" => [.. CliArguments.LibraryOptions, "--limit", "--folder-id"],
         "dictations list" => [.. CliArguments.LibraryOptions, "--limit"],
+        "history sample" => [.. CliArguments.LibraryOptions, "--from", "--until", "--sources", "--query"],
         _ => CliArguments.LibraryOptions
     };
 
@@ -184,9 +204,119 @@ public static class CliApp
                     return new DictationDetailPayload(dictation);
                 }), []);
             }
+            case "history sample":
+                return Sample(arguments, location, host);
+            case "history read":
+            {
+                if (arguments.Positionals is not [var kind, var id] || string.IsNullOrWhiteSpace(id))
+                {
+                    throw CliException.Usage("Pass a kind and one ID: muesli-cli history read dictations <id>.");
+                }
+
+                const string missing = "Source is missing, deleted, or no longer valid.";
+                if (SourcesNotOnWindows.Contains(kind))
+                {
+                    throw CliException.NotFound(missing, $"Muesli on Windows records no {kind} history.");
+                }
+
+                if (kind != "dictations")
+                {
+                    throw CliException.InvalidInput(
+                        "Choose dictations.",
+                        "For a meeting use `muesli-cli meetings get <id>`.");
+                }
+
+                return (Read(RequireLibrary(location, host), store =>
+                    new LibraryHistoryReader(store).Read(LibraryHistoryKind.Dictations, id) is { } source
+                        ? new HistorySourcePayload(source)
+                        : throw CliException.NotFound(missing, "Run `muesli-cli dictations list` to find a valid ID.")), []);
+            }
             default:
                 throw CliException.Usage($"Unknown command '{command}'.");
         }
+    }
+
+    private static (object Data, IReadOnlyList<string> Warnings) Sample(
+        CliArguments arguments,
+        CliLibraryLocation location,
+        CliHost host)
+    {
+        NoPositionals(arguments);
+        var from = Instant(arguments, "--from");
+        var until = Instant(arguments, "--until");
+        var query = arguments.Option("--query") ?? "";
+        if (from >= until
+            || until - from > LibraryHistoryReader.MaximumInterval
+            || System.Text.Encoding.UTF8.GetByteCount(query) > LibraryHistoryReader.MaximumQueryBytes)
+        {
+            throw CliException.InvalidInput("Choose an interval of at most 31 days and a query of at most 300 bytes.");
+        }
+
+        var warnings = new List<string>();
+        var kinds = new HashSet<LibraryHistoryKind>();
+        foreach (var name in (arguments.Option("--sources") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            switch (name)
+            {
+                case "meetings":
+                    kinds.Add(LibraryHistoryKind.Meetings);
+                    break;
+                case "dictations":
+                    kinds.Add(LibraryHistoryKind.Dictations);
+                    break;
+                case var other when SourcesNotOnWindows.Contains(other):
+                    warnings.Add($"Muesli on Windows records no {other} history; that source is empty.");
+                    break;
+                default:
+                    throw CliException.InvalidInput($"Unknown history source: {name}");
+            }
+        }
+
+        // As on macOS, an empty selection is never widened to everything. There it still returns
+        // screen history; here that leaves nothing, which is worth saying.
+        if (kinds.Count == 0)
+        {
+            warnings.Add("No source that Windows records was selected. Pass --sources meetings,dictations.");
+        }
+
+        var empty = new LibraryHistoryPacket { From = from, Until = until };
+        LibraryHistoryPacket packet;
+        if (!Exists(location, host))
+        {
+            warnings.Add("No muesli database exists at the resolved path.");
+            packet = empty;
+        }
+        else
+        {
+            packet = kinds.Count == 0
+                ? empty
+                : Read(location, store => new LibraryHistoryReader(store).Sample(from, until, kinds, query));
+        }
+
+        return (new HistoryPacketPayload(packet), warnings);
+    }
+
+    /// <summary>
+    /// A required timestamp that says which timezone it is in. A bare local time would mean a
+    /// different interval on every machine, so it is refused rather than guessed at.
+    /// </summary>
+    private static DateTimeOffset Instant(CliArguments arguments, string option)
+    {
+        var text = arguments.Option(option) ?? throw CliException.Usage($"Missing required option '{option}'.");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(text, @"T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$"))
+        {
+            throw CliException.InvalidInput(
+                "Timestamp must include a timezone.",
+                $"Pass {option} as ISO 8601, such as 2026-12-01T09:00:00Z or 2026-12-01T09:00:00+05:30.");
+        }
+
+        return DateTimeOffset.TryParse(
+            text,
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None,
+            out var instant)
+            ? instant
+            : throw CliException.InvalidInput("Invalid ISO-8601 timestamp.");
     }
 
     /// <summary>

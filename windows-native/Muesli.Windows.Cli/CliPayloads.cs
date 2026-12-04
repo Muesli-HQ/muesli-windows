@@ -176,6 +176,9 @@ public static class MeetingPayloadMapping
         _ => "recording"
     };
 
+    public static string HistoryKindName(LibraryHistoryKind kind) =>
+        kind == LibraryHistoryKind.Meetings ? "meetings" : "dictations";
+
     /// <summary>
     /// A meeting keeps its template's name after the template is renamed or deleted, so a name
     /// with no template behind it is still a custom one unless it is one of the built-ins.
@@ -184,4 +187,93 @@ public static class MeetingPayloadMapping
         string.IsNullOrWhiteSpace(templateName) ? "auto"
         : template is null && MeetingSummaryService.IsBuiltInTemplate(templateName) ? "builtin"
         : "custom";
+}
+
+/// <summary>macOS's history record. <c>parentID</c> is the record's own id for a dictation.</summary>
+public sealed record HistorySourcePayload
+{
+    public HistorySourcePayload(LibraryHistorySource source)
+    {
+        Kind = MeetingPayloadMapping.HistoryKindName(source.Kind);
+        Id = source.Id;
+        ParentId = source.ParentId;
+        Date = CliOutput.PreciseTimestamp(source.Date);
+        Title = source.Title;
+        Text = source.Text;
+        Revision = source.Revision;
+        TextIsTruncated = source.TextIsTruncated;
+    }
+
+    [JsonPropertyName("kind")] public string Kind { get; }
+    [JsonPropertyName("id")] public string Id { get; }
+    [JsonPropertyName("parentID")] public string ParentId { get; }
+    [JsonPropertyName("date")] public string Date { get; }
+
+    /// <summary>On macOS the app dictated into, which Windows does not record.</summary>
+    [JsonPropertyName("title")] public string Title { get; }
+
+    [JsonPropertyName("text")] public string Text { get; }
+    [JsonPropertyName("revision")] public string Revision { get; }
+    [JsonPropertyName("textIsTruncated")] public bool TextIsTruncated { get; }
+}
+
+public sealed record TextRangePayload(
+    [property: JsonPropertyName("location")] int Location,
+    [property: JsonPropertyName("length")] int Length);
+
+/// <summary>macOS's meeting passage: a bounded quote, with where it sits in the text it came from.</summary>
+public sealed record MeetingPassagePayload
+{
+    public MeetingPassagePayload(MeetingPassage passage, int ordinal)
+    {
+        SourceKey = $"S{ordinal}";
+        MeetingId = passage.MeetingId;
+        Kind = passage.Kind switch
+        {
+            MeetingPassageKind.GeneratedNotes => "generatedNotes",
+            MeetingPassageKind.ManualNotes => "manualNotes",
+            _ => "transcript"
+        };
+        Id = $"{passage.MeetingId}:{Kind}:{passage.Location}";
+        Title = passage.Title;
+        StartDate = CliOutput.PreciseTimestamp(passage.StartDate);
+        Excerpt = passage.Excerpt;
+        Range = new TextRangePayload(passage.Location, passage.Length);
+        Revision = passage.Revision;
+    }
+
+    [JsonPropertyName("id")] public string Id { get; }
+    [JsonPropertyName("sourceKey")] public string SourceKey { get; }
+    [JsonPropertyName("meetingID")] public string MeetingId { get; }
+    [JsonPropertyName("title")] public string Title { get; }
+    [JsonPropertyName("startDate")] public string StartDate { get; }
+    [JsonPropertyName("kind")] public string Kind { get; }
+    [JsonPropertyName("excerpt")] public string Excerpt { get; }
+    [JsonPropertyName("range")] public TextRangePayload Range { get; }
+    [JsonPropertyName("revision")] public string Revision { get; }
+}
+
+public sealed record HistoryPacketPayload
+{
+    public const string CoverageText =
+        "Partial samples, not exhaustive history. Each meeting is one bounded excerpt; read it in full with " +
+        "`muesli-cli meetings get <meetingID>`. Windows records no screen history, so captures is always empty.";
+
+    public HistoryPacketPayload(LibraryHistoryPacket packet)
+    {
+        From = CliOutput.PreciseTimestamp(packet.From);
+        Until = CliOutput.PreciseTimestamp(packet.Until);
+        Meetings = [.. packet.Meetings.Select((passage, index) => new MeetingPassagePayload(passage, index + 1))];
+        History = [.. packet.History.Select(source => new HistorySourcePayload(source))];
+    }
+
+    [JsonPropertyName("from")] public string From { get; }
+    [JsonPropertyName("until")] public string Until { get; }
+
+    /// <summary>Screen captures on macOS. Kept so one reader handles both platforms.</summary>
+    [JsonPropertyName("captures")] public IReadOnlyList<object> Captures => [];
+
+    [JsonPropertyName("meetings")] public IReadOnlyList<MeetingPassagePayload> Meetings { get; }
+    [JsonPropertyName("history")] public IReadOnlyList<HistorySourcePayload> History { get; }
+    [JsonPropertyName("coverage")] public string Coverage => CoverageText;
 }

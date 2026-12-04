@@ -21,7 +21,7 @@ public sealed class MuesliCliTests
         Assert.True(result.Json.GetProperty("ok").GetBoolean());
         Assert.Equal("muesli-cli spec", result.Json.GetProperty("command").GetString());
         Assert.Equal(
-            ["spec", "info", "meetings list", "meetings get", "dictations list", "dictations get"],
+            ["spec", "info", "meetings list", "meetings get", "dictations list", "dictations get", "history sample", "history read"],
             result.Data.GetProperty("commands").EnumerateArray().Select(command => command.GetProperty("name").GetString()));
         Assert.False(Directory.Exists(Path.Combine(profile.Path, "data")));
     }
@@ -569,6 +569,270 @@ public sealed class MuesliCliTests
         Assert.DoesNotContain("Muesli.Windows.Platform", references);
         Assert.DoesNotContain(references, name => name!.StartsWith("System.Net", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void HistorySampleTakesAtMostTwoRecordsFromEachSixthOfTheInterval()
+    {
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            // Five dictations in the first hour of a six-hour interval, one in the last, one
+            // exactly at the end (outside a half-open interval) and one exactly at the start.
+            foreach (var minute in new[] { 0, 10, 20, 30, 40, 330, 360 })
+            {
+                store.Dictations.Upsert(Dictation($"d{minute:D3}", minute, $"said at minute {minute}"));
+            }
+
+            foreach (var minute in new[] { 5, 15, 25, 359 })
+            {
+                store.Meetings.Upsert(Meeting($"m{minute:D3}", minute));
+                store.Meetings.SetTranscript($"m{minute:D3}", MeetingTranscriptKind.Raw, $"talked at minute {minute}");
+            }
+        }
+
+        var result = Run(profile, "history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T21:00:00+05:30",
+            "--sources", "meetings,dictations");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("muesli-cli history sample", result.Json.GetProperty("command").GetString());
+        Assert.Equal("2026-03-14T09:30:00.000Z", result.Data.GetProperty("from").GetString());
+        Assert.Equal("2026-03-14T15:30:00.000Z", result.Data.GetProperty("until").GetString());
+
+        // The newest two of the busy first hour, then the quiet last hour: oldest first overall.
+        Assert.Equal(
+            ["d030", "d040", "d330"],
+            result.Data.GetProperty("history").EnumerateArray().Select(source => source.GetProperty("id").GetString()));
+        Assert.Equal(
+            ["m015", "m025", "m359"],
+            result.Data.GetProperty("meetings").EnumerateArray().Select(passage => passage.GetProperty("meetingID").GetString()));
+
+        var source = result.Data.GetProperty("history")[0];
+        Assert.Equal("dictations", source.GetProperty("kind").GetString());
+        Assert.Equal("d030", source.GetProperty("parentID").GetString());
+        Assert.Equal("2026-03-14T10:00:00.000Z", source.GetProperty("date").GetString());
+        Assert.Equal("said at minute 30", source.GetProperty("text").GetString());
+        Assert.False(source.GetProperty("textIsTruncated").GetBoolean());
+        Assert.Equal(64, source.GetProperty("revision").GetString()!.Length);
+
+        var passage = result.Data.GetProperty("meetings")[0];
+        Assert.Equal("S1", passage.GetProperty("sourceKey").GetString());
+        Assert.Equal("transcript", passage.GetProperty("kind").GetString());
+        Assert.Equal("talked at minute 15", passage.GetProperty("excerpt").GetString());
+        Assert.Equal(0, passage.GetProperty("range").GetProperty("location").GetInt32());
+        Assert.Equal(19, passage.GetProperty("range").GetProperty("length").GetInt32());
+        Assert.Equal("Meeting m015", passage.GetProperty("title").GetString());
+
+        // The macOS packet's shape, including the part Windows has nothing for.
+        Assert.Equal(0, result.Data.GetProperty("captures").GetArrayLength());
+        Assert.Contains("Partial samples", result.Data.GetProperty("coverage").GetString());
+        Assert.Equal(0, result.Meta.GetProperty("warnings").GetArrayLength());
+    }
+
+    [Fact]
+    public void HistorySampleQueryNarrowsBeforeSamplingAndQuotesAroundTheMatch()
+    {
+        using var profile = new TestDirectory();
+        var filler = string.Join(' ', Enumerable.Repeat("filler", 200));
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            // Three later dictations would fill the portion's two places if the query came second.
+            store.Dictations.Upsert(Dictation("match", 1, "we agreed the Kestrel budget"));
+            store.Dictations.Upsert(Dictation("other1", 2, "nothing relevant"));
+            store.Dictations.Upsert(Dictation("other2", 3, "nothing relevant"));
+            store.Dictations.Upsert(Dictation("other3", 4, "nothing relevant"));
+
+            store.Meetings.Upsert(Meeting("planning", 5));
+            store.Meetings.SetNote("planning", MeetingNoteKind.Generated, "## Summary\nGeneral planning.");
+            store.Meetings.SetTranscript("planning", MeetingTranscriptKind.Raw, $"{filler} then the kestrel launch slipped a week");
+            store.Meetings.Upsert(Meeting("unrelated", 6));
+            store.Meetings.SetTranscript("unrelated", MeetingTranscriptKind.Raw, "lunch plans");
+        }
+
+        var result = Run(profile, "history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
+            "--sources", "meetings,dictations", "--query", "Kestrel");
+
+        Assert.Equal(["match"], result.Data.GetProperty("history").EnumerateArray().Select(source => source.GetProperty("id").GetString()));
+        var passage = Assert.Single(result.Data.GetProperty("meetings").EnumerateArray());
+        Assert.Equal("planning", passage.GetProperty("meetingID").GetString());
+
+        // The notes come first without a query; with one, the text that has the word is quoted.
+        Assert.Equal("transcript", passage.GetProperty("kind").GetString());
+        Assert.Contains("kestrel launch slipped", passage.GetProperty("excerpt").GetString());
+        Assert.Equal(filler.Length + 10 - 200, passage.GetProperty("range").GetProperty("location").GetInt32());
+
+        var unqueried = Run(profile, "history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
+            "--sources", "meetings").Data.GetProperty("meetings");
+        Assert.Equal("generatedNotes", unqueried.EnumerateArray()
+            .Single(item => item.GetProperty("meetingID").GetString() == "planning").GetProperty("kind").GetString());
+    }
+
+    [Fact]
+    public void HistoryTextIsBoundedInBytesWithoutSplittingACharacter()
+    {
+        using var profile = new TestDirectory();
+        var longText = string.Concat(Enumerable.Repeat("日😀", 4000));
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Dictations.Upsert(Dictation("long", 1, longText));
+            store.Meetings.Upsert(Meeting("long-meeting", 2));
+            store.Meetings.SetTranscript("long-meeting", MeetingTranscriptKind.Raw, longText);
+        }
+
+        var read = Run(profile, "history", "read", "dictations", "long").Data;
+        var text = read.GetProperty("text").GetString()!;
+
+        Assert.True(read.GetProperty("textIsTruncated").GetBoolean());
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(text), 15_993, 16_000);
+        Assert.StartsWith(text, longText);
+        Assert.False(char.IsHighSurrogate(text[^1]));
+
+        var passage = Run(profile, "history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
+            "--sources", "meetings").Data.GetProperty("meetings")[0];
+        var excerpt = passage.GetProperty("excerpt").GetString()!;
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(excerpt), 793, 800);
+        Assert.Equal(excerpt.Length, passage.GetProperty("range").GetProperty("length").GetInt32());
+    }
+
+    [Fact]
+    public void HistoryReadReturnsARevisionThatChangesWithTheRecord()
+    {
+        using var profile = new TestDirectory();
+        using var store = MuesliPersistenceStore.Open(DatabasePath(profile));
+        store.Dictations.Upsert(Dictation("d1", 1, "first wording"));
+
+        var first = Run(profile, "history", "read", "dictations", "d1");
+
+        Assert.Equal(0, first.ExitCode);
+        Assert.Equal("muesli-cli history read", first.Json.GetProperty("command").GetString());
+        Assert.Equal("first wording", first.Data.GetProperty("text").GetString());
+        Assert.Equal("", first.Data.GetProperty("title").GetString());
+        Assert.Equal(
+            first.Data.GetProperty("revision").GetString(),
+            Run(profile, "history", "read", "dictations", "d1").Data.GetProperty("revision").GetString());
+
+        store.Dictations.Upsert(Dictation("d1", 1, "second wording"));
+
+        Assert.NotEqual(
+            first.Data.GetProperty("revision").GetString(),
+            Run(profile, "history", "read", "dictations", "d1").Data.GetProperty("revision").GetString());
+
+        var missing = Run(profile, "history", "read", "dictations", "nope");
+        Assert.Equal(3, missing.ExitCode);
+        Assert.Equal("not_found", missing.Error.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void HistorySourcesWindowsDoesNotRecordAreEmptyWithAWarningNotAnError()
+    {
+        using var profile = new TestDirectory();
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Dictations.Upsert(Dictation("d1", 1, "hello"));
+        }
+
+        string[] interval = ["--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z"];
+
+        var mixed = Run(profile, ["history", "sample", .. interval, "--sources", "dictations,chat,vidshots"]);
+        Assert.Equal(0, mixed.ExitCode);
+        Assert.Equal(1, mixed.Data.GetProperty("history").GetArrayLength());
+        Assert.Equal(2, mixed.Meta.GetProperty("warnings").GetArrayLength());
+        Assert.Contains("chat", mixed.Meta.GetProperty("warnings")[0].GetString());
+
+        // No selection is never widened to everything.
+        var none = Run(profile, ["history", "sample", .. interval]);
+        Assert.Equal(0, none.ExitCode);
+        Assert.Equal(0, none.Data.GetProperty("history").GetArrayLength());
+        Assert.Equal(0, none.Data.GetProperty("meetings").GetArrayLength());
+        Assert.Contains("--sources", Assert.Single(none.Meta.GetProperty("warnings").EnumerateArray()).GetString());
+
+        var unknown = Run(profile, ["history", "sample", .. interval, "--sources", "dictations,emails"]);
+        Assert.Equal(4, unknown.ExitCode);
+        Assert.Contains("emails", unknown.Error.GetProperty("message").GetString());
+
+        var readAbsent = Run(profile, "history", "read", "chat", "abc");
+        Assert.Equal(3, readAbsent.ExitCode);
+    }
+
+    [Fact]
+    public void HistoryOverAMissingLibraryIsAnEmptySampleAndAnUnavailableRead()
+    {
+        using var profile = new TestDirectory();
+
+        var sample = Run(profile, "history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
+            "--sources", "meetings,dictations");
+
+        Assert.Equal(0, sample.ExitCode);
+        Assert.Equal(0, sample.Data.GetProperty("history").GetArrayLength());
+        Assert.Equal(
+            "No muesli database exists at the resolved path.",
+            Assert.Single(sample.Meta.GetProperty("warnings").EnumerateArray()).GetString());
+        Assert.Equal(5, Run(profile, "history", "read", "dictations", "d1").ExitCode);
+        Assert.False(Directory.Exists(Path.Combine(profile.Path, "data")));
+    }
+
+    [Theory]
+    [InlineData(64, "usage_error", "history")]
+    [InlineData(64, "usage_error", "history", "search")]
+    [InlineData(64, "usage_error", "history", "sample", "--until", "2026-03-15T00:00:00Z")]
+    [InlineData(64, "usage_error", "history", "sample", "--from", "2026-03-14T00:00:00Z")]
+    [InlineData(64, "usage_error", "history", "sample", "--from", "2026-03-14T00:00:00Z", "--until", "2026-03-15T00:00:00Z", "extra")]
+    [InlineData(4, "invalid_input", "history", "sample", "--from", "2026-03-14T00:00:00", "--until", "2026-03-15T00:00:00Z")]
+    [InlineData(4, "invalid_input", "history", "sample", "--from", "2026-03-14", "--until", "2026-03-15T00:00:00Z")]
+    [InlineData(4, "invalid_input", "history", "sample", "--from", "yesterdayTnoonZ", "--until", "2026-03-15T00:00:00Z")]
+    [InlineData(4, "invalid_input", "history", "sample", "--from", "2026-03-15T00:00:00Z", "--until", "2026-03-15T00:00:00Z")]
+    [InlineData(4, "invalid_input", "history", "sample", "--from", "2026-03-15T00:00:00Z", "--until", "2026-03-14T00:00:00Z")]
+    [InlineData(4, "invalid_input", "history", "sample", "--from", "2026-03-01T00:00:00Z", "--until", "2026-04-01T00:00:01Z")]
+    [InlineData(64, "usage_error", "history", "read", "dictations")]
+    [InlineData(64, "usage_error", "history", "read", "dictations", "a", "b")]
+    [InlineData(4, "invalid_input", "history", "read", "meetings", "m1")]
+    [InlineData(4, "invalid_input", "history", "read", "emails", "e1")]
+    public void BadHistoryInputFailsWithADocumentedExitCode(int exitCode, string code, params string[] arguments)
+    {
+        using var profile = new TestDirectory();
+
+        var result = Run(profile, arguments);
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Equal(code, result.Error.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void AHistoryQueryLongerThanThreeHundredBytesIsInvalid()
+    {
+        using var profile = new TestDirectory();
+        string[] interval = ["history", "sample", "--from", "2026-03-14T00:00:00Z", "--until", "2026-03-15T00:00:00Z", "--query"];
+
+        // Bytes, not characters: 101 three-byte characters are over, 300 one-byte ones are not.
+        Assert.Equal(4, Run(profile, [.. interval, new string('日', 101)]).ExitCode);
+        Assert.Equal(0, Run(profile, [.. interval, new string('a', 300)]).ExitCode);
+    }
+
+    [Fact]
+    public void SearchCanBeBoundedByDateOnBothEnds()
+    {
+        using var store = MuesliPersistenceStore.OpenInMemory();
+        foreach (var minute in new[] { 1, 2, 3 })
+        {
+            store.Dictations.Upsert(Dictation($"d{minute}", minute, "kestrel budget"));
+        }
+
+        var query = new SearchQuery { Text = "kestrel", Since = Anchor.AddMinutes(2), Until = Anchor.AddMinutes(2) };
+
+        Assert.Equal(["d2"], store.Search.Search(query).Select(hit => hit.RecordId));
+        Assert.Equal(["d2"], store.Search.Search(query with { Sort = SearchSort.NewestFirst }).Select(hit => hit.RecordId));
+        Assert.Equal(1, store.Search.CountMatches(query));
+        Assert.Equal(2, store.Search.CountMatches(query with { Until = null }));
+        Assert.Equal(3, store.Search.CountMatches(new SearchQuery { Text = "kestrel" }));
+    }
+
+    private static DictationRecord Dictation(string id, int minute, string text) => new()
+    {
+        Id = id,
+        CreatedAtUtc = Anchor.AddMinutes(minute),
+        UpdatedAtUtc = Anchor.AddMinutes(minute),
+        Text = text,
+        WordCount = text.Split(' ').Length
+    };
 
     private static MeetingRecord Meeting(string id, int minute) => new()
     {
