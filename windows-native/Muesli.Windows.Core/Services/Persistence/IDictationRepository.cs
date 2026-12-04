@@ -12,6 +12,12 @@ public interface IDictationRepository
 
     int Count();
 
+    /// <summary>Every app id a dictation names (schema 2), without reading any transcript.</summary>
+    IReadOnlyList<string> AppIds();
+
+    /// <summary>Whether any dictation names this app id.</summary>
+    bool HasApp(string appId);
+
     void Upsert(DictationRecord dictation);
 
     /// <summary>Writes many dictations as one transaction; used by import and migration paths.</summary>

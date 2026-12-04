@@ -412,7 +412,9 @@ public sealed record DictationListItem(
     DateTime Timestamp,
     string TimestampLabel,
     string DurationLabel,
-    string ModelLabel)
+    string ModelLabel,
+    string? AppId = null,
+    string? AppName = null)
 {
     public string TimeLabel => Timestamp.ToLocalTime().ToString("hh:mm tt");
 
@@ -422,7 +424,9 @@ public sealed record DictationListItem(
         item.Timestamp,
         item.Timestamp.ToLocalTime().ToString("MMM d, yyyy · hh:mm tt"),
         FormatDuration(item.DurationMs),
-        string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile);
+        string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile,
+        item.AppId,
+        item.AppName);
 
     private static string FormatDuration(int durationMs) => durationMs <= 0
         ? ""

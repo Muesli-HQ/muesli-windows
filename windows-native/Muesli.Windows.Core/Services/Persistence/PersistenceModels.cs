@@ -24,6 +24,16 @@ public sealed record DictationRecord
     public string? AudioPath { get; init; }
 
     public bool AudioRetained { get; init; }
+
+    /// <summary>
+    /// The app the dictation was pasted into: <see cref="AppId"/> is its executable name, lower case
+    /// and without ".exe" (<c>slack</c>, <c>chrome</c>), the key filters and per-app formatting use;
+    /// <see cref="AppName"/> is the name shown to the user (<c>Slack</c>, <c>Google Chrome</c>).
+    /// Both null when nothing was pasted or the dictation predates schema 2.
+    /// </summary>
+    public string? AppId { get; init; }
+
+    public string? AppName { get; init; }
 }
 
 /// <summary>

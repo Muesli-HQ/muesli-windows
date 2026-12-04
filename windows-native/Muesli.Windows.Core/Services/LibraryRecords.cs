@@ -8,7 +8,9 @@ public sealed record PersistedDictation(
     DateTime Timestamp,
     string Text,
     int DurationMs,
-    string ModelProfile);
+    string ModelProfile,
+    string? AppId = null,
+    string? AppName = null);
 
 public sealed record PersistedMeeting
 {

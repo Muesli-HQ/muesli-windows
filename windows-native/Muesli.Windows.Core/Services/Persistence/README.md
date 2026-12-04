@@ -17,7 +17,7 @@ not the macOS `DictationStore` database and nothing syncs between them.
 | File | Role |
 | --- | --- |
 | `MuesliDatabase.cs` | Owns the single connection, the pragmas and the transaction scope. Refuses a database without Muesli's application id. |
-| `PersistenceSchema.cs` | The schema, as an ordered list of numbered migrations. Currently one: version 1. |
+| `PersistenceSchema.cs` | The schema, as an ordered list of numbered migrations: version 1 (initial) and version 2 (the app a dictation was pasted into). |
 | `SchemaMigrator.cs` | Applies pending migrations; refuses a database from a newer build. |
 | `LibraryDatabaseStartup.cs` | The launch check: ready, create for a new profile, or refuse with a reason. |
 | `I*Repository.cs`, `Sqlite*Repository.cs` | Dictations, meetings, folders, templates, dictionary, search. |

@@ -34,6 +34,15 @@ public sealed class WinUiLibraryContext : IDisposable
             if (!startup.IsReady) throw new LibraryUnavailableException(startup);
             History = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
             Profile = paths;
+            AppIcons = new AppIconCache(Path.Combine(paths.RootDirectory, "app-icons"), IsAppInUse);
+            // This process holds the profile lease, so no icon is being written: every temporary
+            // icon file left by an earlier run is abandoned.
+            try { AppIcons.DeleteAbandonedTemporaryFiles(TimeSpan.Zero); }
+            catch (Exception exception) when (exception is not OutOfMemoryException) { }
+            // A deletion's pruning can be cut short (the app closed after the delete committed, or a
+            // file was briefly locked), so every start prunes again, off the startup path. It is
+            // safe beside a dictation being saved: both sides take the cache's lock.
+            _ = Task.Run(PruneAppIcons);
         }
         catch
         {
@@ -76,15 +85,23 @@ public sealed class WinUiLibraryContext : IDisposable
     public bool DeleteDictation(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        if (History is SqliteLibraryHistoryAdapter sqlite) return sqlite.DeleteDictation(id);
-        var dictations = History.LoadDictations().ToList();
-        var removed = dictations.RemoveAll(item =>
-            string.Equals(item.Id, id, StringComparison.Ordinal)) > 0;
-        if (removed)
+        bool removed;
+        if (History is SqliteLibraryHistoryAdapter sqlite)
         {
-            History.SaveDictations(dictations, afterExplicitDeletion: true);
+            removed = sqlite.DeleteDictation(id);
+        }
+        else
+        {
+            var dictations = History.LoadDictations().ToList();
+            removed = dictations.RemoveAll(item =>
+                string.Equals(item.Id, id, StringComparison.Ordinal)) > 0;
+            if (removed)
+            {
+                History.SaveDictations(dictations, afterExplicitDeletion: true);
+            }
         }
 
+        if (removed) PruneAppIcons();
         return removed;
     }
 
@@ -202,9 +219,43 @@ public sealed class WinUiLibraryContext : IDisposable
     public int ClearDictations()
     {
         var count = History.LoadDictations().Count;
-        if (count == 0) return 0;
-        History.SaveDictations([], afterExplicitDeletion: true);
+        if (count > 0) History.SaveDictations([], afterExplicitDeletion: true);
+        // Also when nothing was left to delete: an earlier pruning may have been cut short.
+        PruneAppIcons();
         return count;
+    }
+
+    /// <summary>The icons of the apps dictations were pasted into, kept in this profile.</summary>
+    public AppIconCache AppIcons { get; }
+
+    /// <summary>Records the app a saved dictation was delivered to, after its paste succeeded.</summary>
+    public bool RecordDictationApp(string id, DictationApp app) =>
+        History is SqliteLibraryHistoryAdapter sqlite && sqlite.TrySetDictationApp(id, app.Id, app.Name);
+
+    /// <summary>
+    /// Deleting the last dictation for an app also deletes that app's icon, so the profile keeps no
+    /// trace of which apps received dictations that were removed.
+    /// </summary>
+    // Targeted queries: icon bookkeeping never reads transcripts. The fallback serves only a store
+    // that is not SQLite, which the app does not ship.
+    private IEnumerable<string?> AppIdsInUse() => History is SqliteLibraryHistoryAdapter sqlite
+        ? sqlite.Store.Dictations.AppIds()
+        : History.LoadDictations().Select(dictation => dictation.AppId);
+
+    private bool IsAppInUse(string appId) => History is SqliteLibraryHistoryAdapter sqlite
+        ? sqlite.Store.Dictations.HasApp(appId)
+        : History.LoadDictations().Any(dictation => string.Equals(dictation.AppId, appId, StringComparison.Ordinal));
+
+    private void PruneAppIcons()
+    {
+        try
+        {
+            AppIcons.Prune(AppIdsInUse);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            new AppLogService().Error("App icons could not be pruned after a dictation deletion.", exception);
+        }
     }
 
     public int ClearMeetings()
@@ -277,7 +328,9 @@ public sealed class WinUiLibraryContext : IDisposable
                 item.DurationMs,
                 item.ModelProfile,
                 null,
-                item.Id))
+                item.Id,
+                item.AppId,
+                item.AppName))
             .Concat(meetings.Select(item => new WinUiTimelineEntry(
                 WinUiTimelineKind.Meeting,
                 item.CreatedAt,
@@ -345,7 +398,9 @@ public sealed record WinUiTimelineEntry(
     int DurationMs,
     string ModelProfile,
     string? Status,
-    string Id)
+    string Id,
+    string? AppId = null,
+    string? AppName = null)
 {
     public bool IsMeeting => Kind == WinUiTimelineKind.Meeting;
 
