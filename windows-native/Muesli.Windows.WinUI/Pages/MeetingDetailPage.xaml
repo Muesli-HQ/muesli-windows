@@ -170,6 +170,18 @@
                                     <TextBlock Text="Copy" />
                                 </StackPanel>
                             </Button>
+                            <!-- Starts a chat that reads this meeting; more meetings can be added there. -->
+                            <Button x:Name="AskInChatButton"
+                                    Style="{StaticResource MeetingToolbarButtonStyle}"
+                                    Click="AskInChat_Click"
+                                    ToolTipService.ToolTip="Ask questions about this meeting in Chat"
+                                    AutomationProperties.Name="Ask about this meeting in Chat"
+                                    AutomationProperties.AutomationId="MeetingAskInChatButton">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <FontIcon Glyph="&#xE8BD;" FontSize="14" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                    <TextBlock Text="Ask" />
+                                </StackPanel>
+                            </Button>
                             <!-- macOS exportMenu: the showing document, or the full meeting; Markdown or PDF is picked in the save dialog. -->
                             <Button x:Name="ExportButton"
                                     Style="{StaticResource MeetingToolbarButtonStyle}"

@@ -17,10 +17,10 @@ not the macOS `DictationStore` database and nothing syncs between them.
 | File | Role |
 | --- | --- |
 | `MuesliDatabase.cs` | Owns the single connection, the pragmas and the transaction scope. Refuses a database without Muesli's application id. |
-| `PersistenceSchema.cs` | The schema, as an ordered list of numbered migrations: version 1 (initial) and version 2 (the app a dictation was pasted into). |
+| `PersistenceSchema.cs` | The schema, as an ordered list of numbered migrations: version 1 (initial), version 2 (the app a dictation was pasted into) and version 3 (chat). |
 | `SchemaMigrator.cs` | Applies pending migrations; refuses a database from a newer build. |
 | `LibraryDatabaseStartup.cs` | The launch check: ready, create for a new profile, or refuse with a reason. |
-| `I*Repository.cs`, `Sqlite*Repository.cs` | Dictations, meetings, folders, templates, dictionary, search. |
+| `I*Repository.cs`, `Sqlite*Repository.cs` | Dictations, meetings, folders, templates, dictionary, search, chat. |
 | `SearchIndexWriter.cs` | Keeps the FTS documents in step with the relational tables. |
 | `Adapters/SqliteLibraryHistoryAdapter.cs` | The app-facing library: history, dictionary and the atomic correction save. |
 | `Adapters/ILibraryHistoryAdapter.cs` and friends | The contracts the app codes against. |
@@ -45,6 +45,12 @@ overwrite what the model actually produced.
 
 **Deleting a folder never deletes history.** Folder references use `ON DELETE SET NULL`, so a
 folder tidy-up unfiles recordings instead of destroying them.
+
+**Chat answers are deleted by the meeting repository, not left to cascades.** An answer quotes
+the meeting it was written from, and in a chat over several meetings a foreign key cannot say
+which answers those are. `SqliteMeetingRepository.Delete` calls
+`SqliteChatRepository.RemoveDerivedFromMeeting` in its own transaction, and `CompleteTurn` refuses
+a reply whose source meeting is gone, so a slow provider cannot bring deleted text back.
 
 **Search documents are maintained in code, not triggers.** A meeting's document is assembled
 from five tables, and a trigger only ever sees its own. Indexing happens inside the writing

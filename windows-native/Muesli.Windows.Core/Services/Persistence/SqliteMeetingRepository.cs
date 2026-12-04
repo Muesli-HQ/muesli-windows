@@ -124,7 +124,10 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     public bool Delete(string id) =>
         _database.Write(connection =>
         {
-            // The child rows go with it through ON DELETE CASCADE; the index entry is ours to clear.
+            // Chat answers written from this meeting go first, while the rows that say which those
+            // are still exist. The child rows then go through ON DELETE CASCADE; the index entry
+            // is ours to clear.
+            SqliteChatRepository.RemoveDerivedFromMeeting(connection, id);
             var removed = Db.Command(connection, "DELETE FROM meetings WHERE id = $id;")
                 .Bind("$id", id)
                 .Execute();
@@ -135,6 +138,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     public int DeleteAll() =>
         _database.Write(connection =>
         {
+            SqliteChatRepository.RemoveAll(connection);
             var removed = Db.Command(connection, "DELETE FROM meetings;").Execute();
             SearchIndexWriter.RemoveKind(connection, PersistenceSchema.MeetingKind);
             return removed;

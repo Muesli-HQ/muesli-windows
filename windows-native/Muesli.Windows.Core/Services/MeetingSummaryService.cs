@@ -216,20 +216,17 @@ public static class MeetingSummaryService
         var provider = settings.MeetingSummaryProvider.Trim().ToLowerInvariant();
         try
         {
-            var summary = provider switch
-            {
-                "openai" => await SummarizeWithOpenAIAsync(transcript, meetingTitle, settings, httpClient ?? Http, cancellationToken, manualNotes),
-                SummaryProviderDisclosure.Anthropic => await SummarizeWithAnthropicAsync(transcript, meetingTitle, settings, httpClient ?? AnthropicHttp, cancellationToken, manualNotes),
-                "openrouter" => await SummarizeWithOpenRouterAsync(transcript, meetingTitle, settings, httpClient ?? Http, cancellationToken, manualNotes),
-                "ollama" => await SummarizeWithOllamaAsync(transcript, meetingTitle, settings, httpClient ?? Http, cancellationToken, manualNotes),
-                "lmstudio" => await SummarizeWithLmStudioAsync(transcript, meetingTitle, settings, httpClient ?? Http, cancellationToken, manualNotes),
-                "custom" => await SummarizeWithCustomLlmAsync(transcript, meetingTitle, settings, httpClient ?? Http, cancellationToken, manualNotes),
-                SummaryProviderDisclosure.ChatGpt => await SummarizeWithChatGptAsync(transcript, meetingTitle, settings, httpClient, cancellationToken, manualNotes),
-                SummaryProviderDisclosure.ClaudeCode => await ClaudeCodeSummarizer.RunAsync(
-                    EffectiveSystemPrompt(settings), SummaryUserPrompt(transcript, meetingTitle, manualNotes),
-                    settings.ClaudeCodeModel, settings.ClaudeCodeExecutablePath, ClaudeCodeRunTimeout(settings), cancellationToken),
-                _ => CreateLocalSummary(localInput, meetingTitle, settings)
-            };
+            var summary = IsModelProvider(provider)
+                ? await GenerateWithProviderAsync(
+                    provider,
+                    new ProviderPrompt(
+                        EffectiveSystemPrompt(settings),
+                        SummaryUserPrompt(transcript, meetingTitle, manualNotes),
+                        SummaryMaxOutputTokens,
+                        Brief: IsTitleRequest(settings),
+                        ClaudeCodeRunTimeout(settings)),
+                    settings, httpClient, cancellationToken)
+                : CreateLocalSummary(localInput, meetingTitle, settings);
             return new SummaryGenerationResult(
                 summary,
                 IsModelProvider(provider) ? provider : "local",
@@ -243,14 +240,82 @@ public static class MeetingSummaryService
         catch (Exception exception)
         {
             var fallback = CreateLocalSummary(localInput, meetingTitle, settings);
-            var reason = exception is SummaryProviderException providerException
-                ? providerException.SafeReason
-                : exception is ChatGptAuthException ? "not-signed-in"
-                : exception is TaskCanceledException ? "timeout"
-                : exception is JsonException ? "malformed-response" : "provider-error";
+            var reason = SafeFailureReason(exception);
             return new SummaryGenerationResult(fallback, provider, true, reason);
         }
     }
+
+    private const int SummaryMaxOutputTokens = 2500;
+
+    /// <summary>What one provider request carries. The provider, model and credentials come from settings.</summary>
+    private sealed record ProviderPrompt(string System, string User, int MaxOutputTokens, bool Brief, TimeSpan ClaudeCodeTimeout);
+
+    /// <summary>
+    /// Sends one system and user prompt to the selected model provider and returns its text. This
+    /// is the request meeting chat makes: unlike notes it never falls back to another provider or
+    /// to the built-in local notes, so a failure reaches the caller as an exception whose reason
+    /// is safe to show and to log.
+    /// </summary>
+    /// <exception cref="SummaryProviderException">The provider is not a model provider, or it failed.</exception>
+    public static async Task<string> GenerateTextAsync(
+        string systemPrompt,
+        string userPrompt,
+        MuesliSettings settings,
+        int maxOutputTokens,
+        TimeSpan claudeCodeTimeout,
+        CancellationToken cancellationToken,
+        HttpClient? httpClient = null)
+    {
+        var provider = settings.MeetingSummaryProvider.Trim().ToLowerInvariant();
+        if (!IsModelProvider(provider))
+        {
+            throw new SummaryProviderException("no-model-provider");
+        }
+
+        try
+        {
+            return await GenerateWithProviderAsync(
+                provider,
+                new ProviderPrompt(systemPrompt, userPrompt, maxOutputTokens, Brief: false, claudeCodeTimeout),
+                settings, httpClient, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (SummaryProviderException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            throw new SummaryProviderException(SafeFailureReason(exception));
+        }
+    }
+
+    private static string SafeFailureReason(Exception exception) =>
+        exception is SummaryProviderException providerException ? providerException.SafeReason
+        : exception is ChatGptAuthException ? "not-signed-in"
+        : exception is TaskCanceledException ? "timeout"
+        : exception is JsonException ? "malformed-response" : "provider-error";
+
+    private static Task<string> GenerateWithProviderAsync(
+        string provider, ProviderPrompt prompt, MuesliSettings settings, HttpClient? httpClient,
+        CancellationToken cancellationToken) =>
+        provider switch
+        {
+            "openai" => SummarizeWithOpenAIAsync(prompt, settings, httpClient ?? Http, cancellationToken),
+            SummaryProviderDisclosure.Anthropic => SummarizeWithAnthropicAsync(prompt, settings, httpClient ?? AnthropicHttp, cancellationToken),
+            "openrouter" => SummarizeWithOpenRouterAsync(prompt, settings, httpClient ?? Http, cancellationToken),
+            "ollama" => SummarizeWithOllamaAsync(prompt, settings, httpClient ?? Http, cancellationToken),
+            "lmstudio" => SummarizeWithLmStudioAsync(prompt, settings, httpClient ?? Http, cancellationToken),
+            "custom" => SummarizeWithCustomLlmAsync(prompt, settings, httpClient ?? Http, cancellationToken),
+            SummaryProviderDisclosure.ChatGpt => SummarizeWithChatGptAsync(prompt, settings, httpClient, cancellationToken),
+            SummaryProviderDisclosure.ClaudeCode => ClaudeCodeSummarizer.RunAsync(
+                prompt.System, prompt.User, settings.ClaudeCodeModel, settings.ClaudeCodeExecutablePath,
+                prompt.ClaudeCodeTimeout, cancellationToken),
+            _ => throw new SummaryProviderException("no-model-provider")
+        };
 
     /// <summary>Providers that run a language model, as opposed to the built-in local notes.</summary>
     public static bool IsModelProvider(string? provider) =>
@@ -265,8 +330,8 @@ public static class MeetingSummaryService
     private static readonly HttpClient AnthropicHttp = new() { Timeout = TimeSpan.FromSeconds(300) };
 
     private static Task<string> SummarizeWithAnthropicAsync(
-        string transcript, string meetingTitle, MuesliSettings settings, HttpClient httpClient,
-        CancellationToken cancellationToken, string? manualNotes)
+        ProviderPrompt prompt, MuesliSettings settings, HttpClient httpClient,
+        CancellationToken cancellationToken)
     {
         var apiKey = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -281,28 +346,31 @@ public static class MeetingSummaryService
 
         return AnthropicMessagesClient.RespondAsync(
             httpClient, apiKey, settings.AnthropicModel,
-            EffectiveSystemPrompt(settings), SummaryUserPrompt(transcript, meetingTitle, manualNotes),
-            briefTask: settings.MeetingSummaryPromptOverride.StartsWith(TitlePromptPrefix, StringComparison.Ordinal),
+            prompt.System, prompt.User,
+            briefTask: prompt.Brief,
             cancellationToken);
     }
 
     // A title is a short side request; the notes themselves get the full budget.
+    private static bool IsTitleRequest(MuesliSettings settings) =>
+        settings.MeetingSummaryPromptOverride.StartsWith(TitlePromptPrefix, StringComparison.Ordinal);
+
     private static TimeSpan ClaudeCodeRunTimeout(MuesliSettings settings) =>
-        settings.MeetingSummaryPromptOverride.StartsWith(TitlePromptPrefix, StringComparison.Ordinal)
+        IsTitleRequest(settings)
             ? ClaudeCodeSummarizer.TitleTimeout : ClaudeCodeSummarizer.SummaryTimeout;
 
     private const string TitlePromptPrefix = "Write a concise 3–7 word meeting title.";
 
     private static async Task<string> SummarizeWithChatGptAsync(
-        string transcript, string meetingTitle, MuesliSettings settings, HttpClient? httpClient,
-        CancellationToken cancellationToken, string? manualNotes)
+        ProviderPrompt prompt, MuesliSettings settings, HttpClient? httpClient,
+        CancellationToken cancellationToken)
     {
         var auth = ChatGptAuthManager.Shared ?? throw new SummaryProviderException("not-signed-in");
         var credential = await auth.GetValidCredentialAsync(cancellationToken);
         var version = typeof(MeetingSummaryService).Assembly.GetName().Version?.ToString(3) ?? "0";
         return await ChatGptResponsesClient.RespondAsync(
             httpClient ?? ChatGptHttp, credential, ChatGptResponsesClient.NormalizeModel(settings.ChatGptModel),
-            EffectiveSystemPrompt(settings), SummaryUserPrompt(transcript, meetingTitle, manualNotes), version, cancellationToken);
+            prompt.System, prompt.User, version, cancellationToken);
     }
 
     private static string CreateLocalSummary(string transcript, string meetingTitle, MuesliSettings settings)
@@ -333,12 +401,10 @@ public static class MeetingSummaryService
     }
 
     private static async Task<string> SummarizeWithOpenAIAsync(
-        string transcript,
-        string meetingTitle,
+        ProviderPrompt prompt,
         MuesliSettings settings,
         HttpClient httpClient,
-        CancellationToken cancellationToken,
-        string? manualNotes)
+        CancellationToken cancellationToken)
     {
         var apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -357,12 +423,12 @@ public static class MeetingSummaryService
             model,
             input = new object[]
             {
-                new { role = "system", content = EffectiveSystemPrompt(settings) },
-                new { role = "user", content = SummaryUserPrompt(transcript, meetingTitle, manualNotes) }
+                new { role = "system", content = prompt.System },
+                new { role = "user", content = prompt.User }
             },
             reasoning = new { effort = "low" },
             text = new { verbosity = "low" },
-            max_output_tokens = 2500
+            max_output_tokens = prompt.MaxOutputTokens
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses");
@@ -388,12 +454,10 @@ public static class MeetingSummaryService
     /// message.content. No credential is involved, so nothing here may be stored or logged as one.
     /// </summary>
     private static async Task<string> SummarizeWithOllamaAsync(
-        string transcript,
-        string meetingTitle,
+        ProviderPrompt prompt,
         MuesliSettings settings,
         HttpClient httpClient,
-        CancellationToken cancellationToken,
-        string? manualNotes)
+        CancellationToken cancellationToken)
     {
         var endpoint = string.IsNullOrWhiteSpace(settings.OllamaEndpoint)
             ? "http://localhost:11434"
@@ -411,8 +475,8 @@ public static class MeetingSummaryService
             stream = false,
             messages = new object[]
             {
-                new { role = "system", content = EffectiveSystemPrompt(settings) },
-                new { role = "user", content = SummaryUserPrompt(transcript, meetingTitle, manualNotes) }
+                new { role = "system", content = prompt.System },
+                new { role = "user", content = prompt.User }
             }
         };
 
@@ -445,12 +509,10 @@ public static class MeetingSummaryService
     /// credential, so nothing here may be stored or logged as one.
     /// </summary>
     private static Task<string> SummarizeWithLmStudioAsync(
-        string transcript,
-        string meetingTitle,
+        ProviderPrompt prompt,
         MuesliSettings settings,
         HttpClient httpClient,
-        CancellationToken cancellationToken,
-        string? manualNotes)
+        CancellationToken cancellationToken)
     {
         var endpoint = string.IsNullOrWhiteSpace(settings.LmStudioEndpoint)
             ? "http://localhost:1234"
@@ -467,15 +529,13 @@ public static class MeetingSummaryService
         }
 
         return SummarizeWithChatCompletionsAsync(
-            transcript,
-            meetingTitle,
+            prompt,
             settings,
             new Uri(baseUri, "/v1/chat/completions"),
             model,
             apiKey: "",
             httpClient,
-            cancellationToken,
-            manualNotes);
+            cancellationToken);
     }
 
     /// <summary>
@@ -485,12 +545,10 @@ public static class MeetingSummaryService
     /// key, endpoint, or response body is ever logged or placed in a safe failure reason.
     /// </summary>
     private static Task<string> SummarizeWithCustomLlmAsync(
-        string transcript,
-        string meetingTitle,
+        ProviderPrompt prompt,
         MuesliSettings settings,
         HttpClient httpClient,
-        CancellationToken cancellationToken,
-        string? manualNotes)
+        CancellationToken cancellationToken)
     {
         if (!TryResolveCustomLlmUri(settings.CustomLlmEndpoint, out var uri))
         {
@@ -510,27 +568,23 @@ public static class MeetingSummaryService
         }
 
         return SummarizeWithChatCompletionsAsync(
-            transcript,
-            meetingTitle,
+            prompt,
             settings,
             uri,
             model,
             apiKey ?? "",
             httpClient,
-            cancellationToken,
-            manualNotes);
+            cancellationToken);
     }
 
     private static async Task<string> SummarizeWithChatCompletionsAsync(
-        string transcript,
-        string meetingTitle,
+        ProviderPrompt prompt,
         MuesliSettings settings,
         Uri uri,
         string model,
         string apiKey,
         HttpClient httpClient,
-        CancellationToken cancellationToken,
-        string? manualNotes)
+        CancellationToken cancellationToken)
     {
         var body = new
         {
@@ -538,10 +592,10 @@ public static class MeetingSummaryService
             stream = false,
             messages = new object[]
             {
-                new { role = "system", content = EffectiveSystemPrompt(settings) },
-                new { role = "user", content = SummaryUserPrompt(transcript, meetingTitle, manualNotes) }
+                new { role = "system", content = prompt.System },
+                new { role = "user", content = prompt.User }
             },
-            max_tokens = 2500
+            max_tokens = prompt.MaxOutputTokens
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, uri);
@@ -597,12 +651,10 @@ public static class MeetingSummaryService
     }
 
     private static async Task<string> SummarizeWithOpenRouterAsync(
-        string transcript,
-        string meetingTitle,
+        ProviderPrompt prompt,
         MuesliSettings settings,
         HttpClient httpClient,
-        CancellationToken cancellationToken,
-        string? manualNotes)
+        CancellationToken cancellationToken)
     {
         var apiKey = Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -623,10 +675,10 @@ public static class MeetingSummaryService
             model,
             messages = new object[]
             {
-                new { role = "system", content = EffectiveSystemPrompt(settings) },
-                new { role = "user", content = SummaryUserPrompt(transcript, meetingTitle, manualNotes) }
+                new { role = "system", content = prompt.System },
+                new { role = "user", content = prompt.User }
             },
-            max_tokens = 2500
+            max_tokens = prompt.MaxOutputTokens
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai/api/v1/chat/completions");

@@ -850,6 +850,10 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanFollowUp));
     }
 
+    /// <summary>A chat citation pointed at a transcript line that is no longer there.</summary>
+    public void ReportCitedPassageChanged() =>
+        ShowStatus("The transcript has changed since that answer, so the cited passage could not be highlighted.");
+
     private void ShowStatus(string message, bool isError = false)
     {
         StatusMessage = message;
