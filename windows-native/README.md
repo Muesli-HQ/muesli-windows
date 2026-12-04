@@ -72,8 +72,9 @@ a bounded sample of an interval of at most 31 days: the interval is cut into six
 at most two records per source are taken from each, so it is never the whole history. Both times
 must carry a timezone. Records with no text are passed over before the two are counted. `--query`
 keeps only records whose returned text (a dictation's text; a meeting's notes or displayed
-transcript) contains one of its words as a whole word, ignoring case and accents; a match on a
-title, folder or speaker name alone does not count.
+transcript) contains every one of its words as a whole word, in any order, ignoring case and
+accents; a match on a title, folder or speaker name alone does not count. A meeting's excerpt, and
+the text of a dictation too long to return whole, start just before the first of those words.
 Each meeting contributes one excerpt of at most 800 bytes; `history read`
 returns at most 16,000 bytes of a dictation and a `revision` that changes when the record does.
 The sources macOS has and Windows does not (`commands`, `quill`, `cotypist`, `chat`, `vidshots`)

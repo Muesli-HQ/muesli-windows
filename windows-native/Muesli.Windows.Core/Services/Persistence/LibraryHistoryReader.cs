@@ -105,9 +105,12 @@ public sealed class LibraryHistoryReader
     /// so they cannot hide older records that have some.
     /// <para>
     /// <paramref name="query"/> narrows the records before they are sampled: a record qualifies
-    /// when the text it would return contains one of the query's words as a whole word, ignoring
-    /// case and accents. The full-text index finds the candidates and the returned text confirms
-    /// each one, because the index also covers text this reader does not return.
+    /// when the text this reader returns for it contains every word of the query as a whole word,
+    /// ignoring case and accents; for a meeting the words may be spread over its notes and its
+    /// transcript. The full-text index finds the candidates and the returned text confirms each
+    /// one, because the index also covers text this reader does not return. What comes back
+    /// always contains at least one of the words: a meeting's excerpt and a long dictation's
+    /// text start just before the first of them. A query with no letters or digits matches nothing.
     /// </para>
     /// </summary>
     /// <exception cref="ArgumentException">The interval or the query is outside the limits.</exception>
@@ -126,6 +129,14 @@ public sealed class LibraryHistoryReader
         var words = Words(query);
         var meetings = new List<MeetingPassage>();
         var history = new List<LibraryHistorySource>();
+        if (words.Length == 0 && !string.IsNullOrWhiteSpace(query))
+        {
+            return new LibraryHistoryPacket { From = from, Until = until };
+        }
+
+        // The index is asked for the same words the returned text is checked for, so the two
+        // agree on what a multi-word query means: every word, in any order.
+        var indexQuery = string.Join(' ', words);
         var span = until - from;
         for (var bucket = 0; bucket < Buckets; bucket++)
         {
@@ -141,7 +152,7 @@ public sealed class LibraryHistoryReader
 
             if (kinds.Contains(LibraryHistoryKind.Meetings))
             {
-                meetings.AddRange(Ids(SearchRecordKinds.Meeting, start, last, query)
+                meetings.AddRange(Ids(SearchRecordKinds.Meeting, start, last, indexQuery)
                     .Select(id => _store.Meetings.FindDetail(id))
                     .OfType<MeetingDetail>()
                     .Select(detail => Passage(detail, words))
@@ -151,12 +162,12 @@ public sealed class LibraryHistoryReader
 
             if (kinds.Contains(LibraryHistoryKind.Dictations))
             {
-                history.AddRange(Ids(SearchRecordKinds.Dictation, start, last, query)
+                history.AddRange(Ids(SearchRecordKinds.Dictation, start, last, indexQuery)
                     .Select(id => _store.Dictations.Find(id))
                     .OfType<DictationRecord>()
                     .Where(dictation => !string.IsNullOrWhiteSpace(dictation.Text)
-                        && (words.Length == 0 || FirstMatch(dictation.Text, words) >= 0))
-                    .Select(dictation => Source(dictation, fullText: false))
+                        && words.All(word => Match(dictation.Text, word) >= 0))
+                    .Select(dictation => Source(dictation, fullText: false, FirstMatch(dictation.Text, words)))
                     .Take(RecordsPerBucket));
             }
         }
@@ -234,9 +245,19 @@ public sealed class LibraryHistoryReader
                 .Select(dictation => dictation.Id)];
     }
 
-    private static LibraryHistorySource Source(DictationRecord dictation, bool fullText)
+    /// <summary>
+    /// The record with its text bounded. The text is the record's beginning unless
+    /// <paramref name="match"/>, where a query word stands, falls beyond that; then it starts just
+    /// before the word, so a sampled record always shows why it was sampled.
+    /// </summary>
+    private static LibraryHistorySource Source(DictationRecord dictation, bool fullText, int match = -1)
     {
         var text = fullText ? dictation.Text : Utf8Prefix(dictation.Text, SourceTextLimitBytes);
+        if (match >= text.Length)
+        {
+            text = Utf8Prefix(dictation.Text[StartBefore(dictation.Text, match)..], SourceTextLimitBytes);
+        }
+
         return new LibraryHistorySource
         {
             Kind = LibraryHistoryKind.Dictations,
@@ -269,6 +290,11 @@ public sealed class LibraryHistoryReader
             (MeetingPassageKind.Transcript, transcript)
         ];
 
+        if (!words.All(word => texts.Any(text => Match(text.Text, word) >= 0)))
+        {
+            return null;
+        }
+
         var chosen = texts
             .Select(text => (text.Kind, text.Text, Match: FirstMatch(text.Text, words)))
             .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text.Text) && (words.Length == 0 || text.Match >= 0));
@@ -277,11 +303,7 @@ public sealed class LibraryHistoryReader
             return null;
         }
 
-        var start = Math.Max(0, chosen.Match - LeadCharacters);
-        if (start > 0 && char.IsLowSurrogate(chosen.Text[start]))
-        {
-            start++;
-        }
+        var start = StartBefore(chosen.Text, chosen.Match);
 
         var excerpt = Utf8Prefix(chosen.Text[start..], PassageLimitBytes);
         return new MeetingPassage
@@ -333,39 +355,52 @@ public sealed class LibraryHistoryReader
     /// Where the earliest of <paramref name="words"/> stands in <paramref name="text"/> as a whole
     /// word, or -1. Case and accents are ignored, as they are by the full-text index.
     /// </summary>
-    private static int FirstMatch(string text, string[] words)
+    private static int FirstMatch(string text, string[] words) =>
+        words
+            .Select(word => Match(text, word))
+            .Where(index => index >= 0)
+            .DefaultIfEmpty(-1)
+            .Min();
+
+    /// <summary>Where <paramref name="word"/> first stands in <paramref name="text"/> as a whole word, or -1.</summary>
+    private static int Match(string text, string word)
     {
         var compare = CultureInfo.InvariantCulture.CompareInfo;
-        var earliest = -1;
-        foreach (var word in words)
+        var from = 0;
+        while (from < text.Length)
         {
-            var from = 0;
-            while (from < text.Length)
+            var found = compare.IndexOf(
+                text.AsSpan(from),
+                word,
+                CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace,
+                out var length);
+            if (found < 0 || length == 0)
             {
-                var found = compare.IndexOf(
-                    text.AsSpan(from),
-                    word,
-                    CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace,
-                    out var length);
-                if (found < 0 || length == 0)
-                {
-                    break;
-                }
-
-                var index = from + found;
-                var end = index + length;
-                if ((index == 0 || !char.IsLetterOrDigit(text[index - 1]))
-                    && (end == text.Length || !char.IsLetterOrDigit(text[end])))
-                {
-                    earliest = earliest < 0 ? index : Math.Min(earliest, index);
-                    break;
-                }
-
-                from = index + 1;
+                return -1;
             }
+
+            var index = from + found;
+            var end = index + length;
+            if ((index == 0 || !char.IsLetterOrDigit(text[index - 1]))
+                && (end == text.Length || !char.IsLetterOrDigit(text[end])))
+            {
+                return index;
+            }
+
+            from = index + 1;
         }
 
-        return earliest;
+        return -1;
+    }
+
+    /// <summary>
+    /// Where to start quoting so that the word at <paramref name="match"/> reads in context,
+    /// never in the middle of a character. The start of the text when there is no match.
+    /// </summary>
+    private static int StartBefore(string text, int match)
+    {
+        var start = Math.Max(0, match - LeadCharacters);
+        return start > 0 && char.IsLowSurrogate(text[start]) ? start + 1 : start;
     }
 
     /// <summary>The longest prefix that fits in <paramref name="limit"/> UTF-8 bytes without splitting a character.</summary>

@@ -729,6 +729,50 @@ public sealed class MuesliCliTests
     }
 
     [Fact]
+    public void AHistoryQueryOfSeveralWordsNeedsEveryWordAndShowsOneOfThem()
+    {
+        using var profile = new TestDirectory();
+        var filler = string.Join(' ', Enumerable.Repeat("filler", 4000));
+        using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
+        {
+            store.Dictations.Upsert(Dictation("both", 1, "the dog chased the cat"));
+            store.Dictations.Upsert(Dictation("one", 2, "the cat sat"));
+
+            // Longer than one source's 16,000 bytes, with the words only after that.
+            store.Dictations.Upsert(Dictation("late", 3, $"{filler} and then the cat met the dog"));
+
+            // The words are in different texts of the same meeting.
+            store.Meetings.Upsert(Meeting("spread", 4));
+            store.Meetings.SetNote("spread", MeetingNoteKind.Manual, "Ask about the dog.");
+            store.Meetings.SetTranscript("spread", MeetingTranscriptKind.Raw, "we discussed the cat at length");
+            store.Meetings.Upsert(Meeting("half", 5));
+            store.Meetings.SetTranscript("half", MeetingTranscriptKind.Raw, "only the cat came up");
+        }
+
+        string[] sample = ["history", "sample", "--from", "2026-03-14T09:30:00Z", "--until", "2026-03-14T10:30:00Z",
+            "--sources", "meetings,dictations", "--query"];
+
+        // Punctuation separates words exactly as a space does.
+        var data = Run(profile, [.. sample, "cat, dog"]).Data;
+        var history = data.GetProperty("history").EnumerateArray().ToList();
+        Assert.Equal(["both", "late"], history.Select(source => source.GetProperty("id").GetString()));
+
+        var late = history[1];
+        Assert.True(late.GetProperty("textIsTruncated").GetBoolean());
+        Assert.Contains("the cat met the dog", late.GetProperty("text").GetString());
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(late.GetProperty("text").GetString()!), 1, 16_000);
+
+        var passage = Assert.Single(data.GetProperty("meetings").EnumerateArray());
+        Assert.Equal("spread", passage.GetProperty("meetingID").GetString());
+        Assert.Equal("manualNotes", passage.GetProperty("kind").GetString());
+
+        // Nothing to search for is not the same as no query.
+        var punctuation = Run(profile, [.. sample, "?!"]).Data;
+        Assert.Equal(0, punctuation.GetProperty("history").GetArrayLength());
+        Assert.Equal(0, punctuation.GetProperty("meetings").GetArrayLength());
+    }
+
+    [Fact]
     public void HistoryTextIsBoundedInBytesWithoutSplittingACharacter()
     {
         using var profile = new TestDirectory();
