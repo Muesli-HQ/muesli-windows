@@ -14,6 +14,8 @@
       * it has its own single-instance scope;
       * it appears as "Muesli Dev <Slot>" in Start, the window title and the tray tooltip, and its
         taskbar and Start icons carry the slot letter in a slot-specific colour.
+    Its command line tool is on PATH as muesli-cli-dev<slot> (muesli-cli-deva for slot A) and
+    reads the slot's profile; `muesli-cli` stays the installed Muesli's.
     Downloaded models are shared with the normal build and every other slot: all model caches
     live under %USERPROFILE%\.cache\muesli, outside any profile, so nothing is downloaded twice.
 
@@ -92,7 +94,12 @@ $manifest.Package.Identity.Name = $packageName
 $manifest.Package.Properties.DisplayName = $displayName
 $application = $manifest.Package.Applications.Application
 $application.VisualElements.DisplayName = $displayName
-$application.Extensions.Extension.StartupTask.DisplayName = $displayName
+$startupTask = $application.Extensions.SelectSingleNode("*[local-name()='Extension']/*[local-name()='StartupTask']")
+$startupTask.SetAttribute('DisplayName', $displayName)
+# A slot gets its own command, muesli-cli-dev<slot>, so it never takes `muesli-cli` away from the
+# installed Muesli. Run through that alias the tool has the slot's identity and reads its profile.
+$slotAlias = "muesli-cli-dev$($Slot.ToLowerInvariant()).exe"
+$application.Extensions.SelectSingleNode("*[local-name()='Extension']/*[local-name()='AppExecutionAlias']/*[local-name()='ExecutionAlias']").SetAttribute('Alias', $slotAlias)
 $manifest.Save($slotManifest)
 
 if (-not $FreshProfile -and -not (Test-Path -LiteralPath (Join-Path $profileRoot 'windows-settings.json'))) {

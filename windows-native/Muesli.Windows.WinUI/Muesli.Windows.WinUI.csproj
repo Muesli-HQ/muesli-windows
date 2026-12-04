@@ -40,6 +40,11 @@
   <ItemGroup>
     <ProjectReference Include="..\Muesli.Windows.Core\Muesli.Windows.Core.csproj" />
     <ProjectReference Include="..\Muesli.Windows.Platform\Muesli.Windows.Platform.csproj" />
+    <!-- muesli-cli ships inside the package, beside the app, so the manifest's execution alias
+         can put it on every user's PATH. It is built with this project's runtime identifier and
+         self-contained setting, so it starts from the .NET runtime the package already carries
+         and needs nothing installed. The app never calls into it. -->
+    <ProjectReference Include="..\Muesli.Windows.Cli\Muesli.Windows.Cli.csproj" />
   </ItemGroup>
 
   <ItemGroup>

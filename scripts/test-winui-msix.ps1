@@ -104,6 +104,12 @@ try {
     $requiredEntries = @(
         "Muesli.Windows.WinUI.exe",
         "Muesli.Windows.WinUI.dll",
+        # muesli-cli, started through the manifest's execution alias. All four files are needed
+        # for it to start from the package's own .NET runtime.
+        "muesli-cli.exe",
+        "muesli-cli.dll",
+        "muesli-cli.deps.json",
+        "muesli-cli.runtimeconfig.json",
         "sherpa-onnx.dll",
         "sherpa-onnx-c-api.dll",
         "onnxruntime.dll",
