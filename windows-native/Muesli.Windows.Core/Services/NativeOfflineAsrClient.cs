@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using NAudio.Wave;
@@ -156,9 +157,10 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     {
         return Task.Run(async () =>
         {
+            var started = Stopwatch.GetTimestamp();
             await using var stream = new MemoryStream(audioBytes);
             var samples = ReadMonoWavSamples(stream, out var durationMs);
-            return await TranscribeSamplesAsync("Dictation", samples, durationMs, "memory WAV");
+            return await TranscribeSamplesAsync("Dictation", samples, durationMs, "memory WAV", started);
         });
     }
 
@@ -170,14 +172,14 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     {
         return Task.Run(async () =>
         {
-            var preprocessing = Stopwatch.StartNew();
+            var started = Stopwatch.GetTimestamp();
             var samples = ReadResampledMonoSamples(filePath, out var durationMs, progress, cancellationToken);
-            preprocessing.Stop();
             return await TranscribeSamplesAsync(
                 title,
                 samples,
                 durationMs,
-                $"in-memory 16 kHz mono conversion ({preprocessing.ElapsedMilliseconds} ms)",
+                "in-memory 16 kHz mono conversion",
+                started,
                 progress,
                 cancellationToken);
         }, cancellationToken);
@@ -188,9 +190,11 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         float[] samples,
         int durationMs,
         string preprocessing,
+        long started,
         IProgress<TranscriptionProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        var preprocessingMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if (!IsModelVerified)
         {
             throw new InvalidOperationException($"{_model.DisplayName} is not downloaded and verified. Prepare it from Models first.");
@@ -219,7 +223,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     cancellationToken.ThrowIfCancellationRequested();
                     throttle.Report(TranscriptionStage.Transcribing, offset / (double)samples.Length);
                     var length = Math.Min(chunkSamples, samples.Length - offset);
-                    var chunk = samples.AsSpan(offset, length).ToArray();
+                    var chunk = length == samples.Length ? samples : samples.AsSpan(offset, length).ToArray();
                     using var stream = _recognizer!.CreateStream();
                     stream.AcceptWaveform(sampleRate, chunk);
                     _recognizer.Decode(stream);
@@ -269,8 +273,10 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                         $"Language mode: {_model.Language}",
                         $"Model instance reused: {reused}",
                         $"Audio preprocessing: {preprocessing}",
+                        $"Audio preprocessing duration ms: {preprocessingMs}",
                         $"Audio duration ms: {durationMs}",
                         $"Inference duration ms: {inferenceMs}",
+                        $"Transcription wall duration ms: {(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}",
                         $"Decode chunks: {chunkCount} (25 second maximum)",
                         $"Segments: {segments.Count}",
                         $"Timestamp segmentation: {string.Join(", ", timestampModes)}"),
@@ -737,7 +743,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         return total == samples.Length ? samples : samples[..total];
     }
 
-    private static float[] ReadResampledMonoSamples(
+    internal static float[] ReadResampledMonoSamples(
         string sourcePath,
         out int durationMs,
         IProgress<TranscriptionProgress>? progress = null,
@@ -745,54 +751,52 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     {
         using var reader = new AudioFileReader(sourcePath);
         var outputFormat = new WaveFormat(16000, 16, 1);
-        using var resampler = new MediaFoundationResampler(reader.ToMono().ToWaveProvider16(), outputFormat)
-        {
-            ResamplerQuality = 60
-        };
+        var mono = reader.ToMono().ToWaveProvider16();
+        using var resampler = mono.WaveFormat.SampleRate == outputFormat.SampleRate
+            ? null
+            : new MediaFoundationResampler(mono, outputFormat) { ResamplerQuality = 60 };
+        IWaveProvider audio = resampler ?? mono;
 
         var expectedBytes = (long)Math.Ceiling(reader.TotalTime.TotalSeconds * outputFormat.AverageBytesPerSecond);
         // Throttled: one report per decoded buffer floods the dispatcher and blocks the Cancel button.
         var throttle = new ThrottledTranscriptionProgress(progress);
-        var bytes = new byte[Math.Max(
-            outputFormat.AverageBytesPerSecond,
-            (int)Math.Ceiling(reader.TotalTime.TotalSeconds * outputFormat.AverageBytesPerSecond) + outputFormat.AverageBytesPerSecond)];
-        var totalBytes = 0;
+        var bytes = new byte[outputFormat.AverageBytesPerSecond];
+        var samples = new float[checked((int)(expectedBytes / sizeof(short)))];
+        var sampleCount = 0;
         while (true)
         {
             // Decoding a long video is the slowest part of an import, so it has to yield to Cancel.
             cancellationToken.ThrowIfCancellationRequested();
-            if (totalBytes == bytes.Length)
-            {
-                Array.Resize(ref bytes, checked(bytes.Length * 2));
-            }
-
-            var read = resampler.Read(bytes, totalBytes, bytes.Length - totalBytes);
+            var read = audio.Read(bytes, 0, bytes.Length);
             if (read <= 0)
             {
                 break;
             }
 
-            totalBytes += read;
+            var pcm = MemoryMarshal.Cast<byte, short>(bytes.AsSpan(0, read));
+            var required = checked(sampleCount + pcm.Length);
+            if (required > samples.Length)
+            {
+                Array.Resize(ref samples, Math.Max(required, checked(samples.Length * 2)));
+            }
+            for (var i = 0; i < pcm.Length; i++)
+            {
+                samples[sampleCount + i] = pcm[i] / 32768f;
+            }
+            sampleCount = required;
             if (expectedBytes > 0)
             {
-                throttle.Report(TranscriptionStage.Decoding, totalBytes / (double)expectedBytes);
+                throttle.Report(TranscriptionStage.Decoding, sampleCount * (double)sizeof(short) / expectedBytes);
             }
         }
 
-        var sampleCount = totalBytes / sizeof(short);
         durationMs = (int)Math.Round(sampleCount * 1000.0 / 16000);
         if (sampleCount < 160)
         {
             throw new InvalidDataException($"Windows could not decode an audio track from '{Path.GetFileName(sourcePath)}'.");
         }
 
-        var samples = new float[sampleCount];
-        for (var i = 0; i < sampleCount; i++)
-        {
-            samples[i] = BitConverter.ToInt16(bytes, i * sizeof(short)) / 32768f;
-        }
-
-        return samples;
+        return sampleCount == samples.Length ? samples : samples[..sampleCount];
     }
 
     private static void TryDeleteFile(string path)
