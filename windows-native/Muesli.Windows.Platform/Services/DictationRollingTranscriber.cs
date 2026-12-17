@@ -15,7 +15,7 @@ internal sealed class DictationRollingTranscriber
     // Without a pause the chunk is cut here regardless. Audio left at release is decoded while
     // the user waits, so this also caps that wait: about 4 s at the RTF ~0.14 measured for
     // Parakeet v3 on a laptop CPU.
-    internal const int MaxChunkSamples = SampleRate * 30;
+    private int MaxChunkSamples { get; }
     // Speech detection runs off the capture thread, on this much new audio at a time.
     private const int ScanSamples = SampleRate / 4;
     // The model can return nothing for a chunk that starts or ends in the middle of a phrase,
@@ -56,13 +56,17 @@ internal sealed class DictationRollingTranscriber
     /// session until this one has finished or drained.
     /// </param>
     public DictationRollingTranscriber(NativeTranscriptionClient client, ILiveVad? vad = null)
-        : this(client.TranscribeAsync, path => client.TranscribeFileAsync("Dictation", path), vad) { }
+        : this(client.TranscribeAsync, path => client.TranscribeFileAsync("Dictation", path), vad, client.SelectedModel.Kind) { }
 
     internal DictationRollingTranscriber(
         Func<byte[], Task<TranscriptionResult>> decode,
         Func<string, Task<TranscriptionResult>> fallback,
-        ILiveVad? vad = null)
+        ILiveVad? vad = null,
+        NativeAsrModelKind modelKind = NativeAsrModelKind.Parakeet)
     {
+        MaxChunkSamples = modelKind == NativeAsrModelKind.Parakeet
+            ? (int)(SampleRate * LongAudioChunker.MaxChunkSeconds)
+            : SampleRate * NativeOfflineAsrClient.MaxChunkSeconds;
         _decode = decode;
         _fallback = fallback;
         _vad = vad;
@@ -117,7 +121,8 @@ internal sealed class DictationRollingTranscriber
     // Every sample belongs to exactly one chunk; chunks never overlap.
     private void Cut(int boundary)
     {
-        var chunk = _pending.GetRange(0, boundary).ToArray();
+        var chunk = new float[boundary];
+        _pending.CopyTo(0, chunk, 0, boundary);
         var start = _pendingStart;
         _pending.RemoveRange(0, boundary);
         _pendingStart += boundary;
@@ -220,7 +225,7 @@ internal sealed class DictationRollingTranscriber
                 });
             }).ToList();
             return new TranscriptionResult(text,
-                $"ASR during capture: {_completed.Count - 1} chunks; readyAtRelease={readyAtRelease}; queuedWaitMs={queuedWait.ElapsedMilliseconds}; tailDecodeMs={tailDecode.ElapsedMilliseconds}; chunkDecodeMs={string.Join(',', _chunkDecodeMs)}; chunkAudioMs={string.Join(',', _chunkAudioMs)}; pauseCuts={_pauseCuts}; forcedCuts={_forcedCuts}; cuts={(_vad is null ? "limit-only" : "pauses")}; {backend}; finalTailSamples={tail.Length}",
+                $"ASR during capture: {_chunkAudioMs.Count} chunks; readyAtRelease={readyAtRelease}; queuedWaitMs={queuedWait.ElapsedMilliseconds}; tailDecodeMs={tailDecode.ElapsedMilliseconds}; chunkDecodeMs={string.Join(',', _chunkDecodeMs)}; chunkAudioMs={string.Join(',', _chunkAudioMs)}; pauseCuts={_pauseCuts}; forcedCuts={_forcedCuts}; cuts={(_vad is null ? "limit-only" : "pauses")}; {backend}; finalTailSamples={tail.Length}",
                 (int)Math.Round((_nextSample - origin) * 1000.0 / SampleRate), segments);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
