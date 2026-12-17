@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Core.Services;
 using Muesli.Windows.Services;
+using Windows.Security.Authorization.AppCapabilityAccess;
 
 namespace Muesli.Windows.WinUI.Services;
 
@@ -62,7 +63,8 @@ public sealed class WinUiDictationContext : IDisposable
         _settings.Changed += OnSettingsChanged;
         var current = settings.Load();
         _transcription = new NativeTranscriptionClient(current.DictationModelId);
-        _coordinator = new DictationCoordinator(_transcription);
+        _coordinator = new DictationCoordinator(_transcription, canPrepareMicrophone: static () =>
+            AppCapability.Create("microphone").CheckAccess() == AppCapabilityAccessStatus.Allowed);
         // Off the stop path: transcription starts at once while media resumes beside it.
         _coordinator.CaptureEnded += () => _ = Task.Run(_quieting.RestoreAsync);
         _coordinator.LevelChanged += OnRecordingLevelChanged;

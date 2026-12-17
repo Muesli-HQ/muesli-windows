@@ -15,6 +15,7 @@ public sealed class DictationCoordinator : IDisposable
     // Long enough that loading the model does not compete with sign-in and app start-up.
     private static readonly TimeSpan PreloadDelay = TimeSpan.FromSeconds(20);
     private readonly NativeTranscriptionClient _transcriptionClient;
+    private readonly Func<bool>? _canPrepareMicrophone;
     private readonly AppLogService _log = new();
     private readonly AudioCaptureService _audioCaptureService = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -54,9 +55,11 @@ public sealed class DictationCoordinator : IDisposable
 
     public DictationCoordinator(
         NativeTranscriptionClient? transcriptionClient = null,
-        SoundFeedbackService? soundFeedback = null)
+        SoundFeedbackService? soundFeedback = null,
+        Func<bool>? canPrepareMicrophone = null)
     {
         _transcriptionClient = transcriptionClient ?? new NativeTranscriptionClient();
+        _canPrepareMicrophone = canPrepareMicrophone;
         SoundFeedback = soundFeedback ?? new SoundFeedbackService(
             new DictationCuePlayer(
                 new WindowsSystemSoundPlayer(report: (message, exception) => _log.Error(message, exception)),
@@ -139,6 +142,11 @@ public sealed class DictationCoordinator : IDisposable
         {
             try
             {
+                if (_canPrepareMicrophone?.Invoke() == false)
+                {
+                    _log.Info("Microphone warm-up skipped: Windows has not granted microphone access.");
+                    return;
+                }
                 await _audioCaptureService.PrepareAsync(microphoneName).ConfigureAwait(false);
             }
             catch (Exception exception) when (Volatile.Read(ref _disposed) == 0)
