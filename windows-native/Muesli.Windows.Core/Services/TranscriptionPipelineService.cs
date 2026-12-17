@@ -122,13 +122,13 @@ public sealed class TranscriptionPipelineService
             return text;
         }
 
-        var entries = dictionaryEntries.ToList();
-        if (entries.Count == 0)
+        var candidates = DictionaryCorrectionService.Prepare(dictionaryEntries);
+        if (candidates.Count == 0)
         {
             return text;
         }
 
-        return MapLineBodies(text, body => DictionaryCorrectionService.Apply(body, entries));
+        return MapLineBodies(text, body => DictionaryCorrectionService.ApplyPrepared(body, candidates));
     }
 
     /// <summary>

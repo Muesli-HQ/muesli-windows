@@ -328,6 +328,23 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
     // ---- speaker prefixes through cleanup and dictionary -------------------------
 
     [Fact]
+    public void PreparedDictionaryKeepsLongestMatchAndNeverJoinsDifferentSpeakers()
+    {
+        var corrected = TranscriptionPipelineService.ApplyDictionaryPreservingSpeakerPrefixes(
+            "[09:00:00] Ada: project\n[09:00:01] Bea: alpha\n[09:00:02] Ada: project alpha and project",
+            [
+                new DictionaryEntryRecord { Phrase = "project", Replacement = "Task" },
+                new DictionaryEntryRecord { Phrase = "project alpha", Replacement = "Atlas" },
+                new DictionaryEntryRecord { Phrase = "Ada", Replacement = "Name" }
+            ]);
+
+        Assert.Equal(
+            string.Join(Environment.NewLine, "[09:00:00] Ada: Task", "[09:00:01] Bea: alpha",
+                "[09:00:02] Ada: Atlas and Task"),
+            corrected);
+    }
+
+    [Fact]
     public void DictionaryCorrectionRewritesSpeechButNeverTheSpeakerPrefix()
     {
         var entries = new[]

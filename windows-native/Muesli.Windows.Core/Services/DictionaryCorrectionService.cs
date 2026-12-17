@@ -19,10 +19,15 @@ public static partial class DictionaryCorrectionService
             return text;
         }
 
+        return ApplyPrepared(text, Prepare(entries));
+    }
+
+    internal static IReadOnlyList<Candidate> Prepare(IEnumerable<DictionaryEntryRecord> entries)
+    {
         // An entry with no replacement ("Recognize as spoken") is a vocabulary word: near misses are
         // written as the phrase itself, as macOS seeds muesli -> muesli. Only when the matcher's
         // words spell the whole phrase: C++ tokenizes to "C" and would turn every "C" into C++.
-        var candidates = entries
+        return entries
             .Where(entry => !string.IsNullOrWhiteSpace(entry.Phrase))
             .Where(entry => !string.IsNullOrWhiteSpace(entry.Replacement) || IsWholeWords(entry.Phrase.Trim()))
             .Select(entry => new Candidate(
@@ -33,7 +38,11 @@ public static partial class DictionaryCorrectionService
             .OrderByDescending(candidate => candidate.PhraseTokens.Count)
             .ThenByDescending(candidate => candidate.PhraseTokens.Sum(token => token.Length))
             .ToList();
-        if (candidates.Count == 0)
+    }
+
+    internal static string ApplyPrepared(string text, IReadOnlyList<Candidate> candidates)
+    {
+        if (candidates.Count == 0 || string.IsNullOrWhiteSpace(text))
         {
             return text;
         }
@@ -88,9 +97,9 @@ public static partial class DictionaryCorrectionService
     {
         for (var offset = 0; offset < candidate.PhraseTokens.Count; offset++)
         {
-            var actual = matches[start + offset].Value;
+            var actual = matches[start + offset].ValueSpan;
             var expected = candidate.PhraseTokens[offset];
-            if (actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
+            if (actual.Equals(expected.AsSpan(), StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -98,7 +107,7 @@ public static partial class DictionaryCorrectionService
             var conservativeThreshold = ConservativeThreshold(expected, candidate.Threshold);
             if (conservativeThreshold >= 1 ||
                 Math.Abs(actual.Length - expected.Length) > 1 ||
-                JaroWinkler(actual, expected) < conservativeThreshold)
+                JaroWinkler(matches[start + offset].Value, expected) < conservativeThreshold)
             {
                 return false;
             }
@@ -190,8 +199,10 @@ public static partial class DictionaryCorrectionService
         }
 
         var distance = Math.Max(a.Length, b.Length) / 2 - 1;
-        var aMatches = new bool[a.Length];
-        var bMatches = new bool[b.Length];
+        Span<bool> aMatches = a.Length <= 128 ? stackalloc bool[a.Length] : new bool[a.Length];
+        Span<bool> bMatches = b.Length <= 128 ? stackalloc bool[b.Length] : new bool[b.Length];
+        aMatches.Clear();
+        bMatches.Clear();
         var matches = 0;
         for (var i = 0; i < a.Length; i++)
         {
@@ -266,5 +277,5 @@ public static partial class DictionaryCorrectionService
     [GeneratedRegex(@"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['\u2019-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*", RegexOptions.CultureInvariant)]
     private static partial Regex WordToken();
 
-    private sealed record Candidate(IReadOnlyList<string> PhraseTokens, string Replacement, double Threshold);
+    internal sealed record Candidate(IReadOnlyList<string> PhraseTokens, string Replacement, double Threshold);
 }
