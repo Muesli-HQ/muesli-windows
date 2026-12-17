@@ -16,6 +16,7 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 {
+    internal const int MaxChunkSeconds = 25;
     private static readonly SemaphoreSlim DownloadGate = new(1, 1);
     private readonly TranscriptionModelDefinition _model;
     private readonly SemaphoreSlim _recognizerGate = new(1, 1);
@@ -210,7 +211,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 EnsureRecognizer();
                 var inference = Stopwatch.StartNew();
                 const int sampleRate = 16000;
-                const int chunkSamples = sampleRate * 25;
+                const int chunkSamples = sampleRate * MaxChunkSeconds;
                 var texts = new List<string>();
                 var segments = new List<TranscriptSegment>();
                 var timestampModes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -277,7 +278,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                         $"Audio duration ms: {durationMs}",
                         $"Inference duration ms: {inferenceMs}",
                         $"Transcription wall duration ms: {(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}",
-                        $"Decode chunks: {chunkCount} (25 second maximum)",
+                        $"Decode chunks: {chunkCount} ({MaxChunkSeconds} second maximum)",
                         $"Segments: {segments.Count}",
                         $"Timestamp segmentation: {string.Join(", ", timestampModes)}"),
                     durationMs,
