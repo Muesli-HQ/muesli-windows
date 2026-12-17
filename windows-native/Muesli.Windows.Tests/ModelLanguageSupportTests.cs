@@ -15,6 +15,46 @@ public sealed class ModelLanguageSupportTests
 {
     private static TranscriptionModelDefinition Model(string id) => TranscriptionModelCatalog.GetRequired(id);
 
+    [Theory]
+    [InlineData("  Sichuan ", "qwen3-asr-0.6b-int8")]
+    [InlineData("hong kong", "qwen3-asr-0.6b-int8")]
+    [InlineData("Whisper Medium", "whisper-medium-en")]
+    [InlineData("cohere", "cohere-transcribe-int8-en")]
+    public void SearchFindsSpecificModelsAndDialects(string query, string id)
+    {
+        var matches = TranscriptionModelCatalog.Models.Where(model => ModelLanguageSearch.Matches(model, query));
+        Assert.Equal(id, Assert.Single(matches).Id);
+    }
+
+    [Theory]
+    [InlineData("parakeet-v3", "espanol", true)]
+    [InlineData("parakeet-v3", "serbian", false)]
+    [InlineData("parakeet-v3", "hi", false)]
+    [InlineData("parakeet-unified-en-int8", "Spanish", false)]
+    [InlineData("whisper-tiny-en", "de", false)]
+    [InlineData("whisper-tiny-en", "EN", true)]
+    [InlineData("whisper-tiny-multilingual", "yue", false)]
+    [InlineData("whisper-large-turbo-multilingual", "yue", true)]
+    [InlineData("whisper-small-multilingual", "\u0d2e\u0d32\u0d2f\u0d3e\u0d33\u0d02", true)]
+    [InlineData("sensevoice-small-int8", "Mandarin", true)]
+    [InlineData("sensevoice-small-int8", "Korean", true)]
+    [InlineData("sensevoice-small-int8", "French", false)]
+    [InlineData("cohere-transcribe-int8-en", "Vietnamese", true)]
+    [InlineData("cohere-transcribe-int8-en", "hi", false)]
+    public void SearchDistinguishesCoverageFromSelectableLanguages(string id, string query, bool expected)
+    {
+        Assert.Equal(expected, ModelLanguageSearch.Matches(Model(id), query));
+    }
+
+    [Fact]
+    public void SearchingForADialectDoesNotMakeItADecoderOption()
+    {
+        var qwen = Model("qwen3-asr-0.6b-int8");
+        Assert.True(ModelLanguageSearch.Matches(qwen, "Sichuan"));
+        Assert.False(ModelLanguageSupport.IsSelectable(qwen));
+        Assert.Equal("auto", ModelLanguageSupport.Normalize(qwen, "Sichuan"));
+    }
+
     [Fact]
     public void Whisper_multilingual_offers_automatic_plus_supported_languages()
     {

@@ -32,6 +32,9 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     private readonly IUiDispatcher _dispatcher;
     private readonly IAppDialogService _dialogs;
     private readonly Dictionary<string, ModelFamilyCardItem> _families = new(StringComparer.Ordinal);
+    private IReadOnlyList<TranscriptionModelSnapshot> _snapshots = [];
+    private string? _dictationId;
+    private string? _meetingId;
     private bool _resetVariantSelection = true;
 
     public ModelsPageViewModel(
@@ -67,6 +70,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     }
 
     [ObservableProperty] public partial IReadOnlyList<ModelFamilyCardItem> Items { get; private set; } = [];
+    [ObservableProperty] public partial string SearchText { get; set; } = "";
     [ObservableProperty] public partial int RoleIndex { get; set; }
     [ObservableProperty] public partial int CategoryIndex { get; set; }
     [ObservableProperty] public partial string StatusMessage { get; private set; } = "";
@@ -80,6 +84,15 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
 
     public bool IsCleanupCategory => CategoryIndex == 2;
     public bool HasItems => Items.Count > 0;
+    public string EmptyHint => string.IsNullOrWhiteSpace(SearchText)
+        ? "Refresh to reload the local catalog."
+        : "Try another model, language or dialect, or clear the search.";
+
+    partial void OnSearchTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(EmptyHint));
+        if (!IsCleanupCategory) ShowMatchingModels(string.IsNullOrWhiteSpace(value));
+    }
 
     public string RoleDescription => RoleIndex == 0
         ? "Choose the model used for push-to-talk dictation."
@@ -201,13 +214,20 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         }
 
         var settings = _models.Settings;
-        var activeId = RoleIndex == 1 ? settings.FinalMeetingModelId : settings.DictationModelId;
-        var reset = _resetVariantSelection;
+        _dictationId = settings.DictationModelId;
+        _meetingId = settings.FinalMeetingModelId;
+        _snapshots = _models.Snapshots();
+        ShowMatchingModels(_resetVariantSelection);
         _resetVariantSelection = false;
+    }
 
+    private void ShowMatchingModels(bool reset)
+    {
+        var activeId = RoleIndex == 1 ? _meetingId : _dictationId;
         var ordered = new List<ModelFamilyCardItem>();
         var linger = TimeSpan.Zero;
-        foreach (var group in _models.Snapshots().GroupBy(snapshot => ModelFamilyCatalog.KeyFor(snapshot.Model)))
+        foreach (var group in _snapshots.Where(snapshot => ModelLanguageSearch.Matches(snapshot.Model, SearchText))
+                     .GroupBy(snapshot => ModelFamilyCatalog.KeyFor(snapshot.Model)))
         {
             if (!_families.TryGetValue(group.Key, out var family))
             {
@@ -218,8 +238,8 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
             var familyLinger = family.Update(
                 group.ToList(),
                 activeId,
-                settings.DictationModelId,
-                settings.FinalMeetingModelId,
+                _dictationId,
+                _meetingId,
                 reset);
             if (familyLinger > linger) linger = familyLinger;
             ordered.Add(family);
@@ -359,7 +379,8 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
     public bool UsesOpenAiGlyph => LogoFile == "openai-logo";
     public bool HasTileLogo => HasLogo && !UsesOpenAiGlyph;
     public string BadgeLabel => _descriptor.BadgeLabel;
-    public bool HasBadge => !string.IsNullOrWhiteSpace(BadgeLabel);
+    public bool HasBadge => !string.IsNullOrWhiteSpace(BadgeLabel) &&
+        _variants.Any(variant => Matches(variant.Id, _descriptor.DefaultModelId));
 
     public IReadOnlyList<ModelVariantItem> Variants => _variants;
     public bool HasVariantPicker => _variants.Count > 1;
@@ -374,7 +395,8 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
         ? _descriptor.Summary
         : SelectedVariant?.Summary ?? _descriptor.Summary;
 
-    public string VariantDescription => HasVariantPicker ? SelectedVariant?.Summary ?? "" : "";
+    public string VariantDescription => HasVariantPicker ? SelectedVariant?.Summary ?? ""
+        : Key is "parakeet" or "whisper" ? SelectedVariant?.DisplayName ?? "" : "";
     public bool HasVariantDescription => !string.IsNullOrWhiteSpace(VariantDescription);
 
     public string VariantPickerAccessibleName => $"{FamilyLabel} variant";
@@ -441,6 +463,10 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
         {
             OnPropertyChanged(nameof(Variants));
             OnPropertyChanged(nameof(HasVariantPicker));
+            OnPropertyChanged(nameof(HasBadge));
+            OnPropertyChanged(nameof(FamilySummary));
+            OnPropertyChanged(nameof(VariantDescription));
+            OnPropertyChanged(nameof(HasVariantDescription));
         }
 
         if (resetSelection || SelectedVariant is null || !_variants.Contains(SelectedVariant))

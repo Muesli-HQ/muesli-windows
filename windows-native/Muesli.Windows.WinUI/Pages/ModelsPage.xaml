@@ -145,6 +145,10 @@
                          AutomationProperties.AutomationId="ModelsStatus" />
 
                 <StackPanel x:Name="ModelsPanel" Spacing="12">
+                    <TextBox Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="Search by model, language or dialect"
+                             AutomationProperties.Name="Search by model, language or dialect"
+                             AutomationProperties.AutomationId="ModelSearch" />
                     <Border x:Name="EmptyState"
                             Style="{StaticResource ModelCardStyle}"
                             Padding="24"
@@ -155,7 +159,7 @@
                             <TextBlock Text="No transcription models to show"
                                        Style="{StaticResource MuesliRowTitleStyle}" />
                             <!-- No card is on screen here, so this must not promise per-card actions. -->
-                            <TextBlock Text="Refresh to reload the local catalog."
+                            <TextBlock Text="{x:Bind ViewModel.EmptyHint, Mode=OneWay}"
                                        Style="{StaticResource MuesliBodyStyle}" />
                         </StackPanel>
                     </Border>
@@ -278,7 +282,7 @@
                                                           ItemsSource="{Binding SelectedVariant.LanguageOptions}"
                                                           DisplayMemberPath="Label"
                                                           SelectedValuePath="Code"
-                                                          SelectedValue="{Binding SelectedVariant.SelectedLanguageCode, Mode=TwoWay}"
+                                                          SelectedValue="{Binding SelectedVariant.SelectedLanguageCode, Mode=OneWay}"
                                                           AutomationProperties.Name="{Binding SelectedVariant.LanguageAccessibleName}"
                                                           SelectionChanged="ModelLanguage_SelectionChanged" />
                                             </Grid>
