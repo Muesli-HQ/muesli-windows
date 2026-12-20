@@ -254,6 +254,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         }
 
         ApplyMeeting(_meeting);
+        ShowNotesTab = HasGeneratedSummary || !HasSavedTranscript;
         _notesInBackground = false;
         SyncBackgroundNotes();
         var recovery = _runtime.RecoverCandidate(_meeting.Id);
