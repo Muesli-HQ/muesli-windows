@@ -96,6 +96,14 @@ public static class PostMeetingAutomationDiagnostics
             return "not run";
         }
 
+        // An export-only run (Markdown or PDF auto-export with the post-meeting program off) never
+        // starts the program; its status describes the export, not the hook.
+        if (result.Attempts == 0 && result.ExitCode is null &&
+            result.Status is PostMeetingAutomationStatus.Succeeded or PostMeetingAutomationStatus.Failed)
+        {
+            return "not run";
+        }
+
         return result.Status switch
         {
             PostMeetingAutomationStatus.Succeeded => "completed",

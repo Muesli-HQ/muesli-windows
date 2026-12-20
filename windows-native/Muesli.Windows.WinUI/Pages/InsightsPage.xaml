@@ -5,6 +5,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Muesli.Windows.WinUI.Pages"
+    xmlns:svc="using:Muesli.Windows.WinUI.Services"
     xmlns:vm="using:Muesli.Windows.WinUI.ViewModels">
     <Page.Resources>
         <!-- macOS insightsPanel(): 22pt padding, 14pt radius, raised fill, 1pt border. -->
@@ -450,12 +451,8 @@
                                     <DataTemplate x:DataType="vm:InsightsUsageItem">
                                         <StackPanel Spacing="5" Margin="0,0,0,12" AutomationProperties.Name="{x:Bind Name}">
                                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                                <Grid Width="22" Height="22" Visibility="{x:Bind local:ComputerUseRowStyle.Show(IsApp)}">
-                                                    <Image Source="{x:Bind local:ComputerUseRowStyle.AppIcon(App)}" Stretch="Uniform" />
-                                                    <Border CornerRadius="5" Background="{ThemeResource MuesliSurfacePrimaryBrush}"
-                                                            Visibility="{x:Bind local:ComputerUseRowStyle.AppIconFallback(App)}">
-                                                        <FontIcon Glyph="&#xECAA;" FontSize="14" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
-                                                    </Border>
+                                                <Grid Width="22" Height="22" Visibility="{x:Bind svc:AppIcons.Visibility(AppId)}">
+                                                    <Image Source="{x:Bind svc:AppIcons.Source(AppId)}" Stretch="Uniform" />
                                                 </Grid>
                                                 <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" MaxLines="1" TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Name}" />
@@ -474,12 +471,8 @@
                                     <DataTemplate x:DataType="vm:InsightsUsageItem">
                                         <StackPanel Spacing="5" Margin="0,0,0,12" AutomationProperties.Name="{x:Bind Name}">
                                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                                <Grid Width="22" Height="22" Visibility="{x:Bind local:ComputerUseRowStyle.Show(IsApp)}">
-                                                    <Image Source="{x:Bind local:ComputerUseRowStyle.AppIcon(App)}" Stretch="Uniform" />
-                                                    <Border CornerRadius="5" Background="{ThemeResource MuesliSurfacePrimaryBrush}"
-                                                            Visibility="{x:Bind local:ComputerUseRowStyle.AppIconFallback(App)}">
-                                                        <FontIcon Glyph="&#xECAA;" FontSize="14" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
-                                                    </Border>
+                                                <Grid Width="22" Height="22" Visibility="{x:Bind svc:AppIcons.Visibility(AppId)}">
+                                                    <Image Source="{x:Bind svc:AppIcons.Source(AppId)}" Stretch="Uniform" />
                                                 </Grid>
                                                 <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" MaxLines="1" TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Name}" />
@@ -503,12 +496,8 @@
                                     <DataTemplate x:DataType="vm:InsightsUsageItem">
                                         <StackPanel Spacing="5" Margin="0,0,0,12" AutomationProperties.Name="{x:Bind Name}">
                                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                                <Grid Width="22" Height="22" Visibility="{x:Bind local:ComputerUseRowStyle.Show(IsApp)}">
-                                                    <Image Source="{x:Bind local:ComputerUseRowStyle.AppIcon(App)}" Stretch="Uniform" />
-                                                    <Border CornerRadius="5" Background="{ThemeResource MuesliSurfacePrimaryBrush}"
-                                                            Visibility="{x:Bind local:ComputerUseRowStyle.AppIconFallback(App)}">
-                                                        <FontIcon Glyph="&#xECAA;" FontSize="14" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
-                                                    </Border>
+                                                <Grid Width="22" Height="22" Visibility="{x:Bind svc:AppIcons.Visibility(AppId)}">
+                                                    <Image Source="{x:Bind svc:AppIcons.Source(AppId)}" Stretch="Uniform" />
                                                 </Grid>
                                                 <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" MaxLines="1" TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Name}" />
@@ -527,12 +516,8 @@
                                     <DataTemplate x:DataType="vm:InsightsUsageItem">
                                         <StackPanel Spacing="5" Margin="0,0,0,12" AutomationProperties.Name="{x:Bind Name}">
                                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                                <Grid Width="22" Height="22" Visibility="{x:Bind local:ComputerUseRowStyle.Show(IsApp)}">
-                                                    <Image Source="{x:Bind local:ComputerUseRowStyle.AppIcon(App)}" Stretch="Uniform" />
-                                                    <Border CornerRadius="5" Background="{ThemeResource MuesliSurfacePrimaryBrush}"
-                                                            Visibility="{x:Bind local:ComputerUseRowStyle.AppIconFallback(App)}">
-                                                        <FontIcon Glyph="&#xECAA;" FontSize="14" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
-                                                    </Border>
+                                                <Grid Width="22" Height="22" Visibility="{x:Bind svc:AppIcons.Visibility(AppId)}">
+                                                    <Image Source="{x:Bind svc:AppIcons.Source(AppId)}" Stretch="Uniform" />
                                                 </Grid>
                                                 <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" MaxLines="1" TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Name}" />

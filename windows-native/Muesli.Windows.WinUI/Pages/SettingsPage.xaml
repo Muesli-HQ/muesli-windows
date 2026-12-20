@@ -229,6 +229,18 @@
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10">
                                 <StackPanel MinWidth="0">
+                                    <TextBlock Text="Share usage analytics" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Send feature usage to TelemetryDeck. Audio and transcripts stay out of analytics." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              Style="{StaticResource SettingsToggleStyle}"
+                                              IsOn="{x:Bind ViewModel.ShareUsageAnalytics, Mode=TwoWay}"
+                                              AutomationProperties.Name="Share usage analytics"
+                                              AutomationProperties.AutomationId="ShareUsageAnalyticsToggle" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10">
+                                <StackPanel MinWidth="0">
                                     <TextBlock Text="Launch at login" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock Text="Start Muesli after you sign in to Windows." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
@@ -446,7 +458,7 @@
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Microphone" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Automatic uses the Windows default input device." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Used for dictation; meetings have their own. Automatic uses the Windows default input device." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1"
                                           Style="{StaticResource PickerStyle}"
@@ -456,18 +468,41 @@
                                           AutomationProperties.AutomationId="DictationMicrophonePicker" />
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
+                            <!-- macOS Dictations > Audio: both opt-in, both skipped on headphones and during meetings. -->
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Pause media while dictating" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Pauses music and videos playing through speakers, and resumes them when you stop." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              Style="{StaticResource SettingsToggleStyle}"
+                                              IsOn="{x:Bind ViewModel.PauseMediaDuringDictation, Mode=TwoWay}"
+                                              AutomationProperties.Name="Pause media while dictating"
+                                              AutomationProperties.AutomationId="PauseMediaToggle" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Mute system audio while dictating" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Mutes your speakers so their sound isn't transcribed, and unmutes them when you stop. Not on headphones." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              Style="{StaticResource SettingsToggleStyle}"
+                                              IsOn="{x:Bind ViewModel.MuteSystemAudioDuringDictation, Mode=TwoWay}"
+                                              AutomationProperties.Name="Mute system audio while dictating"
+                                              AutomationProperties.AutomationId="MuteSystemAudioToggle" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Dictionary suggestions" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Review suggested replacements on the Dictionary page." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Suggests words from your corrections. Briefly reads focused app text after dictation." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
-                                <Button Grid.Column="1"
-                                        Content="Open Dictionary"
-                                        Style="{StaticResource CompactActionStyle}"
-                                        VerticalAlignment="Center"
-                                        Click="OpenDictionaryPage_Click"
-                                        AutomationProperties.Name="Open the Dictionary page"
-                                        AutomationProperties.AutomationId="OpenDictionaryPageButton" />
+                                <ToggleSwitch Grid.Column="1"
+                                              Style="{StaticResource SettingsToggleStyle}"
+                                              IsOn="{x:Bind ViewModel.EnableDictionaryCorrectionPrompts, Mode=TwoWay}"
+                                              AutomationProperties.Name="Dictionary suggestions"
+                                              AutomationProperties.AutomationId="DictionarySuggestionsSettingToggle" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -490,7 +525,8 @@
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Local transcript cleanup" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Polish transcripts on this PC. Nothing is sent to the cloud." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="{x:Bind ViewModel.LocalCleanupHelp, Mode=OneWay}" Style="{StaticResource RowHelpStyle}"
+                                               AutomationProperties.AutomationId="LocalCleanupHelp" />
                                 </StackPanel>
                                 <ToggleSwitch Grid.Column="1"
                                               Style="{StaticResource SettingsToggleStyle}"
@@ -548,46 +584,6 @@
                                               IsEnabled="{x:Bind ViewModel.EnableAppContext, Mode=OneWay}"
                                               AutomationProperties.Name="Screen text context"
                                               AutomationProperties.AutomationId="OcrContextToggle" />
-                            </Grid>
-                            <Border Style="{StaticResource DividerStyle}" />
-                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
-                                <StackPanel MinWidth="0">
-                                    <TextBlock Text="Paste shortcut" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="The keys Muesli presses to paste a dictation into the app you are using." Style="{StaticResource RowHelpStyle}" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <ComboBox Grid.Column="1"
-                                          Style="{StaticResource PickerStyle}"
-                                          SelectedIndex="{x:Bind ViewModel.PasteShortcutIndex, Mode=TwoWay}"
-                                          AutomationProperties.Name="Paste shortcut"
-                                          AutomationProperties.AutomationId="PasteShortcutPicker">
-                                    <ComboBoxItem Content="Ctrl+V" />
-                                    <ComboBoxItem Content="Ctrl+Shift+V" />
-                                    <ComboBoxItem Content="Shift+Insert" />
-                                </ComboBox>
-                            </Grid>
-                            <Border Style="{StaticResource DividerStyle}" />
-                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
-                                <StackPanel MinWidth="0">
-                                    <TextBlock Text="Pause media while dictating" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Pause music and videos while you dictate, then resume them." Style="{StaticResource RowHelpStyle}" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <ToggleSwitch Grid.Column="1"
-                                              Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.PauseMediaDuringDictation, Mode=TwoWay}"
-                                              AutomationProperties.Name="Pause media while dictating"
-                                              AutomationProperties.AutomationId="PauseMediaToggle" />
-                            </Grid>
-                            <Border Style="{StaticResource DividerStyle}" />
-                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
-                                <StackPanel MinWidth="0">
-                                    <TextBlock Text="Mute audio while dictating" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Silence other sound while you dictate." Style="{StaticResource RowHelpStyle}" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <ToggleSwitch Grid.Column="1"
-                                              Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.MuteAudioDuringDictation, Mode=TwoWay}"
-                                              AutomationProperties.Name="Mute audio while dictating"
-                                              AutomationProperties.AutomationId="MuteAudioToggle" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -778,10 +774,47 @@
                     <TextBlock Text="ADVANCED" Style="{StaticResource SettingsSectionLabelStyle}" />
                     <Border Style="{StaticResource SettingsCardStyle}">
                         <StackPanel>
+                            <!-- macOS Dictations > Advanced > Paste shortcut. -->
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
-                                    <TextBlock Text="Push-to-talk shortcut" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Hold to record, release to transcribe. Change it on the Shortcuts page." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Paste shortcut" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Ctrl+V works in most apps. Terminals often need Ctrl+Shift+V or Shift+Insert; Type the text works where pasting is blocked."
+                                               Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1"
+                                          Style="{StaticResource PickerStyle}"
+                                          SelectedIndex="{x:Bind ViewModel.PasteShortcutIndex, Mode=TwoWay}"
+                                          ToolTipService.ToolTip="Type the text sends each character, leaves the clipboard alone, and is slower for long dictations."
+                                          AutomationProperties.Name="Paste shortcut"
+                                          AutomationProperties.AutomationId="PasteShortcutPicker">
+                                    <ComboBoxItem Content="Automatic (Ctrl+V)" />
+                                    <ComboBoxItem Content="Ctrl+Shift+V" />
+                                    <ComboBoxItem Content="Shift+Insert" />
+                                    <ComboBoxItem Content="Type the text" />
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <!-- macOS voice notes: the shortcut records and saves without pasting. -->
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Shortcut action" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Voice notes are saved to Dictations without pasting into the app in front."
+                                               Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1"
+                                          Style="{StaticResource PickerStyle}"
+                                          SelectedIndex="{x:Bind ViewModel.DictationOutputModeIndex, Mode=TwoWay}"
+                                          AutomationProperties.Name="Shortcut action"
+                                          AutomationProperties.AutomationId="DictationOutputModePicker">
+                                    <ComboBoxItem Content="Paste into the app in front" />
+                                    <ComboBoxItem Content="Save as a voice note" />
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Dictation shortcut" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Change the shortcut and its recording mode (hold or press to toggle) on the Shortcuts page." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <StackPanel x:Name="PushToTalkHost" Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Right">
                                     <Border Background="{ThemeResource MuesliSurfaceRaisedBrush}"
@@ -796,8 +829,9 @@
                                                    AutomationProperties.Name="Current push-to-talk shortcut" />
                                     </Border>
                                     <NumberBox Value="{x:Bind ViewModel.HotkeyTriggerThresholdMs, Mode=TwoWay}"
-                                               Minimum="0"
-                                               Maximum="1000"
+                                               Minimum="50"
+                                               Maximum="2000"
+                                               Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsHoldToTalk), Mode=OneWay}"
                                                SpinButtonPlacementMode="Hidden"
                                                FontFamily="Consolas"
                                                FontSize="13"
@@ -888,12 +922,12 @@
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Microphone" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Only affects Muesli. Automatic uses the Windows default input." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Used for meetings; dictation has its own. Automatic uses the Windows default input." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1"
                                           Style="{StaticResource PickerStyle}"
                                           ItemsSource="{x:Bind ViewModel.Microphones, Mode=OneWay}"
-                                          SelectedItem="{x:Bind ViewModel.SelectedMicrophone, Mode=TwoWay}"
+                                          SelectedItem="{x:Bind ViewModel.SelectedMeetingMicrophone, Mode=TwoWay}"
                                           AutomationProperties.Name="Meeting microphone"
                                           AutomationProperties.AutomationId="MeetingMicrophonePicker" />
                             </Grid>
@@ -1127,9 +1161,27 @@
                                     <TextBlock Text="{x:Bind ViewModel.ClaudeCodeAccountStatus, Mode=OneWay}" Style="{StaticResource RowHelpStyle}"
                                                AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ClaudeCodeAccountStatus" />
                                 </StackPanel>
-                                <Button Grid.Column="1" Content="Check again" Style="{StaticResource MuesliSecondaryButtonStyle}" VerticalAlignment="Center"
+                                <!--
+                                    Reads "Connected" in green once Claude Code is found and signed
+                                    in. Pointing at it (or focusing it) turns it back into "Check
+                                    again", so a re-check stays one click away without a second button.
+                                -->
+                                <Button x:Name="ClaudeCodeCheckButton" Grid.Column="1" Style="{StaticResource MuesliSecondaryButtonStyle}" VerticalAlignment="Center"
+                                        MinWidth="118"
                                         Command="{x:Bind ViewModel.CheckClaudeCodeCommand}"
-                                        AutomationProperties.AutomationId="ClaudeCodeCheckButton" />
+                                        PointerEntered="ClaudeCodeCheckButton_HoverChanged"
+                                        PointerExited="ClaudeCodeCheckButton_HoverChanged"
+                                        PointerCanceled="ClaudeCodeCheckButton_HoverChanged"
+                                        PointerCaptureLost="ClaudeCodeCheckButton_HoverChanged"
+                                        GotFocus="ClaudeCodeCheckButton_FocusChanged"
+                                        LostFocus="ClaudeCodeCheckButton_FocusChanged"
+                                        ToolTipService.ToolTip="Check Claude Code again"
+                                        AutomationProperties.AutomationId="ClaudeCodeCheckButton">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                        <FontIcon x:Name="ClaudeCodeCheckIcon" Glyph="&#xE73E;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="12" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="ClaudeCodeCheckLabel" Text="Check again" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.ShowClaudeCodeSettings), Mode=OneWay}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.ShowClaudeCodeSettings), Mode=OneWay}">
@@ -1247,16 +1299,18 @@
                     <TextBlock Text="RECORDING" Style="{StaticResource SettingsSectionLabelStyle}" />
                     <Border Style="{StaticResource SettingsCardStyle}">
                         <StackPanel>
-                            <Grid ColumnDefinitions="*,Auto" Padding="16,10">
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Save meeting recordings" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Keep source audio for playback and retranscription." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Keep the audio for playback and re-transcription. Notes and transcript are saved either way." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch Grid.Column="1"
-                                              Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.SaveMeetingRecordings, Mode=TwoWay}"
-                                              AutomationProperties.Name="Save meeting recordings"
-                                              AutomationProperties.AutomationId="SaveMeetingRecordingsToggle" />
+                                <ComboBox Grid.Column="1"
+                                          Style="{StaticResource PickerStyle}"
+                                          ItemsSource="{x:Bind ViewModel.MeetingRecordingSavePolicyChoices}"
+                                          SelectedItem="{x:Bind ViewModel.SelectedMeetingRecordingSavePolicy, Mode=TwoWay}"
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.Name="Save meeting recordings"
+                                          AutomationProperties.AutomationId="MeetingRecordingSavePolicyBox" />
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10">
@@ -1293,18 +1347,18 @@
                         <StackPanel>
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
-                                    <TextBlock Text="Automatically export Markdown" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Save a copy of completed notes. Existing edited files are kept." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Auto-export meetings" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Save a copy of each completed meeting. Existing edited files are kept." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <ToggleSwitch Grid.Column="1" Style="{StaticResource SettingsToggleStyle}"
                                               IsOn="{x:Bind ViewModel.AutoExportMarkdownEnabled, Mode=TwoWay}"
-                                              AutomationProperties.Name="Automatically export Markdown"
+                                              AutomationProperties.Name="Auto-export meetings"
                                               AutomationProperties.AutomationId="AutoExportMarkdownToggle" />
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
-                                    <TextBlock Text="Export folder" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Destination folder" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock Text="{x:Bind ViewModel.AutoExportFolderHelp, Mode=OneWay}" Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <StackPanel x:Name="ExportFolderHost" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Right">
@@ -1312,8 +1366,8 @@
                                              Text="{x:Bind ViewModel.AutoExportMarkdownDirectory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                              IsEnabled="{x:Bind ViewModel.AutoExportMarkdownEnabled, Mode=OneWay}"
                                              PlaceholderText="Choose a folder"
-                                             AutomationProperties.Name="Export folder"
-                                             AutomationProperties.HelpText="Enable Automatically export Markdown to change this folder."
+                                             AutomationProperties.Name="Destination folder"
+                                             AutomationProperties.HelpText="Turn on Auto-export meetings to change this folder."
                                              AutomationProperties.AutomationId="AutoExportMarkdownDirectory" />
                                     <Button Content="Browse…"
                                             Style="{StaticResource CompactActionStyle}"
@@ -1321,37 +1375,37 @@
                                             IsEnabled="{x:Bind ViewModel.AutoExportMarkdownEnabled, Mode=OneWay}"
                                             Click="BrowseExportFolder_Click"
                                             AutomationProperties.Name="Browse for an export folder"
-                                            AutomationProperties.HelpText="Enable Automatically export Markdown to choose a folder."
+                                            AutomationProperties.HelpText="Turn on Auto-export meetings to choose a folder."
                                             AutomationProperties.AutomationId="AutoExportMarkdownBrowseButton" />
                                 </StackPanel>
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
-                                    <TextBlock Text="Also export PDF" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="{x:Bind ViewModel.PdfAutoExportHelp, Mode=OneWay}" Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="Content" Style="{StaticResource RowTitleStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch Grid.Column="1" Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.AutoExportPdfEnabled, Mode=TwoWay}"
-                                              IsEnabled="{x:Bind ViewModel.PdfAutoExportAvailable, Mode=OneWay}"
-                                              AutomationProperties.Name="Also export PDF"
-                                              AutomationProperties.AutomationId="AutoExportPdfToggle" />
+                                <ComboBox Grid.Column="1"
+                                          Style="{StaticResource PickerStyle}"
+                                          ItemsSource="{x:Bind ViewModel.AutoExportContentChoices}"
+                                          SelectedItem="{x:Bind ViewModel.SelectedAutoExportContent, Mode=TwoWay}"
+                                          DisplayMemberPath="Label"
+                                          IsEnabled="{x:Bind ViewModel.AutoExportMarkdownEnabled, Mode=OneWay}"
+                                          AutomationProperties.Name="Auto-export content"
+                                          AutomationProperties.AutomationId="AutoExportContentBox" />
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
-                                    <TextBlock Text="Export content" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="What each exported meeting file contains." Style="{StaticResource RowHelpStyle}" TextWrapping="Wrap" />
+                                    <TextBlock Text="File format" Style="{StaticResource RowTitleStyle}" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1"
                                           Style="{StaticResource PickerStyle}"
-                                          SelectedIndex="{x:Bind ViewModel.AutoExportContentIndex, Mode=TwoWay}"
-                                          AutomationProperties.Name="Export content"
-                                          AutomationProperties.AutomationId="AutoExportContentPicker">
-                                    <ComboBoxItem Content="Notes" />
-                                    <ComboBoxItem Content="Transcript" />
-                                    <ComboBoxItem Content="Full meeting" />
-                                </ComboBox>
+                                          ItemsSource="{x:Bind ViewModel.AutoExportFileFormatChoices}"
+                                          SelectedItem="{x:Bind ViewModel.SelectedAutoExportFileFormat, Mode=TwoWay}"
+                                          DisplayMemberPath="Label"
+                                          IsEnabled="{x:Bind ViewModel.AutoExportMarkdownEnabled, Mode=OneWay}"
+                                          AutomationProperties.Name="Auto-export file format"
+                                          AutomationProperties.AutomationId="AutoExportFileFormatBox" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -1370,6 +1424,27 @@
                                               AutomationProperties.Name="Detect supported meetings"
                                               AutomationProperties.AutomationId="MeetingDetectionToggle" />
                             </Grid>
+                            <!-- macOS mutedMeetingDetectionAppsControl, shown while detection is on. -->
+                            <Border Style="{StaticResource DividerStyle}"
+                                    Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.AutoMeetingDetectionEnabled), Mode=OneWay}" />
+                            <StackPanel Padding="16,10" Spacing="8"
+                                        Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.AutoMeetingDetectionEnabled), Mode=OneWay}">
+                                <TextBlock Text="Don't notify me when a call is detected in these apps:" Style="{StaticResource RowTitleStyle}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.MutedDetectionApps}"
+                                               AutomationProperties.Name="Apps with meeting detection muted"
+                                               AutomationProperties.AutomationId="MutedMeetingDetectionApps">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout MinItemWidth="140" MinColumnSpacing="8" MinRowSpacing="0" ItemsStretch="Fill" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:MutedDetectionAppOption">
+                                            <CheckBox Content="{x:Bind Name}"
+                                                      IsChecked="{x:Bind IsMuted, Mode=TwoWay}"
+                                                      AutomationProperties.Name="{x:Bind Name}" />
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -1440,6 +1515,31 @@
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
+                                    <TextBlock Text="Show keyboard shortcut on hover" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Hovering the indicator shows how to start dictating." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              Style="{StaticResource SettingsToggleStyle}"
+                                              IsOn="{x:Bind ViewModel.ShowHotkeyOnFloatingIndicator, Mode=TwoWay}"
+                                              AutomationProperties.Name="Show keyboard shortcut on hover"
+                                              AutomationProperties.AutomationId="ShowHotkeyOnHoverToggle" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Position" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Where the indicator sits on screen. Dragging it sets Custom." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1"
+                                          Style="{StaticResource PickerStyle}"
+                                          ItemsSource="{x:Bind ViewModel.IndicatorPositionChoices, Mode=OneWay}"
+                                          SelectedItem="{x:Bind ViewModel.IndicatorPosition, Mode=TwoWay}"
+                                          AutomationProperties.Name="Indicator position"
+                                          AutomationProperties.AutomationId="IndicatorPositionPicker" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
                                     <TextBlock Text="Indicator style" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock Text="Classic is a compact pill. Minimal is a quiet bar until you hover it." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
@@ -1451,19 +1551,6 @@
                                     <ComboBoxItem Content="Classic" />
                                     <ComboBoxItem Content="Minimal" />
                                 </ComboBox>
-                            </Grid>
-                            <Border Style="{StaticResource DividerStyle}" />
-                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
-                                <StackPanel MinWidth="0">
-                                    <TextBlock Text="Indicator position" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Where the floating indicator sits. Dragging it sets a custom spot." Style="{StaticResource RowHelpStyle}" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <ComboBox Grid.Column="1"
-                                          Style="{StaticResource PickerStyle}"
-                                          ItemsSource="{x:Bind ViewModel.IndicatorPositions, Mode=OneWay}"
-                                          SelectedIndex="{x:Bind ViewModel.IndicatorPositionIndex, Mode=TwoWay}"
-                                          AutomationProperties.Name="Indicator position"
-                                          AutomationProperties.AutomationId="IndicatorPositionPicker" />
                             </Grid>
                         </StackPanel>
                     </Border>

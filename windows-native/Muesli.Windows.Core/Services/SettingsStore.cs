@@ -42,11 +42,18 @@ public sealed class SettingsStore
             _saveSuppressedToPreserveUnreadableOrFutureData = true;
             LastWarning =
                 $"Settings schema {settings.SchemaVersion} is newer than this app supports. The file was left unchanged and settings changes will not be saved by this version.";
-            return new MuesliSettings();
+            // The saved analytics choice cannot be read, so it must not default back to sharing.
+            return new MuesliSettings { ShareUsageAnalytics = false };
+        }
+        if (result.HadCorruption)
+        {
+            // The file that held the current choice is unreadable. Defaults would turn analytics
+            // back on, and so could the backup: it is the previous save, from before an opt-out.
+            settings = settings with { ShareUsageAnalytics = false };
         }
         // Single normalization boundary: explicit JSON nulls, wrong-typed enum-like strings, invalid
         // colours/endpoints and null nested collections must never leak into the product object.
-        settings = NormalizeAfterDeserialization(settings);
+        settings = NormalizeAfterDeserialization(FoldBranchSettingNames(settings));
         var settingsMigrated = settings.SchemaVersion < MuesliSettings.CurrentSchemaVersion ||
                                !string.IsNullOrWhiteSpace(settings.LegacyTranscriptionModelIdForMigration) ||
                                !string.IsNullOrWhiteSpace(settings.LegacyAsrEngineForMigration) ||
@@ -69,6 +76,8 @@ public sealed class SettingsStore
             PostMeetingHookMaxAttempts = Math.Clamp(settings.PostMeetingHookMaxAttempts, 1, 3),
             AutoExportMarkdownDirectory = settings.AutoExportMarkdownDirectory?.Trim() ?? "",
             AutoExportMarkdownContent = NormalizeAutoExportContent(settings.AutoExportMarkdownContent),
+            MutedMeetingDetectionApps = settings.MutedMeetingDetectionApps ?? [],
+            MeetingRecordingHotkey = MeetingRecordingShortcut.Normalize(settings.MeetingRecordingHotkey),
             ComputerUsePlannerProvider = NormalizeComputerUseProvider(settings.ComputerUsePlannerProvider),
             ComputerUsePlannerModel = settings.ComputerUsePlannerModel?.Trim() ?? "",
             ComputerUsePlannerTimeoutSeconds = Math.Clamp(settings.ComputerUsePlannerTimeoutSeconds, 5, 120),
@@ -139,6 +148,17 @@ public sealed class SettingsStore
         return SaveSanitized(settings, AtomicJsonSaveMode.Recoverable);
     }
 
+    private static MuesliSettings FoldBranchSettingNames(MuesliSettings settings) => settings with
+    {
+        EnablePushToTalk = settings.BranchPushToTalkEnabledForMigration ?? settings.EnablePushToTalk,
+        MuteSystemAudioDuringDictation = settings.BranchMuteAudioDuringDictationForMigration ?? settings.MuteSystemAudioDuringDictation,
+        MeetingRecordingHotkeyEnabled = settings.BranchMeetingRecordingShortcutEnabledForMigration ?? settings.MeetingRecordingHotkeyEnabled,
+        PasteShortcut = settings.PasteShortcut?.Replace('-', '_') ?? "",
+        BranchPushToTalkEnabledForMigration = null,
+        BranchMuteAudioDuringDictationForMigration = null,
+        BranchMeetingRecordingShortcutEnabledForMigration = null
+    };
+
     private MuesliSettings SaveSanitized(MuesliSettings settings, AtomicJsonSaveMode saveMode)
     {
         settings = NormalizeAfterDeserialization(settings);
@@ -161,6 +181,8 @@ public sealed class SettingsStore
             PostMeetingHookMaxAttempts = Math.Clamp(settings.PostMeetingHookMaxAttempts, 1, 3),
             AutoExportMarkdownDirectory = settings.AutoExportMarkdownDirectory?.Trim() ?? "",
             AutoExportMarkdownContent = NormalizeAutoExportContent(settings.AutoExportMarkdownContent),
+            MutedMeetingDetectionApps = settings.MutedMeetingDetectionApps ?? [],
+            MeetingRecordingHotkey = MeetingRecordingShortcut.Normalize(settings.MeetingRecordingHotkey),
             ComputerUsePlannerProvider = NormalizeComputerUseProvider(settings.ComputerUsePlannerProvider),
             ComputerUsePlannerModel = settings.ComputerUsePlannerModel?.Trim() ?? "",
             ComputerUsePlannerTimeoutSeconds = Math.Clamp(settings.ComputerUsePlannerTimeoutSeconds, 5, 120),
@@ -209,8 +231,6 @@ public sealed class SettingsStore
             OnboardingUseCase = OnboardingUseCases.Resolve(settings.OnboardingUseCase),
             Hotkey = DefaultIfBlank(settings.Hotkey, "F8").Trim(),
             PasteBehavior = DefaultIfBlank(settings.PasteBehavior, "active-app").Trim(),
-            PasteShortcut = settings.PasteShortcut is "ctrl-shift-v" or "shift-insert" ? settings.PasteShortcut : "ctrl-v",
-            MeetingRecordingHotkey = DefaultIfBlank(settings.MeetingRecordingHotkey, "Ctrl+Alt+R").Trim(),
             MeetingRecordingFormat = settings.MeetingRecordingFormat == "m4a" ? "m4a" : "wav",
             CotypistSuggestionLength = Muesli.Windows.Cotypist.CotypistOptions.Normalize(settings.CotypistSuggestionLength, ["word", "phrase", "sentence"], "sentence"),
             CotypistFrequency = Muesli.Windows.Cotypist.CotypistOptions.Normalize(settings.CotypistFrequency, ["fewer", "balanced", "more"], "balanced"),
@@ -227,6 +247,12 @@ public sealed class SettingsStore
             LiveTranscriptOwnership = NormalizeOwnership(settings.LiveTranscriptOwnership),
             RecordingColorHex = NormalizeColorHex(settings.RecordingColorHex),
             IndicatorStyle = string.Equals(settings.IndicatorStyle?.Trim(), "minimal", StringComparison.OrdinalIgnoreCase) ? "minimal" : "classic",
+            DictationRecordingMode = DictationRecordingModes.Normalize(settings.DictationRecordingMode),
+            PasteShortcut = PasteShortcuts.Normalize(settings.PasteShortcut),
+            DictationOutputMode = DictationOutputModes.Normalize(settings.DictationOutputMode),
+            MicrophoneName = MicrophoneChoices.Normalize(settings.MicrophoneName),
+            // Null only in a file from before the split: meetings keep the dictation microphone.
+            MeetingMicrophoneName = MicrophoneChoices.Normalize(settings.MeetingMicrophoneName ?? settings.MicrophoneName) ?? "",
             MeetingSummaryProvider = DefaultIfBlank(settings.MeetingSummaryProvider, "local").Trim(),
             MeetingSummaryTemplate = DefaultIfBlank(settings.MeetingSummaryTemplate, "standard").Trim(),
             MeetingSummaryPromptOverride = settings.MeetingSummaryPromptOverride ?? "",
@@ -236,6 +262,8 @@ public sealed class SettingsStore
             PostMeetingHookMaxAttempts = Math.Clamp(settings.PostMeetingHookMaxAttempts, 1, 3),
             AutoExportMarkdownDirectory = settings.AutoExportMarkdownDirectory?.Trim() ?? "",
             AutoExportMarkdownContent = NormalizeAutoExportContent(settings.AutoExportMarkdownContent),
+            MutedMeetingDetectionApps = settings.MutedMeetingDetectionApps ?? [],
+            MeetingRecordingHotkey = MeetingRecordingShortcut.Normalize(settings.MeetingRecordingHotkey),
             ComputerUsePlannerProvider = NormalizeComputerUseProvider(settings.ComputerUsePlannerProvider),
             ComputerUsePlannerModel = settings.ComputerUsePlannerModel?.Trim() ?? "",
             ComputerUseReasoningEffort = settings.ComputerUseReasoningEffort?.Trim().ToLowerInvariant() ?? "",
@@ -250,7 +278,11 @@ public sealed class SettingsStore
             ComputerUseBrowserEndpoint = NormalizeLoopbackEndpoint(settings.ComputerUseBrowserEndpoint),
             IndicatorAnchor = DefaultIfBlank(settings.IndicatorAnchor, "Middle Right").Trim(),
             DictionarySuggestions = NormalizeDictionarySuggestions(settings.DictionarySuggestions),
-            DismissedDictionarySuggestionKeys = settings.DismissedDictionarySuggestionKeys?.Where(key => !string.IsNullOrWhiteSpace(key)).ToArray() ?? [],
+            DismissedDictionarySuggestionKeys = (settings.DismissedDictionarySuggestionKeys ?? [])
+                .Where(key => !string.IsNullOrWhiteSpace(key))
+                .Distinct(StringComparer.Ordinal)
+                .TakeLast(DictionarySuggestionLedger.MaxDismissedKeys)
+                .ToArray(),
             ModelLanguages = NormalizeModelLanguages(settings.ModelLanguages),
             BodhanOutputMode = BodhanModels.NormalizeOutputMode(settings.BodhanOutputMode),
             ExecutionProvider = NormalizeExecutionProvider(settings.ExecutionProvider),
@@ -344,14 +376,16 @@ public sealed class SettingsStore
             ? []
             : suggestions
                 .Where(item => item is not null)
-                .Select(item => item with
+                .Select(item => new DictionarySuggestion(
+                    item.Observed ?? "",
+                    item.Replacement ?? "",
+                    string.IsNullOrWhiteSpace(item.ProducingRuleId) ? null : item.ProducingRuleId)
                 {
-                    Observed = item.Observed ?? "",
-                    Replacement = item.Replacement ?? "",
-                    AppContext = item.AppContext ?? "",
+                    AppName = item.AppName ?? "",
                     OccurrenceCount = Math.Max(1, item.OccurrenceCount)
                 })
-                .Where(item => !string.IsNullOrWhiteSpace(item.Observed))
+                // Both sides: a blank replacement would offer a rule that deletes the word.
+                .Where(item => !string.IsNullOrWhiteSpace(item.Observed) && !string.IsNullOrWhiteSpace(item.Replacement))
                 .ToArray();
 
     /// <summary>
@@ -473,14 +507,37 @@ public sealed class SettingsStore
 
 public sealed record MuesliSettings
 {
-    public const int CurrentSchemaVersion = 11;
+    /// <summary>
+    /// 12 added the dictation parity fields (correction suggestions, recording mode, paste shortcut,
+    /// privacy mode). Older builds see a newer schema and leave the file unchanged instead of
+    /// rewriting it without those fields.
+    /// 13 added the meeting choices (recording save policy, auto-export file format, apps muted for
+    /// meeting detection). An older build would drop them and rebuild different choices from the
+    /// legacy fields: "Ask every time" would come back as "Always".
+    /// 14 added the meeting recording shortcut; an older build would silently turn it off.
+    /// 15 added the dictation settings round two (separate meeting microphone, the push-to-talk
+    /// switch, the hover hint switch, pausing media and muting system audio while dictating, and
+    /// voice notes). An older build would drop them: a turned-off shortcut would come back on.
+    /// </summary>
+    public const int CurrentSchemaVersion = 16;
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public string UserName { get; init; } = "";
 
     /// <summary>What setup was told muesli is for (macOS onboarding_use_case values).</summary>
     public string OnboardingUseCase { get; init; } = OnboardingUseCases.Everything;
     public string Hotkey { get; init; } = "F8";
+    /// <summary>
+    /// Read by nothing: insertion always pastes into the window focused when dictation started.
+    /// Kept only so existing settings files keep round-tripping; do not give it meaning.
+    /// </summary>
     public string PasteBehavior { get; init; } = "active-app";
+
+    /// <summary>
+    /// macOS <c>paste_shortcut</c>: how dictated text is inserted. <c>ctrl_v</c> (Automatic, the
+    /// default), <c>ctrl_shift_v</c>, <c>shift_insert</c>, or <c>type</c> to type it out.
+    /// See <see cref="PasteShortcuts"/>.
+    /// </summary>
+    public string PasteShortcut { get; init; } = PasteShortcuts.Automatic;
     public string DictationModelId { get; init; } = TranscriptionModelCatalog.DefaultModelId;
 
     /// <summary>
@@ -509,7 +566,12 @@ public sealed record MuesliSettings
     /// <summary>Selected local cleanup model id, or empty when none is chosen.</summary>
     public string CleanupModelId { get; init; } = "";
 
-    public bool ShowLiveWaveformOnHover { get; init; }
+    /// <summary>
+    /// "Show transcript on hover": hovering the meeting pill opens the live transcript, whose header
+    /// holds Pause/Resume, as on macOS (<c>showMeetingTranscriptOnIndicatorHover</c>, default on).
+    /// Saved files always carry this key, so the default only reaches new installs.
+    /// </summary>
+    public bool ShowLiveWaveformOnHover { get; init; } = true;
     [JsonPropertyName("TranscriptionModelId")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public string? LegacyTranscriptionModelIdForMigration { get; init; }
@@ -522,32 +584,77 @@ public sealed record MuesliSettings
     [JsonPropertyName("DictationModelProfile")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public string? LegacyDictationModelProfileForMigration { get; init; }
+    [JsonPropertyName("PushToTalkEnabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool? BranchPushToTalkEnabledForMigration { get; init; }
+    [JsonPropertyName("MuteAudioDuringDictation")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool? BranchMuteAudioDuringDictationForMigration { get; init; }
+    [JsonPropertyName("MeetingRecordingShortcutEnabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool? BranchMeetingRecordingShortcutEnabledForMigration { get; init; }
     public bool OnboardingCompleted { get; init; }
     public int LastCompletedFeatureTourVersion { get; init; }
     /// <summary>macOS featureTour.lastLaunchedVersion: the app version that last ran.</summary>
     public string? FeatureTourLastLaunchedVersion { get; init; }
     /// <summary>macOS featureTour.lastPresentedVersion: the newest What's New tour already offered.</summary>
     public string? FeatureTourLastPresentedVersion { get; init; }
-    /// <summary>macOS push_to_talk: off releases the dictation shortcut entirely.</summary>
-    public bool PushToTalkEnabled { get; init; } = true;
     public bool EnableDoubleTapDictation { get; init; }
     /// <summary>
     /// macOS enable_buffered_live_dictation: hands-free local dictation types committed text into the
     /// focused field while you speak, then applies enabled cleanup when you stop. Off by default.
     /// </summary>
     public bool EnableBufferedLiveDictation { get; init; }
-    /// <summary>macOS meeting_shortcut: off by default, so no key is taken until the user opts in.</summary>
-    public bool MeetingRecordingShortcutEnabled { get; init; }
-    public string MeetingRecordingHotkey { get; init; } = "Ctrl+Alt+R";
     /// <summary>macOS Quill: off by default.</summary>
     public bool QuillEnabled { get; init; }
     public string QuillHotkey { get; init; } = "F9";
     /// <summary>macOS quil_backend: "local" (the default, Qwen Basic on this PC) or "chatgpt" (the signed-in account).</summary>
     public string QuillBackend { get; init; } = QuillBackends.Local;
+
+    /// <summary>
+    /// macOS <c>dictation_combination_activation</c>: <c>push_to_talk</c> (hold to talk, the default)
+    /// or <c>toggle</c> (press to start, press again to stop). Toggle needs a modifier + key
+    /// shortcut; with any other shortcut dictation stays hold to talk.
+    /// </summary>
+    public string DictationRecordingMode { get; init; } = DictationRecordingModes.HoldToTalk;
+
+    /// <summary>
+    /// macOS "Privacy mode" (<c>private_mode</c>): new dictations are still pasted but are not saved
+    /// to history, no audio is kept and no dictionary suggestions are made from them. A dictation is
+    /// private if the mode was on when it started or is on when it finishes. Off by default.
+    /// </summary>
+    public bool PrivateMode { get; init; }
+
+    /// <summary>
+    /// macOS <c>enable_push_to_talk</c>: the dictation shortcut is listened for. Off lets the key
+    /// reach other apps; dictation still starts from the dashboard and the tray. On by default.
+    /// </summary>
+    public bool EnablePushToTalk { get; init; } = true;
+
+    /// <summary>
+    /// macOS <c>show_hotkey_on_floating_indicator</c> ("Show keyboard shortcut on hover"). macOS
+    /// defaults it off; Windows has always shown the hint, so it stays on here.
+    /// </summary>
+    public bool ShowHotkeyOnFloatingIndicator { get; init; } = true;
+
+    /// <summary>
+    /// macOS <c>pause_media_during_dictation</c>: media that is playing through speakers is paused
+    /// while dictating and resumed afterwards. Not while a meeting records. Off by default.
+    /// </summary>
     public bool PauseMediaDuringDictation { get; init; }
-    public bool MuteAudioDuringDictation { get; init; }
-    /// <summary>Keys sent to paste dictated text: "ctrl-v", "ctrl-shift-v" or "shift-insert".</summary>
-    public string PasteShortcut { get; init; } = "ctrl-v";
+
+    /// <summary>
+    /// macOS <c>mute_system_audio_during_dictation</c>: speakers are muted while dictating and
+    /// restored afterwards. Not on headphones, and not while a meeting records. Off by default.
+    /// </summary>
+    public bool MuteSystemAudioDuringDictation { get; init; }
+
+    /// <summary>
+    /// What the dictation shortcut produces: <c>paste</c> (into the app in front, the default) or
+    /// <c>voice_note</c> (saved to Dictations without pasting, macOS voice notes).
+    /// See <see cref="DictationOutputModes"/>.
+    /// </summary>
+    public string DictationOutputMode { get; init; } = DictationOutputModes.Paste;
     public int HotkeyTriggerThresholdMs { get; init; } = HotkeyTriggerTiming.DefaultThresholdMilliseconds;
     public string RecordingColorHex { get; init; } = "1e1e2e";
     /// <summary>Idle indicator style: <c>classic</c> pill or macOS-style <c>minimal</c> grip.</summary>
@@ -582,7 +689,6 @@ public sealed record MuesliSettings
     public bool DictationFormattingSetupDismissed { get; init; }
     public string MeetingSummaryPromptOverride { get; init; } = "";
     public bool OpenDashboardOnLaunch { get; init; } = true;
-    public bool SaveMeetingRecordings { get; init; } = true;
     /// <summary>macOS diarize_microphone_audio: opt-in split of the mic track into "Local speaker N".</summary>
     public bool DiarizeMicrophoneAudio { get; init; }
     // macOS cotypist_* settings (2f10b23d), with the same raw values. Used only when the Cotypist
@@ -597,6 +703,35 @@ public sealed record MuesliSettings
     public string CotypistModel { get; init; } = "qwen3.5-0.8b-base";
     /// <summary>"wav" keeps lossless tracks; "m4a" compresses them once the transcript is final.</summary>
     public string MeetingRecordingFormat { get; init; } = "wav";
+
+    /// <summary>
+    /// Legacy keep/delete switch. Every saved settings file carries it, so its default only reaches
+    /// new installs: false, which makes their recording policy macOS's default, Never. Still written
+    /// beside <see cref="MeetingRecordingSavePolicy"/> for older builds.
+    /// </summary>
+    public bool SaveMeetingRecordings { get; init; }
+
+    /// <summary>
+    /// macOS "Save meeting recordings": "never", "prompt" (Ask every time) or "always". Null in files
+    /// written before the choice; <see cref="MeetingRecordingSavePolicies.Resolve"/> then derives it
+    /// from <see cref="SaveMeetingRecordings"/>.
+    /// </summary>
+    public string? MeetingRecordingSavePolicy { get; init; }
+
+    /// <summary>
+    /// Ids from <see cref="MeetingDetectionApps"/> whose detected calls never raise the
+    /// "Meeting detected" prompt (macOS <c>mutedMeetingDetectionAppBundleIDs</c>). Empty by default.
+    /// </summary>
+    public IReadOnlyList<string> MutedMeetingDetectionApps { get; init; } = [];
+
+    /// <summary>
+    /// macOS <c>enableMeetingRecordingHotkey</c>: a global shortcut that starts a meeting, or stops
+    /// the one recording. Off by default, as on macOS.
+    /// </summary>
+    public bool MeetingRecordingHotkeyEnabled { get; init; }
+
+    /// <summary>macOS <c>meetingRecordingHotkey</c> (⌘⇧R there, Ctrl+Shift+R here).</summary>
+    public string MeetingRecordingHotkey { get; init; } = MeetingRecordingShortcut.DefaultGesture;
     public bool PostMeetingHookEnabled { get; init; }
     public string PostMeetingHookExecutablePath { get; init; } = "";
     public string PostMeetingHookTranscriptPolicy { get; init; } = "metadata-only";
@@ -607,10 +742,18 @@ public sealed record MuesliSettings
     public string AutoExportMarkdownContent { get; init; } = "notes";
 
     /// <summary>
-    /// Asks for an automatic PDF beside the Markdown copy. PDF still honors the EXP-01 QuestPDF
-    /// release gate, so enabling this while the gate is closed fails closed and reports why.
+    /// Legacy "Also export PDF" switch. Still written alongside <see cref="AutoExportFileFormat"/>
+    /// so an older build reading this file keeps exporting PDFs, and read only when that field is
+    /// absent.
     /// </summary>
     public bool AutoExportPdfEnabled { get; init; }
+
+    /// <summary>
+    /// The macOS auto-export file format: "markdown", "pdf" or "markdown_and_pdf". Null in files
+    /// written before the format picker; <see cref="AutoExportFileFormats.Resolve"/> then derives
+    /// it from <see cref="AutoExportPdfEnabled"/>.
+    /// </summary>
+    public string? AutoExportFileFormat { get; init; }
     public bool ComputerUseEnabled { get; init; }
     public string ComputerUsePlannerProvider { get; init; } = "none";
     public string ComputerUsePlannerModel { get; init; } = "";
@@ -629,15 +772,18 @@ public sealed record MuesliSettings
     public bool ComputerUseIncludeBrowserPageText { get; init; }
     public string ComputerUseBrowserInterface { get; init; } = "none";
     public string ComputerUseBrowserEndpoint { get; init; } = "http://127.0.0.1:9222";
+    public bool ShareUsageAnalytics { get; init; } = true;
     public bool ShowFloatingIndicator { get; init; } = true;
     public bool SoundEnabled { get; init; } = true;
     public string IndicatorAnchor { get; init; } = "Middle Right";
     public IReadOnlyList<DictionarySuggestion> DictionarySuggestions { get; init; } = [];
     /// <summary>
-    /// macOS "Dictionary suggestions": after a paste, briefly read the focused field's text through
-    /// UI Automation to notice corrections. Off by default, as on macOS.
+    /// macOS <c>enable_dictionary_correction_prompts</c>: after a dictation is pasted, briefly read the
+    /// focused text box to notice corrections and offer them as dictionary entries. Off by default.
     /// </summary>
     public bool EnableDictionaryCorrectionPrompts { get; init; }
+
+    /// <summary>Corrections the user answered "Ignore" to; never offered again (macOS keeps 200).</summary>
     public IReadOnlyList<string> DismissedDictionarySuggestionKeys { get; init; } = [];
 
     /// <summary>Per-model language code selections, keyed by model id. Empty uses each model's default.</summary>
@@ -701,7 +847,15 @@ public sealed record MuesliSettings
     [JsonIgnore]
     public string ResolvedCustomLlmApiKey { get; init; } = "";
     public string Theme { get; init; } = "dark";
+    /// <summary>The dictation microphone; null is Automatic (the Windows default input).</summary>
     public string? MicrophoneName { get; init; }
+
+    /// <summary>
+    /// The meeting microphone (macOS <c>meeting_input_device_uid</c>); empty is Automatic. Absent
+    /// from files written before the split, which load it as the dictation microphone so meetings
+    /// keep recording from the same device.
+    /// </summary>
+    public string? MeetingMicrophoneName { get; init; }
     public double? IndicatorLeft { get; init; }
     public double? IndicatorTop { get; init; }
     public bool CrashReportingEnabled { get; init; }

@@ -24,6 +24,10 @@ public sealed class WinUiIndicatorHost : IDisposable
     private readonly AppLogService _log = new();
 
     private FloatingIndicatorWindow? _window;
+
+    /// <summary>The pill's screen rectangle in physical pixels while it is shown, for placing prompts next to it.</summary>
+    public global::Windows.Graphics.RectInt32? CurrentFrame => _window?.CurrentFrame;
+
     private CancellationTokenSource? _dwell;
     private FileSystemWatcher? _probeWatcher;
     private int _disposed;
@@ -89,7 +93,15 @@ public sealed class WinUiIndicatorHost : IDisposable
 
     private void OnStateSourceChanged(object? sender, EventArgs e) => _dispatcher.TryEnqueue(UpdateState);
 
-    private void OnSettingsChanged(object? sender, MuesliSettings settings) => _dispatcher.TryEnqueue(UpdateState);
+    /// <summary>
+    /// A position picked in Settings moves the pill at once. A drag saves the position it already
+    /// holds, so reloading it here changes nothing.
+    /// </summary>
+    private void OnSettingsChanged(object? sender, MuesliSettings settings) => _dispatcher.TryEnqueue(() =>
+    {
+        LoadPosition();
+        UpdateState();
+    });
 
     private void OnRecordingLevel(object? sender, float peak) => Volatile.Write(ref _amplitude, Math.Clamp(peak, 0f, 1f));
 
@@ -131,7 +143,10 @@ public sealed class WinUiIndicatorHost : IDisposable
         var owner = IndicatorOwnerKind.Dictation;
         var meetingPaused = false;
 
-        if (FloatingIndicatorStateClassifier.ClassifyMeeting(
+        // A dictation made during a meeting has the pill while it records and transcribes, so its
+        // waveform, stop and cancel belong to the dictation; the meeting's comes back after it.
+        var dictationActive = state is FloatingIndicatorState.Preparing or FloatingIndicatorState.Recording or FloatingIndicatorState.Transcribing;
+        if (!dictationActive && FloatingIndicatorStateClassifier.ClassifyMeeting(
                 _meetings.IsRecording, _meetings.IsPaused, _meetings.IsStarting, _meetings.IsBusy) is { } meetingState)
         {
             // Starting a meeting is Preparing; Transcribing is kept for stop, recovery and import.
@@ -179,6 +194,14 @@ public sealed class WinUiIndicatorHost : IDisposable
         if (FloatingIndicatorStateClassifier.IsAlreadyDismissed(state, status, _dismissedOutcomeStatus))
         {
             state = FloatingIndicatorState.Idle;
+        }
+
+        // Notes written after a Stop have the pill only while nothing newer wants it: a meeting
+        // started or a dictation made meanwhile shows instead, and the notes come back after it.
+        if (state == FloatingIndicatorState.Idle && _probeState is null && _meetings.HasNotesInProgress)
+        {
+            owner = IndicatorOwnerKind.MeetingNotes;
+            state = FloatingIndicatorState.Transcribing;
         }
 
         if (state != _state || owner != _owner || meetingPaused != _meetingPaused)
@@ -267,7 +290,12 @@ public sealed class WinUiIndicatorHost : IDisposable
             HotkeyLabel = string.IsNullOrWhiteSpace(settings.Hotkey) ? "shortcut" : settings.Hotkey,
             Message = _owner == IndicatorOwnerKind.ComputerUse && _state == FloatingIndicatorState.Transcribing
                 ? _status
-                : ComposeMessage(_state, _dictation.Status ?? "", _owner == IndicatorOwnerKind.Meeting ? _meetings.ProcessingStage : null),
+                : ComposeMessage(_state, _dictation.Status ?? "", _owner switch
+                {
+                    IndicatorOwnerKind.Meeting => _meetings.ProcessingStage,
+                    IndicatorOwnerKind.MeetingNotes => string.IsNullOrEmpty(_meetings.NotesStage) ? "Writing Notes" : _meetings.NotesStage,
+                    _ => null
+                }),
             // macOS clears the reason outside recording and for meetings.
             RecordingNotice = _state == FloatingIndicatorState.Recording && _owner == IndicatorOwnerKind.Dictation
                 ? BufferedDictationInsertionStops.FromStatus(_status)?.Title()
@@ -275,7 +303,11 @@ public sealed class WinUiIndicatorHost : IDisposable
             RecordingColorHex = settings.RecordingColorHex,
             IndicatorStyle = settings.IndicatorStyle,
             MeetingPaused = _meetingPaused,
-            HandsFree = settings.EnableDoubleTapDictation,
+            // Double-tap does nothing while the shortcut toggles, so the hint does not offer it.
+            PressToToggle = DictationRecordingModes.IsToggleActive(settings),
+            HandsFree = settings.EnableDoubleTapDictation && !DictationRecordingModes.IsToggleActive(settings),
+            // A switched-off shortcut does nothing, so the pill does not advertise it.
+            ShowHotkeyHint = settings.ShowHotkeyOnFloatingIndicator && settings.EnablePushToTalk,
             IndicatorAnchor = _indicatorAnchor,
             SavedLeft = _savedLeft,
             SavedTop = _savedTop,
@@ -326,6 +358,8 @@ public sealed class WinUiIndicatorHost : IDisposable
     private void OnCommand(IndicatorCommand command)
     {
         if (Volatile.Read(ref _disposed) != 0 || IndicatorProtocol.IsStaleSession(command.SessionId, _sessionId)) return;
+        // The notes pill only reports progress: nothing on it stops, cancels or pauses anything.
+        if (_owner == IndicatorOwnerKind.MeetingNotes && command.Type != IndicatorCommandType.Drag) return;
 
         switch (command.Type)
         {
@@ -393,7 +427,9 @@ public sealed class WinUiIndicatorHost : IDisposable
     private void LoadPosition()
     {
         var settings = FeedbackSettings();
-        _indicatorAnchor = string.IsNullOrWhiteSpace(settings.IndicatorAnchor) ? "Middle Right" : settings.IndicatorAnchor;
+        // The same choice Settings shows: an unusable anchor (Notch, or Custom without a saved spot)
+        // is Middle Right in both places.
+        _indicatorAnchor = FloatingIndicatorLayout.PositionChoice(settings);
         _savedLeft = settings.IndicatorLeft;
         _savedTop = settings.IndicatorTop;
     }

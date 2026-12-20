@@ -9,10 +9,13 @@ namespace Muesli.Windows.WinUI.ViewModels;
 public partial class TimelinePageViewModel : ObservableObject
 {
     private readonly WinUiLibraryContext _library;
+    /// <summary>The library's revision when <see cref="Snapshot"/> was read.</summary>
+    private long _snapshotRevision;
 
     public TimelinePageViewModel(WinUiLibraryContext library)
     {
         _library = library;
+        _snapshotRevision = library.Revision;
         Snapshot = library.ReadSnapshot();
         ApplyFilterAndSort();
     }
@@ -51,7 +54,38 @@ public partial class TimelinePageViewModel : ObservableObject
     [RelayCommand]
     private void Refresh()
     {
+        _snapshotRevision = _library.Revision;
         Snapshot = _library.ReadSnapshot();
+        ApplyFilterAndSort();
+        NotifyDerived();
+    }
+
+    /// <summary>
+    /// Reloads after a dictation or meeting finished elsewhere, but only republishes the list when
+    /// the history actually differs. Engines report changes that add nothing to the library (a
+    /// cancelled dictation, a status update), and rebuilding the list each time would throw away
+    /// the reader's scroll position and selection for no reason.
+    /// </summary>
+    public void RefreshIfHistoryChanged()
+    {
+        // Nothing written since the last read: no query at all. The revision is taken before
+        // the read, so a write that lands during it is picked up by the next call.
+        var revision = _library.Revision;
+        if (revision == _snapshotRevision) return;
+        _snapshotRevision = revision;
+
+        var latest = _library.ReadSnapshot();
+        // Rows are compared by what they show (title, summary line, state, time), not only by
+        // totals: a meeting is saved as soon as it is transcribed and gets its title and notes
+        // minutes later, which changes the row without changing any count.
+        if (latest.TotalWords == Snapshot.TotalWords &&
+            latest.TotalDurationMs == Snapshot.TotalDurationMs &&
+            latest.Timeline.SequenceEqual(Snapshot.Timeline))
+        {
+            return;
+        }
+
+        Snapshot = latest;
         ApplyFilterAndSort();
         NotifyDerived();
     }
@@ -188,6 +222,26 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     public bool Contains(string? id) =>
         !string.IsNullOrWhiteSpace(id) &&
         _allItems.Any(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+
+    public DictationCorrectionResult Correct(DictationCorrectionSelection selection, string replacement,
+        bool remember, IReadOnlyList<DictionaryEntryRecord>? confirmedConflicts)
+    {
+        selection = DictationCorrectionService.TrimSelection(selection);
+        replacement = replacement.Trim();
+        var result = _library.CorrectDictation(selection, replacement, remember, confirmedConflicts);
+        if (!result.Succeeded) return result;
+        var corrected = selection.SourceText.Remove(selection.Start, selection.Length).Insert(selection.Start, replacement);
+        _allItems = _allItems.Select(item => item.Id == selection.DictationId ? item with { Text = corrected } : item).ToList();
+        ApplyFilterAndSort();
+        try { Reload(); }
+        catch
+        {
+            ShowStatus(result.Message + " The list could not be refreshed. Reopen Dictations.", isError: true);
+            return result;
+        }
+        ShowStatus(result.Message, isError: false);
+        return result;
+    }
 
     [RelayCommand]
     private void Refresh()
@@ -358,17 +412,21 @@ public sealed record DictationListItem(
     DateTime Timestamp,
     string TimestampLabel,
     string DurationLabel,
-    string ModelLabel)
+    string ModelLabel,
+    string? AppId = null,
+    string? AppName = null)
 {
     public string TimeLabel => Timestamp.ToLocalTime().ToString("hh:mm tt");
 
     public static DictationListItem From(PersistedDictation item) => new(
         item.Id,
-        string.IsNullOrWhiteSpace(item.Text) ? "No text was saved" : item.Text.Trim(),
+        item.Text,
         item.Timestamp,
         item.Timestamp.ToLocalTime().ToString("MMM d, yyyy · hh:mm tt"),
         FormatDuration(item.DurationMs),
-        string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile);
+        string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile,
+        item.AppId,
+        item.AppName);
 
     private static string FormatDuration(int durationMs) => durationMs <= 0
         ? ""
@@ -416,19 +474,6 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial IReadOnlyList<MeetingFolderListItem> Folders { get; private set; } = [];
-    /// <summary>
-    /// The parent picker binds <c>SelectedItem</c>, not <c>SelectedValue</c>. A ComboBox resolves
-    /// <c>SelectedValue</c> against its items only while the item set is stable, and this list is
-    /// rebuilt on every reload and on every folder selection — which is why the control rendered
-    /// blank even though a valid parent was selected. The id stays the value the save path reads.
-    /// </summary>
-    [ObservableProperty] public partial MeetingFolderListItem? SelectedParentFolder { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<MeetingFolderListItem> ParentFolders { get; private set; } = [];
-
-    public string SelectedParentFolderId => SelectedParentFolder?.Id ?? "";
-
-    partial void OnSelectedParentFolderChanged(MeetingFolderListItem? value) =>
-        OnPropertyChanged(nameof(SelectedParentFolderId));
 
     /// <summary>
     /// P3-06. A ComboBox clears its own selection when <c>ItemsSource</c> is replaced, and it does
@@ -446,17 +491,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(TimeRangeIndex));
-        OnPropertyChanged(nameof(SelectedParentFolder));
     });
-
-    /// <summary>Points the parent picker at <paramref name="folderId"/>, defaulting to top level.</summary>
-    private void SetParentSelection(string? folderId)
-    {
-        SelectedParentFolder =
-            ParentFolders.FirstOrDefault(folder => string.Equals(folder.Id, folderId ?? "", StringComparison.Ordinal))
-            ?? ParentFolders.FirstOrDefault(folder => folder.IsAllMeetings);
-        RepublishPickerSelections();
-    }
 
     [ObservableProperty]
     public partial bool IsRecording { get; private set; }
@@ -502,22 +537,6 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial string SelectedFolderId { get; private set; } = "";
-
-    [ObservableProperty]
-    public partial string FolderName { get; set; } = "";
-
-    /// <summary>
-    /// Validation and confirmation for the folder editor, rendered next to the editor's own
-    /// controls. Folder problems used to be written to <see cref="MeetingStatus"/>, which surfaces
-    /// in the recording InfoBar at the top of the page — a duplicate-name refusal appeared far away
-    /// from the field that caused it, or not at all.
-    /// </summary>
-    [ObservableProperty]
-    public partial string FolderEditorStatus { get; private set; } = "";
-
-    public bool HasFolderEditorStatus => !string.IsNullOrWhiteSpace(FolderEditorStatus);
-
-    partial void OnFolderEditorStatusChanged(string value) => OnPropertyChanged(nameof(HasFolderEditorStatus));
 
     public bool IsActive => IsRecording || IsBusy || IsPaused;
     public bool CanStart => !IsActive && !IsImporting;
@@ -861,13 +880,6 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     public void SelectFolder(string? folderId)
     {
         SelectedFolderId = folderId ?? "";
-        FolderEditorStatus = "";
-        FolderName = Folders.FirstOrDefault(folder => folder.Id == SelectedFolderId)?.Name ?? "";
-        var folders = _library.History.LoadMeetingFolders();
-        var excluded = MeetingFolderHierarchy.Subtree(folders, SelectedFolderId);
-        // A folder may not be moved inside itself or one of its own descendants.
-        ParentFolders = Folders.Where(folder => folder.Id.Length == 0 || !excluded.Contains(folder.Id)).ToList();
-        SetParentSelection(folders.FirstOrDefault(folder => folder.Id == SelectedFolderId)?.ParentId);
         UpdateFolderContext();
         ApplyFilterAndSort();
     }
@@ -878,102 +890,6 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CurrentFolderLabel));
         OnPropertyChanged(nameof(EmptyStateTitle));
         OnPropertyChanged(nameof(EmptyStateInstruction));
-    }
-
-    [RelayCommand]
-    private void NewFolder()
-    {
-        SelectedFolderId = "";
-        FolderName = "";
-        ParentFolders = Folders;
-        SetParentSelection(null);
-        FolderEditorStatus = "";
-        UpdateFolderContext();
-    }
-
-    /// <summary>
-    /// Abandons an in-progress rename or move. Nothing has been written yet — the editor is a
-    /// staging area — so this just puts the fields back to what is stored for the selected folder
-    /// and says so, which is what makes "cancel a rename" observable rather than implicit.
-    /// </summary>
-    [RelayCommand]
-    private void CancelFolderEdit()
-    {
-        if (string.IsNullOrWhiteSpace(SelectedFolderId))
-        {
-            NewFolder();
-            FolderEditorStatus = "Cleared.";
-            return;
-        }
-
-        SelectFolder(SelectedFolderId);
-        FolderEditorStatus = "Edit cancelled; the folder is unchanged.";
-    }
-
-    [RelayCommand]
-    private void SaveFolder()
-    {
-        var name = FolderName.Trim();
-        if (name.Length == 0)
-        {
-            FolderEditorStatus = "Enter a folder name.";
-            return;
-        }
-
-        if (string.Equals(name, "All Meetings", StringComparison.CurrentCultureIgnoreCase))
-        {
-            FolderEditorStatus = "“All Meetings” is the name of the whole library. Choose another name.";
-            return;
-        }
-
-        // Duplicate names are rejected among siblings only: two folders may both be called "Notes"
-        // as long as they sit under different parents, which is the point of nesting. A clash with
-        // a folder somewhere else in the tree is not a clash the user can see.
-        var stored = _library.History.LoadMeetingFolders();
-        var parentId = string.IsNullOrWhiteSpace(SelectedParentFolderId) ? null : SelectedParentFolderId;
-        var duplicate = stored.Any(folder =>
-            !string.Equals(folder.Id, SelectedFolderId, StringComparison.Ordinal) &&
-            string.Equals(folder.ParentId ?? "", parentId ?? "", StringComparison.Ordinal) &&
-            string.Equals(folder.Name, name, StringComparison.CurrentCultureIgnoreCase));
-        if (duplicate)
-        {
-            var where = parentId is null
-                ? "at the top level"
-                : $"inside “{stored.FirstOrDefault(folder => folder.Id == parentId)?.Name ?? "that folder"}”";
-            FolderEditorStatus = $"A folder called “{name}” already exists {where}.";
-            return;
-        }
-
-        try
-        {
-            var saved = _library.SaveMeetingFolder(
-                string.IsNullOrWhiteSpace(SelectedFolderId) ? null : SelectedFolderId,
-                name, parentId);
-            _library.MoveMeetingFolder(saved.Id, SelectedParentFolderId);
-            Reload();
-            SelectFolder(saved.Id);
-            FolderEditorStatus = $"Saved “{saved.Name}”.";
-        }
-        catch (Exception exception) { FolderEditorStatus = $"Could not save folder: {exception.Message}"; }
-    }
-
-    [RelayCommand]
-    private async Task DeleteFolderAsync(CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(SelectedFolderId)) return;
-        var folder = Folders.FirstOrDefault(item => item.Id == SelectedFolderId);
-        if (folder is null) return;
-        var choice = await _dialogs.ConfirmAsync(
-            $"Delete the folder “{folder.Name}”? Its meetings will remain in All Meetings.",
-            "Delete meeting folder", cancellationToken);
-        if (choice != AppDialogChoice.Primary) return;
-        if (_library.DeleteMeetingFolder(folder.Id))
-        {
-            Reload();
-            SelectFolder("");
-            FolderEditorStatus = $"Deleted “{folder.Name}”; its meetings remain in All Meetings.";
-        }
-        else FolderEditorStatus = $"“{folder.Name}” could not be deleted.";
     }
 
     private void Reload()
@@ -993,7 +909,6 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         // writes that -1 straight back here. Capture the intent first and restore it after the new
         // list has been published, so a refresh cannot leave the filter rendering blank.
         var desiredTimeRange = TimeRangeIndex < 0 ? 0 : TimeRangeIndex;
-        var desiredParent = SelectedParentFolderId;
 
         // Only republish the range options when they actually changed. Handing a ComboBox an equal
         // but new list is what made it drop its selection on every refresh in the first place.
@@ -1003,9 +918,8 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
             TimeRangeOptions = options;
         }
 
-        ParentFolders = Folders;
         TimeRangeIndex = desiredTimeRange >= TimeRangeOptions.Count ? 0 : desiredTimeRange;
-        SetParentSelection(desiredParent);
+        RepublishPickerSelections();
         ApplyFilterAndSort();
         UpdateFolderContext();
     }
@@ -1381,22 +1295,5 @@ internal static class LibraryDayHeading
         var culture = System.Globalization.CultureInfo.CurrentCulture;
         var monthDay = culture.DateTimeFormat.MonthDayPattern.Replace("MMMM", "MMM", StringComparison.Ordinal);
         return $"{date.ToString("ddd", culture)}, {date.ToString(monthDay, culture)}".ToUpper(culture);
-    }
-}
-public partial class MeetingsPageViewModel
-{
-    /// <summary>macOS currentFolderName breadcrumb: "Grandparent / Parent / Folder".</summary>
-    public static string? FolderPath(IReadOnlyList<PersistedMeetingFolder> folders, string? folderId)
-    {
-        var byId = folders.GroupBy(folder => folder.Id).ToDictionary(group => group.Key, group => group.First());
-        if (string.IsNullOrWhiteSpace(folderId) || !byId.TryGetValue(folderId, out var folder)) return null;
-        var parts = new List<string> { folder.Name };
-        var seen = new HashSet<string> { folder.Id };
-        while (folder.ParentId is { } parentId && byId.TryGetValue(parentId, out var parent) && seen.Add(parentId))
-        {
-            parts.Insert(0, parent.Name);
-            folder = parent;
-        }
-        return string.Join(" / ", parts);
     }
 }

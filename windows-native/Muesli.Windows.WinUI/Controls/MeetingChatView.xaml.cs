@@ -1048,7 +1048,7 @@ public sealed partial class MeetingChatView : UserControl
     private async Task ExportAsync(MeetingChatTurn turn, MeetingChatSession session, bool useEditedDraft)
     {
         var markdown = MeetingChatExport.Markdown(turn, session, useEditedDraft);
-        var picked = await App.FilePickers.PickSaveFileAsync(new FilePickerRequest("Export answer", MeetingDocumentWriter.ApprovedExportExtensions, "Meeting answer.md"));
+        var picked = await App.FilePickers.PickSaveFileAsync(new FilePickerRequest("Export answer", MeetingDocumentWriter.ExportExtensions, "Meeting answer.md"));
         if (picked is null) return;
         try
         {

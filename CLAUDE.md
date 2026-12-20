@@ -35,13 +35,25 @@ other build through `%USERPROFILE%\.cache\muesli`.
 .\scripts\package-windows-v1.ps1
 ```
 
-That compatibility command routes to the WinUI MSIX packager. Signed distribution and Store
-submission remain release gates.
+That compatibility command routes to the WinUI MSIX packager and produces an unsigned package.
+
+## Release
+
+```powershell
+.\scripts\release-windows.ps1 -Version 0.1.0 -DryRun
+.\scripts\release-windows.ps1 -Version 0.1.0
+```
+
+The release is built by the `Windows release` GitHub Actions workflow, not locally; the script
+checks preconditions, starts the workflow, verifies the draft's assets and publishes. GitHub
+Releases carries the unsigned developer build as a pre-release; signed distribution is through the
+Microsoft Store. Read `docs/WINDOWS_RELEASE.md` before changing the release path. Never publish,
+tag or submit to the Store without the owner's explicit go-ahead.
 
 ## Product rules
 
 - Local transcription is the default and must fail closed when its selected model is unavailable.
 - Microphone and meeting-loopback capture must always be explicit and visibly disclosed.
 - Never add fake history or placeholder product data.
-- Preserve compatibility with existing `%APPDATA%\muesli` history and settings.
+- Library history lives in SQLite (`data\muesli.db`); read `database-schema.md` before changing persistence. Never edit a shipped schema version; add a new numbered migration. Preserve compatibility with existing settings files. JSON history files from pre-release builds are ignored: the app never reads, converts or deletes them.
 - Keep the retired WPF product shell out of the active solution and release path.

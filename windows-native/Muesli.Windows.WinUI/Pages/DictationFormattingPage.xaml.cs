@@ -64,19 +64,19 @@ public sealed partial class DictationFormattingPage : Page
         LiveCaption.Visibility = Visible(DictationAppFormattingRule.ActiveRules(saved).Count > 0);
     }
 
-    /// <summary>Apps dictated into over the last 30 days, from <c>dictation-apps.json</c> (ids carry their time).</summary>
+    /// <summary>Apps dictated into over the last 30 days.</summary>
     private static IReadOnlyList<DictationFormattingSuggestion> Suggestions(IReadOnlyList<DictationAppFormattingRule> excluding, out bool loadFailed)
     {
         loadFailed = false;
         try
         {
-            var cutoff = DateTimeOffset.UtcNow.AddDays(-30).ToUnixTimeMilliseconds();
-            var recent = DictationTargetApps.LoadAll(App.Library.Profile.RootDirectory)
-                .Where(entry => entry.Key.Split('_') is [_, var ms, ..] && long.TryParse(ms, out var at) && at >= cutoff)
-                .Select(entry => (entry.Value.AppId, entry.Value.Name));
+            var cutoff = DateTime.Now.AddDays(-30);
+            var recent = App.Library.History.LoadDictations()
+                .Where(item => item.AppId is not null && item.Timestamp >= cutoff)
+                .Select(item => (item.AppId!, item.AppName ?? item.AppId!));
             return DictationFormattingSuggestion.Ranked(recent, excluding);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
         {
             loadFailed = true;
             return [];

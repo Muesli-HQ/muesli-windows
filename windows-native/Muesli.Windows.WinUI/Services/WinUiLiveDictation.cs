@@ -141,7 +141,7 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
     }
 
     /// <summary>Reuses the streamed transcript; an incomplete stream is preserved for recovery, never re-run.</summary>
-    public async Task<TranscriptionResult> TranscribeAsync(string wavPath, string recoveryDirectory, CancellationToken cancellationToken)
+    public async Task<TranscriptionResult> TranscribeAsync(string wavPath, string recoveryDirectory, Func<bool> isPrivate, CancellationToken cancellationToken)
     {
         try
         {
@@ -158,7 +158,7 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
             // Do not replace the safe visible prefix with an incomplete hypothesis.
             Target?.Cancel();
             throw new LiveDictationRecoveryException(
-                BufferedDictationRecovery.Preserve(wavPath, incomplete.PartialText, recoveryDirectory), incomplete);
+                isPrivate() ? null : BufferedDictationRecovery.Preserve(wavPath, incomplete.PartialText, recoveryDirectory), incomplete);
         }
     }
 
@@ -206,8 +206,8 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
     });
 }
 
-internal sealed class LiveDictationRecoveryException(BufferedDictationRecovery.Outcome outcome, Exception inner)
+internal sealed class LiveDictationRecoveryException(BufferedDictationRecovery.Outcome? outcome, Exception inner)
     : Exception(inner.Message, inner)
 {
-    public BufferedDictationRecovery.Outcome Outcome { get; } = outcome;
+    public BufferedDictationRecovery.Outcome? Outcome { get; } = outcome;
 }

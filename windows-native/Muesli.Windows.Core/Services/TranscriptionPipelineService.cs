@@ -32,6 +32,17 @@ public sealed class TranscriptionPipelineService
         string rawText,
         bool enableCleanup,
         bool removeFillerWords,
+        IEnumerable<DictionaryEntryRecord> dictionaryEntries) =>
+        (await PrepareDictationTextWithInputAsync(rawText, enableCleanup, removeFillerWords, dictionaryEntries)).Text;
+
+    /// <summary>
+    /// The same preparation, also returning the dictionary pass's input (the text after cleanup and
+    /// filler removal), so a later correction can be traced to the rule that produced a word.
+    /// </summary>
+    public async Task<PreparedDictationText> PrepareDictationTextWithInputAsync(
+        string rawText,
+        bool enableCleanup,
+        bool removeFillerWords,
         IEnumerable<DictionaryEntryRecord> dictionaryEntries)
     {
         var cleaned = await CleanupAsync(rawText, enableCleanup, "dictation");
@@ -44,7 +55,7 @@ public sealed class TranscriptionPipelineService
         // boundary. The returned value is what the repository stores and the shell pastes/displays,
         // so all three stay consistent. Cleanup and dictionary passes keep their existing behavior.
         var corrected = DictionaryCorrectionService.Apply(cleaned, dictionaryEntries);
-        return (_textProcessor ?? TranscriptTextProcessing.Current).NormalizeTranscript(corrected);
+        return new PreparedDictationText((_textProcessor ?? TranscriptTextProcessing.Current).NormalizeTranscript(corrected), cleaned);
     }
 
     public async Task<string> PrepareMeetingTranscriptAsync(
@@ -189,3 +200,6 @@ public sealed class TranscriptionPipelineService
     }
 
 }
+
+/// <summary>Dictation text ready to paste, and the dictionary pass input it was made from.</summary>
+public sealed record PreparedDictationText(string Text, string DictionaryInput);

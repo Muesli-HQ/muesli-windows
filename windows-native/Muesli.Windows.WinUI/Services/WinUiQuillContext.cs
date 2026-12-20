@@ -17,6 +17,9 @@ public sealed class WinUiQuillContext : IDisposable
     private readonly IUiDispatcher _dispatcher;
     private readonly AppLogService _log = new();
     private readonly GlobalHotkeyService _hotkey = new();
+
+    public bool ShortcutPaused { set => _hotkey.Paused = value; }
+
     private readonly Win32ClipboardAdapter _clipboard;
     private readonly ActiveAppPasteService _paste;
     // Its own model instance: the dictation cleanup service may hold a different cleanup model.
@@ -37,7 +40,7 @@ public sealed class WinUiQuillContext : IDisposable
         _dispatcher = dispatcher;
         _clipboard = new Win32ClipboardAdapter();
         _paste = new ActiveAppPasteService(_clipboard, new NativeWindowActivationAdapter(),
-            new NativeKeyboardInputAdapter(() => _settings.Load().PasteShortcut));
+            new NativeKeyboardInputAdapter());
         _writer = new NativeTextCleanupService(_log);
         _dictation.Changed += OnDictationChanged;
     }
@@ -144,7 +147,7 @@ public sealed class WinUiQuillContext : IDisposable
                 : await QuillTransformation.TransformAsync(selected, instruction,
                     (system, user, token) => MeetingSummaryService.CompleteWithChatGptAsync(system, user, null, token), run.Token);
             run.Token.ThrowIfCancellationRequested();
-            await _paste.PasteTextAsync(replacement, _target, run.Token);
+            await _paste.PasteTextAsync(replacement, _target, run.Token, _settings.Load().PasteShortcut);
             Outcome = new(selected.Length > 0 ? "Rewrote the selection" : "Inserted text", true);
             Report(Outcome.Message);
         }

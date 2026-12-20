@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.Core.Contracts;
+using Muesli.Windows.Core.Services;
 
 namespace Muesli.Windows.WinUI.ViewModels;
 
@@ -49,6 +50,27 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         _dictation = dictation;
         _applyDetection = applyDetection;
         _computerUse.Changed += OnComputerUseChanged;
+        _settingsContext.Changed += OnSettingsChanged;
+    }
+
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue? _uiQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+
+    /// <summary>
+    /// Dragging the pill saves a Custom position while this page may be open; the picker follows it.
+    /// Showing the saved value writes nothing, because autosave skips a record that did not change.
+    /// </summary>
+    private void OnSettingsChanged(object? sender, MuesliSettings settings)
+    {
+        void Follow()
+        {
+            var choices = FloatingIndicatorLayout.PositionChoices(settings);
+            if (!choices.SequenceEqual(IndicatorPositionChoices)) IndicatorPositionChoices = choices;
+            var choice = FloatingIndicatorLayout.PositionChoice(settings);
+            if (choice != IndicatorPosition) IndicatorPosition = choice;
+        }
+
+        if (_uiQueue is null || _uiQueue.HasThreadAccess) Follow();
+        else _uiQueue.TryEnqueue(Follow);
     }
 
     private void OnComputerUseChanged(object? sender, EventArgs args)
@@ -59,6 +81,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _computerUse.Changed -= OnComputerUseChanged;
+        _settingsContext.Changed -= OnSettingsChanged;
         // Its local callback listener would otherwise outlive the page, and a late approval would
         // save a key from a view model that is gone.
         try { _openRouterSignIn?.Cancel(); }
@@ -75,20 +98,31 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsStartupAvailable { get; private set; } = true;
     [ObservableProperty] public partial string StartupAvailabilityNotice { get; private set; } = "";
     [ObservableProperty] public partial bool AutoMeetingDetectionEnabled { get; set; }
-    [ObservableProperty] public partial bool SaveMeetingRecordings { get; set; }
     [ObservableProperty] public partial bool DiarizeMicrophoneAudio { get; set; }
+    [ObservableProperty] public partial SettingsChoice? SelectedMeetingRecordingSavePolicy { get; set; }
+
+    /// <summary>macOS "Save meeting recordings" choices, in macOS order.</summary>
+    public IReadOnlyList<SettingsChoice> MeetingRecordingSavePolicyChoices { get; } =
+    [
+        new(MeetingRecordingSavePolicies.Never, "Never"),
+        new(MeetingRecordingSavePolicies.Prompt, "Ask every time"),
+        new(MeetingRecordingSavePolicies.Always, "Always")
+    ];
     [ObservableProperty] public partial bool AutoExportMarkdownEnabled { get; set; }
     [ObservableProperty] public partial string AutoExportMarkdownDirectory { get; set; } = "";
-    [ObservableProperty] public partial bool AutoExportPdfEnabled { get; set; }
+    [ObservableProperty] public partial SettingsChoice? SelectedAutoExportContent { get; set; }
+    [ObservableProperty] public partial SettingsChoice? SelectedAutoExportFileFormat { get; set; }
     [ObservableProperty] public partial bool PostMeetingHookEnabled { get; set; }
     [ObservableProperty] public partial string PostMeetingHookExecutablePath { get; set; } = "";
     [ObservableProperty] public partial int PostMeetingHookTimeoutSeconds { get; set; } = 30;
     [ObservableProperty] public partial string MeetingSummaryTemplate { get; set; } = "Standard Meeting Notes";
     [ObservableProperty] public partial IReadOnlyList<string> MeetingTemplates { get; private set; } = [];
     [ObservableProperty] public partial bool RemoveFillerWords { get; set; }
-    [NotifyPropertyChangedFor(nameof(ShowCleanupPreset))]
+    [ObservableProperty] public partial bool EnableDictionaryCorrectionPrompts { get; set; }
+    [ObservableProperty] public partial int PasteShortcutIndex { get; set; }
+    [NotifyPropertyChangedFor(nameof(LocalCleanupHelp), nameof(ShowCleanupPreset))]
     [ObservableProperty] public partial bool EnableLocalCleanup { get; set; }
-    [NotifyPropertyChangedFor(nameof(CleanupSourceHelp), nameof(ShowCleanupPreset))]
+    [NotifyPropertyChangedFor(nameof(CleanupSourceHelp), nameof(ShowCleanupPreset), nameof(LocalCleanupHelp))]
     [ObservableProperty] public partial int CleanupSourceIndex { get; set; }
     [NotifyPropertyChangedFor(nameof(CleanupPresetPreview))]
     [ObservableProperty] public partial int CleanupPresetIndex { get; set; }
@@ -116,7 +150,28 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         4 or 5 => "Sends each dictation to the local server set under Meeting notes.",
         _ => "Sends each dictation to this provider, using the key and model set under Meeting notes."
     };
+    [ObservableProperty] public partial bool PauseMediaDuringDictation { get; set; }
+    [ObservableProperty] public partial bool MuteSystemAudioDuringDictation { get; set; }
+    [ObservableProperty] public partial bool ShowHotkeyOnFloatingIndicator { get; set; }
+
+    /// <summary>What the shortcut does: 0 pastes into the app in front, 1 saves a voice note.</summary>
+    [ObservableProperty] public partial int DictationOutputModeIndex { get; set; }
+
+    /// <summary>The activation delay only applies to Hold to talk; Press to toggle starts at once.</summary>
+    [ObservableProperty] public partial bool IsHoldToTalk { get; private set; } = true;
+
+    /// <summary>
+    /// Cleanup needs a downloaded cleanup model; without one the switch would do nothing, so the
+    /// row says so instead of staying silent.
+    /// </summary>
+    // A file lookup only: Status() would load the model's vocabulary on the UI thread.
+    public string LocalCleanupHelp => CleanupSourceIndex > 0
+        ? "Polish transcripts with the cleanup source chosen below."
+        : EnableLocalCleanup && !NativeTextCleanupService.IsModelCached
+            ? "No cleanup model is downloaded, so transcripts are not polished yet. Download one in Models."
+            : "Polish transcripts on this PC. Nothing is sent to the cloud.";
     [ObservableProperty] public partial bool ComputerUseEnabled { get; set; }
+    [ObservableProperty] public partial bool ShareUsageAnalytics { get; set; }
     [ObservableProperty] public partial bool ShowFloatingIndicator { get; set; }
     [ObservableProperty] public partial bool SoundEnabled { get; set; }
     [ObservableProperty] public partial bool ShowLiveWaveformOnHover { get; set; }
@@ -125,25 +180,14 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial int ThemeIndex { get; set; }
     [ObservableProperty] public partial int RecordingColorIndex { get; set; }
     [ObservableProperty] public partial int IndicatorStyleIndex { get; set; }
-    [ObservableProperty] public partial int IndicatorPositionIndex { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<string> IndicatorPositions { get; private set; } = IndicatorAnchors;
-    [ObservableProperty] public partial int AutoExportContentIndex { get; set; }
-    [ObservableProperty] public partial int PasteShortcutIndex { get; set; }
-    [ObservableProperty] public partial bool PauseMediaDuringDictation { get; set; }
-    [ObservableProperty] public partial bool MuteAudioDuringDictation { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<string> IndicatorPositionChoices { get; private set; } = FloatingIndicatorLayout.PositionPresets;
+    [ObservableProperty] public partial string IndicatorPosition { get; set; } = "Middle Right";
     [ObservableProperty] public partial int RecordingFormatIndex { get; set; }
-    private static readonly string[] PasteShortcuts = ["ctrl-v", "ctrl-shift-v", "shift-insert"];
     [ObservableProperty] public partial int MeetingSummaryRetryCount { get; set; } = MeetingSummaryRetryPolicy.DefaultRetryCount;
     /// <summary>macOS summary_output_limit: 0 is "No added limit", then the presets plus any saved custom value.</summary>
     [ObservableProperty] public partial int SummaryOutputLimitIndex { get; set; }
     [ObservableProperty] public partial IReadOnlyList<string> SummaryOutputLimits { get; private set; } = [];
     private int[] _summaryOutputLimitValues = [0];
-
-    /// <summary>macOS indicator_position choices; "Custom" appears only after a drag.</summary>
-    public static readonly string[] IndicatorAnchors =
-        ["Top Left", "Top Center", "Top Right", "Middle Left", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"];
-    private const string CustomIndicatorPosition = "Custom (drag to reposition)";
-    private static readonly string[] AutoExportContents = ["notes", "transcript", "full-meeting"];
 
     /// <summary>Index into <see cref="ComputerUseConfiguration.PlannerModels"/>.</summary>
     [ObservableProperty] public partial int ComputerUseModelIndex { get; set; }
@@ -172,6 +216,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial IReadOnlyList<SettingsPermissionItem> Permissions { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<string> Microphones { get; private set; } = [];
     [ObservableProperty] public partial string? SelectedMicrophone { get; set; }
+    [ObservableProperty] public partial string? SelectedMeetingMicrophone { get; set; }
     [ObservableProperty] public partial IReadOnlyList<string> DictationModels { get; private set; } = [];
     [NotifyPropertyChangedFor(nameof(ShowBufferedLiveDictation))]
     [ObservableProperty] public partial string SelectedDictationModel { get; set; } = "";
@@ -240,22 +285,28 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     /// blank box. An empty directory makes the exporter fail with "Select a rooted auto-export
     /// directory." (Muesli.Windows.Platform/Services/PostMeetingAutomationService.cs:423-424).
     /// </summary>
-    /// <summary>
-    /// PDF auto-export is real but release-gated (EXP-01). The control stays disabled until the
-    /// QuestPDF Community-license decision is recorded, so the UI never promises a PDF it cannot
-    /// write.
-    /// </summary>
-    public bool PdfAutoExportAvailable => MeetingDocumentWriter.PdfExportApproved;
-    public string PdfAutoExportHelp => PdfAutoExportAvailable
-        ? "Save a PDF copy beside the Markdown file. Existing edited files are kept."
-        : "Not available yet.";
+    /// <summary>macOS <c>MeetingExportContent</c>, with the ids Windows already stores.</summary>
+    public IReadOnlyList<SettingsChoice> AutoExportContentChoices { get; } =
+    [
+        new("notes", "Notes"),
+        new("transcript", "Transcript"),
+        new("full-meeting", "Full Meeting")
+    ];
+
+    /// <summary>macOS <c>MeetingAutoExportFileFormat</c>.</summary>
+    public IReadOnlyList<SettingsChoice> AutoExportFileFormatChoices { get; } =
+    [
+        new(AutoExportFileFormats.Markdown, "Markdown"),
+        new(AutoExportFileFormats.Pdf, "PDF"),
+        new(AutoExportFileFormats.MarkdownAndPdf, "Markdown and PDF")
+    ];
 
     public string AutoExportFolderHelp =>
         !AutoExportMarkdownEnabled
-            ? "Turn on automatic export to choose where the Markdown copy is written."
+            ? "Turn on Auto-export meetings to choose where copies are written."
             : string.IsNullOrWhiteSpace(AutoExportMarkdownDirectory)
                 ? "Nothing is exported until you choose a folder on this PC."
-                : "A Markdown copy of each completed meeting is written here.";
+                : "A copy of each completed meeting is written here.";
 
     public void ReportFolderPickerFailure(string message) =>
         ShowStatus($"The folder could not be chosen: {message}", isError: true);
@@ -273,6 +324,28 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private readonly HashSet<string> _pendingText = [];
     private CancellationTokenSource? _debounce;
     private bool _tracking;
+
+    /// <summary>macOS mutedMeetingDetectionAppsControl: one checkbox per meeting app.</summary>
+    public IReadOnlyList<MutedDetectionAppOption> MutedDetectionApps => _mutedDetectionApps ??= CreateMutedDetectionApps();
+    private IReadOnlyList<MutedDetectionAppOption>? _mutedDetectionApps;
+
+    /// <summary>The muted app ids as one value, so autosave treats the checkboxes as one setting.</summary>
+    public IReadOnlyList<string> MutedMeetingDetectionApps =>
+        MutedDetectionApps.Where(app => app.IsMuted).Select(app => app.Id).ToList();
+
+    private IReadOnlyList<MutedDetectionAppOption> CreateMutedDetectionApps()
+    {
+        var options = MeetingDetectionApps.All.Select(app => new MutedDetectionAppOption(app.Id, app.Name)).ToList();
+        foreach (var option in options)
+        {
+            option.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MutedDetectionAppOption.IsMuted)) OnPropertyChanged(nameof(MutedMeetingDetectionApps));
+            };
+        }
+        return options;
+    }
+    private bool _fillingAnalyticsChoice;
     private string? _errorField;
 
     /// <summary>Starts saving edits. Called once the initial load has filled every field.</summary>
@@ -281,7 +354,17 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (!_tracking || e.PropertyName is not { } name) return;
+        if (!_tracking)
+        {
+            // Edits made before the page has finished loading are normally ignored. The analytics
+            // choice is the exception: a switch that reads Off must mean nothing is being sent.
+            if (e.PropertyName == nameof(ShareUsageAnalytics) && !_fillingAnalyticsChoice)
+            {
+                CommitChoice(nameof(ShareUsageAnalytics));
+            }
+            return;
+        }
+        if (e.PropertyName is not { } name) return;
         if (TextFields.ContainsKey(name))
         {
             _pendingText.Add(name);
@@ -348,7 +431,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         [nameof(UserName)] = new("Your name",
             vm => vm.UserName, (vm, value) => vm.UserName = value,
             settings => settings.UserName, (settings, value) => settings with { UserName = value }),
-        [nameof(AutoExportMarkdownDirectory)] = new("Export folder",
+        [nameof(AutoExportMarkdownDirectory)] = new("Destination folder",
             vm => vm.AutoExportMarkdownDirectory, (vm, value) => vm.AutoExportMarkdownDirectory = value,
             settings => settings.AutoExportMarkdownDirectory,
             (settings, value) => settings with { AutoExportMarkdownDirectory = value },
@@ -478,7 +561,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         nameof(OpenDashboardOnLaunch) => settings with { OpenDashboardOnLaunch = OpenDashboardOnLaunch },
         nameof(StartAtLogin) => settings with { StartAtLogin = StartAtLogin },
         nameof(AutoMeetingDetectionEnabled) => settings with { AutoMeetingDetectionEnabled = AutoMeetingDetectionEnabled },
-        nameof(SaveMeetingRecordings) => settings with { SaveMeetingRecordings = SaveMeetingRecordings },
         nameof(DiarizeMicrophoneAudio) => settings with { DiarizeMicrophoneAudio = DiarizeMicrophoneAudio },
         nameof(EnableBufferedLiveDictation) => settings with { EnableBufferedLiveDictation = EnableBufferedLiveDictation },
         nameof(SummaryOutputLimitIndex) => settings with
@@ -486,28 +568,61 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             MeetingSummaryMaxOutputTokens = MeetingSummaryOutputPolicy.NormalizedLimit(
                 _summaryOutputLimitValues.ElementAtOrDefault(Math.Max(0, SummaryOutputLimitIndex)))
         },
+        // The legacy switch follows along so an older build keeps audio unless the choice is Never.
+        nameof(SelectedMeetingRecordingSavePolicy) when SelectedMeetingRecordingSavePolicy is { } policy =>
+            settings with
+            {
+                MeetingRecordingSavePolicy = policy.Id,
+                SaveMeetingRecordings = policy.Id != MeetingRecordingSavePolicies.Never
+            },
         nameof(AutoExportMarkdownEnabled) => settings with { AutoExportMarkdownEnabled = AutoExportMarkdownEnabled },
-        nameof(AutoExportPdfEnabled) => settings with { AutoExportPdfEnabled = AutoExportPdfEnabled },
+        nameof(MutedMeetingDetectionApps) => settings.MutedMeetingDetectionApps.SequenceEqual(MutedMeetingDetectionApps, StringComparer.OrdinalIgnoreCase)
+            ? null
+            : settings with { MutedMeetingDetectionApps = MutedMeetingDetectionApps },
+        nameof(SelectedAutoExportContent) when SelectedAutoExportContent is { } content =>
+            settings with { AutoExportMarkdownContent = content.Id },
+        // The legacy PDF switch is kept in step so an older build reading this file agrees.
+        nameof(SelectedAutoExportFileFormat) when SelectedAutoExportFileFormat is { } format =>
+            settings with
+            {
+                AutoExportFileFormat = format.Id,
+                AutoExportPdfEnabled = AutoExportFileFormats.IncludesPdf(format.Id)
+            },
         nameof(PostMeetingHookEnabled) => settings with { PostMeetingHookEnabled = PostMeetingHookEnabled },
         nameof(PostMeetingHookTimeoutSeconds) =>
             settings with { PostMeetingHookTimeoutSeconds = Math.Clamp(PostMeetingHookTimeoutSeconds, 1, 600) },
         nameof(MeetingSummaryTemplate) when MeetingTemplates.Contains(MeetingSummaryTemplate) =>
             settings with { MeetingSummaryTemplate = MeetingSummaryTemplate },
         nameof(RemoveFillerWords) => settings with { RemoveFillerWords = RemoveFillerWords },
+        nameof(EnableDictionaryCorrectionPrompts) => settings with { EnableDictionaryCorrectionPrompts = EnableDictionaryCorrectionPrompts },
         nameof(EnableLocalCleanup) => settings with { EnableLocalCleanup = EnableLocalCleanup },
+        nameof(PauseMediaDuringDictation) => settings with { PauseMediaDuringDictation = PauseMediaDuringDictation },
+        nameof(MuteSystemAudioDuringDictation) => settings with { MuteSystemAudioDuringDictation = MuteSystemAudioDuringDictation },
+        nameof(ShowHotkeyOnFloatingIndicator) => settings with { ShowHotkeyOnFloatingIndicator = ShowHotkeyOnFloatingIndicator },
+        nameof(DictationOutputModeIndex) when DictationOutputModeIndex is 0 or 1 =>
+            settings with { DictationOutputMode = DictationOutputModeIndex == 1 ? DictationOutputModes.VoiceNote : DictationOutputModes.Paste },
+        nameof(ShareUsageAnalytics) => settings with { ShareUsageAnalytics = ShareUsageAnalytics },
         nameof(ShowFloatingIndicator) => settings with { ShowFloatingIndicator = ShowFloatingIndicator },
         nameof(SoundEnabled) => settings with { SoundEnabled = SoundEnabled },
         nameof(ShowLiveWaveformOnHover) => settings with { ShowLiveWaveformOnHover = ShowLiveWaveformOnHover },
+        // The picker lists PasteShortcuts.All in order.
+        nameof(PasteShortcutIndex) when PasteShortcutIndex >= 0 && PasteShortcutIndex < PasteShortcuts.All.Count =>
+            settings with { PasteShortcut = PasteShortcuts.All[PasteShortcutIndex] },
         nameof(HotkeyTriggerThresholdMs) =>
             settings with { HotkeyTriggerThresholdMs = HotkeyTriggerTiming.ClampMilliseconds(HotkeyTriggerThresholdMs) },
         nameof(ThemeIndex) when ThemeIndex >= 0 =>
             settings with { Theme = ThemeIndex switch { 1 => "light", 2 => "dark", _ => "system" } },
+        // A preset moves the pill; the dragged spot stays saved so Custom can return to it.
+        nameof(IndicatorPosition) when IndicatorPositionChoices.Contains(IndicatorPosition) =>
+            settings with { IndicatorAnchor = IndicatorPosition },
         nameof(IndicatorStyleIndex) when IndicatorStyleIndex >= 0 =>
             settings with { IndicatorStyle = IndicatorStyleIndex == 1 ? "minimal" : "classic" },
         nameof(RecordingColorIndex) when RecordingColorIndex >= 0 && RecordingColorIndex < RecordingColors.Length =>
             settings with { RecordingColorHex = RecordingColors[RecordingColorIndex].Hex },
         nameof(SelectedMicrophone) when SelectedMicrophone is { Length: > 0 } microphone && Microphones.Contains(microphone) =>
-            settings with { MicrophoneName = microphone == "Automatic" ? null : microphone },
+            settings with { MicrophoneName = MicrophoneChoices.Normalize(microphone) },
+        nameof(SelectedMeetingMicrophone) when SelectedMeetingMicrophone is { Length: > 0 } meetingMicrophone && Microphones.Contains(meetingMicrophone) =>
+            settings with { MeetingMicrophoneName = MicrophoneChoices.Normalize(meetingMicrophone) ?? "" },
         nameof(SelectedDictationModel) when TranscriptionModelId(SelectedDictationModel) is { } id =>
             settings with { DictationModelId = id },
         nameof(SelectedMeetingModel) when TranscriptionModelId(SelectedMeetingModel) is { } id =>
@@ -532,14 +647,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             settings with { ActiveCleanupPromptId = _cleanupPresets[Math.Clamp(CleanupPresetIndex, 0, _cleanupPresets.Count - 1)].Id },
         nameof(EnableAppContext) => settings with { EnableAppContext = EnableAppContext, EnableDictationOcrContext = EnableAppContext && EnableDictationOcrContext },
         nameof(EnableDictationOcrContext) => settings with { EnableDictationOcrContext = EnableAppContext && EnableDictationOcrContext },
-        nameof(IndicatorPositionIndex) when IndicatorPositionIndex >= 0 && IndicatorPositionIndex < IndicatorAnchors.Length =>
-            settings with { IndicatorAnchor = IndicatorAnchors[IndicatorPositionIndex] },
-        nameof(AutoExportContentIndex) when AutoExportContentIndex >= 0 =>
-            settings with { AutoExportMarkdownContent = AutoExportContents[Math.Clamp(AutoExportContentIndex, 0, AutoExportContents.Length - 1)] },
-        nameof(PasteShortcutIndex) when PasteShortcutIndex >= 0 =>
-            settings with { PasteShortcut = PasteShortcuts[Math.Clamp(PasteShortcutIndex, 0, PasteShortcuts.Length - 1)] },
-        nameof(PauseMediaDuringDictation) => settings with { PauseMediaDuringDictation = PauseMediaDuringDictation },
-        nameof(MuteAudioDuringDictation) => settings with { MuteAudioDuringDictation = MuteAudioDuringDictation },
         nameof(RecordingFormatIndex) when RecordingFormatIndex >= 0 =>
             settings with { MeetingRecordingFormat = RecordingFormatIndex == 1 ? "m4a" : "wav" },
         nameof(MeetingSummaryRetryCount) => settings with { MeetingSummaryRetryCount = MeetingSummaryRetryPolicy.Clamp(MeetingSummaryRetryCount) },
@@ -714,22 +821,29 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         UserName = settings.UserName;
         OpenDashboardOnLaunch = settings.OpenDashboardOnLaunch;
         AutoMeetingDetectionEnabled = settings.AutoMeetingDetectionEnabled;
-        SaveMeetingRecordings = settings.SaveMeetingRecordings;
         DiarizeMicrophoneAudio = settings.DiarizeMicrophoneAudio;
         EnableBufferedLiveDictation = settings.EnableBufferedLiveDictation;
         var savedLimit = MeetingSummaryOutputPolicy.NormalizedLimit(settings.MeetingSummaryMaxOutputTokens);
         _summaryOutputLimitValues = [0, .. MeetingSummaryOutputPolicy.Presets.Append(savedLimit ?? 0).Where(v => v > 0).Distinct().Order()];
         SummaryOutputLimits = BoundLists.Same(SummaryOutputLimits, [.. _summaryOutputLimitValues.Select(v => v == 0 ? "No added limit (default)" : $"{v:N0} tokens")]);
         SummaryOutputLimitIndex = Math.Max(0, Array.IndexOf(_summaryOutputLimitValues, savedLimit ?? 0));
+        var muted = new HashSet<string>(settings.MutedMeetingDetectionApps ?? [], StringComparer.OrdinalIgnoreCase);
+        foreach (var app in MutedDetectionApps) app.IsMuted = muted.Contains(app.Id);
+        var recordingPolicy = MeetingRecordingSavePolicies.Resolve(settings);
+        SelectedMeetingRecordingSavePolicy = MeetingRecordingSavePolicyChoices.First(choice => choice.Id == recordingPolicy);
         AutoExportMarkdownEnabled = settings.AutoExportMarkdownEnabled;
         AutoExportMarkdownDirectory = settings.AutoExportMarkdownDirectory;
-        AutoExportPdfEnabled = settings.AutoExportPdfEnabled;
+        SelectedAutoExportContent = AutoExportContentChoices.FirstOrDefault(choice => choice.Id == settings.AutoExportMarkdownContent)
+            ?? AutoExportContentChoices[0];
+        var autoExportFormat = AutoExportFileFormats.Resolve(settings);
+        SelectedAutoExportFileFormat = AutoExportFileFormatChoices.First(choice => choice.Id == autoExportFormat);
         PostMeetingHookEnabled = settings.PostMeetingHookEnabled;
         PostMeetingHookExecutablePath = settings.PostMeetingHookExecutablePath;
         PostMeetingHookTimeoutSeconds = settings.PostMeetingHookTimeoutSeconds;
         MeetingTemplates = MeetingSummaryService.BuiltInTemplateNames.Concat(_library.LoadMeetingTemplates().Select(item => item.Name)).Distinct().ToList();
         MeetingSummaryTemplate = MeetingSummaryService.NormalizeTemplateName(settings.MeetingSummaryTemplate);
         RemoveFillerWords = settings.RemoveFillerWords;
+        EnableDictionaryCorrectionPrompts = settings.EnableDictionaryCorrectionPrompts;
         EnableLocalCleanup = settings.EnableLocalCleanup;
         _cleanupPresets = CleanupPrompts.All(settings.CustomCleanupPrompts);
         OnPropertyChanged(nameof(CleanupPresetNames));
@@ -737,13 +851,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         CleanupPresetIndex = Math.Max(0, _cleanupPresets.ToList().FindIndex(preset => preset.Id == settings.ActiveCleanupPromptId));
         EnableAppContext = settings.EnableAppContext;
         EnableDictationOcrContext = settings.EnableDictationOcrContext;
-        var anchor = Array.IndexOf(IndicatorAnchors, settings.IndicatorAnchor);
-        IndicatorPositions = anchor < 0 ? [.. IndicatorAnchors, CustomIndicatorPosition] : IndicatorAnchors;
-        IndicatorPositionIndex = anchor < 0 ? IndicatorAnchors.Length : anchor;
-        AutoExportContentIndex = Math.Max(0, Array.IndexOf(AutoExportContents, settings.AutoExportMarkdownContent));
-        PasteShortcutIndex = Math.Max(0, Array.IndexOf(PasteShortcuts, settings.PasteShortcut));
-        PauseMediaDuringDictation = settings.PauseMediaDuringDictation;
-        MuteAudioDuringDictation = settings.MuteAudioDuringDictation;
         RecordingFormatIndex = settings.MeetingRecordingFormat == "m4a" ? 1 : 0;
         MeetingSummaryRetryCount = MeetingSummaryRetryPolicy.Clamp(settings.MeetingSummaryRetryCount);
         _computerUseEffort = settings.ComputerUseReasoningEffort;
@@ -751,17 +858,29 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         ShowComputerUseEfforts();
         ComputerUseTimeoutSeconds = settings.ComputerUseTimeoutSeconds;
         ComputerUseSignedIn = _computerUse.ChatGpt.IsSignedIn;
+        PauseMediaDuringDictation = settings.PauseMediaDuringDictation;
+        MuteSystemAudioDuringDictation = settings.MuteSystemAudioDuringDictation;
+        ShowHotkeyOnFloatingIndicator = settings.ShowHotkeyOnFloatingIndicator;
+        DictationOutputModeIndex = DictationOutputModes.IsVoiceNote(settings) ? 1 : 0;
+        IsHoldToTalk = !DictationRecordingModes.IsToggleActive(settings);
         ComputerUseEnabled = settings.ComputerUseEnabled;
+        _fillingAnalyticsChoice = true;
+        try { ShareUsageAnalytics = settings.ShareUsageAnalytics; }
+        finally { _fillingAnalyticsChoice = false; }
         ShowFloatingIndicator = settings.ShowFloatingIndicator;
         SoundEnabled = settings.SoundEnabled;
         ShowLiveWaveformOnHover = settings.ShowLiveWaveformOnHover;
         HotkeyTriggerThresholdMs = settings.HotkeyTriggerThresholdMs;
+        PasteShortcutIndex = PasteShortcuts.All.ToList().IndexOf(PasteShortcuts.Normalize(settings.PasteShortcut));
         Hotkey = settings.Hotkey;
         ThemeIndex = settings.Theme.Trim().ToLowerInvariant() switch { "light" => 1, "dark" => 2, _ => 0 };
         IndicatorStyleIndex = settings.IndicatorStyle == "minimal" ? 1 : 0;
+        IndicatorPositionChoices = FloatingIndicatorLayout.PositionChoices(settings);
+        IndicatorPosition = FloatingIndicatorLayout.PositionChoice(settings);
         RecordingColorIndex = Array.FindIndex(RecordingColors, color => color.Hex == settings.RecordingColorHex);
-        Microphones = new[] { "Automatic" }.Concat(_dictation.ListMicrophones()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        SelectedMicrophone = string.IsNullOrWhiteSpace(settings.MicrophoneName) ? "Automatic" : settings.MicrophoneName;
+        Microphones = MicrophoneChoices.PickerRows(_dictation.ListMicrophones());
+        SelectedMicrophone = MicrophoneChoices.PickerRow(settings.MicrophoneName);
+        SelectedMeetingMicrophone = MicrophoneChoices.PickerRow(settings.MeetingMicrophoneName);
         // macOS lists only installed models; the Models page owns downloads. The saved selections
         // stay listed so the picker never shows blank (dictation then fails closed with guidance).
         DictationModels = TranscriptionModelCatalog.Models
@@ -804,7 +923,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private async Task TestMicrophoneAsync()
     {
         MicrophoneProbeResult probe;
-        try { probe = await _microphone.ProbeAsync(SelectedMicrophone == "Automatic" ? null : SelectedMicrophone); }
+        try { probe = await _microphone.ProbeAsync(MicrophoneChoices.Normalize(SelectedMicrophone)); }
         catch (Exception exception) { ShowStatus($"Microphone test failed: {exception.Message}", true); return; }
         AssignPermissions(WindowsPermissionStatus.Build(
             true,
@@ -861,7 +980,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         try
         {
             var live = string.IsNullOrWhiteSpace(SelectedLiveModel) ? "Off" : SelectedLiveModel;
-            var microphone = string.IsNullOrWhiteSpace(SelectedMicrophone) ? "Automatic" : SelectedMicrophone;
+            var microphone = string.IsNullOrWhiteSpace(SelectedMicrophone) ? MicrophoneChoices.Automatic : SelectedMicrophone;
+            var meetingMicrophone = string.IsNullOrWhiteSpace(SelectedMeetingMicrophone) ? MicrophoneChoices.Automatic : SelectedMeetingMicrophone;
             var dictation = SelectedDictationModel;
             var meeting = SelectedMeetingModel;
             var template = MeetingSummaryService.NormalizeTemplateName(MeetingSummaryTemplate);
@@ -869,8 +989,12 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             var dictationProvider = SelectedDictationProvider;
             var openAIDictationModel = SelectedOpenAIDictationModel;
             var anthropicModel = SelectedAnthropicModel;
+            var indicatorPosition = IndicatorPosition;
+            IndicatorPosition = "";
+            IndicatorPosition = IndicatorPositionChoices.Contains(indicatorPosition) ? indicatorPosition : "Middle Right";
             SelectedLiveModel = "";
             SelectedMicrophone = "";
+            SelectedMeetingMicrophone = "";
             SelectedDictationModel = "";
             SelectedMeetingModel = "";
             MeetingSummaryTemplate = "";
@@ -879,7 +1003,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             SelectedOpenAIDictationModel = null;
             SelectedAnthropicModel = null;
             SelectedLiveModel = LiveModels.Contains(live) ? live : "Off";
-            SelectedMicrophone = Microphones.Contains(microphone) ? microphone : "Automatic";
+            SelectedMicrophone = Microphones.Contains(microphone) ? microphone : MicrophoneChoices.Automatic;
+            SelectedMeetingMicrophone = Microphones.Contains(meetingMicrophone) ? meetingMicrophone : MicrophoneChoices.Automatic;
             if (!string.IsNullOrWhiteSpace(dictation)) SelectedDictationModel = dictation;
             if (!string.IsNullOrWhiteSpace(meeting)) SelectedMeetingModel = meeting;
             MeetingSummaryTemplate = MeetingTemplates.Contains(template)
@@ -923,7 +1048,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     {
         try
         {
-            var probe = await _microphone.ProbeAsync(SelectedMicrophone == "Automatic" ? null : SelectedMicrophone);
+            var probe = await _microphone.ProbeAsync(MicrophoneChoices.Normalize(SelectedMicrophone));
             AssignPermissions(WindowsPermissionStatus.Build(
                 true,
                 probe.Captured,
@@ -985,6 +1110,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string ChatGptAccountStatus { get; private set; } = "Not signed in";
     [ObservableProperty] public partial string ClaudeCodeAccountStatus { get; private set; } = "Checking Claude Code…";
 
+    /// <summary>True once the last check found Claude Code installed and signed in.</summary>
+    [ObservableProperty] public partial bool IsClaudeCodeConnected { get; private set; }
+
     public bool IsChatGptSignedOut => !IsChatGptSignedIn;
 
     private CancellationTokenSource? _chatGptSignIn;
@@ -1033,8 +1161,10 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private async Task CheckClaudeCodeAsync()
     {
         ClaudeCodeAccountStatus = "Checking Claude Code…";
+        IsClaudeCodeConnected = false;
         var path = ClaudeCodeExecutablePath;
         var status = await Task.Run(() => ClaudeCodeSummarizer.CheckStatusAsync(path));
+        IsClaudeCodeConnected = status == ClaudeCodeStatus.SignedIn;
         ClaudeCodeAccountStatus = status switch
         {
             ClaudeCodeStatus.SignedIn => "Connected to Claude Code",
@@ -1091,8 +1221,13 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     public bool IsDictationHosted => DictationProviders.IsHosted(SelectedDictationProvider?.Id);
     public bool ShowOpenAIDictationSettings => SelectedDictationProvider?.Id == DictationProviders.OpenAI;
     public bool ShowOpenRouterDictationSettings => SelectedDictationProvider?.Id == DictationProviders.OpenRouter;
+    // Hosted text is delivered as it came (WinUiDictationContext.StopAsync), so the cleanup settings
+    // below do not touch it; the row says so rather than letting them look broken.
     public string DictationDisclosure =>
-        DictationProviders.Disclosure(SelectedDictationProvider?.Id, IsFallbackModelInstalled);
+        DictationProviders.Disclosure(SelectedDictationProvider?.Id, IsFallbackModelInstalled) +
+        (IsDictationHosted
+            ? $" Text from {DictationProviders.Label(SelectedDictationProvider?.Id)} is pasted as it comes: filler removal, cleanup and your dictionary are not applied."
+            : "");
     public string DictationModelRowTitle => IsDictationHosted ? "Fallback model" : "Dictation model";
     public string DictationModelHelp => IsFallbackModelInstalled
         ? $"Used on this PC if {DictationProviders.Label(SelectedDictationProvider?.Id)} transcription fails."
@@ -1177,6 +1312,14 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
 }
 
 /// <summary>An id with the label a picker shows for it.</summary>
+/// <summary>One checkbox under "Don't notify me when a call is detected in these apps:".</summary>
+public sealed partial class MutedDetectionAppOption(string id, string name) : ObservableObject
+{
+    public string Id { get; } = id;
+    public string Name { get; } = name;
+    [ObservableProperty] public partial bool IsMuted { get; set; }
+}
+
 public sealed record SettingsChoice(string Id, string Label)
 {
     public override string ToString() => Label;

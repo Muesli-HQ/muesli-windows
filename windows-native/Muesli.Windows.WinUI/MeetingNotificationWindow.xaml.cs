@@ -127,7 +127,6 @@ public sealed partial class MeetingNotificationWindow : Window
         DismissButton.PointerExited += OnHoverExit;
 
         SingleActionButton.Click += (_, _) => PerformAction(_request.SingleAction);
-        SecondaryActionButton.Click += (_, _) => PerformAction(MeetingNotificationAction.Ignore);
         PrimaryJoinButton.Click += (_, _) => PerformAction(ResolvedArmedAction());
         ChevronButton.Click += (_, _) => { /* Flyout opens automatically */ };
         DismissButton.Click += (_, _) => BeginClose(MeetingNotificationOutcome.Dismissed, invokeDismiss: true, invokeAutoDismiss: false);
@@ -258,7 +257,9 @@ public sealed partial class MeetingNotificationWindow : Window
         PlatformGlyph.Foreground = AccentBrush(_request.AccentHex, 0xFF);
         PlatformShortLabel.Foreground = AccentBrush(_request.AccentHex, 0xFF);
 
+        // A notice that is not about a call app ("Transcription complete") has no badge, as on macOS.
         var hasIcon = !string.IsNullOrEmpty(_request.Glyph);
+        PlatformBadge.Visibility = hasIcon ? Visibility.Visible : Visibility.Collapsed;
         var textX = MeetingNotificationLayout.TextX(hasIcon);
 
         var titleWidth = MeasureTextDip(_request.Title, 13, semibold: true);
@@ -285,23 +286,11 @@ public sealed partial class MeetingNotificationWindow : Window
             SplitHost.Visibility = Visibility.Collapsed;
             SingleActionButton.Visibility = Visibility.Visible;
             SingleActionText.Text = _request.ActionLabel;
-            if (_request.HasSecondaryAction)
-            {
-                // Two half-width buttons share the single action's slot: secondary, then primary.
-                var half = (MeetingNotificationLayout.SplitButtonWidth - 6) / 2;
-                SingleActionButton.Width = half;
-                SecondaryActionButton.Width = half;
-                SecondaryActionButton.Visibility = Visibility.Visible;
-                SecondaryActionText.Text = _request.SecondaryActionLabel;
-            }
         }
 
         Canvas.SetLeft(TitleText, textX);
         Canvas.SetLeft(SubtitleText, textX);
-        var actionX = MeetingNotificationLayout.SingleActionButtonX(_cardWidth);
-        Canvas.SetLeft(SecondaryActionButton, actionX);
-        Canvas.SetLeft(SingleActionButton, _request.HasSecondaryAction ? actionX + SecondaryActionButton.Width + 6 : actionX);
-        Canvas.SetTop(SecondaryActionButton, MeetingNotificationLayout.ActionTop);
+        Canvas.SetLeft(SingleActionButton, MeetingNotificationLayout.SingleActionButtonX(_cardWidth));
         Canvas.SetLeft(SplitHost, MeetingNotificationLayout.SplitButtonX(_cardWidth));
         Canvas.SetTop(SingleActionButton, MeetingNotificationLayout.ActionTop);
         Canvas.SetTop(SplitHost, MeetingNotificationLayout.ActionTop);
@@ -351,11 +340,9 @@ public sealed partial class MeetingNotificationWindow : Window
     private void ApplyAccessibility()
     {
         AutomationProperties.SetAutomationId(Root, "MeetingNotificationWindow");
-        AutomationProperties.SetName(Root, _request.Kind == MeetingNotificationKind.DictionarySuggestion
-            ? $"{_request.Title} {_request.Subtitle}"
-            : $"Meeting detected. {_request.Title}. {_request.Subtitle}");
-        AutomationProperties.SetAutomationId(SecondaryActionButton, "MeetingNotificationSecondaryAction");
-        AutomationProperties.SetName(SecondaryActionButton, _request.SecondaryActionLabel ?? "");
+        // The title already says what the notice is ("Meeting detected", "Transcription complete",
+        // "Meeting signal lost"); prefixing "Meeting detected" would misreport the other kinds.
+        AutomationProperties.SetName(Root, $"{_request.Title}. {_request.Subtitle}");
         AutomationProperties.SetAutomationId(TitleText, "MeetingNotificationTitle");
         AutomationProperties.SetName(TitleText, _request.Title);
         AutomationProperties.SetAutomationId(SubtitleText, "MeetingNotificationSubtitle");
@@ -391,9 +378,6 @@ public sealed partial class MeetingNotificationWindow : Window
         PrimaryJoinButton.Background = highlight;
         ChevronButton.Background = highlight;
         SingleActionText.Foreground = highlightText;
-        SecondaryActionButton.Background = window;
-        SecondaryActionButton.BorderBrush = text;
-        SecondaryActionText.Foreground = text;
         PrimaryJoinText.Foreground = highlightText;
         ChevronGlyph.Foreground = highlightText;
         PlatformBadge.Background = highlight;

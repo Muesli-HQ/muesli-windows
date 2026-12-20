@@ -4,181 +4,175 @@ namespace Muesli.Windows.Tests;
 
 /// <summary>
 /// AUTO-01: automatic PDF export shares the Markdown exporter's atomic, collision-safe,
-/// manifest-backed machinery and honors the EXP-01 QuestPDF release gate.
+/// manifest-backed machinery.
 /// </summary>
 
-// Both classes flip the static PDF gate; running them in parallel made each see the other's value.
-[Collection("PdfExportGate")]
 public sealed class AutoPdfExportTests
 {
-    [Fact]
-    public void SettingsMapIntoLmStudioAndPdfAutomationOptions()
+    [Theory]
+    [InlineData("markdown", true, false)]
+    [InlineData("pdf", false, true)]
+    [InlineData("markdown_and_pdf", true, true)]
+    public void AutoExportMeetingsWritesTheChosenFileFormats(string format, bool markdown, bool pdf)
+    {
+        var options = PostMeetingAutomationOptions.FromSettings(new MuesliSettings
+        {
+            AutoExportMarkdownEnabled = true,
+            AutoExportFileFormat = format,
+            AutoExportMarkdownDirectory = @"C:\exports"
+        });
+
+        Assert.Equal(markdown, options.AutoExportEnabled);
+        Assert.Equal(pdf, options.AutoExportPdfEnabled);
+        Assert.Equal(@"C:\exports", options.AutoExportDirectory);
+    }
+
+    [Theory]
+    [InlineData("markdown")]
+    [InlineData("pdf")]
+    [InlineData("markdown_and_pdf")]
+    public void NothingIsExportedWhileAutoExportMeetingsIsOff(string format)
     {
         var options = PostMeetingAutomationOptions.FromSettings(new MuesliSettings
         {
             AutoExportMarkdownEnabled = false,
             AutoExportPdfEnabled = true,
-            AutoExportMarkdownDirectory = @"C:\exports"
+            AutoExportFileFormat = format
         });
 
         Assert.False(options.AutoExportEnabled);
-        Assert.True(options.AutoExportPdfEnabled);
-        Assert.Equal(@"C:\exports", options.AutoExportDirectory);
+        Assert.False(options.AutoExportPdfEnabled);
+    }
+
+    [Theory]
+    [InlineData(false, "markdown")]
+    [InlineData(true, "markdown_and_pdf")]
+    public void SettingsFromBeforeTheFormatPickerKeepTheirPdfChoice(bool legacyPdf, string expected)
+    {
+        var settings = new MuesliSettings { AutoExportMarkdownEnabled = true, AutoExportPdfEnabled = legacyPdf };
+
+        Assert.Null(settings.AutoExportFileFormat);
+        Assert.Equal(expected, AutoExportFileFormats.Resolve(settings));
     }
 
     [Fact]
-    public async Task PdfAutoExportFailsClosedWhileTheReleaseGateIsClosed()
+    public void TheFileFormatSurvivesASaveAndLoad()
     {
-        var original = MeetingDocumentWriter.PdfExportApproved;
-        MeetingDocumentWriter.PdfExportApproved = false;
-        try
-        {
-            using var directory = new TestDirectory();
+        using var directory = new TestDirectory();
+        var store = new SettingsStore(Path.Combine(directory.Path, "settings.json"), new InMemorySecretStore());
+        store.Save(store.Load() with { AutoExportFileFormat = AutoExportFileFormats.Pdf, AutoExportMarkdownContent = "transcript" });
 
-            var result = await new PostMeetingAutomationService().RunAsync(
-                Meeting("closed-gate"),
-                Options(directory.Path),
-                PostMeetingCompletionEvent.RecordingCompleted);
+        var loaded = store.Load();
 
-            Assert.Equal(PostMeetingAutomationStatus.Failed, result.Status);
-            var pdf = Assert.IsType<PostMeetingExportDiagnostic>(result.PdfExport);
-            Assert.True(pdf.Requested);
-            Assert.False(pdf.Completed);
-            Assert.Contains("EXP-01", pdf.Error, StringComparison.Ordinal);
-            // Fail closed before any directory or file is created.
-            Assert.Empty(Directory.GetFileSystemEntries(directory.Path));
-        }
-        finally
+        Assert.Equal(AutoExportFileFormats.Pdf, AutoExportFileFormats.Resolve(loaded));
+        Assert.Equal("transcript", loaded.AutoExportMarkdownContent);
+    }
+
+    [Theory]
+    [InlineData(MeetingExportMode.Notes, "Decisions", "## Raw Transcript")]
+    [InlineData(MeetingExportMode.Transcript, "## Raw Transcript", "Decisions")]
+    public void NotesAndTranscriptExportsCarryOnlyTheirOwnDocument(MeetingExportMode mode, string present, string absent)
+    {
+        var markdown = MeetingExportFormatter.BuildMarkdown(Meeting("separate") with
         {
-            MeetingDocumentWriter.PdfExportApproved = original;
-        }
+            Summary = "## Decisions\n- Ship it",
+            Transcript = "[10:00:00] You: hello"
+        }, mode);
+
+        Assert.Contains("# Release sync", markdown);
+        Assert.Contains(present, markdown);
+        Assert.DoesNotContain(absent, markdown);
     }
 
     [Fact]
-    public async Task ApprovedPdfAutoExportPublishesARealAtomicPdf()
+    public async Task PdfAutoExportPublishesARealAtomicPdf()
     {
-        var original = MeetingDocumentWriter.PdfExportApproved;
-        MeetingDocumentWriter.PdfExportApproved = true;
-        try
-        {
-            using var directory = new TestDirectory();
+        using var directory = new TestDirectory();
 
-            var result = await new PostMeetingAutomationService().RunAsync(
-                Meeting("approved"),
-                Options(directory.Path),
-                PostMeetingCompletionEvent.RecordingCompleted);
+        var result = await new PostMeetingAutomationService().RunAsync(
+            Meeting("approved"),
+            Options(directory.Path),
+            PostMeetingCompletionEvent.RecordingCompleted);
 
-            var pdf = Assert.IsType<PostMeetingExportDiagnostic>(result.PdfExport);
-            Assert.True(pdf.Completed, pdf.Error);
-            Assert.Equal(PostMeetingAutomationStatus.Succeeded, result.Status);
-            Assert.Equal(AutomationDestinationOwnership.UserSelectedDestination, pdf.DestinationOwnership);
-            Assert.False(result.Export.Requested);
+        var pdf = Assert.IsType<PostMeetingExportDiagnostic>(result.PdfExport);
+        Assert.True(pdf.Completed, pdf.Error);
+        Assert.Equal(PostMeetingAutomationStatus.Succeeded, result.Status);
+        Assert.Equal(AutomationDestinationOwnership.UserSelectedDestination, pdf.DestinationOwnership);
+        Assert.False(result.Export.Requested);
 
-            var files = Directory.GetFiles(directory.Path, "*.pdf");
-            var path = Assert.Single(files);
-            Assert.Equal(path, pdf.DestinationPath);
-            var bytes = File.ReadAllBytes(path);
-            Assert.True(bytes.Length > 1000, $"PDF was only {bytes.Length} bytes.");
-            Assert.Equal("%PDF-", Encoding.ASCII.GetString(bytes, 0, 5));
-            Assert.Empty(Directory.GetFiles(directory.Path, "*.tmp"));
-            Assert.True(Directory.Exists(Path.Combine(directory.Path, ".muesli-automation")));
-        }
-        finally
-        {
-            MeetingDocumentWriter.PdfExportApproved = original;
-        }
+        var files = Directory.GetFiles(directory.Path, "*.pdf");
+        var path = Assert.Single(files);
+        Assert.Equal(path, pdf.DestinationPath);
+        var bytes = File.ReadAllBytes(path);
+        Assert.True(bytes.Length > 1000, $"PDF was only {bytes.Length} bytes.");
+        Assert.Equal("%PDF-", Encoding.ASCII.GetString(bytes, 0, 5));
+        Assert.Empty(Directory.GetFiles(directory.Path, "*.tmp"));
+        Assert.True(Directory.Exists(Path.Combine(directory.Path, ".muesli-automation")));
     }
 
     [Fact]
     public async Task MarkdownAndPdfAutoExportsPublishIndependentArtifacts()
     {
-        var original = MeetingDocumentWriter.PdfExportApproved;
-        MeetingDocumentWriter.PdfExportApproved = true;
-        try
-        {
-            using var directory = new TestDirectory();
+        using var directory = new TestDirectory();
 
-            var result = await new PostMeetingAutomationService().RunAsync(
-                Meeting("both"),
-                Options(directory.Path, markdown: true),
-                PostMeetingCompletionEvent.RecordingCompleted);
+        var result = await new PostMeetingAutomationService().RunAsync(
+            Meeting("both"),
+            Options(directory.Path, markdown: true),
+            PostMeetingCompletionEvent.RecordingCompleted);
 
-            Assert.Equal(PostMeetingAutomationStatus.Succeeded, result.Status);
-            Assert.True(result.Export.Completed);
-            Assert.True(result.PdfExport!.Completed);
-            Assert.Single(Directory.GetFiles(directory.Path, "*.md"));
-            Assert.Single(Directory.GetFiles(directory.Path, "*.pdf"));
-        }
-        finally
-        {
-            MeetingDocumentWriter.PdfExportApproved = original;
-        }
+        Assert.Equal(PostMeetingAutomationStatus.Succeeded, result.Status);
+        Assert.True(result.Export.Completed);
+        Assert.True(result.PdfExport!.Completed);
+        Assert.Single(Directory.GetFiles(directory.Path, "*.md"));
+        Assert.Single(Directory.GetFiles(directory.Path, "*.pdf"));
     }
 
     [Fact]
     public async Task PdfAutoExportNeverOverwritesAUserFileAndPublishesACollisionFreeCandidate()
     {
-        var original = MeetingDocumentWriter.PdfExportApproved;
-        MeetingDocumentWriter.PdfExportApproved = true;
-        try
-        {
-            using var directory = new TestDirectory();
-            var service = new PostMeetingAutomationService();
+        using var directory = new TestDirectory();
+        var service = new PostMeetingAutomationService();
 
-            var first = await service.RunAsync(
-                Meeting("collision-one"),
-                Options(directory.Path),
-                PostMeetingCompletionEvent.RecordingCompleted);
-            Assert.True(first.PdfExport!.Completed);
+        var first = await service.RunAsync(
+            Meeting("collision-one"),
+            Options(directory.Path),
+            PostMeetingCompletionEvent.RecordingCompleted);
+        Assert.True(first.PdfExport!.Completed);
 
-            // A second meeting with the same title produces the same suggested filename against a
-            // different control key, so the existing user-visible PDF must be left alone and a
-            // collision-free candidate published.
-            var second = await service.RunAsync(
-                Meeting("collision-two"),
-                Options(directory.Path),
-                PostMeetingCompletionEvent.RecordingCompleted);
+        // A second meeting with the same title produces the same suggested filename against a
+        // different control key, so the existing user-visible PDF must be left alone and a
+        // collision-free candidate published.
+        var second = await service.RunAsync(
+            Meeting("collision-two"),
+            Options(directory.Path),
+            PostMeetingCompletionEvent.RecordingCompleted);
 
-            Assert.True(second.PdfExport!.Completed, second.PdfExport.Error);
-            Assert.Equal(PostMeetingAutomationStatus.Succeeded, second.Status);
-            Assert.NotEqual(first.PdfExport.DestinationPath, second.PdfExport.DestinationPath);
-            Assert.Equal(2, Directory.GetFiles(directory.Path, "*.pdf").Length);
-        }
-        finally
-        {
-            MeetingDocumentWriter.PdfExportApproved = original;
-        }
+        Assert.True(second.PdfExport!.Completed, second.PdfExport.Error);
+        Assert.Equal(PostMeetingAutomationStatus.Succeeded, second.Status);
+        Assert.NotEqual(first.PdfExport.DestinationPath, second.PdfExport.DestinationPath);
+        Assert.Equal(2, Directory.GetFiles(directory.Path, "*.pdf").Length);
     }
 
     [Fact]
     public async Task UnchangedPdfAutoExportReusesTheManifestAndPublishesOnce()
     {
-        var original = MeetingDocumentWriter.PdfExportApproved;
-        MeetingDocumentWriter.PdfExportApproved = true;
-        try
-        {
-            using var directory = new TestDirectory();
-            var service = new PostMeetingAutomationService();
-            var meeting = Meeting("reuse");
+        using var directory = new TestDirectory();
+        var service = new PostMeetingAutomationService();
+        var meeting = Meeting("reuse");
 
-            var first = await service.RunAsync(
-                meeting, Options(directory.Path), PostMeetingCompletionEvent.RecordingCompleted);
-            Assert.True(first.PdfExport!.Completed);
+        var first = await service.RunAsync(
+            meeting, Options(directory.Path), PostMeetingCompletionEvent.RecordingCompleted);
+        Assert.True(first.PdfExport!.Completed);
 
-            await Task.Delay(1100); // Exercise reuse across QuestPDF's default metadata timestamp boundary.
-            var second = await service.RunAsync(
-                meeting with { AutomationResult = first },
-                Options(directory.Path),
-                PostMeetingCompletionEvent.RecordingCompleted);
+        await Task.Delay(1100); // A later run must still produce the same bytes, or the manifest would not match.
+        var second = await service.RunAsync(
+            meeting with { AutomationResult = first },
+            Options(directory.Path),
+            PostMeetingCompletionEvent.RecordingCompleted);
 
-            Assert.True(second.PdfExport!.Completed, second.PdfExport.Error);
-            Assert.Equal(first.PdfExport.DestinationPath, second.PdfExport.DestinationPath);
-            Assert.Single(Directory.GetFiles(directory.Path, "*.pdf"));
-        }
-        finally
-        {
-            MeetingDocumentWriter.PdfExportApproved = original;
-        }
+        Assert.True(second.PdfExport!.Completed, second.PdfExport.Error);
+        Assert.Equal(first.PdfExport.DestinationPath, second.PdfExport.DestinationPath);
+        Assert.Single(Directory.GetFiles(directory.Path, "*.pdf"));
     }
 
     private static PostMeetingAutomationOptions Options(string directory, bool markdown = false) => new()

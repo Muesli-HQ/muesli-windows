@@ -218,17 +218,19 @@ public sealed class WinUiShellQualificationTests
                          "ImportAudioButton",
                          "ManageMeetingTemplatesButton",
                          "MeetingsSort",
-                         "MeetingsTimeRange"
+                         "MeetingsTimeRange",
+                         "CreateMeetingFolderButton"
                      })
             {
                 session.RequireAutomationId(automationId);
             }
 
-            // macOS manages folders from the sidebar (create, rename, nest, delete), not from an
-            // editor on the meetings page.
+            // Folders are managed from the sidebar, as on macOS: the "+" there creates one and its
+            // context menu renames, nests, moves and deletes it. The Meetings page has no folder
+            // editor of its own.
             session.RequireAbsentAutomationId(
-                "MeetingFolderList",
-                "folders are managed from the sidebar, as on macOS.");
+                "MeetingFoldersExpander",
+                "the Meetings page no longer carries a folder editor.");
 
             // An empty profile has no active capture and nothing recoverable. Both panels must
             // stay collapsed rather than showing controls that would act on a session that does

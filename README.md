@@ -13,7 +13,7 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <a href="https://github.com/Muesli-HQ/muesli-windows/actions/workflows/windows-ci.yml"><img src="https://github.com/Muesli-HQ/muesli-windows/actions/workflows/windows-ci.yml/badge.svg" alt="Windows CI" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/status-0.3.0%20beta-orange" alt="0.3.0 beta" />
+  <img src="https://img.shields.io/badge/status-0.1.1%20beta-orange" alt="0.1.1 beta" />
 </p>
 
 <p align="center">
@@ -162,11 +162,11 @@ Dictation owns one warm recognizer. Recorded meetings and audio imports share an
 
 ## Repository Status
 
-Muesli for Windows is **0.3.0 beta**. Local development and unsigned packaging are available; signed public distribution and physical-device qualification remain active release work.
+Muesli for Windows is **0.1.1 beta**. Local development and unsigned packaging are available; signed public distribution and physical-device qualification remain active release work.
 
 - Updates are manual: Muesli does not check for, download, or install updates automatically.
 - Muesli does not pause or duck unrelated media while recording ("no interference").
-- Meetings export as Markdown or PDF (QuestPDF Community license; Muesli is open source).
+- Meetings export as Markdown or PDF. PDF is rendered in-app with DirectWrite and system fonts; no PDF library is bundled.
 - The Store publisher identity is reserved and recorded in `windows-native/store-identity.json`; public support/privacy URLs and certification are still outstanding. See the [Store release guide](docs/WINDOWS_STORE_RELEASE.md).
 
 ### Current limitations
@@ -226,7 +226,7 @@ Muesli is built around local-only processing. Concretely:
 - **Microphone is only active during dictation or meeting recording.** While you hold the dictation hotkey, or while a meeting recording is running, the WASAPI capture stream is open. At every other moment it is closed.
 - **System audio loopback is opt-in per meeting.** Loopback (the "other side" of a Zoom / Teams / Meet call) only starts after you explicitly click **Join & Record** on the meeting-detection toast. No silent background capture.
 - **The global keyboard hook only inspects key codes.** Muesli installs a `WH_KEYBOARD_LL` hook so the dictation hotkey works in any app. The hook checks whether the pressed key matches your configured shortcut and nothing else — no keystroke content is logged, transmitted, or stored anywhere.
-- **Crash reporting is opt-in and off by default.** If you toggle it on (during onboarding or in About → Privacy), stack traces and the app version are sent to Sentry; transcripts, recordings, file paths, and your Windows username are scrubbed before send.
+- **Anonymous usage analytics are on by default in released builds.** TelemetryDeck receives a small fixed set of feature usage events (app launched, setup finished, and the outcome of a dictation, meeting recording or media import), never audio, text, titles or file paths. Builds made from source send none. You can turn them off in **Settings → General → Share usage analytics**. [Windows privacy details](docs/WINDOWS_PRIVACY.md)
 - **Local storage paths.** Settings and history live in `%APPDATA%\muesli\`. Model weights cache to `%USERPROFILE%\.cache\muesli\`. Captured audio files live in `%APPDATA%\muesli\captures\`. Nothing leaves these locations unless you ask it to.
 - **Cloud meeting summaries require your own keys.** OpenAI / OpenRouter summary providers are only used when you enter your own API key in Settings. The default summary provider runs locally.
 

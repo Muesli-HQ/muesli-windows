@@ -307,8 +307,8 @@ public static class Win32Desktop
     /// <summary>Copies the on-screen pixels of a rectangle (the window must be visible).</summary>
     public static Bitmap CaptureScreen(CuaRect frame)
     {
-        var virtualScreen = System.Windows.Forms.SystemInformation.VirtualScreen;
-        var area = Rectangle.Intersect(virtualScreen,
+        var screen = Muesli.Windows.Services.VirtualScreenMetrics.Bounds();
+        var area = Rectangle.Intersect(new Rectangle(screen.Left, screen.Top, screen.Width, screen.Height),
             new Rectangle((int)frame.X, (int)frame.Y, (int)frame.Width, (int)frame.Height));
         if (area.Width <= 0 || area.Height <= 0) throw new InvalidOperationException("The window is off screen.");
         var bitmap = new Bitmap(area.Width, area.Height);

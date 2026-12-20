@@ -91,10 +91,9 @@ public sealed class NativeWindowActivationAdapter : IWindowActivationAdapter, IW
     private static extern bool CloseHandle(IntPtr handle);
 }
 
-/// <param name="pasteShortcut">The saved paste keys; some terminals paste only with Ctrl+Shift+V or Shift+Insert.</param>
-public sealed class NativeKeyboardInputAdapter(Func<string>? pasteShortcut = null) : IKeyboardInputAdapter
+public sealed class NativeKeyboardInputAdapter : IKeyboardInputAdapter
 {
-    public bool SendPasteShortcut() => WindowsInputInterop.SendPaste(pasteShortcut?.Invoke());
+    public bool SendPasteShortcut(PasteChord chord) => WindowsInputInterop.SendPasteChord(chord);
 
     public TextInputResult SendText(string text) => WindowsInputInterop.SendUnicodeText(text);
 }
@@ -105,6 +104,7 @@ internal static class WindowsInputInterop
     private const uint KeyeventfKeyup = 0x0002;
     private const uint KeyeventfUnicode = 0x0004;
     private const ushort VkControl = 0x11;
+    private const ushort VkC = 0x43;
     private const ushort VkV = 0x56;
     private const ushort VkShift = 0x10;
     private const ushort VkInsert = 0x2D;
@@ -113,39 +113,33 @@ internal static class WindowsInputInterop
     private const int UnicodeTextBatchLength = 256;
 
     /// <summary>Ctrl+C, for apps that expose no UI Automation text selection.</summary>
-    internal static bool SendCopy()
+    internal static bool SendCopy() => SendChord([VkControl], VkC, 0);
+
+    /// <summary>
+    /// Presses and releases the chord as one input batch: modifiers down, key down, key up,
+    /// modifiers up in reverse. Insert is an extended key; without the flag Windows reads it as
+    /// numpad 0 when Num Lock is on.
+    /// </summary>
+    internal static bool SendPasteChord(PasteChord chord)
     {
-        const ushort vkC = 0x43;
-        var inputs = new[]
+        var (modifiers, key, keyFlags) = chord switch
         {
-            KeyboardInput(VkControl, 0), KeyboardInput(vkC, 0),
-            KeyboardInput(vkC, KeyeventfKeyup), KeyboardInput(VkControl, KeyeventfKeyup)
+            PasteChord.CtrlShiftV => (new[] { VkControl, VkShift }, VkV, 0u),
+            PasteChord.ShiftInsert => (new[] { VkShift }, VkInsert, KeyeventfExtendedKey),
+            _ => (new[] { VkControl }, VkV, 0u)
         };
-        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) == inputs.Length;
+        return SendChord(modifiers, key, keyFlags);
     }
 
-    internal static bool SendPaste(string? shortcut)
+    private static bool SendChord(ushort[] modifiers, ushort key, uint keyFlags)
     {
-        var inputs = shortcut switch
-        {
-            "ctrl-shift-v" => new[]
-            {
-                KeyboardInput(VkControl, 0), KeyboardInput(VkShift, 0), KeyboardInput(VkV, 0),
-                KeyboardInput(VkV, KeyeventfKeyup), KeyboardInput(VkShift, KeyeventfKeyup), KeyboardInput(VkControl, KeyeventfKeyup)
-            },
-            // Insert is an extended key; without the flag Windows reads it as numpad 0.
-            "shift-insert" => new[]
-            {
-                KeyboardInput(VkShift, 0), KeyboardInput(VkInsert, KeyeventfExtendedKey),
-                KeyboardInput(VkInsert, KeyeventfExtendedKey | KeyeventfKeyup), KeyboardInput(VkShift, KeyeventfKeyup)
-            },
-            _ => new[]
-            {
-                KeyboardInput(VkControl, 0), KeyboardInput(VkV, 0),
-                KeyboardInput(VkV, KeyeventfKeyup), KeyboardInput(VkControl, KeyeventfKeyup)
-            }
-        };
-        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) == inputs.Length;
+        var inputs = new List<Input>();
+        inputs.AddRange(modifiers.Select(modifier => KeyboardInput(modifier, 0)));
+        inputs.Add(KeyboardInput(key, keyFlags));
+        inputs.Add(KeyboardInput(key, keyFlags | KeyeventfKeyup));
+        inputs.AddRange(modifiers.Reverse().Select(modifier => KeyboardInput(modifier, KeyeventfKeyup)));
+        var batch = inputs.ToArray();
+        return SendInput((uint)batch.Length, batch, Marshal.SizeOf<Input>()) == batch.Length;
     }
 
     internal static TextInputResult SendUnicodeText(string text)
@@ -241,7 +235,7 @@ internal static class WindowsInputInterop
                 ScanCode = 0,
                 Flags = flags,
                 Time = 0,
-                ExtraInfo = UIntPtr.Zero
+                ExtraInfo = MuesliInjectedInput.Marker
             }
         }
     };
@@ -257,7 +251,7 @@ internal static class WindowsInputInterop
                 ScanCode = character,
                 Flags = flags | KeyeventfUnicode,
                 Time = 0,
-                ExtraInfo = UIntPtr.Zero
+                ExtraInfo = MuesliInjectedInput.Marker
             }
         }
     };

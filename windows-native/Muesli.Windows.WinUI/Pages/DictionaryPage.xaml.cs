@@ -12,7 +12,7 @@ namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class DictionaryPage : Page
 {
-    public DictionaryPageViewModel ViewModel { get; } = new(App.Library, App.Settings, App.FilePickers, App.Dialogs, App.DictionarySuggestions);
+    public DictionaryPageViewModel ViewModel { get; } = new(App.Library, App.Settings, App.FilePickers, App.Dialogs);
 
     /// <summary>Per-row threshold drafts, keyed by entry id, until the row is saved.</summary>
     private readonly Dictionary<string, double> _thresholdDrafts = new(StringComparer.Ordinal);
@@ -27,17 +27,20 @@ public sealed partial class DictionaryPage : Page
             if (args.PropertyName == nameof(ViewModel.Items)) _thresholdDrafts.Clear();
             UpdateState();
         };
-        // A post-paste prompt or the switch elsewhere changes the suggestions while this page is open.
-        Loaded += (_, _) => App.Settings.Changed += OnSettingsChanged;
-        Unloaded += (_, _) => App.Settings.Changed -= OnSettingsChanged;
         Loaded += (_, _) =>
         {
             ViewModel.Load();
             ApplyResponsiveLayout(ActualWidth);
             UpdateState();
+            App.Settings.Changed += OnSettingsChanged;
         };
+        Unloaded += (_, _) => App.Settings.Changed -= OnSettingsChanged;
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
     }
+
+    /// <summary>A suggestion saved by the correction monitor shows up while this page is open.</summary>
+    private void OnSettingsChanged(object? sender, MuesliSettings settings) =>
+        DispatcherQueue.TryEnqueue(() => ViewModel.RefreshSuggestions(settings));
 
     public static double MinimumThreshold => DictionaryCorrectionService.MinimumThreshold;
 
@@ -57,9 +60,6 @@ public sealed partial class DictionaryPage : Page
         SuggestionPanel.Visibility = ViewModel.HasSuggestions ? Visibility.Visible : Visibility.Collapsed;
         StatusBar.Severity = InfoBarSeverity.Error;
     }
-
-    private void OnSettingsChanged(object? sender, MuesliSettings settings) =>
-        DispatcherQueue.TryEnqueue(ViewModel.Reload);
 
     private void SetAdding(bool adding)
     {

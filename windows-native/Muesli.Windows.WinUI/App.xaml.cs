@@ -10,6 +10,7 @@ using Muesli.Windows.Core.Services;
 using Muesli.Windows.WinUI.Services;
 using Microsoft.Windows.AppLifecycle;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Persistence;
 using Muesli.Windows.Services.Text;
 
 namespace Muesli.Windows.WinUI;
@@ -76,8 +77,6 @@ public partial class App : Application
 
     public static WinUiDictationContext Dictation { get; private set; } = null!;
 
-    public static WinUiDictionarySuggestionService DictionarySuggestions { get; private set; } = null!;
-
     public static WinUiComputerUseContext ComputerUse { get; private set; } = null!;
     public static WinUiQuillContext Quill { get; private set; } = null!;
 
@@ -92,14 +91,23 @@ public partial class App : Application
 
     public static MeetingLiveTranscriptWindow LiveTranscript { get; private set; } = null!;
 
+    /// <summary>The global shortcut that starts or stops a meeting (off unless turned on in Shortcuts).</summary>
+    public static WinUiMeetingHotkey MeetingHotkey { get; private set; } = null!;
+
+    internal static TelemetryDeckClient? Telemetry { get; private set; }
+    private static readonly System.Net.Http.HttpClient TelemetryHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+
     private AppInstance? _mainInstance;
     private SingleInstanceCoordinator? _desktopInstance;
     private MeetingAutoStopTracker? _autoStop;
     private string _lastMeetingTranscript = "";
     private string? _signalLossPromptId;
     private bool _meetingWasLive;
+    private bool _meetingWasCapturing;
     private bool _ownAudioActive;
     private readonly HashSet<string> _repromptedMeetings = new(StringComparer.OrdinalIgnoreCase);
+    private PersistedMeeting? _pendingCompletedMeeting;
+    private DispatcherTimer? _completionRetry;
     private bool _exiting;
     private readonly AppLogService _log = new();
     private CotypistPipeServer? _cotypistServer;
@@ -127,6 +135,7 @@ public partial class App : Application
     private OnboardingWindow? _onboarding;
     private ComputerUseConfirmationWindow? _computerUseConfirmation;
     private WinUiMeetingNotificationService? _meetingNotifications;
+    private DictionarySuggestionPrompts? _dictionarySuggestions;
 
     /// <summary>
     /// The native window handle (HWND). Use for file pickers,
@@ -160,6 +169,29 @@ public partial class App : Application
         var disposition = _uiExceptionPolicy.Handle(eventArgs.Exception);
         eventArgs.Handled = disposition == UiExceptionDisposition.Recoverable;
     }
+
+    /// <summary>
+    /// Opens the library, or tells the user why it cannot be opened and returns null. Nothing else
+    /// in the app exists yet, so the explanation is a plain system dialog.
+    /// </summary>
+    private WinUiLibraryContext? OpenLibraryOrExplain(IMuesliProfilePaths profile)
+    {
+        try
+        {
+            return new WinUiLibraryContext(profile);
+        }
+        catch (LibraryUnavailableException unavailable)
+        {
+            _log.Error($"Library unavailable at startup. outcome={unavailable.Result.Outcome}");
+            const uint ok = 0x0, warning = 0x30, setForeground = 0x10000, topMost = 0x40000;
+            var title = MuesliDevSlot.Current is { } slot ? $"Muesli ({slot})" : "Muesli";
+            MessageBoxW(IntPtr.Zero, unavailable.Result.Message, title, ok | warning | setForeground | topMost);
+            return null;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
 
     private static void RequestFatalShutdown()
     {
@@ -221,7 +253,13 @@ public partial class App : Application
         // the application directory; falls back to the parity-tested managed implementation.
         TranscriptTextProcessingBootstrap.Initialize(_log.Info);
 
-        Library = new WinUiLibraryContext(MuesliProfilePaths.Current());
+        if (OpenLibraryOrExplain(MuesliProfilePaths.Current()) is not { } library)
+        {
+            _desktopInstance.Dispose();
+            Exit();
+            return;
+        }
+        Library = library;
         Settings = new WinUiSettingsContext(Library);
         // ChatGPT sign-in for meeting notes keeps its tokens in the Windows credential store.
         ChatGptAuthManager.Shared = new ChatGptAuthManager(new WindowsCredentialSecretStore(Library.Profile.RootDirectory));
@@ -229,6 +267,27 @@ public partial class App : Application
         // is created: the packaged CPU and the optional CUDA sherpa builds cannot be mixed inside
         // one process, so a provider change is applied on the next launch.
         var startupSettings = Settings.Load();
+        // The channel is stamped at build time by the release packager. A build without a stamp,
+        // which is every local, development-slot and CI build, sends no analytics at all.
+        var debugBuild = false;
+#if DEBUG
+        debugBuild = true;
+#endif
+        var stampedChannel = typeof(App).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .OfType<System.Reflection.AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "MuesliTelemetryChannel")?.Value;
+        var productionProfile = string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(Library.Profile.RootDirectory)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(MuesliProfilePaths.Production().RootDirectory)),
+            StringComparison.OrdinalIgnoreCase);
+        var telemetry = new TelemetryDeckClient(
+            Library.Profile.RootDirectory,
+            typeof(App).Assembly.GetName().Version?.ToString(3) ?? "unknown",
+            TelemetryChannelResolver.Resolve(stampedChannel, debugBuild, MuesliDevSlot.Current != null, productionProfile),
+            () => Settings.Load().ShareUsageAnalytics,
+            TelemetryHttp);
+        Telemetry = telemetry;
         ExecutionProviderService.Configure(startupSettings.ExecutionProvider);
         NativeTextCleanupService.Configure(startupSettings.CleanupModelId);
         Themes.AccentPalette.Apply(startupSettings.RecordingColorHex);
@@ -237,6 +296,7 @@ public partial class App : Application
         TrackTheme(Window);
         DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         UiDispatcher = new WinUiDispatcher(DispatcherQueue);
+        AppIcons.Initialize(Library.AppIcons, DispatcherQueue);
         Settings.Changed += (_, settings) => DispatcherQueue.TryEnqueue(() => Themes.AccentPalette.Apply(settings.RecordingColorHex));
         _desktopInstance.StartListening(() => UiDispatcher.TryEnqueue(() => ((MainWindow)Window).ShowDashboard()));
         Meetings = new WinUiMeetingContext(Library, Settings, UiDispatcher);
@@ -256,8 +316,8 @@ public partial class App : Application
         };
         StartCotypist();
         Models = new WinUiModelsContext(Library, Settings);
-        Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher);
-        DictionarySuggestions = new WinUiDictionarySuggestionService(Library, Settings, UiDispatcher, Dictation);
+        // Only a meeting that is capturing records system audio; a paused one leaves dictation free to quiet it.
+        Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher, () => Meetings.IsRecording);
         ComputerUse = new WinUiComputerUseContext(Library, Settings, Dictation, UiDispatcher);
         Quill = new WinUiQuillContext(Settings, Dictation, ComputerUse, UiDispatcher);
         // macOS: ChatGPT meeting summaries use the same sign-in as Computer Use.
@@ -266,7 +326,6 @@ public partial class App : Application
         ComputerUse.AskAsync = AskComputerUseQuestionAsync;
         ComputerUse.CaptureStarted = () => ((MainWindow)Window).HideDashboard();
         ComputerUse.RegisterVoiceShortcut();
-        RegisterMeetingShortcut();
         Quill.RegisterShortcut();
         MeetingDetection = new WinUiMeetingDetectionService();
         _meetingNotifications = new WinUiMeetingNotificationService(
@@ -281,6 +340,7 @@ public partial class App : Application
         Share = new WinUiShareService(() => WindowHandle);
         IndicatorHost = new WinUiIndicatorHost(Dictation, Meetings, ComputerUse, Quill, UiDispatcher);
         IndicatorHost.Start();
+        _dictionarySuggestions = new DictionarySuggestionPrompts(Dictation, Settings, Library, UiDispatcher, () => IndicatorHost?.CurrentFrame);
         LiveTranscript = new MeetingLiveTranscriptWindow(Meetings, UiDispatcher, Clipboard);
         TrackTheme(LiveTranscript);
         var mainWindow = (MainWindow)Window;
@@ -297,8 +357,15 @@ public partial class App : Application
             Meetings.PauseAsync,
             Meetings.ResumeAsync,
             () => ShowOnboarding(explicitResume: true),
-            () => ShowFeatureTour(),
-            Path.Combine(AppContext.BaseDirectory, "Assets", "TrayIconLightTaskbar.ico"));
+            ShowFeatureTour,
+            Path.Combine(AppContext.BaseDirectory, "Assets", "TrayIconLightTaskbar.ico"),
+            // macOS "Recent Dictations": the last ten, clicking one copies it.
+            () => Library.RecentDictations(10).Select(dictation => dictation.Text).ToList(),
+            text =>
+            {
+                try { _ = Clipboard.SetTextAsync(text); }
+                catch (Exception exception) { _log.Error("Could not copy a recent dictation.", exception); }
+            });
         Dictation.Changed += (_, _) =>
         {
             Tray.Refresh();
@@ -309,9 +376,14 @@ public partial class App : Application
             else if (!ownAudio && _ownAudioActive) MeetingDetection.ResumeAfterOwnAudio();
             _ownAudioActive = ownAudio;
         };
+        Meetings.MeetingCompleted += (_, meeting) => PresentMeetingCompleted(meeting);
+        Meetings.AskToKeepRecordingAsync = AskToKeepRecordingAsync;
         Meetings.Changed += (_, _) =>
         {
             Tray.Refresh();
+            // Capture going live (a start or a resume) hands the system audio back from dictation.
+            if (Meetings.IsRecording && !_meetingWasCapturing) Dictation.OnMeetingStarted();
+            _meetingWasCapturing = Meetings.IsRecording;
             // macOS opens the meeting document when a recording starts. The shell moves to the
             // meeting's own page as capture goes live; it does not raise or focus the window, so a
             // recording started from a detection prompt stays in the background with the pill.
@@ -406,23 +478,26 @@ public partial class App : Application
                 _onboarding?.Close();
                 _computerUseConfirmation?.Close();
                 _meetingNotifications?.Dispose();
+                _dictionarySuggestions?.Dispose();
                 Tray.Dispose();
                 IndicatorHost?.Dispose();
                 LiveTranscript.Dispose();
                 MeetingDetection.Dispose();
                 ComputerUse.Dispose();
-                MeetingHotkey.Dispose();
+                MeetingHotkey?.Dispose();
                 Quill.Dispose();
                 Meetings.Dispose();
-                DictionarySuggestions.Dispose();
                 Dictation.Dispose();
                 Models.Dispose();
                 Library.Dispose();
                 _desktopInstance?.Dispose();
         };
         Window.Activate();
+        _ = telemetry.SessionStarted();
         _log.Info($"Muesli WinUI starting. AppVersion={typeof(App).Assembly.GetName().Version}. Profile={Library.Profile.RootDirectory}.");
         Dictation.RegisterHotkey();
+        MeetingHotkey = new WinUiMeetingHotkey(Settings, UiDispatcher, ToggleMeetingRecordingAsync);
+        MeetingHotkey.Register();
         ApplyMeetingDetection(Settings.Load().AutoMeetingDetectionEnabled);
         StartFirstRunFlows();
         // macOS opens the dashboard at login too when "Open dashboard on launch" is on; a login
@@ -443,6 +518,101 @@ public partial class App : Application
             UiDispatcher.TryEnqueue(() => ShowMeetingNotificationPreview(previewState));
         }
 #endif
+    }
+
+    /// <summary>
+    /// macOS shows "Transcription complete" with the meeting title and a "View Notes" button in the
+    /// meeting panel once a meeting's notes are saved. A meeting-detected or signal-lost prompt
+    /// already on screen is not replaced; the notice waits for it (macOS queues it the same way).
+    /// </summary>
+    private void PresentMeetingCompleted(PersistedMeeting meeting)
+    {
+        if (_meetingNotifications is null) return;
+        if (_meetingNotifications.IsVisible)
+        {
+            _pendingCompletedMeeting = meeting;
+            _completionRetry ??= CreateCompletionRetryTimer();
+            _completionRetry.Start();
+            return;
+        }
+
+        _pendingCompletedMeeting = null;
+        _signalLossPromptId = null;
+        var title = string.IsNullOrWhiteSpace(meeting.Title) ? "Meeting" : meeting.Title.Trim();
+        var request = new MeetingNotificationRequest($"meeting-completed:{meeting.Id}", MeetingNotificationKind.MeetingCompleted,
+            "Transcription complete", title, "Muesli", "", "#34C759", "", "View Notes", null);
+        _meetingNotifications.Forget(request.PromptId);
+        _meetingNotifications.Present(request, new MeetingNotificationCallbacks(
+            OnAction: action =>
+            {
+                if (action != MeetingNotificationAction.ViewNotes) return;
+                var mainWindow = (MainWindow)Window;
+                var inFront = mainWindow.BringToFront();
+                _log.Info($"Meeting completed notice: View Notes. windowInFront={inFront}");
+                mainWindow.ShellPage?.OpenMeeting(meeting.Id);
+            },
+            OnDismiss: () => { },
+            OnAutoDismiss: () => { }), bypassSuppression: true);
+    }
+
+    /// <summary>
+    /// macOS promptToSaveMeetingRecording, worded the same. The window is shown so the dialog is
+    /// visible; if it cannot be shown the audio is kept, as on macOS.
+    /// </summary>
+    private Task<bool> AskToKeepRecordingAsync(string title)
+    {
+        var answer = new TaskCompletionSource<bool>();
+        if (!UiDispatcher.TryEnqueue(async () =>
+            {
+                try
+                {
+                    if (Window is MainWindow main) main.BringToFront();
+                    var name = string.IsNullOrWhiteSpace(title) ? "this meeting" : $"“{title.Trim()}”";
+                    var choice = await Dialogs.ConfirmAsync(
+                        $"Save an audio file for {name} for playback and re-transcription. Your notes and transcript are saved either way.",
+                        "Keep meeting audio?", "Keep Audio", "Don't Keep Audio");
+                    answer.TrySetResult(choice == AppDialogChoice.Primary);
+                }
+                catch (Exception exception)
+                {
+                    _log.Error("The keep-audio question could not be shown; the audio is kept.", exception);
+                    answer.TrySetResult(true);
+                }
+            }))
+        {
+            answer.TrySetResult(true);
+        }
+        return answer.Task;
+    }
+
+    private DispatcherTimer CreateCompletionRetryTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timer.Tick += (_, _) =>
+        {
+            if (_pendingCompletedMeeting is not { } pending) { timer.Stop(); return; }
+            if (_meetingNotifications?.IsVisible == true) return;
+            timer.Stop();
+            PresentMeetingCompleted(pending);
+        };
+        return timer;
+    }
+
+    /// <summary>
+    /// The tray's Start/Stop Meeting and the meeting shortcut (macOS <c>toggleMeetingRecording</c>):
+    /// stop the recording meeting, or start a Quick Note and open its page. A press while a meeting
+    /// is starting or saving does nothing rather than queueing a second operation.
+    /// </summary>
+    private async Task ToggleMeetingRecordingAsync()
+    {
+        if (Meetings.IsRecording || Meetings.IsPaused)
+        {
+            if (!Meetings.IsBusy) await Meetings.StopAndSaveAsync();
+            return;
+        }
+        if (Meetings.IsBusy) return;
+        await Meetings.StartQuickNoteAsync();
+        ((MainWindow)Window).ShowDashboard(MainPage.RecordingRoute);
     }
 
     private async Task StopDetectedMeetingAsync()
@@ -478,50 +648,6 @@ public partial class App : Application
             }));
     }
 
-    private static readonly GlobalHotkeyService MeetingHotkey = new();
-
-    /// <summary>Tray item and meeting shortcut: stop the recording, or start one and show it.</summary>
-    private static async Task ToggleMeetingRecordingAsync()
-    {
-        if (Meetings.IsRecording || Meetings.IsPaused) await Meetings.StopAndSaveAsync();
-        else
-        {
-            await Meetings.StartQuickNoteAsync();
-            ((MainWindow)Window).ShowDashboard(MainPage.RecordingRoute);
-        }
-    }
-
-    /// <summary>
-    /// macOS meeting_shortcut. Off releases the key entirely; returns null when the hook is in the
-    /// state the settings ask for, otherwise why Windows refused it.
-    /// </summary>
-    public static string? RegisterMeetingShortcut()
-    {
-        var settings = Settings.Load();
-        if (!settings.MeetingRecordingShortcutEnabled)
-        {
-            MeetingHotkey.Dispose();
-            return null;
-        }
-        try
-        {
-            MeetingHotkey.Register(settings.MeetingRecordingHotkey,
-                () => UiDispatcher.TryEnqueue(() => _ = ToggleMeetingRecordingSafelyAsync()), () => { });
-            return null;
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            return exception.Message;
-        }
-    }
-
-    private static async Task ToggleMeetingRecordingSafelyAsync()
-    {
-        if (Meetings.IsBusy) return;
-        try { await ToggleMeetingRecordingAsync(); }
-        catch (Exception exception) { new AppLogService().Error("Meeting shortcut could not toggle recording.", exception); }
-    }
-
     private async Task RequestExitAsync()
     {
         if (_exiting) return;
@@ -534,6 +660,12 @@ public partial class App : Application
                 await Dialogs.ShowInfoAsync("Wait for the current meeting operation to finish before quitting.", "Meeting in progress");
                 return;
             }
+            // Notes are written after Stop; quitting stops them, but the transcript is already saved.
+            if (Meetings.HasNotesInProgress &&
+                await Dialogs.ConfirmAsync(
+                    "Meeting notes are still being written. If you quit now the transcript is kept, and you can generate the notes again from the meeting.",
+                    "Notes in progress", "Quit anyway", "Keep Muesli open") != AppDialogChoice.Primary)
+                return;
             // macOS 4a36479f: wait at most 8 s for shutdown, then quit anyway and log the step it was stuck on.
             // Each step runs even if the one before it failed, so a dictation fault can't skip the meeting checkpoint.
             var step = "starting";
@@ -791,6 +923,11 @@ public partial class App : Application
     private void PresentDetectedMeeting(WinUiDetectedMeeting detected)
     {
         if (detected.Meeting is not { } meeting || _meetingNotifications is null) return;
+        if (MeetingDetectionApps.IsMuted(Settings.Load().MutedMeetingDetectionApps, meeting.ProcessName))
+        {
+            _log.Info($"Meeting detection muted for this app. app={MeetingDetectionApps.ForProcess(meeting.ProcessName)?.Id}");
+            return;
+        }
         var request = MeetingNotificationRequestFactory.FromDetectedMeeting(meeting);
         var callbacks = new MeetingNotificationCallbacks(
             OnAction: action => _ = HandleMeetingNotificationActionAsync(meeting, action),
@@ -883,6 +1020,17 @@ public partial class App : Application
     private void ShowMeetingNotificationPreview(string state)
     {
         if (_meetingNotifications is null) return;
+        // "completed" replays the real completion notice for the newest saved meeting, so View Notes
+        // can be checked without recording. It shows a meeting that exists; it never invents one.
+        if (string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Library.History.LoadMeetings().MaxBy(meeting => meeting.CreatedAt) is { } newest)
+                PresentMeetingCompleted(newest);
+            else
+                _log.Info("Meeting notification preview skipped: there is no saved meeting to show.");
+            return;
+        }
+
         var requests = MeetingNotificationRequestFactory.Preview(state);
         _log.Info($"Meeting notification preview requested. state={state}; count={requests.Count}");
         var callbacks = new MeetingNotificationCallbacks(

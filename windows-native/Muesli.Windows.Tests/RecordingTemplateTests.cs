@@ -10,7 +10,7 @@ public sealed class RecordingTemplateTests
 {
     private static PersistedMeeting Meeting(string template) => new()
     {
-        SchemaVersion = AppDataStore.CurrentMeetingSchemaVersion,
+        SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
         Id = "m1", Title = "Sync", CreatedAt = DateTime.Now, TemplateName = template
     };
 
@@ -30,7 +30,9 @@ public sealed class RecordingTemplateTests
         var locked = source.IndexOf("LockRecordingTemplate(activeId)", stop, StringComparison.Ordinal);
         var capture = source.IndexOf("_coordinator.StopAsync(", stop, StringComparison.Ordinal);
         Assert.True(locked > stop && locked < capture);
-        Assert.Contains("FinalizeMeetingAsync(persisted, cancellationToken, template)", source, StringComparison.Ordinal);
+        var saved = source.IndexOf("persisted = persisted with { TemplateName = template };", capture, StringComparison.Ordinal);
+        var notes = source.IndexOf("WriteNotesWithRecordingChoice(persisted,", capture, StringComparison.Ordinal);
+        Assert.True(saved > capture && saved < notes);
         // The fallback: the last choice saved this session when the library can't be read at Stop.
         Assert.Contains("var template = _recordingTemplate;", source, StringComparison.Ordinal);
         Assert.Contains("The template is locked once recording stops.", source, StringComparison.Ordinal);

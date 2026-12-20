@@ -70,6 +70,8 @@ public static class IndicatorProtocol
         previous.MeetingPaused != current.MeetingPaused ||
         !string.Equals(previous.IndicatorStyle, current.IndicatorStyle, StringComparison.Ordinal) ||
         previous.HandsFree != current.HandsFree ||
+        previous.PressToToggle != current.PressToToggle ||
+        previous.ShowHotkeyHint != current.ShowHotkeyHint ||
         !string.Equals(previous.IndicatorAnchor, current.IndicatorAnchor, StringComparison.Ordinal) ||
         previous.SavedLeft != current.SavedLeft ||
         previous.SavedTop != current.SavedTop ||
@@ -136,6 +138,8 @@ public static class IndicatorOwnerKind
     public const string None = "none";
     public const string Dictation = "dictation";
     public const string Meeting = "meeting";
+    /// <summary>A stopped meeting's notes being written while nothing newer needs the pill.</summary>
+    public const string MeetingNotes = "meeting-notes";
     public const string ComputerUse = "computer-use";
 }
 
@@ -179,6 +183,18 @@ public sealed record IndicatorSnapshot
     /// it. Matches the macOS reference's "Hold … or double-tap for hands-free" hint.
     /// </summary>
     public bool HandsFree { get; init; }
+
+    /// <summary>
+    /// The shortcut toggles ("Press to toggle"), so the hint reads "Press … to dictate", as macOS
+    /// <c>dictationStartPrompt</c> does; otherwise "Hold … to dictate".
+    /// </summary>
+    public bool PressToToggle { get; init; }
+
+    /// <summary>
+    /// "Show keyboard shortcut on hover" is on and the shortcut is listened for. Off, hovering the
+    /// idle pill only brightens it.
+    /// </summary>
+    public bool ShowHotkeyHint { get; init; } = true;
 
     public string IndicatorAnchor { get; init; } = "Middle Right";
     public double? SavedLeft { get; init; }

@@ -419,21 +419,16 @@ public partial class InsightsPageViewModel(
     private void BuildUsage(WinUiLibrarySnapshot source, InsightsRange range)
     {
         var now = DateTime.Now;
-        var apps = DictationTargetApps.LoadAll(library.Profile.RootDirectory);
         // Keyed by display name: older builds stored several ids for the same model.
         var models = InsightsWordAnalyzer.Usage(source.Dictations.Select(item =>
         {
             var name = string.IsNullOrWhiteSpace(item.ModelProfile) ? null : TranscriptionModelCatalog.DisplayNameFor(item.ModelProfile);
             return (item.Timestamp, item.Text, name, name);
         }), range, now);
-        var appUsage = InsightsWordAnalyzer.Usage(source.Dictations.Select(item =>
-        {
-            var app = apps.TryGetValue(item.Id, out var found) ? found : null;
-            return (item.Timestamp, item.Text, app?.AppId, app?.Name);
-        }), range, now);
+        var appUsage = InsightsWordAnalyzer.Usage(
+            source.Dictations.Select(item => (item.Timestamp, item.Text, item.AppId, item.AppName)), range, now);
         (TopModels, MoreModels, MoreModelsLabel) = Rank(models.Where(row => row.Id != "unknown").ToList(), "models", _ => null);
-        (TopApps, MoreApps, MoreAppsLabel) = Rank(appUsage.Where(row => row.Id != "unknown").ToList(), "apps",
-            row => apps.Values.FirstOrDefault(app => string.Equals(app.AppId, row.Id, StringComparison.OrdinalIgnoreCase)));
+        (TopApps, MoreApps, MoreAppsLabel) = Rank(appUsage.Where(row => row.Id != "unknown").ToList(), "apps", row => row.Id);
         OnPropertyChanged(nameof(HasModels));
         OnPropertyChanged(nameof(HasApps));
         OnPropertyChanged(nameof(HasMoreModels));
@@ -448,12 +443,12 @@ public partial class InsightsPageViewModel(
     }
 
     private static (IReadOnlyList<InsightsUsageItem> Top, IReadOnlyList<InsightsUsageItem> More, string MoreLabel) Rank(
-        IReadOnlyList<InsightsUsage> rows, string noun, Func<InsightsUsage, DictationTargetApp?> app)
+        IReadOnlyList<InsightsUsage> rows, string noun, Func<InsightsUsage, string?> appId)
     {
         var peak = Math.Max(1, rows.FirstOrDefault()?.Sessions ?? 1);
         var items = rows.Select(row => new InsightsUsageItem(row.Name,
             $"{Count(row.Sessions, "session", "sessions")} · {Count(row.Words, "word", "words")}",
-            row.Sessions / (double)peak, app(row))).ToList();
+            row.Sessions / (double)peak, appId(row))).ToList();
         return (items.Take(5).ToList(), items.Skip(5).ToList(), items.Count > 5 ? $"All {items.Count} {noun}" : "");
     }
 
@@ -492,9 +487,8 @@ public sealed record InsightsWordItem(string Word, int Count, double DisplaySize
 public sealed record InsightsMonthItem(string Label, double Width);
 
 /// <summary>A ranking row: name, "N sessions · N words", the bar's share of the leader, and the app for its icon.</summary>
-public sealed record InsightsUsageItem(string Name, string Detail, double Fraction, DictationTargetApp? App)
+public sealed record InsightsUsageItem(string Name, string Detail, double Fraction, string? AppId)
 {
-    public bool IsApp => App is not null;
     public double Percent => Fraction * 100;
 }
 

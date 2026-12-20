@@ -14,7 +14,6 @@ namespace Muesli.Windows.WinUI.Services;
 public sealed class WinUiLibraryContext : IDisposable
 {
     private readonly IMuesliProfileLease? _profileLease;
-    private readonly AppDataStore _jsonStore;
 
     public WinUiLibraryContext(IMuesliProfilePaths paths)
     {
@@ -28,16 +27,22 @@ public sealed class WinUiLibraryContext : IDisposable
                 $"The WinUI profile is already in use: {paths.RootDirectory}");
         try
         {
-            _jsonStore = new AppDataStore(paths.DataDirectory);
-            if (PersistenceCutoverGate.IsEnabled || File.Exists(PersistencePaths.DatabasePathFor(paths.DataDirectory)))
-            {
-                var result = new PersistenceCutover(paths.DataDirectory).EnsureMigrated();
-                if (!result.Succeeded)
-                    throw new InvalidOperationException("Muesli history could not be opened. No history was changed.");
-                History = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
-            }
-            else History = new JsonLibraryHistoryAdapter(_jsonStore);
+            // SQLite is the only history store. The check creates an empty database for a new
+            // profile and otherwise refuses with a reason the shell shows the user; it never
+            // reads or converts JSON history from earlier development builds.
+            var startup = LibraryDatabaseStartup.Prepare(paths.DataDirectory);
+            if (!startup.IsReady) throw new LibraryUnavailableException(startup);
+            History = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
             Profile = paths;
+            AppIcons = new AppIconCache(Path.Combine(paths.RootDirectory, "app-icons"), IsAppInUse);
+            // This process holds the profile lease, so no icon is being written: every temporary
+            // icon file left by an earlier run is abandoned.
+            try { AppIcons.DeleteAbandonedTemporaryFiles(TimeSpan.Zero); }
+            catch (Exception exception) when (exception is not OutOfMemoryException) { }
+            // A deletion's pruning can be cut short (the app closed after the delete committed, or a
+            // file was briefly locked), so every start prunes again, off the startup path. It is
+            // safe beside a dictation being saved: both sides take the cache's lock.
+            _ = Task.Run(PruneAppIcons);
         }
         catch
         {
@@ -50,6 +55,28 @@ public sealed class WinUiLibraryContext : IDisposable
 
     public ILibraryHistoryAdapter History { get; }
 
+    private long _untrackedRevision;
+
+    /// <summary>
+    /// Changes whenever anything is written to the library, and is free to read. Pages compare it
+    /// with the value they last loaded at, so a notification that saved nothing costs no query and
+    /// no reload. A store that cannot count its writes reports a new value every time, which makes
+    /// callers reload as they did before.
+    /// </summary>
+    public long Revision => History is SqliteLibraryHistoryAdapter sqlite
+        ? sqlite.Store.Database.ChangeCount
+        : Interlocked.Increment(ref _untrackedRevision);
+
+    /// <summary>The newest dictations, newest first.</summary>
+    public IReadOnlyList<PersistedDictation> RecentDictations(int limit) =>
+        History is SqliteLibraryHistoryAdapter sqlite
+            ? sqlite.RecentDictations(limit)
+            : History.LoadDictations().OrderByDescending(item => item.Timestamp).Take(limit).ToList();
+
+    public DictationCorrectionResult CorrectDictation(DictationCorrectionSelection selection, string replacement,
+        bool remember, IReadOnlyList<DictionaryEntryRecord>? confirmedConflicts = null) =>
+        new DictationCorrectionService(History).Save(selection, replacement, remember, confirmedConflicts);
+
     /// <summary>
     /// Permanently removes one dictation from the active profile. The privacy-sensitive
     /// save path also removes recoverable temporary copies that could otherwise retain deleted
@@ -58,16 +85,27 @@ public sealed class WinUiLibraryContext : IDisposable
     public bool DeleteDictation(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        var dictations = History.LoadDictations().ToList();
-        var removed = dictations.RemoveAll(item =>
-            string.Equals(item.Id, id, StringComparison.Ordinal)) > 0;
-        if (removed)
+        bool removed;
+        if (History is SqliteLibraryHistoryAdapter sqlite)
         {
-            History.SaveDictations(dictations, afterExplicitDeletion: true);
-            ComputerUseRun.Delete(Profile.RootDirectory, id);
-            DictationTargetApps.Remove(Profile.RootDirectory, id);
+            removed = sqlite.DeleteDictation(id);
+        }
+        else
+        {
+            var dictations = History.LoadDictations().ToList();
+            removed = dictations.RemoveAll(item =>
+                string.Equals(item.Id, id, StringComparison.Ordinal)) > 0;
+            if (removed)
+            {
+                History.SaveDictations(dictations, afterExplicitDeletion: true);
+            }
         }
 
+        if (removed)
+        {
+            ComputerUseRun.Delete(Profile.RootDirectory, id);
+            PruneAppIcons();
+        }
         return removed;
     }
 
@@ -154,14 +192,10 @@ public sealed class WinUiLibraryContext : IDisposable
     public bool DeleteMeeting(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        if (History is SqliteLibraryHistoryAdapter sqlite)
-            foreach (var link in sqlite.Store.Meetings.ListFollowUpsLinkedTo(id).Where(link => link.Id == $"meeting_thread_{id}"))
-                sqlite.Store.Meetings.DeleteFollowUp(link.Id);
-        var meetings = History.LoadMeetings().ToList();
-        var meeting = meetings.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+        var meeting = FindMeeting(id);
         if (meeting is null) return false;
-        meetings.Remove(meeting);
-        History.SaveMeetings(meetings, afterExplicitDeletion: true);
+        if (History is SqliteLibraryHistoryAdapter sqlite) sqlite.DeleteMeeting(id);
+        else History.SaveMeetings(History.LoadMeetings().Where(item => item.Id != id), afterExplicitDeletion: true);
         MeetingParticipants.RemoveMeeting(Profile.RootDirectory, id);
         MeetingImports.RemoveMeeting(Profile.RootDirectory, id);
         // macOS deletes the saved recording with the meeting. Only Muesli-owned capture files under
@@ -171,6 +205,35 @@ public sealed class WinUiLibraryContext : IDisposable
         if (cleanup.FailedPaths.Count > 0)
             new AppLogService().Error($"Deleted meeting audio could not be removed. failed={cleanup.FailedPaths.Count}");
         return true;
+    }
+
+    /// <summary>
+    /// Takes one capture's audio out of a meeting: the meeting is pointed back at
+    /// <paramref name="keep"/> (the recording it had before a resume, or nothing) first, so a file
+    /// that cannot be deleted is no longer offered for playback, then the capture's Muesli-owned
+    /// files under recordings/&lt;id&gt; are deleted (never an imported original). Notes and transcript
+    /// are kept. Returns how many files could not be removed.
+    /// </summary>
+    public int RemoveCaptureAudio(string id, MeetingRecordingPaths keep, IReadOnlyCollection<string> captureFiles)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentNullException.ThrowIfNull(captureFiles);
+        if (FindMeeting(id) is not { } meeting) return 0;
+        if (History is SqliteLibraryHistoryAdapter sqlite)
+        {
+            sqlite.SetMeetingAudio(id, keep.SourcePath, keep.MicrophonePath, keep.SystemPath);
+        }
+        else
+        {
+            SaveMeeting(meeting with
+            {
+                SourcePath = keep.SourcePath,
+                MicrophoneAudioPath = keep.MicrophonePath,
+                SystemAudioPath = keep.SystemPath
+            });
+        }
+        var cleanup = new CaptureStorageService(Profile.CaptureDirectory).DeleteOwnedMeetingAudio(id, captureFiles);
+        return cleanup.FailedPaths.Count;
     }
 
     public bool SupportsMeetingThreads => History is SqliteLibraryHistoryAdapter;
@@ -248,13 +311,49 @@ public sealed class WinUiLibraryContext : IDisposable
     public int ClearDictations()
     {
         var count = History.LoadDictations().Count;
-        if (count == 0) return 0;
-        History.SaveDictations([], afterExplicitDeletion: true);
+        if (count > 0) History.SaveDictations([], afterExplicitDeletion: true);
         var runs = Path.GetDirectoryName(ComputerUseConfiguration.RunStepsPath(Profile.RootDirectory, "x"))!;
         try { if (Directory.Exists(runs)) Directory.Delete(runs, recursive: true); }
-        catch (IOException) { }
-        DictationTargetApps.Clear(Profile.RootDirectory);
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            new AppLogService().Error("Cleared Computer Use steps could not be removed from disk.", exception);
+        }
+        // Also when nothing was left to delete: an earlier pruning may have been cut short.
+        PruneAppIcons();
         return count;
+    }
+
+    /// <summary>The icons of the apps dictations were pasted into, kept in this profile.</summary>
+    public AppIconCache AppIcons { get; }
+
+    /// <summary>Records the app a saved dictation was delivered to, after its paste succeeded.</summary>
+    public bool RecordDictationApp(string id, DictationApp app) =>
+        History is SqliteLibraryHistoryAdapter sqlite && sqlite.TrySetDictationApp(id, app.Id, app.Name);
+
+    /// <summary>
+    /// Deleting the last dictation for an app also deletes that app's icon, so the profile keeps no
+    /// trace of which apps received dictations that were removed.
+    /// </summary>
+    // Targeted queries: icon bookkeeping never reads transcripts. The fallback serves only a store
+    // that is not SQLite, which the app does not ship.
+    private IEnumerable<string?> AppIdsInUse() => History is SqliteLibraryHistoryAdapter sqlite
+        ? sqlite.Store.Dictations.AppIds()
+        : History.LoadDictations().Select(dictation => dictation.AppId);
+
+    private bool IsAppInUse(string appId) => History is SqliteLibraryHistoryAdapter sqlite
+        ? sqlite.Store.Dictations.HasApp(appId)
+        : History.LoadDictations().Any(dictation => string.Equals(dictation.AppId, appId, StringComparison.Ordinal));
+
+    private void PruneAppIcons()
+    {
+        try
+        {
+            AppIcons.Prune(AppIdsInUse);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            new AppLogService().Error("App icons could not be pruned after a dictation deletion.", exception);
+        }
     }
 
     public int ClearMeetings()
@@ -323,8 +422,6 @@ public sealed class WinUiLibraryContext : IDisposable
         var dictionary = History.LoadDictionary();
         var templates = History.LoadMeetingTemplates();
 
-        var targetApps = DictationTargetApps.LoadAll(Profile.RootDirectory);
-
         // P2-02: a dictation row has one piece of text. Passing item.Text as both Title and
         // Detail printed every transcript twice — once bold, once as the secondary line.
         // The transcript is the row's title; only a meeting carries a separate summary line.
@@ -337,11 +434,9 @@ public sealed class WinUiLibraryContext : IDisposable
                 item.DurationMs,
                 item.ModelProfile,
                 null,
-                item.Id)
-            {
-                Run = item.ModelProfile == ComputerUseConfiguration.HistoryLabel ? ComputerUseRun.Load(Profile.RootDirectory, item.Id) : null,
-                TargetApp = targetApps.GetValueOrDefault(item.Id),
-            })
+                item.Id,
+                item.AppId,
+                item.AppName))
             .Concat(meetings.Select(item => new WinUiTimelineEntry(
                 WinUiTimelineKind.Meeting,
                 item.CreatedAt,
@@ -385,7 +480,6 @@ public sealed class WinUiLibraryContext : IDisposable
             LibraryMetrics.LongestStreakDays(dictations.Select(item => item.Timestamp.Date)),
             History.LastWarning)
         {
-            TargetApps = targetApps,
         };
     }
 
@@ -412,21 +506,11 @@ public sealed record WinUiTimelineEntry(
     int DurationMs,
     string ModelProfile,
     string? Status,
-    string Id)
+    string Id,
+    string? AppId = null,
+    string? AppName = null)
 {
     public bool IsMeeting => Kind == WinUiTimelineKind.Meeting;
-
-    /// <summary>The run behind a Computer Use command, or null for a dictation or meeting.</summary>
-    public ComputerUseRun? Run { get; init; }
-    public bool IsComputerUse => ModelProfile == ComputerUseConfiguration.HistoryLabel;
-    public bool HasRun => Run is not null;
-
-    /// <summary>The app the dictation was pasted into, when known.</summary>
-    public DictationTargetApp? TargetApp { get; init; }
-    public bool HasTargetApp => TargetApp is not null;
-
-    /// <summary>The dictation text with macOS "Show more".</summary>
-    public ExpandableText Body => field ??= new(Title);
 
     public string KindLabel => IsMeeting ? "Meeting" : "Dictation";
 
@@ -482,9 +566,6 @@ public sealed record WinUiLibrarySnapshot(
     int LongestStreak,
     string? PersistenceWarning)
 {
-    /// <summary>Destination app per dictation id (<see cref="DictationTargetApps"/>).</summary>
-    public IReadOnlyDictionary<string, DictationTargetApp> TargetApps { get; init; } = new Dictionary<string, DictationTargetApp>();
-
     public int MeetingCount => Meetings.Count;
 
     public int DictationCount => Dictations.Count;

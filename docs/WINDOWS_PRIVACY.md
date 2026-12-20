@@ -1,6 +1,26 @@
 # Muesli for Windows — Privacy
 
-Muesli is a local-first dictation and meeting-transcription application. It does not include product telemetry or analytics in the current Windows build.
+Muesli is a local-first dictation and meeting-transcription application.
+
+## Usage analytics
+
+Usage analytics are enabled by default in released builds. Turn off **Settings → General → Share usage analytics** to stop sending events. The choice takes effect immediately and is remembered across restarts. If Muesli cannot read its settings file, it treats analytics as turned off.
+
+When enabled, Muesli sends these events to TelemetryDeck, using the same names as Muesli for macOS:
+
+| Event | When | Extra fields |
+| --- | --- | --- |
+| `TelemetryDeck.Session.started` | The app is launched | none |
+| `onboarding.completed` | Setup is finished | none |
+| `dictation.started`, `dictation.finished` | A dictation starts recording and ends | `outcome`, `saved` (yes/no), `delivery` (success/failed/none) |
+| `meeting.started`, `meeting.finished` | A meeting recording starts and is saved, discarded or fails | `outcome`, `saved` |
+| `workflow.started`, `workflow.finished` | A media file import starts and ends | `feature` (imported), `outcome` |
+
+`outcome` is one of success, cancelled, failed, discarded or partial. Every event also carries the platform (Windows), the app version, the release channel, a session ID that is new on each launch, and a hash of a random installation ID stored in the Muesli profile. That ID is not derived from the PC, the Windows account or anything you entered. As with any request, TelemetryDeck's server sees the sending IP address; TelemetryDeck states that it does not store it.
+
+Audio, transcripts, notes, titles, file paths, window and app names, microphone names, model names, API keys, account details and error messages are never part of an event: the code that builds events accepts only the fixed values listed above.
+
+Only a release package reports to the production TelemetryDeck app. Builds made from source, development slots and CI builds carry no analytics channel and send nothing unless a developer opts a build into the separate development app. Events are best effort: they are never queued to disk or retried, and an event still waiting when you opt out is dropped.
 
 ## Audio and transcripts
 
@@ -8,7 +28,9 @@ Muesli is a local-first dictation and meeting-transcription application. It does
 - Meeting microphone and system audio are captured into separate, session-owned parts under `%APPDATA%\muesli\captures\in-progress\<meeting-id>\`. A redacted, versioned journal retains those parts across suspend, shutdown, capture failure, finalization cancellation, or a crash so the user can explicitly recover an interrupted recording. Empty or unusable parts are not promoted to a meeting.
 - If **Save meeting recording** is enabled, Muesli stores unique `microphone.wav` and `system.wav` files under `%APPDATA%\muesli\captures\recordings\<meeting-id>\`. If it is disabled, Muesli removes session-owned meeting audio only after the meeting record is durably persisted. Cancelling a recording attempts to delete its temporary session directory; a deletion failure is reported rather than treated as success.
 - Imported media remains in its original location and is user-owned. Muesli never deletes an imported source file.
-- Dictation history, meeting transcripts, summaries, folders, templates, and dictionary entries are stored under `%APPDATA%\muesli\data`.
+- Dictation history, meetings, raw and edited transcripts, generated and manual notes, folders, templates, dictionary entries and remembered corrections are stored in `%APPDATA%\muesli\data\muesli.db`. Each dictation pasted into an app also records that app's executable and display name (for example `slack` and `Slack`), read from the process once the paste succeeds (a failed or cancelled paste records no app); window titles are never read or stored, and private-mode dictations are not saved at all. That app's icon is kept as `%APPDATA%\muesli\app-icons\<app>.png` (from the program file, or a Store app's package logo) so dictation rows can show it; it is refreshed after 30 days and stays after the app is uninstalled. Deleting the last dictation for an app, or clearing all dictations, deletes that app's icon. Settings and in-progress recording recovery journals remain atomic JSON; audio and downloaded models remain files.
+- Deleting a dictation or a meeting removes it from the database and from search. Muesli keeps no backup copies of the database. SQLite does not overwrite freed space immediately: deleted text can remain in unused pages inside `muesli.db` until that space is reused, although it is no longer reachable through the app.
+- Muesli does not read, convert or delete `windows-*.json` history files left in the data folder by pre-release development builds; it ignores them. `database-schema.md` in the repository documents what the database holds.
 
 The About page includes an explicit capture-inspection action for legacy or interrupted top-level capture files. It reports file count and size and asks for confirmation. It excludes retained meeting recordings, imports, transcripts, settings, models, and the bounded latest-dictation file.
 

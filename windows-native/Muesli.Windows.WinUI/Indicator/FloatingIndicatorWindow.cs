@@ -37,7 +37,7 @@ internal sealed class FloatingIndicatorWindow : Window
     private readonly Func<float> _liveLevel;
     private readonly Action<Exception> _onFailure;
     private readonly IntPtr _hwnd;
-    private readonly Grid _root = new();
+    private readonly ArrowCursorGrid _root = new();
     private readonly Border _pill = new() { BorderThickness = new Thickness(1) };
     private readonly Grid _content = new();
     private readonly List<Border> _waveBars = [];
@@ -68,6 +68,8 @@ internal sealed class FloatingIndicatorWindow : Window
     private DateTime _waveStart = DateTime.UtcNow;
     private bool _highContrast;
     private bool _handsFree;
+    private bool _pressToToggle;
+    private bool _showHotkeyHint = true;
     private bool _minimalStyle;
     private string _recordingAccentHex = "1e1e2e";
     private string _hotkeyLabel = "shortcut";
@@ -278,6 +280,8 @@ internal sealed class FloatingIndicatorWindow : Window
         _owner = snapshot.Owner;
         _visible = snapshot.Visible;
         _handsFree = snapshot.HandsFree;
+        _pressToToggle = snapshot.PressToToggle;
+        _showHotkeyHint = snapshot.ShowHotkeyHint;
         _minimalStyle = string.Equals(snapshot.IndicatorStyle, "minimal", StringComparison.OrdinalIgnoreCase);
         _hotkeyLabel = string.IsNullOrWhiteSpace(snapshot.HotkeyLabel) ? "shortcut" : snapshot.HotkeyLabel;
         _recordingAccentHex = string.IsNullOrWhiteSpace(snapshot.RecordingColorHex) ? "1e1e2e" : snapshot.RecordingColorHex;
@@ -323,25 +327,31 @@ internal sealed class FloatingIndicatorWindow : Window
         else if (!animate && _waveTimer.IsRunning) _waveTimer.Stop();
     }
 
+    /// <summary>The pill's screen rectangle in physical pixels while it is shown; otherwise null.</summary>
+    public RectInt32? CurrentFrame =>
+        _closed || !_shown ? null : new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+
     private bool MinimalResting =>
         _minimalStyle && !_highContrast && _state == FloatingIndicatorState.Idle && !_hovered;
 
     private void Render()
     {
+        // With the shortcut hint off, hovering the idle pill brightens it but does not widen it.
+        var expanded = _hovered && (_state != FloatingIndicatorState.Idle || _showHotkeyHint);
         var size = MinimalResting
-            ? FloatingIndicatorLayout.MinimalRestingSize(_indicatorAnchor)
-            : FloatingIndicatorLayout.SizeFor(_state, _hovered, _message);
+            ? FloatingIndicatorLayout.MinimalRestingSize
+            : FloatingIndicatorLayout.SizeFor(_state, expanded, _message);
         _widthDip = size.Width;
         _heightDip = size.Height;
         _cornerRadiusDip = size.CornerRadius;
 
         _root.Opacity = FloatingIndicatorLayout.WindowAlpha(_state, _hovered);
         _pill.CornerRadius = new CornerRadius(_cornerRadiusDip);
-        _pill.Padding = PaddingFor(_state, _hovered);
+        _pill.Padding = PaddingFor(_state, expanded);
         _pill.Background = GlassBrush(_state, _hovered);
         _pill.BorderBrush = BorderBrushFor(_state, _hovered);
         BuildContent();
-        if (_state == FloatingIndicatorState.Idle && _hovered)
+        if (_state == FloatingIndicatorState.Idle && expanded)
         {
             // The hint's length depends on the shortcut's name and on hands-free being on, so
             // the pill is sized from the text as drawn, not from a fixed width.
@@ -393,12 +403,11 @@ internal sealed class FloatingIndicatorWindow : Window
     {
         if (MinimalResting)
         {
-            // macOS Minimal: a quiet grey grip until hovered.
-            var vertical = FloatingIndicatorLayout.MinimalGripIsVertical(_indicatorAnchor);
+            // Minimal: a quiet grey horizontal grip until hovered.
             _content.Children.Add(new Border
             {
-                Width = vertical ? FloatingIndicatorLayout.MinimalGripThickness : FloatingIndicatorLayout.MinimalGripLength,
-                Height = vertical ? FloatingIndicatorLayout.MinimalGripLength : FloatingIndicatorLayout.MinimalGripThickness,
+                Width = FloatingIndicatorLayout.MinimalGripLength,
+                Height = FloatingIndicatorLayout.MinimalGripThickness,
                 CornerRadius = new CornerRadius(FloatingIndicatorLayout.MinimalGripThickness / 2),
                 Background = Solid(0xD1, 0x69, 0x69, 0x69),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -407,7 +416,7 @@ internal sealed class FloatingIndicatorWindow : Window
             return;
         }
 
-        if (!_hovered)
+        if (!_hovered || !_showHotkeyHint)
         {
             _content.Children.Add(BrandMark(FloatingIndicatorLayout.IdleBrandMarkSize));
             return;
@@ -417,9 +426,11 @@ internal sealed class FloatingIndicatorWindow : Window
         stack.Children.Add(BrandMark(FloatingIndicatorLayout.HoverBrandMarkSize));
         stack.Children.Add(new TextBlock
         {
-            Text = _handsFree
-                ? $"Hold {_hotkeyLabel} to dictate, or double-tap for hands-free"
-                : $"Hold {_hotkeyLabel} to dictate",
+            Text = _pressToToggle
+                ? $"Press {_hotkeyLabel} to dictate"
+                : _handsFree
+                    ? $"Hold {_hotkeyLabel} to dictate, or double-tap for hands-free"
+                    : $"Hold {_hotkeyLabel} to dictate",
             FontSize = 11,
             Foreground = _highContrast ? ContentBrush() : Solid(0xBF, 0xFF, 0xFF, 0xFF),
             VerticalAlignment = VerticalAlignment.Center,
@@ -1090,4 +1101,14 @@ internal sealed class FloatingIndicatorWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    /// <summary>
+    /// The pill's XAML host windows register no class cursor, and nothing in the pill set one, so
+    /// the pointer kept whatever shape it last had: over a just-launched app that was the
+    /// "working in background" spinner. Setting the arrow here makes XAML choose it on every hover.
+    /// </summary>
+    private sealed partial class ArrowCursorGrid : Grid
+    {
+        public ArrowCursorGrid() => ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Arrow);
+    }
 }

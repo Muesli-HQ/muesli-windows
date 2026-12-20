@@ -11,8 +11,8 @@ public enum MeetingNotificationKind
     ActiveDetected,
     ScheduledUpcoming,
     SignalLost,
-    /// <summary>macOS "Add correction?": a dictionary suggestion with Add and Ignore.</summary>
-    DictionarySuggestion
+    /// <summary>A meeting finished processing (macOS "Transcription complete" / "View Notes").</summary>
+    MeetingCompleted
 }
 
 /// <summary>The three configurable scheduled-meeting actions, mirroring the macOS default action.</summary>
@@ -79,8 +79,7 @@ public enum MeetingNotificationAction
     TranscribeOnly,
     Dismiss,
     StopTranscribing,
-    Accept,
-    Ignore
+    ViewNotes
 }
 
 /// <summary>
@@ -116,18 +115,15 @@ public sealed record MeetingNotificationRequest(
     string? MeetingUrl,
     MeetingJoinDefaultAction DefaultAction = MeetingJoinDefaultActions.Fallback,
     double DismissAfterSeconds = MeetingNotificationPolicy.ActiveAutoDismissSeconds,
-    nint WindowHandle = 0,
-    string? SecondaryActionLabel = null)
+    nint WindowHandle = 0)
 {
     public bool IsScheduled => Kind == MeetingNotificationKind.ScheduledUpcoming;
     public MeetingNotificationAction SingleAction => Kind switch
     {
         MeetingNotificationKind.SignalLost => MeetingNotificationAction.StopTranscribing,
-        MeetingNotificationKind.DictionarySuggestion => MeetingNotificationAction.Accept,
+        MeetingNotificationKind.MeetingCompleted => MeetingNotificationAction.ViewNotes,
         _ => MeetingNotificationAction.StartTranscribing
     };
-
-    public bool HasSecondaryAction => !string.IsNullOrWhiteSpace(SecondaryActionLabel);
 
     public bool HasJoinActions =>
         IsScheduled && !string.IsNullOrWhiteSpace(MeetingUrl);

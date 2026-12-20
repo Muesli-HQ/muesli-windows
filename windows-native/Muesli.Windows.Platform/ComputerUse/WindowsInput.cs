@@ -117,8 +117,7 @@ public static class WindowsInput
     {
         var (saved, owned) = Sta.Run(() =>
         {
-            var previous = Retry(() => System.Windows.Forms.Clipboard.ContainsText() ? (object?)System.Windows.Forms.Clipboard.GetText()
-                : System.Windows.Forms.Clipboard.ContainsImage() ? System.Windows.Forms.Clipboard.GetImage() : null);
+            var previous = ReadClipboard(CfUnicodeText) ?? ReadClipboard(CfDib);
             SetClipboardText(text);
             return (previous, FocusedTextSelection.ClipboardSequence);
         });
@@ -127,16 +126,44 @@ public static class WindowsInput
         PressChord([VkControl, (ushort)'V']);
         WaitForApp(target, 400);
         if (FocusedTextSelection.ClipboardSequence != owned) return; // a newer owner keeps its clipboard
-        Sta.Run(() => Retry(() =>
+        Sta.Run(() =>
         {
-            switch (saved)
-            {
-                case string previousText: SetClipboardText(previousText); break;
-                case System.Drawing.Image image: System.Windows.Forms.Clipboard.SetImage(image); break;
-                default: System.Windows.Forms.Clipboard.Clear(); break;
-            }
+            WriteClipboard(saved);
             return true;
-        }));
+        });
+    }
+
+    private const uint CfDib = 8, CfUnicodeText = 13;
+
+    private sealed record ClipboardItem(uint Format, byte[] Data);
+
+    private static void OpenClipboardWithRetry()
+    {
+        for (var attempt = 0; !OpenClipboard(IntPtr.Zero); attempt++)
+        {
+            if (attempt >= 10) throw new ExternalException("The clipboard is in use by another app.");
+            Thread.Sleep(50);
+        }
+    }
+
+    private static ClipboardItem? ReadClipboard(uint format)
+    {
+        OpenClipboardWithRetry();
+        try
+        {
+            var memory = GetClipboardData(format);
+            if (memory == IntPtr.Zero) return null;
+            var pointer = GlobalLock(memory);
+            if (pointer == IntPtr.Zero) return null;
+            try
+            {
+                var data = new byte[(long)GlobalSize(memory)];
+                Marshal.Copy(pointer, data, 0, data.Length);
+                return new ClipboardItem(format, data);
+            }
+            finally { GlobalUnlock(memory); }
+        }
+        finally { CloseClipboard(); }
     }
 
     /// <summary>
@@ -144,23 +171,20 @@ public static class WindowsInput
     /// demand). WinForms also stores an eager ANSI copy, which some apps intermittently paste as
     /// "?" for non-Latin characters. The extra formats keep the text out of clipboard history.
     /// </summary>
-    private static void SetClipboardText(string text)
+    private static void SetClipboardText(string text) =>
+        WriteClipboard(new ClipboardItem(CfUnicodeText, System.Text.Encoding.Unicode.GetBytes(text + '\0')));
+
+    private static void WriteClipboard(ClipboardItem? item)
     {
-        for (var attempt = 0; !OpenClipboard(IntPtr.Zero); attempt++)
-        {
-            if (attempt >= 10) throw new ExternalException("The clipboard is in use by another app.");
-            Thread.Sleep(50);
-        }
+        OpenClipboardWithRetry();
         try
         {
             EmptyClipboard();
-            var bytes = (text.Length + 1) * 2;
-            var memory = GlobalAlloc(0x2 /* GMEM_MOVEABLE */, (UIntPtr)bytes);
-            var pointer = GlobalLock(memory);
-            Marshal.Copy(text.ToCharArray(), 0, pointer, text.Length);
-            Marshal.WriteInt16(pointer, text.Length * 2, 0);
+            if (item is null) return;
+            var memory = GlobalAlloc(0x2 /* GMEM_MOVEABLE */, (UIntPtr)item.Data.Length);
+            Marshal.Copy(item.Data, 0, GlobalLock(memory), item.Data.Length);
             GlobalUnlock(memory);
-            if (SetClipboardData(13 /* CF_UNICODETEXT */, memory) == IntPtr.Zero) throw new ExternalException("Could not set the clipboard.");
+            if (SetClipboardData(item.Format, memory) == IntPtr.Zero) throw new ExternalException("Could not set the clipboard.");
             foreach (var format in new[] { "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
             {
                 var flag = GlobalAlloc(0x2, (UIntPtr)4); // DWORD 0 = "no" for the history formats.
@@ -175,20 +199,13 @@ public static class WindowsInput
     [DllImport("user32.dll", SetLastError = true)] private static extern bool OpenClipboard(IntPtr owner);
     [DllImport("user32.dll")] private static extern bool CloseClipboard();
     [DllImport("user32.dll")] private static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] private static extern IntPtr GetClipboardData(uint format);
+    [DllImport("kernel32.dll")] private static extern UIntPtr GlobalSize(IntPtr memory);
     [DllImport("user32.dll")] private static extern IntPtr SetClipboardData(uint format, IntPtr memory);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string name);
     [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
     [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr memory);
     [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr memory);
-
-    private static T Retry<T>(Func<T> action)
-    {
-        for (var attempt = 0; ; attempt++)
-        {
-            try { return action(); }
-            catch (ExternalException) when (attempt < 5) { Thread.Sleep(50); }
-        }
-    }
 
     // ---- Key names ----
 
@@ -297,12 +314,12 @@ public static class WindowsInput
                 VirtualKey = vk,
                 ScanCode = (ushort)MapVirtualKeyW(vk, 0),
                 Flags = (down ? 0 : KeyUp) | (IsExtended(vk) ? KeyExtended : 0),
-                ExtraInfo = GlobalHotkeyService.SyntheticInputTag,
+                ExtraInfo = MuesliInjectedInput.Marker,
             } },
         };
 
     private static Input UnicodeKey(char character, bool down) =>
-        new() { Type = 1, Union = new InputUnion { Keyboard = new KeyboardInput { ScanCode = character, Flags = KeyUnicode | (down ? 0 : KeyUp), ExtraInfo = GlobalHotkeyService.SyntheticInputTag } } };
+        new() { Type = 1, Union = new InputUnion { Keyboard = new KeyboardInput { ScanCode = character, Flags = KeyUnicode | (down ? 0 : KeyUp), ExtraInfo = MuesliInjectedInput.Marker } } };
 
     /// <summary>Navigation keys need the extended flag or they arrive as numpad keys.</summary>
     private static bool IsExtended(ushort vk) => vk is >= 0x21 and <= 0x28 or 0x2D or 0x2E or 0x5D or 0x6F;
@@ -316,7 +333,7 @@ public static class WindowsInput
     [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public InputUnion Union; }
     [StructLayout(LayoutKind.Explicit)] private struct InputUnion { [FieldOffset(0)] public MouseInput Mouse; [FieldOffset(0)] public KeyboardInput Keyboard; }
     [StructLayout(LayoutKind.Sequential)] private struct MouseInput { public int X, Y; public uint Data, Flags, Time; public IntPtr ExtraInfo; }
-    [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput { public ushort VirtualKey, ScanCode; public uint Flags, Time; public IntPtr ExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput { public ushort VirtualKey, ScanCode; public uint Flags, Time; public UIntPtr ExtraInfo; }
 
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);

@@ -18,6 +18,9 @@ public sealed class WinUiComputerUseContext : IDisposable
     private readonly AppLogService _log = new();
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(3) };
     private readonly GlobalHotkeyService _voiceHotkey = new();
+
+    public bool ShortcutPaused { set => _voiceHotkey.Paused = value; }
+
     private CancellationTokenSource? _sessionCancellation;
     private bool _listening;
     private bool _running;

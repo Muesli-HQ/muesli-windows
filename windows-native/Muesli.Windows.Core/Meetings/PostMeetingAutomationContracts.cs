@@ -37,6 +37,59 @@ public enum MeetingExportMode
     FullMeeting
 }
 
+/// <summary>
+/// The auto-export file format, with the macOS ids (<c>MeetingAutoExportFileFormat</c>).
+/// </summary>
+public static class AutoExportFileFormats
+{
+    public const string Markdown = "markdown";
+    public const string Pdf = "pdf";
+    public const string MarkdownAndPdf = "markdown_and_pdf";
+
+    public static string Resolve(MuesliSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.AutoExportFileFormat?.Trim().ToLowerInvariant() switch
+        {
+            Markdown => Markdown,
+            Pdf => Pdf,
+            MarkdownAndPdf => MarkdownAndPdf,
+            // Files from before the picker: the old "Also export PDF" switch added a PDF beside
+            // the Markdown copy.
+            _ => settings.AutoExportPdfEnabled ? MarkdownAndPdf : Markdown
+        };
+    }
+
+    public static bool IncludesMarkdown(string format) => format is Markdown or MarkdownAndPdf;
+    public static bool IncludesPdf(string format) => format is Pdf or MarkdownAndPdf;
+}
+
+/// <summary>macOS <c>MeetingRecordingSavePolicy</c>: whether a meeting's audio is kept after Stop.</summary>
+public static class MeetingRecordingSavePolicies
+{
+    public const string Never = "never";
+    public const string Prompt = "prompt";
+    public const string Always = "always";
+
+    public static string Resolve(MuesliSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.MeetingRecordingSavePolicy?.Trim().ToLowerInvariant() switch
+        {
+            Never => Never,
+            Prompt => Prompt,
+            Always => Always,
+            _ => settings.SaveMeetingRecordings ? Always : Never
+        };
+    }
+
+    /// <summary>
+    /// Whether capture keeps its audio files at Stop. "Ask" keeps them until the user answers, so
+    /// a "Keep Audio" answer has something to keep.
+    /// </summary>
+    public static bool RetainsAtStop(string policy) => policy != Never;
+}
+
 public sealed record PostMeetingRetryPolicy
 {
     public int MaxAttempts { get; init; } = 1;
@@ -49,8 +102,11 @@ public sealed record PostMeetingAutomationOptions
     {
         HookEnabled = settings.PostMeetingHookEnabled,
         HookExecutablePath = settings.PostMeetingHookExecutablePath,
-        AutoExportEnabled = settings.AutoExportMarkdownEnabled,
-        AutoExportPdfEnabled = settings.AutoExportPdfEnabled,
+        // "Auto-export meetings" is the master switch; the file format says which files it writes.
+        AutoExportEnabled = settings.AutoExportMarkdownEnabled &&
+                            AutoExportFileFormats.IncludesMarkdown(AutoExportFileFormats.Resolve(settings)),
+        AutoExportPdfEnabled = settings.AutoExportMarkdownEnabled &&
+                               AutoExportFileFormats.IncludesPdf(AutoExportFileFormats.Resolve(settings)),
         AutoExportDirectory = settings.AutoExportMarkdownDirectory,
         AutoExportMode = settings.AutoExportMarkdownContent switch
         {
@@ -77,9 +133,7 @@ public sealed record PostMeetingAutomationOptions
     public bool AutoExportEnabled { get; init; }
 
     /// <summary>
-    /// Asks for an additional automatic PDF alongside the Markdown export. PDF still respects
-    /// <see cref="MeetingDocumentWriter.PdfExportApproved"/> (EXP-01): when that release gate is
-    /// closed the request is reported as failed-closed rather than silently skipped.
+    /// Asks for an additional automatic PDF alongside the Markdown export.
     /// </summary>
     public bool AutoExportPdfEnabled { get; init; }
 

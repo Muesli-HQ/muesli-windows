@@ -19,7 +19,7 @@ public sealed class PasteTargetResolutionTests
         public Task SetTextAsync(string text, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<string?> ReadTextAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
         public Task RestoreAsync(ClipboardSnapshot snapshot, CancellationToken cancellationToken) => Task.CompletedTask;
-        public bool SendPasteShortcut() => true;
+        public bool SendPasteShortcut(PasteChord chord) => true;
         public int Sent { get; private set; }
         public TextInputResult SendText(string text) { Sent++; return new(true, false); }
     }

@@ -10,8 +10,7 @@ public partial class DictionaryPageViewModel(
     WinUiLibraryContext library,
     WinUiSettingsContext settings,
     IFilePickerService filePickers,
-    IAppDialogService dialogs,
-    WinUiDictionarySuggestionService suggestionService) : ObservableObject
+    IAppDialogService dialogs) : ObservableObject
 {
     /// <summary>macOS DictionaryRowMetrics.suggestionPageSize.</summary>
     private const int SuggestionPageSize = 10;
@@ -41,6 +40,10 @@ public partial class DictionaryPageViewModel(
     /// that bar, so a rejected Save had no visible cause next to the field that caused it.
     /// </summary>
     public bool HasValidationMessage => ValidationMessage.Length > 0;
+    /// <summary>
+    /// Corrections the monitor noticed and the user has not yet answered. Shown even with the
+    /// switch off, as on macOS, so earlier suggestions can still be added or dismissed.
+    /// </summary>
     public bool HasSuggestions => _allSuggestions.Count > 0;
     public bool HasSuggestionPages => _allSuggestions.Count > SuggestionPageSize;
 
@@ -68,7 +71,20 @@ public partial class DictionaryPageViewModel(
     /// <summary>macOS saves the switch at once; turning it off stops any watch in progress.</summary>
     partial void OnSuggestionsEnabledChanged(bool value)
     {
-        if (!_loading) suggestionService.SetEnabled(value);
+        if (_loading) return;
+        var current = settings.Load();
+        if (current.EnableDictionaryCorrectionPrompts == value) return;
+        try
+        {
+            settings.Save(current with { EnableDictionaryCorrectionPrompts = value });
+        }
+        catch (Exception exception)
+        {
+            Reject($"Could not save dictionary suggestions: {exception.Message}");
+            _loading = true;
+            SuggestionsEnabled = current.EnableDictionaryCorrectionPrompts;
+            _loading = false;
+        }
     }
     partial void OnItemsChanged(IReadOnlyList<DictionaryListItem> value) => OnPropertyChanged(nameof(HasItems));
     partial void OnValidationMessageChanged(string value) => OnPropertyChanged(nameof(HasValidationMessage));
@@ -105,7 +121,10 @@ public partial class DictionaryPageViewModel(
     private void AcceptSuggestion(DictionarySuggestion? suggestion)
     {
         if (suggestion is null) return;
-        suggestionService.Accept(suggestion);
+        // Same rules as the "Add correction?" card (macOS acceptDictionarySuggestion).
+        var (updated, dictionary) = DictionarySuggestionLedger.Accept(settings.Load(), suggestion, library.LoadDictionary());
+        if (dictionary is not null) library.SaveDictionary(dictionary);
+        settings.Save(updated);
         Reload();
     }
 
@@ -113,7 +132,8 @@ public partial class DictionaryPageViewModel(
     private void DismissSuggestion(DictionarySuggestion? suggestion)
     {
         if (suggestion is null) return;
-        suggestionService.Ignore(suggestion);
+        // Dismissing here is the card's Ignore: the correction is not offered again.
+        settings.Save(DictionarySuggestionLedger.Ignore(settings.Load(), suggestion));
         Reload();
     }
 
@@ -236,11 +256,21 @@ public partial class DictionaryPageViewModel(
     {
         // macOS lists every word, in the order they were added.
         Items = library.LoadDictionary().Select(DictionaryListItem.From).ToList();
-        var current = settings.Load();
+        RefreshSuggestions(settings.Load());
+    }
+
+    /// <summary>
+    /// Picks up suggestions the correction monitor saved while this page stayed loaded, and the
+    /// switch if Settings changed it. The dictionary entries and any half-typed edit are left alone.
+    /// </summary>
+    public void RefreshSuggestions(MuesliSettings current)
+    {
         _loading = true;
         SuggestionsEnabled = current.EnableDictionaryCorrectionPrompts;
         _loading = false;
-        _allSuggestions = current.DictionarySuggestions ?? [];
+        var suggestions = current.DictionarySuggestions ?? [];
+        if (suggestions.SequenceEqual(_allSuggestions)) return;
+        _allSuggestions = suggestions;
         OnPropertyChanged(nameof(HasSuggestions));
         OnPropertyChanged(nameof(HasSuggestionPages));
         ApplySuggestionPage();

@@ -46,6 +46,22 @@ dotnet build .\windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj -
 This uses the supported packaged launch path and opens the production `%APPDATA%\muesli` profile.
 The retired WPF product shell and WPF indicator companion were removed. The floating indicator and meeting prompts are WinUI windows in the app process.
 
+## Command line (`muesli-cli`)
+
+`Muesli.Windows.Cli` builds `muesli-cli.exe`, which lets coding agents and scripts read the
+library as JSON. It matches the macOS `muesli-cli` in command names, output envelope and exit
+codes. It is not in the installed package yet, so run it from the build output:
+
+```powershell
+dotnet build .\windows-native\Muesli.Windows.Cli\Muesli.Windows.Cli.csproj -p:Platform=x64
+.\windows-native\Muesli.Windows.Cli\bin\x64\Debug\net10.0-windows\muesli-cli.exe spec
+```
+
+Commands so far: `spec`, `info`, `meetings list`, `meetings get <id>`, `dictations list`,
+`dictations get <id>`. The library is chosen by `--db-path`, `--support-dir` (the profile root),
+`MUESLI_DB_PATH`, `MUESLI_SUPPORT_DIR`, then the default profile. It only reads: it never
+migrates, writes or creates a library, and it uses neither the credential store nor the network.
+
 ## Deterministic benchmark
 
 ```powershell

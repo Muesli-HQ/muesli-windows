@@ -24,6 +24,16 @@ public sealed record DictationRecord
     public string? AudioPath { get; init; }
 
     public bool AudioRetained { get; init; }
+
+    /// <summary>
+    /// The app the dictation was pasted into: <see cref="AppId"/> is its executable name, lower case
+    /// and without ".exe" (<c>slack</c>, <c>chrome</c>), the key filters and per-app formatting use;
+    /// <see cref="AppName"/> is the name shown to the user (<c>Slack</c>, <c>Google Chrome</c>).
+    /// Both null when nothing was pasted or the dictation predates schema 2.
+    /// </summary>
+    public string? AppId { get; init; }
+
+    public string? AppName { get; init; }
 }
 
 /// <summary>
@@ -58,10 +68,10 @@ public sealed record MeetingRecord
     public string? AutomationResultJson { get; init; }
 
     /// <summary>
-    /// The JSON meeting schema this row was imported from, retained so a later reader can tell a
-    /// natively created meeting from one lifted out of <see cref="AppDataStore"/>.
+    /// The meeting record shape this row was written with, so a later build can tell which
+    /// fields an older row could have carried.
     /// </summary>
-    public int SourceSchemaVersion { get; init; } = AppDataStore.CurrentMeetingSchemaVersion;
+    public int SourceSchemaVersion { get; init; } = PersistedMeeting.CurrentSchemaVersion;
 }
 
 /// <summary>

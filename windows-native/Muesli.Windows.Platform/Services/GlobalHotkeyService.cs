@@ -117,6 +117,26 @@ public sealed class GlobalHotkeyService : IDisposable
         }
     }
 
+    /// <summary>
+    /// False while the dictation shortcut is switched off (macOS <c>enable_push_to_talk</c>): the
+    /// shortcut's keys reach other apps untouched, but Escape still cancels a dictation started
+    /// from the dashboard or the tray. Survives re-registration.
+    /// </summary>
+    public bool GestureEnabled
+    {
+        get => _gestureEnabled;
+        set
+        {
+            _gestureEnabled = value;
+            if (value) return;
+            // The owner finishes any dictation the gesture started; the hook only forgets the press.
+            _isDown = false;
+            _modifierHold?.Reset();
+        }
+    }
+
+    private volatile bool _gestureEnabled = true;
+
     private void RunHook(TaskCompletionSource ready)
     {
         try
@@ -166,10 +186,6 @@ public sealed class GlobalHotkeyService : IDisposable
         }
     }
 
-    /// <summary>Marks keys Computer Use sends, so its own Escape or shortcut-like chords never
-    /// cancel the run or trigger dictation.</summary>
-    public static readonly IntPtr SyntheticInputTag = unchecked((IntPtr)0x4D75657331);
-
     /// <summary>
     /// Escape belongs to this shortcut only while it can cancel (or its cancelling press is still down). A
     /// registration without a cancel predicate, like the meeting shortcut (macOS fd1b68f0), never sees or
@@ -179,7 +195,9 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && !_paused && Marshal.ReadIntPtr(lParam, 16) != SyntheticInputTag)
+        // Muesli's own paste chord and typed text pass straight through: they are output, never a
+        // shortcut press, even when the paste chord equals the dictation shortcut.
+        if (nCode >= 0 && !_paused && !MuesliInjectedInput.IsMarked(lParam))
         {
             var message = wParam.ToInt32();
             var virtualKey = Marshal.ReadInt32(lParam);
@@ -200,6 +218,8 @@ public sealed class GlobalHotkeyService : IDisposable
 
                 return (IntPtr)1;
             }
+
+            if (!_gestureEnabled) return CallNextHookEx(_hookId, nCode, wParam, lParam);
 
             if (_modifierHold is { } hold)
             {
