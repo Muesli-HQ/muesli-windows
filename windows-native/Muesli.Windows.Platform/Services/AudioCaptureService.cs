@@ -285,6 +285,7 @@ public sealed class AudioCaptureService : IDisposable
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             var rms = _sampleCount == 0 ? 0 : Math.Sqrt(_sumSquares / _sampleCount);
+            if (_droppedBuffers > 0) preparation += $"; {_droppedBuffers} capture buffers dropped because the writer fell behind";
             var captured = new CapturedAudio(
                 sourcePath,
                 transcriptionPath,
@@ -300,7 +301,6 @@ public sealed class AudioCaptureService : IDisposable
                 (int)flushStarted.ElapsedMilliseconds,
                 (int)preparationStarted.ElapsedMilliseconds,
                 preparation);
-            if (_droppedBuffers > 0) preparation += $"; {_droppedBuffers} capture buffers dropped because the writer fell behind";
             _droppedBuffers = 0;
             _segments.Clear();
             failureCleanup.Complete();

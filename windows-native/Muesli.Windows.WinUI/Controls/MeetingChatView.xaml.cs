@@ -460,7 +460,7 @@ public sealed partial class MeetingChatView : UserControl
     /// <summary>macOS MuesliController.canUseSummaryProvider for the providers Windows supports.</summary>
     private static bool CanUseSummaryProvider(MuesliSettings settings) => settings.MeetingSummaryProvider.Trim().ToLowerInvariant() switch
     {
-        "chatgpt" => App.ComputerUse.ChatGpt.IsSignedIn,
+        "chatgpt" => ChatGptAuthManager.Shared?.IsSignedIn == true,
         "openai" => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? settings.ResolvedOpenAIApiKey),
         "openrouter" => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENROUTER_API_KEY") ?? settings.ResolvedOpenRouterApiKey),
         "ollama" => true,

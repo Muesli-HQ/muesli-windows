@@ -238,7 +238,9 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
 
         var ordered = new List<ModelFamilyCardItem>();
         var linger = TimeSpan.Zero;
-        foreach (var group in _models.Snapshots().GroupBy(snapshot => ModelFamilyCatalog.KeyFor(snapshot.Model)))
+        var recommendedKey = ModelFamilyCatalog.KeyFor(TranscriptionModelCatalog.RecommendedOnThisPc);
+        foreach (var group in _models.Snapshots().GroupBy(snapshot => ModelFamilyCatalog.KeyFor(snapshot.Model))
+            .OrderByDescending(group => group.Key == recommendedKey))
         {
             if (!_families.TryGetValue(group.Key, out var family))
             {
@@ -339,7 +341,7 @@ internal static class ModelFamilyCatalog
             "NVIDIA",
             "",
             "The most responsive choices for everyday dictation, with multilingual and English-only options.",
-            "Recommended: Unified",
+            "",
             "parakeet-unified-en-int8",
             "nvidia-logo"),
         "whisper" => new ModelFamilyDescriptor(
@@ -360,7 +362,7 @@ internal static class ModelFamilyCatalog
             "Cohere",
             "",
             "Cohere Transcribe 2.0 Nano: a small, fast model for 14 languages that leaves out filler words. Pick the language you speak, or Auto-detect.",
-            "",
+            KeyFor(TranscriptionModelCatalog.RecommendedOnThisPc) == key ? "Recommended" : "",
             "cohere-nano-int8",
             "cohere-logo"),
         // macOS bodhanCard uses bodhan-logo; the glyph is only the fallback.

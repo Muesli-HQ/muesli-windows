@@ -51,7 +51,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
                           WHERE t.session_id = s.id AND d.meeting_id = $p0)
             """;
         return Sql.Rows(connection,
-            $"SELECT s.body, (SELECT meeting_id FROM meeting_chat_thread_meetings WHERE session_id = s.id AND role = 'anchor') " +
+            $"SELECT s.body, (SELECT meeting_id FROM meeting_chat_thread_meetings WHERE session_id = s.id AND role = 'anchor'), {SelectedMeetings("s.id")} " +
             $"FROM meeting_chat_threads s {filter} ORDER BY s.updated_at_utc DESC, s.id",
             ReadSession, meetingId is null ? [] : [meetingId]);
     });
@@ -564,15 +564,23 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
 
     private static MeetingChatSession Session(SqliteConnection connection, Guid id) =>
         Sql.Rows(connection,
-            "SELECT body, (SELECT meeting_id FROM meeting_chat_thread_meetings WHERE session_id = meeting_chat_threads.id AND role = 'anchor') " +
+            $"SELECT body, (SELECT meeting_id FROM meeting_chat_thread_meetings WHERE session_id = meeting_chat_threads.id AND role = 'anchor'), {SelectedMeetings("meeting_chat_threads.id")} " +
             "FROM meeting_chat_threads WHERE id = $p0", ReadSession, Key(id)).FirstOrDefault() ?? throw MeetingChatException.MissingSession();
 
     private static MeetingChatSession ReadSession(SqliteDataReader reader)
     {
         var session = MeetingChatJson.Decode<MeetingChatSession>(reader.GetString(0));
         session.AnchorMeetingId = reader.Text(1);
+        if (session.Scope.Selection is { Kind: MeetingChatSelectionKind.Meetings } selection)
+        {
+            var existing = JsonSerializer.Deserialize<HashSet<string>>(reader.GetString(2)) ?? [];
+            session.Scope = session.Scope with { Selection = MeetingChatSelection.Meetings(selection.Ids.Where(existing.Contains)) };
+        }
         return session;
     }
+
+    private static string SelectedMeetings(string sessionId) =>
+        $"(SELECT json_group_array(meeting_id) FROM meeting_chat_thread_meetings WHERE session_id = {sessionId} AND role = 'selected')";
 
     private static MeetingChatTurn? Turn(SqliteConnection connection, Guid id) =>
         Sql.Rows(connection, "SELECT body FROM meeting_chat_turns WHERE id = $p0",

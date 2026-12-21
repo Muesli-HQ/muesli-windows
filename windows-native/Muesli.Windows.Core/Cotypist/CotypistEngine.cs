@@ -21,6 +21,7 @@ public sealed class CotypistEngine : IDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly List<LLamaToken> _cached = [];
     private readonly int _vocabSize;
+    private bool _disposed;
 
     public CotypistEngine(string modelPath, uint contextSize = 2048)
     {
@@ -49,7 +50,11 @@ public sealed class CotypistEngine : IDisposable
     {
         isCurrent ??= () => true;
         await _gate.WaitAsync().ConfigureAwait(false);
-        try { return await Task.Run(() => Complete(prompt, maxTokens, heal, isCurrent)).ConfigureAwait(false); }
+        try
+        {
+            if (_disposed) throw new OperationCanceledException();
+            return await Task.Run(() => Complete(prompt, maxTokens, heal, isCurrent)).ConfigureAwait(false);
+        }
         finally { _gate.Release(); }
     }
 
@@ -203,8 +208,14 @@ public sealed class CotypistEngine : IDisposable
 
     public void Dispose()
     {
-        _context.Dispose();
-        _weights.Dispose();
-        _gate.Dispose();
+        _gate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _context.Dispose();
+            _weights.Dispose();
+        }
+        finally { _gate.Release(); }
     }
 }

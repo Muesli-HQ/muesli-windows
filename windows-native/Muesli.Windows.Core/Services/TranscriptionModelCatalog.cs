@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 
 namespace Muesli.Windows.Services;
@@ -78,6 +79,8 @@ public sealed record TranscriptionModelDefinition(
 public static class TranscriptionModelCatalog
 {
     public const string DefaultModelId = "parakeet-v3";
+    private const string NanoLiteId = "cohere-nano-int8";
+    private const string NanoProId = "cohere-nano-fp16";
 
     public static string ModelCacheDirectory =>
         Environment.GetEnvironmentVariable("MUESLI_NATIVE_ASR_CACHE") ??
@@ -88,7 +91,7 @@ public static class TranscriptionModelCatalog
         new(
             DefaultModelId,
             "Parakeet v3",
-            "Fast multilingual transcription with token timestamps. Recommended for everyday dictation and meetings.",
+            "Fast transcription in 25 European languages, with word timings that help tell meeting speakers apart.",
             "25 European languages · automatic",
             "~600 MB",
             NativeAsrModelKind.Parakeet,
@@ -106,7 +109,7 @@ public static class TranscriptionModelCatalog
         new(
             "parakeet-unified-en-int8",
             "Parakeet Unified English INT8",
-            "Newest Parakeet architecture for accurate English dictation, matching the current macOS recommendation.",
+            "Newest Parakeet architecture for accurate English dictation.",
             "English",
             "478 MB download · ~633 MB installed",
             NativeAsrModelKind.ParakeetTransducer,
@@ -124,7 +127,7 @@ public static class TranscriptionModelCatalog
         new(
             "parakeet-v2-en-int8",
             "Parakeet v2 English INT8",
-            "Older, dependable English-only Parakeet option retained by the current macOS catalog.",
+            "Older, dependable English-only Parakeet option.",
             "English",
             "460 MB download · ~631 MB installed",
             NativeAsrModelKind.ParakeetTransducer,
@@ -230,7 +233,7 @@ public static class TranscriptionModelCatalog
         new(
             "whisper-large-turbo-multilingual",
             "Whisper Large Turbo Multilingual",
-            "Strongest multilingual Whisper option in the current macOS catalog, optimized for difficult audio.",
+            "Strongest multilingual Whisper option, optimized for difficult audio.",
             "Multilingual · automatic",
             "538 MB download · ~989 MB installed",
             NativeAsrModelKind.Whisper,
@@ -296,9 +299,9 @@ public static class TranscriptionModelCatalog
             },
             "en"),
         new(
-            "cohere-nano-int8",
+            NanoLiteId,
             "Cohere Nano Lite",
-            "Runs on the CPU on any PC.",
+            "Leaves out filler words. Runs on the CPU on any PC.",
             "14 languages · automatic",
             "692 MB download · ~692 MB installed",
             NativeAsrModelKind.CohereNano,
@@ -314,9 +317,9 @@ public static class TranscriptionModelCatalog
                 ["tokenizer.json"] = "68E4279F6018DCCB9771EE38A818B6984C8CD8E17F234575E869B3AC721E3C67"
             }),
         new(
-            "cohere-nano-fp16",
+            NanoProId,
             "Cohere Nano Pro",
-            "Faster; needs an NVIDIA GPU with the CUDA pack.",
+            "Leaves out filler words. Fastest, on an NVIDIA GPU with the CUDA pack.",
             "14 languages · automatic",
             "921 MB download · ~921 MB installed",
             NativeAsrModelKind.CohereNano,
@@ -414,6 +417,15 @@ public static class TranscriptionModelCatalog
     /// <summary>The CPU-runnable models: the qualification inventory. Bodhan FP16 needs CUDA.</summary>
     public static IReadOnlyList<TranscriptionModelDefinition> CpuModels { get; } =
         Models.Where(model => !model.NeedsGpu).ToArray();
+
+    public static TranscriptionModelDefinition RecommendedOnThisPc =>
+        Recommended(IsSupportedOnThisPc(GetRequired(NanoProId)), CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+
+    internal static TranscriptionModelDefinition Recommended(bool canRunNanoPro, string language)
+    {
+        var nano = GetRequired(canRunNanoPro ? NanoProId : NanoLiteId);
+        return ModelLanguageSupport.OptionsFor(nano).Any(option => option.Code == language) ? nano : GetRequired(DefaultModelId);
+    }
 
     public static TranscriptionModelDefinition Get(string? modelId)
     {

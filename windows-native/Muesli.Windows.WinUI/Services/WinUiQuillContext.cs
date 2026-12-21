@@ -181,23 +181,38 @@ public sealed class WinUiQuillContext : IDisposable
     /// </summary>
     private async Task<string> ReadSelectionAsync(CancellationToken cancellationToken)
     {
+        RequireTargetInFront();
         var viaAutomation = await Task.Run(FocusedTextSelection.ReadSelection, cancellationToken);
+        RequireTargetInFront();
         if (viaAutomation is not null) return viaAutomation;
         if (FocusedTextSelection.IsTerminal(_target)) return "";
 
         var saved = await _clipboard.CaptureAsync(cancellationToken);
         var before = FocusedTextSelection.ClipboardSequence;
+        var copied = before;
         try
         {
             if (!FocusedTextSelection.SendCopy()) return "";
             for (var waited = 0; waited < 500 && FocusedTextSelection.ClipboardSequence == before; waited += 25)
                 await Task.Delay(25, cancellationToken);
-            return FocusedTextSelection.ClipboardSequence == before ? "" : await _clipboard.ReadTextAsync(cancellationToken) ?? "";
+            copied = FocusedTextSelection.ClipboardSequence;
+            if (copied == before) return "";
+            var text = await _clipboard.ReadTextAsync(cancellationToken) ?? "";
+            copied = FocusedTextSelection.ClipboardSequence;
+            RequireTargetInFront();
+            return text;
         }
         finally
         {
-            if (FocusedTextSelection.ClipboardSequence != before) await _clipboard.RestoreAsync(saved, CancellationToken.None);
+            if (copied != before && FocusedTextSelection.ClipboardSequence == copied)
+                await _clipboard.RestoreAsync(saved, CancellationToken.None);
         }
+    }
+
+    private void RequireTargetInFront()
+    {
+        if (_paste.CaptureForegroundWindow() != _target)
+            throw new QuillException("You switched to another app, so Quill changed nothing. Select the text and try again.");
     }
 
     public async Task CancelAsync()

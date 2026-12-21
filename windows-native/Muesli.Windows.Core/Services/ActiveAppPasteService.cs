@@ -280,7 +280,7 @@ public sealed class ActiveAppPasteService
 public interface IClipboardAdapter
 {
     /// <summary>The system clipboard generation (GetClipboardSequenceNumber); every write changes it.</summary>
-    uint Generation => 0;
+    uint Generation { get; }
     Task<ClipboardSnapshot> CaptureAsync(CancellationToken cancellationToken);
     Task SetTextAsync(string text, CancellationToken cancellationToken);
     Task<string?> ReadTextAsync(CancellationToken cancellationToken);

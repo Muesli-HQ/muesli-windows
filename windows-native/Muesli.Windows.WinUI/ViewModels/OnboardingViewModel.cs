@@ -161,14 +161,20 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
         DictationModels = TranscriptionModelCatalog.Models;
         MeetingModels = TranscriptionModelCatalog.Models;
-        RecommendedModelChoice = new OnboardingModelChoice(TranscriptionModelCatalog.GetRequired(TranscriptionModelCatalog.DefaultModelId), isRecommended: true);
+        var recommended = TranscriptionModelCatalog.RecommendedOnThisPc;
+        RecommendedModelChoice = new OnboardingModelChoice(recommended, isRecommended: true);
         OtherModelChoices = TranscriptionModelCatalog.Models
-            .Where(model => !model.Id.Equals(TranscriptionModelCatalog.DefaultModelId, StringComparison.OrdinalIgnoreCase))
+            .Where(model => model.Id != recommended.Id && TranscriptionModelCatalog.IsSupportedOnThisPc(model))
             .Select(model => new OnboardingModelChoice(model, isRecommended: false))
             .ToList();
         LiveModels = [OnboardingLiveChoice.Off, .. StreamingModelCatalog.Models.Select(model => new OnboardingLiveChoice(model.Id, model.PickerLabel))];
         SummaryProviders = SummaryProviderDisclosure.Available;
 
+        if (OnboardingModelDefault.Applies(_draft, _progress))
+        {
+            _draft = _draft with { DictationModelId = recommended.Id, FinalMeetingModelId = recommended.Id };
+            SaveDraft();
+        }
         ApplyDraftToFields();
         var startupSnapshots = OfflineSnapshotsById();
         _progress = OnboardingProgressReconciler.Reconcile(

@@ -20,6 +20,13 @@ public static class MeetingSummaryService
     /// </summary>
     public static Func<CancellationToken, Task<(string Token, string AccountId)>>? ChatGptCredentials { get; set; }
 
+    internal static async Task<(string Token, string AccountId)> MeetingChatGptAccountAsync(CancellationToken cancellationToken)
+    {
+        var auth = ChatGptAuthManager.Shared ?? throw new SummaryProviderException("not-signed-in");
+        var credential = await auth.GetValidCredentialAsync(cancellationToken);
+        return (credential.AccessToken, credential.AccountId);
+    }
+
     private static readonly string[] BuiltIns =
     [
         "Auto",
@@ -472,13 +479,14 @@ public static class MeetingSummaryService
         CancellationToken cancellationToken,
         string? model = null,
         string? preferredEffort = null,
-        Func<string, Task>? onReasoningSummary = null)
+        Func<string, Task>? onReasoningSummary = null,
+        Func<CancellationToken, Task<(string Token, string AccountId)>>? account = null)
     {
         httpClient ??= Http;
         model ??= Muesli.Windows.ComputerUse.ResponsesPlanner.DefaultModel;
         // Quill passes no summary preference and keeps the low effort it always used.
         var effort = preferredEffort is null ? "low" : ReasoningEffortPolicy.Resolved(model, preferredEffort);
-        if (ChatGptCredentials is not { } credentials) throw new SummaryProviderException("not-signed-in");
+        if ((account ?? ChatGptCredentials) is not { } credentials) throw new SummaryProviderException("not-signed-in");
         (string Token, string AccountId) signIn;
         try { signIn = await credentials(cancellationToken); }
         catch (Exception exception) when (exception is not OperationCanceledException) { throw new SummaryProviderException("not-signed-in"); }

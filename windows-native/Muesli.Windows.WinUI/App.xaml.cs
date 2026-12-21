@@ -320,7 +320,6 @@ public partial class App : Application
         Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher, () => Meetings.IsRecording);
         ComputerUse = new WinUiComputerUseContext(Library, Settings, Dictation, UiDispatcher);
         Quill = new WinUiQuillContext(Settings, Dictation, ComputerUse, UiDispatcher);
-        // macOS: ChatGPT meeting summaries use the same sign-in as Computer Use.
         MeetingSummaryService.ChatGptCredentials = token => ComputerUse.ChatGpt.GetAccessTokenAsync(token);
         ComputerUse.ConfirmActionAsync = ConfirmComputerUseActionAsync;
         ComputerUse.AskAsync = AskComputerUseQuestionAsync;

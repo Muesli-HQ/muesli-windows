@@ -387,6 +387,7 @@ public sealed partial class MeetingDetailPage : Page
         var showVideo = selected is not null && (_videoMode == "Video" || !hasAudio);
         var key = $"{string.Join(',', clips.Select(clip => clip.Id))}|{hasAudio}|{_videoMode}|{selected?.Id}";
         AudioHost.Visibility = showVideo ? Visibility.Collapsed : Visibility.Visible;
+        if (showVideo && ViewModel.IsPlaying) ViewModel.PauseCommand.Execute(null);
         if (key == _renderedVideo) return;
         _renderedVideo = key;
         StopVideo();

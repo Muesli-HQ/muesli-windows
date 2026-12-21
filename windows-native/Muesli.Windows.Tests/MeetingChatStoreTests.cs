@@ -29,6 +29,20 @@ public sealed class MeetingChatStoreTests : IDisposable
         return id;
     }
 
+    [Fact]
+    public void DeletedMeetingsLeaveTheSavedChatScope()
+    {
+        var kept = Meeting("Kept", "alpha");
+        var removed = Meeting("Removed", "beta");
+        var session = _chat.CreateSession(new MeetingChatScope(MeetingChatSelection.Meetings([removed, kept])), "New chat");
+        Assert.Equal([removed, kept], Assert.Single(_chat.Sessions()).Scope.Selection.Ids);
+
+        Assert.True(_persistence.Meetings.Delete(removed));
+
+        Assert.Equal([kept], Assert.Single(_chat.Sessions()).Scope.Selection.Ids);
+        Assert.Equal([kept], Assert.Single(_chat.Sessions(kept), found => found.Id == session.Id).Scope.Selection.Ids);
+    }
+
     private (MeetingChatSession Session, MeetingChatTurn Turn) Answered(string meetingId, string question = "What was decided?", string answer = "Ship it [[S1]].")
     {
         var scope = new MeetingChatScope(MeetingChatSelection.Meetings([meetingId]));

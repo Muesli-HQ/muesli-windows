@@ -15,6 +15,7 @@ public sealed class PasteTargetResolutionTests
 
     private sealed class NoInput : IClipboardAdapter, IKeyboardInputAdapter
     {
+        public uint Generation => 0;
         public Task<ClipboardSnapshot> CaptureAsync(CancellationToken cancellationToken) => Task.FromResult(new ClipboardSnapshot(null));
         public Task SetTextAsync(string text, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<string?> ReadTextAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);

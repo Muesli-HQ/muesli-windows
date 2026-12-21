@@ -188,6 +188,12 @@ internal sealed class FloatingIndicatorWindow : Window
                     QueueZOrderCheck();
                 }
                 break;
+            case WmSize when wParam == SizeMinimized:
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_closed && _shown) ShowWindow(_hwnd, SwShowNoActivate);
+                });
+                break;
             case WmDisplayChange:
             case WmDpiChanged:
                 DispatcherQueue.TryEnqueue(() => Guarded(() =>
@@ -1003,6 +1009,9 @@ internal sealed class FloatingIndicatorWindow : Window
     private const int DwmwcpDoNotRound = 1;
     private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
     private const uint WmGetMinMaxInfo = 0x0024;
+    private const uint WmSize = 0x0005;
+    private static readonly IntPtr SizeMinimized = 1;
+    private const int SwShowNoActivate = 4;
     private const uint WmEraseBkgnd = 0x0014;
     private const int BlackBrush = 4;
     private const uint WmMouseActivate = 0x0021;
@@ -1098,6 +1107,9 @@ internal sealed class FloatingIndicatorWindow : Window
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);

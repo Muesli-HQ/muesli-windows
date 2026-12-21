@@ -59,6 +59,33 @@ public sealed class PersistenceSchemaTests
     }
 
     [Fact]
+    public void ALibraryFromThePublishedReleaseOpensWithItsHistory()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("muesli.db");
+        using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            connection.Open();
+            Assert.Equal(1, SchemaMigrator.Migrate(connection, [PersistenceSchema.Migrations[0]]));
+            PersistenceSchema.Execute(connection, """
+                INSERT INTO dictations (id, created_at_utc, updated_at_utc, text) VALUES ('d1', 638000000000000000, 638000000000000000, 'spoken in 0.1.1');
+                INSERT INTO meetings (id, title, created_at_utc, updated_at_utc) VALUES ('m1', 'Planning', 638000000000000000, 638000000000000000);
+                INSERT INTO meeting_transcripts VALUES ('m1', 'raw', 'We agreed on Friday.', 638000000000000000, 638000000000000000);
+                INSERT INTO meeting_notes VALUES ('m1', 'manual', 'my own note', 638000000000000000, 638000000000000000);
+                """);
+        }
+
+        using var store = MuesliPersistenceStore.Open(path);
+
+        Assert.Equal(PersistenceSchema.CurrentVersion, store.SchemaVersion);
+        Assert.Equal("spoken in 0.1.1", store.Dictations.Find("d1")!.Text);
+        Assert.Equal("Planning", store.Meetings.Find("m1")!.Title);
+        var chat = new Muesli.Windows.Services.MeetingChatStore(store.Database);
+        var source = Assert.Single(chat.SourceSnapshots(Muesli.Windows.Services.MeetingChatScope.All));
+        Assert.Equal(("We agreed on Friday.", "my own note"), (source.Transcript, source.ManualNotes));
+    }
+
+    [Fact]
     public void MigrationsRunInOrderAndOnlyOnce()
     {
         using var connection = new SqliteConnection("Data Source=:memory:");

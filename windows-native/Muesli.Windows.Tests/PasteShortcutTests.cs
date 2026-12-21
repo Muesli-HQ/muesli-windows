@@ -74,6 +74,7 @@ public sealed class PasteShortcutTests
     private sealed class FakeClipboard : IClipboardAdapter
     {
         private string? _current = "user's own clipboard";
+        public uint Generation => (uint)SetTexts.Count;
         public List<string> SetTexts { get; } = [];
         public bool Restored { get; private set; }
 

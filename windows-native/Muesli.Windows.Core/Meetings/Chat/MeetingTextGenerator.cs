@@ -58,7 +58,7 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
         if (!MeetingSummaryService.IsHostedProvider(Provider)) throw new SummaryProviderException("missing-connection");
         if (Provider == "chatgpt" && request.OnReasoningSummary is { } onReasoningSummary)
             return await MeetingSummaryService.CompleteWithChatGptAsync(request.System, request.User, httpClient, cancellationToken,
-                Model, settings.MeetingSummaryReasoningEffort, onReasoningSummary);
+                Model, settings.MeetingSummaryReasoningEffort, onReasoningSummary, MeetingSummaryService.MeetingChatGptAccountAsync);
         return await MeetingSummaryService.CompleteAsync(Provider, request.System, request.User, settings, httpClient, cancellationToken);
     }
 
@@ -84,9 +84,8 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
     /// deltas are never a completed tool call or final answer.</summary>
     private async Task<MeetingNativeToolResponse> ChatGptNativeAsync(MeetingNativeToolRequest request, CancellationToken cancellationToken)
     {
-        if (MeetingSummaryService.ChatGptCredentials is not { } credentials) throw new SummaryProviderException("not-signed-in");
         (string Token, string AccountId) signIn;
-        try { signIn = await credentials(cancellationToken); }
+        try { signIn = await MeetingSummaryService.MeetingChatGptAccountAsync(cancellationToken); }
         catch (Exception exception) when (exception is not OperationCanceledException) { throw new SummaryProviderException("not-signed-in"); }
         var body = MeetingNativeToolTransport.RequestBody(request, Model, stream: true, MeetingSummaryModels.Effort(settings));
         // ChatGPT's Codex endpoint rejects this public Responses API field.
