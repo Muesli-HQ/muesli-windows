@@ -679,6 +679,11 @@ public partial class App : Application
             });
             if (!finished)
                 _log.Error($"Shutdown still waiting on step={step} after {ShutdownDeadline.Default.TotalSeconds:0} s; quitting anyway.");
+            ShutdownDeadline.ExitWithin(finished ? ShutdownDeadline.Default : ShutdownDeadline.AfterOverrun, () =>
+            {
+                _log.Error("Closing Muesli's services overran the shutdown deadline; exiting now.");
+                Environment.Exit(0);
+            });
             ((MainWindow)Window).CloseForExit();
         }
         catch (Exception exception)

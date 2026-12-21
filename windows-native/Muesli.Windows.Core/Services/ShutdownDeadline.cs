@@ -19,4 +19,13 @@ public static class ShutdownDeadline
         await work.ConfigureAwait(false); // a failed step is reported to the caller, which still quits
         return true;
     }
+
+    public static readonly TimeSpan AfterOverrun = TimeSpan.FromSeconds(2);
+
+    public static void ExitWithin(TimeSpan grace, Action exit) =>
+        new Thread(() =>
+        {
+            Thread.Sleep(grace);
+            exit();
+        }) { IsBackground = true, Name = "Muesli shutdown deadline" }.Start();
 }

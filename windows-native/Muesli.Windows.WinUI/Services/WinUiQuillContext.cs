@@ -96,7 +96,7 @@ public sealed class WinUiQuillContext : IDisposable
         Outcome = null;
         var settings = _settings.Load();
         if (Unavailable(settings, _computerUse.ChatGpt.IsSignedIn) is { } unavailable) { Fail(unavailable); return; }
-        if (_dictation.IsRecording || _dictation.IsBusy) { Fail("Finish the active dictation first."); return; }
+        if (_dictation.IsRecording || _dictation.IsBusy || _dictation.IsTranscribing) { Fail("Finish the active dictation first."); return; }
         // The app the user is editing; Muesli itself never becomes the target.
         _target = _paste.CaptureForegroundWindow();
         _starting = true;

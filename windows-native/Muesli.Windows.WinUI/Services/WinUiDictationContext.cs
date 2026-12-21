@@ -242,7 +242,7 @@ public sealed class WinUiDictationContext : IDisposable
     public async Task StartAuxiliaryAsync(string? microphoneName = null)
     {
         ThrowIfDisposed();
-        if (IsRecording || IsBusy) return;
+        if (IsRecording || IsBusy || IsTranscribing) return;
         Status = "Listening";
         RaiseChanged();
         _auxiliarySession = true;

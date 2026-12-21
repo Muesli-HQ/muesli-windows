@@ -7,6 +7,15 @@ namespace Muesli.Windows.Tests;
 public sealed class MuesliCleanupV2PromptTests
 {
     [Fact]
+    public void A_quill_rewrite_that_ran_out_of_tokens_is_refused()
+    {
+        const int max = NativeTextCleanupService.QuillMaxTokens;
+        Assert.Equal("Done.", NativeTextCleanupService.FinishedQuillText("Done.", max - 1));
+        Assert.Equal("Done.", NativeTextCleanupService.FinishedQuillText("Done." + MuesliCleanupV2Prompt.EndOfTurn, max));
+        Assert.Throws<QuillException>(() => NativeTextCleanupService.FinishedQuillText("Half a sent", max));
+    }
+
+    [Fact]
     public void Gguf_requests_match_the_trained_chat_shape()
     {
         var qwen = MuesliCleanupV2Prompt.GgufRequest("um hello", CleanupPromptContract.TrainedV12Qwen);

@@ -122,7 +122,7 @@ public sealed class WinUiComputerUseContext : IDisposable
         if (!settings.ComputerUseEnabled) { Report("Turn on Computer Use in Settings first."); return; }
         if (!ComputerUseConfiguration.TryValidate(settings, ChatGpt.IsSignedIn, out var error)) { Report(error); return; }
         if (_running) return;
-        if (_dictation.IsRecording || _dictation.IsBusy) { Report("Finish the active dictation first."); return; }
+        if (_dictation.IsRecording || _dictation.IsBusy || _dictation.IsTranscribing) { Report("Finish the active dictation first."); return; }
         try
         {
             await _dictation.StartAuxiliaryAsync(settings.MicrophoneName);
