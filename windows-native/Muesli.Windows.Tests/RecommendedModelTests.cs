@@ -27,11 +27,12 @@ public sealed class RecommendedModelTests
     {
         var fresh = new MuesliSettings();
         var start = new OnboardingProgress();
-        Assert.True(OnboardingModelDefault.Applies(fresh, start));
-        Assert.False(OnboardingModelDefault.Applies(fresh with { OnboardingCompleted = true }, start));
-        Assert.False(OnboardingModelDefault.Applies(fresh, start with { Completed = true }));
-        Assert.False(OnboardingModelDefault.Applies(fresh, start with { Step = OnboardingSteps.Model }));
-        Assert.False(OnboardingModelDefault.Applies(fresh with { DictationModelId = "whisper-small-en" }, start));
-        Assert.False(OnboardingModelDefault.Applies(fresh with { FinalMeetingModelId = "whisper-small-en" }, start));
+        Assert.True(OnboardingModelDefault.Applies(fresh, start, _ => false));
+        Assert.False(OnboardingModelDefault.Applies(fresh, start, _ => true));
+        Assert.False(OnboardingModelDefault.Applies(fresh with { OnboardingCompleted = true }, start, _ => false));
+        Assert.False(OnboardingModelDefault.Applies(fresh, start with { Completed = true }, _ => false));
+        Assert.False(OnboardingModelDefault.Applies(fresh, start with { Step = OnboardingSteps.Model }, _ => false));
+        Assert.False(OnboardingModelDefault.Applies(fresh with { DictationModelId = "whisper-small-en" }, start, _ => false));
+        Assert.False(OnboardingModelDefault.Applies(fresh with { FinalMeetingModelId = "whisper-small-en" }, start, _ => false));
     }
 }

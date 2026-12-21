@@ -41,6 +41,11 @@ public sealed class MeetingChatStoreTests : IDisposable
 
         Assert.Equal([kept], Assert.Single(_chat.Sessions()).Scope.Selection.Ids);
         Assert.Equal([kept], Assert.Single(_chat.Sessions(kept), found => found.Id == session.Id).Scope.Selection.Ids);
+
+        var anchored = _chat.CreateSession(new MeetingChatScope(MeetingChatSelection.Meetings([kept])), "In the meeting", kept);
+        var reloaded = Assert.Single(_chat.Sessions(), found => found.Id == anchored.Id);
+        Assert.Equal(kept, reloaded.AnchorMeetingId);
+        Assert.Equal([kept], reloaded.Scope.Selection.Ids);
     }
 
     private (MeetingChatSession Session, MeetingChatTurn Turn) Answered(string meetingId, string question = "What was decided?", string answer = "Ship it [[S1]].")

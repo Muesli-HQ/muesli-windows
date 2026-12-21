@@ -109,7 +109,7 @@ public static class TranscriptionModelCatalog
         new(
             "parakeet-unified-en-int8",
             "Parakeet Unified English INT8",
-            "Newest Parakeet architecture for accurate English dictation.",
+            "Newest Parakeet architecture for accurate English dictation, matching the current macOS recommendation.",
             "English",
             "478 MB download · ~633 MB installed",
             NativeAsrModelKind.ParakeetTransducer,
@@ -127,7 +127,7 @@ public static class TranscriptionModelCatalog
         new(
             "parakeet-v2-en-int8",
             "Parakeet v2 English INT8",
-            "Older, dependable English-only Parakeet option.",
+            "Older, dependable English-only Parakeet option retained by the current macOS catalog.",
             "English",
             "460 MB download · ~631 MB installed",
             NativeAsrModelKind.ParakeetTransducer,
@@ -233,7 +233,7 @@ public static class TranscriptionModelCatalog
         new(
             "whisper-large-turbo-multilingual",
             "Whisper Large Turbo Multilingual",
-            "Strongest multilingual Whisper option, optimized for difficult audio.",
+            "Strongest multilingual Whisper option in the current macOS catalog, optimized for difficult audio.",
             "Multilingual · automatic",
             "538 MB download · ~989 MB installed",
             NativeAsrModelKind.Whisper,

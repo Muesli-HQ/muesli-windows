@@ -170,13 +170,13 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         LiveModels = [OnboardingLiveChoice.Off, .. StreamingModelCatalog.Models.Select(model => new OnboardingLiveChoice(model.Id, model.PickerLabel))];
         SummaryProviders = SummaryProviderDisclosure.Available;
 
-        if (OnboardingModelDefault.Applies(_draft, _progress))
+        var startupSnapshots = OfflineSnapshotsById();
+        if (OnboardingModelDefault.Applies(_draft, _progress, id => OfflineReady(id, startupSnapshots)))
         {
             _draft = _draft with { DictationModelId = recommended.Id, FinalMeetingModelId = recommended.Id };
             SaveDraft();
         }
         ApplyDraftToFields();
-        var startupSnapshots = OfflineSnapshotsById();
         _progress = OnboardingProgressReconciler.Reconcile(
             _progress,
             ToSelection(_draft),
