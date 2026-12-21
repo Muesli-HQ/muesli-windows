@@ -31,6 +31,7 @@ public static class TranscriptionProviderPolicy
         NativeAsrModelKind.Qwen3Asr => false,
         // Bodhan FP16 graphs only run on CUDA; INT8 graphs never request it.
         NativeAsrModelKind.Bodhan => true,
+        NativeAsrModelKind.CohereNano => true,
         _ => false
     };
 

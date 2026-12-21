@@ -783,10 +783,10 @@ public sealed class AudioCaptureService : IDisposable
             {
                 Capture.DataAvailable -= OnDataAvailable;
                 Capture.RecordingStopped -= OnRecordingStopped;
-                await ContainEngineCallAsync(() => { Capture.Dispose(); return Task.CompletedTask; }).ConfigureAwait(false);
                 if (drain) await _pump.DrainAsync().ConfigureAwait(false);
                 else _pump.Discard();
                 DisposeWriter();
+                _ = Task.Run(() => ContainEngineCallAsync(() => { Capture.Dispose(); return Task.CompletedTask; }));
             }
         }
 

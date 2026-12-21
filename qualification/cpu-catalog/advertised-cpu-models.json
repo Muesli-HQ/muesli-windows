@@ -292,6 +292,33 @@
       }
     },
     {
+      "id": "cohere-nano-int8",
+      "displayName": "Cohere Nano Lite",
+      "kind": "CohereNano",
+      "allowedRoles": [
+        "dictation",
+        "final-meeting-import"
+      ],
+      "defaultForRoles": [],
+      "recommendedUse": "Small, fast multilingual dictation with automatic language. Still selectable for either role.",
+      "qualificationStatus": "inventory-not-qualified",
+      "qualificationPrerequisites": "Requires human-reviewed speech references for each advertised language claim, CPU real-audio inference, WER ≤0.15, CER ≤0.08, RTF ≤0.20, deterministic output, and model reuse.",
+      "languages": "14 languages · automatic",
+      "languageTag": "auto",
+      "sizeLabel": "692 MB download · ~692 MB installed",
+      "directoryName": "cohere-transcribe-2.0-nano-int8",
+      "cacheRoot": "native-asr",
+      "archiveUrl": "https://huggingface.co/Mvkd2k06/cohere-transcribe-2.0-nano-onnx/resolve/main/variants/int8/cohere-transcribe-2.0-nano-int8.tar",
+      "archiveSha256": "DD1967A929A004BA09F4737CC23D28819F2BDAAFD41F0D55DB01AB161531AD85",
+      "requiredFileSha256": {
+        "encoder.int8.onnx": "05E61C5E44FFEFF4760D98B57C9E64CBA347188EE8419CC638EE33C3FB9783B3",
+        "encoder.int8.onnx.data": "22BE3CE741BA3273447D14A76FAB62D7F682ACB1FB9A38459AABD50234A59F6F",
+        "decoder.int8.onnx": "E81D53E55D8E7C3A748FA4FCD8BC68FEA24C5645CE9D1C33237D3180798BD494",
+        "decoder.int8.onnx.data": "8ED89221BBCB0975F52B4631B3E1D02A0D4C8EB63818CB977AEDD032EEF3F575",
+        "tokenizer.json": "68E4279F6018DCCB9771EE38A818B6984C8CD8E17F234575E869B3AC721E3C67"
+      }
+    },
+    {
       "id": "bodhan-core-int8",
       "displayName": "Bodhan Core Lite",
       "kind": "Bodhan",

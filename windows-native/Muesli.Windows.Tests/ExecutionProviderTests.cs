@@ -45,6 +45,7 @@ public sealed class ExecutionProviderServiceTests : IDisposable
         // Each answer is a measured decision from qualification/gpu-qualification.
         Assert.True(TranscriptionProviderPolicy.AutoShouldAttemptGpu(NativeAsrModelKind.Whisper));
         Assert.True(TranscriptionProviderPolicy.AutoShouldAttemptGpu(NativeAsrModelKind.ParakeetTransducer));
+        Assert.True(TranscriptionProviderPolicy.AutoShouldAttemptGpu(NativeAsrModelKind.CohereNano));
         Assert.False(TranscriptionProviderPolicy.AutoShouldAttemptGpu(NativeAsrModelKind.Qwen3Asr));
         Assert.False(TranscriptionProviderPolicy.AutoShouldAttemptGpu(NativeAsrModelKind.SenseVoice));
         Assert.False(TranscriptionProviderPolicy.AutoShouldAttemptGpu(NativeAsrModelKind.CohereTranscribe));

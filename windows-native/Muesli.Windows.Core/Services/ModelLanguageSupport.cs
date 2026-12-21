@@ -148,6 +148,9 @@ public static class ModelLanguageSupport
         new("ko", "Korean")
     ];
 
+    private static readonly IReadOnlyList<ModelLanguageOption> CohereNanoLanguages =
+        [new(AutomaticCode, "Auto-detect"), .. CohereLanguages];
+
     /// <summary>The selectable options for a model, in menu order.</summary>
     public static IReadOnlyList<ModelLanguageOption> OptionsFor(TranscriptionModelDefinition model) => model.Kind switch
     {
@@ -155,6 +158,7 @@ public static class ModelLanguageSupport
             : HasCantoneseToken(model) ? WhisperMultilingual
             : WhisperMultilingual.Where(option => option.Code != "yue").ToList(),
         NativeAsrModelKind.CohereTranscribe => CohereLanguages,
+        NativeAsrModelKind.CohereNano => CohereNanoLanguages,
         NativeAsrModelKind.Bodhan => BodhanModels.Languages(model),
         NativeAsrModelKind.SenseVoice => AutomaticMultilingual,
         NativeAsrModelKind.Parakeet or NativeAsrModelKind.ParakeetTransducer =>

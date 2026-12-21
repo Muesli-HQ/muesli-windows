@@ -189,6 +189,15 @@ download.
 - Use: 14-language recognition via sherpa-onnx-converted artifacts.
 - Included text: `licenses/Apache-2.0.txt`.
 
+### Cohere Transcribe 2.0 Nano
+
+- Creator and attribution: Cohere Labs, `CohereLabs/cohere-transcribe-2.0-nano`.
+- Model card: https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+- License: Apache License 2.0.
+- Changes: converted to ONNX in FP16 and 8-bit versions; the word timestamp heads are not included.
+- Use: 14-language recognition through ONNX Runtime.
+- Included text: `licenses/Apache-2.0.txt`.
+
 ### Local cleanup models (opt-in)
 
 - Muesli Cleanup, `Muesli-HQ/qwen35-postproc-v3-gguf`: first-party Muesli model derived from Qwen3.5
