@@ -203,6 +203,22 @@
                 <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
                 <Setter Property="Margin" Value="2,0,0,0" />
             </Style>
+            <Style x:Key="MuesliDayHeaderContainerStyle" TargetType="ListViewHeaderItem">
+                <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource MuesliTextTertiaryBrush}" />
+                <Setter Property="Margin" Value="4,20,0,8" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListViewHeaderItem">
+                            <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="MuesliBodyStyle" TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
                 <Setter Property="FontSize" Value="14" />

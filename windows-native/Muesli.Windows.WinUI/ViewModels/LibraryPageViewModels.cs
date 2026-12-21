@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Muesli.Windows.Services;
@@ -32,7 +33,7 @@ public partial class TimelinePageViewModel : ObservableObject
     /// view model means the page can stay responsive while filtering and sorting.
     /// </summary>
     [ObservableProperty]
-    public partial IReadOnlyList<TimelineGroup> Groups { get; private set; } = [];
+    public partial ObservableCollection<DayGroup> Groups { get; private set; } = [];
 
     [ObservableProperty]
     public partial int SortIndex { get; set; }
@@ -92,7 +93,11 @@ public partial class TimelinePageViewModel : ObservableObject
 
     partial void OnSnapshotChanged(WinUiLibrarySnapshot value) => NotifyDerived();
 
-    partial void OnSortIndexChanged(int value) => ApplyFilterAndSort();
+    partial void OnSortIndexChanged(int value)
+    {
+        Groups = [];
+        ApplyFilterAndSort();
+    }
 
     partial void OnEntriesChanged(IReadOnlyList<WinUiTimelineEntry> value) => NotifyDerived();
 
@@ -108,37 +113,18 @@ public partial class TimelinePageViewModel : ObservableObject
             ? query.OrderBy(item => item.Timestamp).ToList()
             : query.OrderByDescending(item => item.Timestamp).ToList();
 
-        Groups = Entries
-            .GroupBy(item => item.Timestamp.ToLocalTime().Date)
-            .Select(group => new TimelineGroup(
-                FormatDateHeading(group.Key),
-                group.ToList()))
-            .ToList();
-    }
-
-    private static string FormatDateHeading(DateTime date)
-    {
-        var localDate = date.Date;
-        var today = DateTime.Today;
-        return localDate == today
-            ? "TODAY"
-            : localDate == today.AddDays(-1)
-                ? "YESTERDAY"
-                : LibraryDayHeading.Format(localDate);
+        DayGroups.Sync(Groups, DayGroups.Build(Entries, item => item.Timestamp, LibraryDayHeading.Relative));
     }
 
     private void NotifyDerived()
     {
         OnPropertyChanged(nameof(Entries));
-        OnPropertyChanged(nameof(Groups));
         OnPropertyChanged(nameof(HasEntries));
         OnPropertyChanged(nameof(ResultCountLabel));
         OnPropertyChanged(nameof(DictationWordsLabel));
         OnPropertyChanged(nameof(AveragePaceLabel));
     }
 }
-
-public sealed record TimelineGroup(string Name, IReadOnlyList<WinUiTimelineEntry> Items);
 
 public partial class DictationsPageViewModel : ObservableObject, IDisposable
 {
@@ -147,6 +133,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     private readonly IAppDialogService _dialogs;
     private readonly WinUiDictationContext _dictation;
     private readonly IUiDispatcher _dispatcher;
+    private long _loadedRevision;
     private IReadOnlyList<DictationListItem> _allItems = [];
 
     public DictationsPageViewModel(
@@ -173,7 +160,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     public partial IReadOnlyList<DictationListItem> Items { get; private set; }
 
     [ObservableProperty]
-    public partial IReadOnlyList<DictationGroup> Groups { get; private set; } = [];
+    public partial ObservableCollection<DayGroup> Groups { get; private set; } = [];
 
     [ObservableProperty]
     public partial int SortIndex { get; set; }
@@ -338,10 +325,15 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ResultCountLabel));
     }
 
-    partial void OnSortIndexChanged(int value) => ApplyFilterAndSort();
+    partial void OnSortIndexChanged(int value)
+    {
+        Groups = [];
+        ApplyFilterAndSort();
+    }
 
     private void Reload()
     {
+        _loadedRevision = _library.Revision;
         var snapshot = _library.ReadSnapshot();
         _allItems = snapshot.Dictations.Select(DictationListItem.From).ToList();
         DictationWordsLabel = snapshot.DictationWords.ToString("N0");
@@ -367,23 +359,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
             ? query.OrderBy(item => item.Timestamp).ToList()
             : query.OrderByDescending(item => item.Timestamp).ToList();
 
-        Groups = Items
-            .GroupBy(item => item.Timestamp.ToLocalTime().Date)
-            .Select(group => new DictationGroup(
-                FormatDateHeading(group.Key),
-                group.ToList()))
-            .ToList();
-    }
-
-    private static string FormatDateHeading(DateTime date)
-    {
-        var localDate = date.Date;
-        var today = DateTime.Today;
-        return localDate == today
-            ? "TODAY"
-            : localDate == today.AddDays(-1)
-                ? "YESTERDAY"
-                : LibraryDayHeading.Format(localDate);
+        DayGroups.Sync(Groups, DayGroups.Build(Items, item => item.Timestamp, LibraryDayHeading.Relative));
     }
 
     private void ShowStatus(string message, bool isError = false)
@@ -402,7 +378,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanToggleDictation));
         OnPropertyChanged(nameof(HasActiveRuntimeStatus));
         ToggleDictationCommand.NotifyCanExecuteChanged();
-        if (!IsRecording && !IsDictationBusy) Reload();
+        if (!IsRecording && !IsDictationBusy && _library.Revision != _loadedRevision) Reload();
     }
 }
 
@@ -434,8 +410,6 @@ public sealed record DictationListItem(
             ? TimeSpan.FromMilliseconds(durationMs).ToString(@"h\:mm\:ss")
         : TimeSpan.FromMilliseconds(durationMs).ToString(@"m\:ss");
 }
-
-public sealed record DictationGroup(string Name, IReadOnlyList<DictationListItem> Items);
 
 public partial class MeetingsPageViewModel : ObservableObject, IDisposable
 {
@@ -1290,6 +1264,11 @@ public sealed record MeetingFolderListItem(string Id, string Name, int Count)
 /// </summary>
 internal static class LibraryDayHeading
 {
+    public static string Relative(DateTime date) =>
+        date == DateTime.Today ? "TODAY"
+        : date == DateTime.Today.AddDays(-1) ? "YESTERDAY"
+        : Format(date);
+
     public static string Format(DateTime date)
     {
         var culture = System.Globalization.CultureInfo.CurrentCulture;

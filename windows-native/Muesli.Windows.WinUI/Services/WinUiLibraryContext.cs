@@ -410,6 +410,20 @@ public sealed class WinUiLibraryContext : IDisposable
 
     public WinUiLibrarySnapshot ReadSnapshot()
     {
+        var revision = Revision;
+        var today = DateTime.Today;
+        if (_lastSnapshot is { } last && last.Revision == revision && last.Today == today) return last.Snapshot;
+        var snapshot = LoadSnapshot();
+        _lastSnapshot = new CachedSnapshot(revision, today, snapshot);
+        return snapshot;
+    }
+
+    private sealed record CachedSnapshot(long Revision, DateTime Today, WinUiLibrarySnapshot Snapshot);
+
+    private volatile CachedSnapshot? _lastSnapshot;
+
+    private WinUiLibrarySnapshot LoadSnapshot()
+    {
         var dictations = History.LoadDictations()
             .OrderByDescending(item => item.Timestamp)
             .ToList();

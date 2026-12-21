@@ -11,13 +11,6 @@ namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class TimelinePage : Page
 {
-    /// <summary>
-    /// The inner day list that currently owns the selection. Each day renders its own
-    /// <see cref="ListView"/>, so selecting a row in one day has to clear the previous day's
-    /// selection or two rows would look selected at once.
-    /// </summary>
-    private ListView? _selectedRowList;
-
     public TimelinePageViewModel ViewModel { get; } = new(App.Library);
 
     public TimelinePage()
@@ -169,12 +162,7 @@ public sealed partial class TimelinePage : Page
 
     private void UpdateEmptyState()
     {
-        // A refresh or filter change rebuilds every inner list, so the tracked selection owner is
-        // no longer part of the tree.
-        _selectedRowList = null;
-
         EmptyState.Visibility = ViewModel.HasEntries ? Visibility.Collapsed : Visibility.Visible;
-        TimelineList.Visibility = ViewModel.HasEntries ? Visibility.Visible : Visibility.Collapsed;
 
         EmptyStateTitle.Text = "No activity yet";
         EmptyStateBody.Text = "Saved dictations and completed meetings will appear here.";
@@ -212,16 +200,6 @@ public sealed partial class TimelinePage : Page
             return;
         }
 
-        if (sender is ListView list)
-        {
-            if (_selectedRowList is not null && !ReferenceEquals(_selectedRowList, list))
-            {
-                _selectedRowList.SelectedIndex = -1;
-            }
-
-            _selectedRowList = list;
-        }
-
         // The rail follows the content: opening a meeting from here lands on the meeting detail
         // page, whose own back link says "Back to Meetings", so leaving "Timeline" highlighted
         // would point at a route that is no longer on screen.
@@ -230,8 +208,4 @@ public sealed partial class TimelinePage : Page
             entry.IsMeeting ? typeof(MeetingDetailPage) : typeof(DictationsPage),
             entry.Id);
     }
-
-    /// <summary>Prompt 9: real accessible names for record-backed list containers (<see cref="ListItemAutomationNames"/>).</summary>
-    private void NamedListItem_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args) =>
-        ListItemAutomationNames.Apply(args);
 }

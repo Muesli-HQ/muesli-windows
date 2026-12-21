@@ -148,9 +148,6 @@ public sealed partial class DictationsPage : Page
     /// <summary>Dictation id handed over by a Timeline row click, revealed once the list is built.</summary>
     private string? _pendingRevealId;
 
-    /// <summary>The inner day list that currently owns the row selection.</summary>
-    private ListView? _selectedRowList;
-
     public DictationsPage()
     {
         _selectionDelay = DispatcherQueue.CreateTimer();
@@ -177,6 +174,7 @@ public sealed partial class DictationsPage : Page
             ApplyResponsiveLayout(ActualWidth);
             UpdateEmptyState();
             UpdateSortPill();
+            RevealPending();
         };
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
     }
@@ -245,11 +243,7 @@ public sealed partial class DictationsPage : Page
     private void UpdateEmptyState()
     {
         EmptyState.Visibility = ViewModel.HasItems ? Visibility.Collapsed : Visibility.Visible;
-        DictationList.Visibility = ViewModel.HasItems ? Visibility.Visible : Visibility.Collapsed;
         StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
-
-        // The list is rebuilt on every reload, so the tracked selection owner is stale.
-        _selectedRowList = null;
 
         EmptyStateTitle.Text = "No dictations yet";
         // macOS dictationStartPrompt: "Hold F8 to dictate", or "Press …" when the shortcut toggles.
@@ -268,13 +262,13 @@ public sealed partial class DictationsPage : Page
     private void ApplyResponsiveLayout(double width)
     {
         var compact = MuesliPageMetrics.IsCompact(width);
-        if (compact == _compact && ContentStack.Padding.Left > 0)
+        if (compact == _compact && DictationList.Padding.Left > 0)
         {
             return;
         }
 
         _compact = compact;
-        ContentStack.Padding = MuesliPageMetrics.ContentPadding(width);
+        DictationList.Padding = MuesliPageMetrics.ContentPadding(width);
     }
 
     /// <summary>
@@ -304,17 +298,16 @@ public sealed partial class DictationsPage : Page
 
         var duration = string.IsNullOrEmpty(item.DurationLabel) ? "" : $", {item.DurationLabel}";
         AutomationProperties.SetName(container, $"{item.TimeLabel}{duration}. {item.Text}");
+    }
 
-        if (_pendingRevealId is { } pending &&
-            string.Equals(item.Id, pending, StringComparison.Ordinal) &&
-            sender is ListView list)
-        {
-            _pendingRevealId = null;
-            _selectedRowList = list;
-            list.SelectedItem = item;
-            list.ScrollIntoView(item);
-            container.StartBringIntoView();
-        }
+    private void RevealPending()
+    {
+        var row = ViewModel.Items.FirstOrDefault(item => item.Id == _pendingRevealId);
+        _pendingRevealId = null;
+        if (row is null) return;
+        DictationList.SelectedItem = row;
+        DictationList.UpdateLayout();
+        DictationList.ScrollIntoView(row);
     }
 
     private void Row_Reveal(object sender, RoutedEventArgs e)
@@ -385,8 +378,4 @@ public sealed partial class DictationsPage : Page
         sender is FrameworkElement element
             ? element.Tag as DictationListItem ?? element.DataContext as DictationListItem
             : null;
-
-    /// <summary>Prompt 9: real accessible names for record-backed list containers (<see cref="ListItemAutomationNames"/>).</summary>
-    private void NamedListItem_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args) =>
-        ListItemAutomationNames.Apply(args);
 }

@@ -23,13 +23,8 @@ internal static class ListItemAutomationNames
 
     private static string? Describe(object? item) => item switch
     {
-        TimelineGroup group => Group(group.Name, group.Items.Count),
-        DictationGroup group => Group(group.Name, group.Items.Count),
         DictionaryListItem entry => $"{entry.Phrase}, {entry.ReplacementLabel}, {entry.ThresholdLabel}",
         DictionarySuggestion suggestion => $"Suggested correction: {suggestion.Observed} to {suggestion.Replacement}",
         _ => null,
     };
-
-    private static string Group(string name, int count) =>
-        $"{name}, {count} {(count == 1 ? "item" : "items")}";
 }
