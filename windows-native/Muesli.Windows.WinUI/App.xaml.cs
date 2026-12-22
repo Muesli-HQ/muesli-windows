@@ -262,6 +262,7 @@ public partial class App : Application
         ComputerUse.CaptureStarted = () => ((MainWindow)Window).HideDashboard();
         // Computer Use is hidden for v1, so Ctrl+Shift+F8 is left free:
         // ComputerUse.RegisterVoiceShortcut(UiDispatcher);
+        StartMeetingChat();
         MeetingDetection = new WinUiMeetingDetectionService();
         _meetingNotifications = new WinUiMeetingNotificationService(
             UiDispatcher,

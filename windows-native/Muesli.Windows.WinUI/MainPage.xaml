@@ -3,6 +3,7 @@
     x:Class="Muesli.Windows.WinUI.MainPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
@@ -289,7 +290,7 @@
                             </Button.Flyout>
                         </Button>
 
-                        <!-- Chat: ask questions of the meetings you add to a chat. -->
+                        <!-- Chat: ask anything; saved history is looked up when a question needs it. -->
                         <Button x:Name="ChatNav"
                                 Style="{StaticResource MuesliSidebarButtonStyle}"
                                 Tag="chat"
@@ -464,8 +465,19 @@
               Grid.Column="1"
               Background="{ThemeResource MuesliBackgroundBrush}"
               Padding="0,32,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Frame x:Name="ContentFrame"
+                   Navigated="ContentFrame_Navigated"
                    AutomationProperties.AutomationId="ContentFrame" />
+            <!-- One composer for every page it sits under, so its text and caret survive browsing. -->
+            <controls:MeetingChatView x:Name="DockedChat"
+                                      Grid.Row="1"
+                                      Docked="True"
+                                      Visibility="Collapsed"
+                                      AutomationProperties.AutomationId="DockedChat" />
         </Grid>
 
         <Grid x:Name="TourOverlay"

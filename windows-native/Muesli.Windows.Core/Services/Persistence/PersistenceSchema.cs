@@ -196,62 +196,6 @@ public static class PersistenceSchema
         """;
 
     /// <summary>
-    /// Meeting chat. A session is a conversation; it is separate from a meeting because one meeting
-    /// can have several chats. <c>chat_session_meetings</c> is the set of meetings a session may
-    /// read, and <c>chat_turn_sources</c> records every meeting whose text was shown to the model
-    /// for a turn, cited or not, with the revision that was shown. Deleting a meeting uses that
-    /// record to remove the answers written from it; see <see cref="SqliteChatRepository"/>.
-    /// </summary>
-    private const string ChatSchema = """
-        CREATE TABLE chat_sessions (
-            id                 TEXT PRIMARY KEY NOT NULL,
-            title              TEXT NOT NULL DEFAULT '',
-            title_is_manual    INTEGER NOT NULL DEFAULT 0,
-            anchor_meeting_id  TEXT NULL REFERENCES meetings(id) ON DELETE SET NULL,
-            created_at_utc     INTEGER NOT NULL,
-            updated_at_utc     INTEGER NOT NULL
-        ) STRICT;
-
-        CREATE INDEX ix_chat_sessions_updated ON chat_sessions (updated_at_utc);
-        CREATE INDEX ix_chat_sessions_anchor ON chat_sessions (anchor_meeting_id, updated_at_utc);
-
-        CREATE TABLE chat_session_meetings (
-            session_id  TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-            meeting_id  TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
-            PRIMARY KEY (session_id, meeting_id)
-        ) STRICT;
-
-        CREATE INDEX ix_chat_session_meetings_meeting ON chat_session_meetings (meeting_id);
-
-        CREATE TABLE chat_turns (
-            id              TEXT PRIMARY KEY NOT NULL,
-            session_id      TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-            ordinal         INTEGER NOT NULL,
-            state           TEXT NOT NULL
-                            CHECK (state IN ('pending', 'completed', 'failed', 'stopped', 'source_deleted')),
-            question        TEXT NOT NULL,
-            answer          TEXT NOT NULL DEFAULT '',
-            answer_status   TEXT NOT NULL DEFAULT '',
-            citations_json  TEXT NOT NULL DEFAULT '',
-            provider        TEXT NOT NULL DEFAULT '',
-            model           TEXT NOT NULL DEFAULT '',
-            error_code      TEXT NOT NULL DEFAULT '',
-            created_at_utc  INTEGER NOT NULL,
-            updated_at_utc  INTEGER NOT NULL,
-            UNIQUE (session_id, ordinal)
-        ) STRICT;
-
-        CREATE TABLE chat_turn_sources (
-            turn_id     TEXT NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
-            meeting_id  TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
-            revision    TEXT NOT NULL,
-            PRIMARY KEY (turn_id, meeting_id)
-        ) STRICT;
-
-        CREATE INDEX ix_chat_turn_sources_meeting ON chat_turn_sources (meeting_id);
-        """;
-
-    /// <summary>
     /// The application id stamped into the database header. It tells a Muesli library apart from
     /// any other SQLite file, and from the databases written by unreleased development builds.
     /// </summary>
@@ -289,8 +233,8 @@ public static class PersistenceSchema
 
         new SchemaMigration(
             3,
-            "Meeting chat: sessions, their meetings, turns and the meetings each answer was written from.",
-            connection => Execute(connection, ChatSchema))
+            "Chat: threads, turns, what each answer was written from, and the meeting passage index.",
+            connection => Execute(connection, MeetingChatSchema.Sql))
     ];
 
     internal static void Execute(SqliteConnection connection, string sql)

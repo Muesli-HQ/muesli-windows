@@ -56,14 +56,10 @@ public sealed class WinUiLibraryContext : IDisposable
     public ILibraryHistoryAdapter History { get; }
 
     /// <summary>
-    /// Meeting chat over this library. It reads meetings through the read-only library reader and
-    /// keeps its sessions in the same database.
+    /// Raised after a meeting, dictation or folder was edited or deleted through this class, on the
+    /// calling thread. New recordings are reported by their engines instead.
     /// </summary>
-    public Muesli.Windows.Services.Chat.MeetingChatService Chat =>
-        _chat ??= new(((SqliteLibraryHistoryAdapter)History).Store.Chats,
-            Muesli.Windows.Services.Library.LibraryReader.Over(((SqliteLibraryHistoryAdapter)History).Store));
-
-    private Muesli.Windows.Services.Chat.MeetingChatService? _chat;
+    public event Action? HistoryChanged;
 
     private long _untrackedRevision;
 
@@ -84,8 +80,12 @@ public sealed class WinUiLibraryContext : IDisposable
             : History.LoadDictations().OrderByDescending(item => item.Timestamp).Take(limit).ToList();
 
     public DictationCorrectionResult CorrectDictation(DictationCorrectionSelection selection, string replacement,
-        bool remember, IReadOnlyList<DictionaryEntryRecord>? confirmedConflicts = null) =>
-        new DictationCorrectionService(History).Save(selection, replacement, remember, confirmedConflicts);
+        bool remember, IReadOnlyList<DictionaryEntryRecord>? confirmedConflicts = null)
+    {
+        var result = new DictationCorrectionService(History).Save(selection, replacement, remember, confirmedConflicts);
+        HistoryChanged?.Invoke();
+        return result;
+    }
 
     /// <summary>
     /// Permanently removes one dictation from the active profile. The privacy-sensitive
@@ -112,6 +112,7 @@ public sealed class WinUiLibraryContext : IDisposable
         }
 
         if (removed) PruneAppIcons();
+        if (removed) HistoryChanged?.Invoke();
         return removed;
     }
 
@@ -129,6 +130,7 @@ public sealed class WinUiLibraryContext : IDisposable
         {
             if (sqlite.FindMeeting(meeting.Id) is null) return false;
             sqlite.SaveMeetings([meeting]);
+            HistoryChanged?.Invoke();
             return true;
         }
         var meetings = History.LoadMeetings().ToList();
@@ -161,6 +163,7 @@ public sealed class WinUiLibraryContext : IDisposable
         if (meeting is null) return false;
         if (History is SqliteLibraryHistoryAdapter sqlite) sqlite.DeleteMeeting(id);
         else History.SaveMeetings(History.LoadMeetings().Where(item => item.Id != id), afterExplicitDeletion: true);
+        HistoryChanged?.Invoke();
         // macOS deletes the saved recording with the meeting. Only Muesli-owned capture files under
         // recordings/<id> are touched; imported originals are never deleted.
         var cleanup = new CaptureStorageService(Profile.CaptureDirectory).DeleteOwnedMeetingAudio(
@@ -232,6 +235,7 @@ public sealed class WinUiLibraryContext : IDisposable
         if (count > 0) History.SaveDictations([], afterExplicitDeletion: true);
         // Also when nothing was left to delete: an earlier pruning may have been cut short.
         PruneAppIcons();
+        if (count > 0) HistoryChanged?.Invoke();
         return count;
     }
 
@@ -273,6 +277,7 @@ public sealed class WinUiLibraryContext : IDisposable
         var count = History.LoadMeetings().Count;
         if (count == 0) return 0;
         History.SaveMeetings([], afterExplicitDeletion: true);
+        HistoryChanged?.Invoke();
         return count;
     }
 
@@ -297,8 +302,12 @@ public sealed class WinUiLibraryContext : IDisposable
         return folder;
     }
 
-    public bool DeleteMeetingFolder(string id) =>
-        History is ILibraryFolderAdapter folders && folders.DeleteMeetingFolder(id);
+    public bool DeleteMeetingFolder(string id)
+    {
+        var removed = History is ILibraryFolderAdapter folders && folders.DeleteMeetingFolder(id);
+        if (removed) HistoryChanged?.Invoke();
+        return removed;
+    }
 
     public void MoveMeetingFolder(string id, string? parentId)
     {

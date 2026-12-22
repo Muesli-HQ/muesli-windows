@@ -83,7 +83,7 @@ public sealed class SqliteLibraryStorageTests
             return names;
         });
         Assert.Contains("dictionary_entries", tables);
-        Assert.Contains("chat_turns", tables);
+        Assert.Contains("meeting_chat_turns", tables);
         Assert.DoesNotContain("persistence_cutover_state", tables);
         Assert.DoesNotContain("dictionary_import_state", tables);
     }

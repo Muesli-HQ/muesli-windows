@@ -33,7 +33,7 @@ public static class ChatGptResponsesClient
     }
 
     public static HttpRequestMessage BuildRequest(
-        ChatGptCredential credential, string model, string instructions, string userPrompt, string appVersion)
+        ChatGptCredential credential, string model, string instructions, string userPrompt, string appVersion, string? effort = null)
     {
         var body = new Dictionary<string, object?>
         {
@@ -53,7 +53,7 @@ public static class ChatGptResponsesClient
         // Only the known presets declare a thinking level; a custom model id is sent without one.
         if (Models.FirstOrDefault(option => option.Id.Equals(model, StringComparison.OrdinalIgnoreCase)) is { } preset)
         {
-            body["reasoning"] = new Dictionary<string, object?> { ["effort"] = preset.DefaultEffort };
+            body["reasoning"] = new Dictionary<string, object?> { ["effort"] = ReasoningEffortPolicy.Resolved(preset.Id, effort) ?? preset.DefaultEffort };
         }
 
         var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
@@ -71,9 +71,9 @@ public static class ChatGptResponsesClient
 
     public static async Task<string> RespondAsync(
         HttpClient http, ChatGptCredential credential, string model, string instructions, string userPrompt,
-        string appVersion, CancellationToken cancellationToken)
+        string appVersion, CancellationToken cancellationToken, string? effort = null)
     {
-        using var request = BuildRequest(credential, model, instructions, userPrompt, appVersion);
+        using var request = BuildRequest(credential, model, instructions, userPrompt, appVersion, effort);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {

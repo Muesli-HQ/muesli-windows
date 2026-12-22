@@ -82,19 +82,10 @@ public sealed class LiveTranscriptFeed : UserControl
         if (scroll) DispatcherQueue.TryEnqueue(() => { UpdateLayout(); _scroll ??= FindScroll(_list); _scroll?.ChangeView(null, _scroll.ScrollableHeight, null, false); });
     }
 
-    /// <summary>
-    /// Scrolls to one committed message and outlines it for a few seconds. <paramref name="index"/> is
-    /// the message's position in the transcript; <paramref name="text"/> is what it said when it was
-    /// cited, used to find it again if the transcript was edited since. Returns false when neither
-    /// finds it, so the caller can say the passage changed.
-    /// </summary>
-    public bool Reveal(int index, string text)
+    /// <summary>Scrolls to one committed message, by its position in the transcript, and outlines it for a few seconds.</summary>
+    public void Reveal(int index)
     {
-        var wanted = text.TrimEnd('…').Trim();
-        bool Matches(int at) => at >= 0 && at < _segments.Length && wanted.Length > 0 &&
-            _segments[at].Text.StartsWith(wanted, StringComparison.Ordinal);
-        if (!Matches(index)) index = Array.FindIndex(_segments, segment => wanted.Length > 0 && segment.Text.StartsWith(wanted, StringComparison.Ordinal));
-        if (index < 0 || index >= _committed.Count || _committed[index] is not Grid row) return false;
+        if (index < 0 || index >= _committed.Count || _committed[index] is not Grid row) return;
         _list.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
         var bubble = row.Children.OfType<Border>().FirstOrDefault();
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
@@ -108,7 +99,6 @@ public sealed class LiveTranscriptFeed : UserControl
             bubble.ClearValue(Border.BorderBrushProperty);
             bubble.BorderThickness = new Thickness(1);
         });
-        return true;
     }
 
     private static ScrollViewer? FindScroll(DependencyObject parent)

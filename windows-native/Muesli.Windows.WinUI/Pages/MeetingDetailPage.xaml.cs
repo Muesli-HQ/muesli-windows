@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using Muesli.Windows.Services.Chat;
 using Muesli.Windows.WinUI.ViewModels;
 
 namespace Muesli.Windows.WinUI.Pages;
@@ -90,15 +91,13 @@ public sealed partial class MeetingDetailPage : Page
         ViewModel.Load(e.Parameter as string ?? "");
         SyncTabBar();
         UpdateStatusSeverity();
-        if (PendingCitation is { } citation)
-        {
-            PendingCitation = null;
-            if (citation.MeetingId == ViewModel.MeetingId) ShowCitedPassage(citation);
-        }
+        if (ChatTarget is { } target && target.Citation.MeetingId == ViewModel.MeetingId) ShowCitedPassage(target);
+        else ChatTarget = null;
     }
 
-    /// <summary>The passage a chat answer cited, set just before navigating here and shown once.</summary>
-    public static Muesli.Windows.Services.Chat.MeetingChatCitation? PendingCitation { get; set; }
+    /// <summary>The passage a chat answer cited, set just before navigating here. The shell clears it when another
+    /// page opens.</summary>
+    public static MeetingChatDocumentTarget? ChatTarget { get; set; }
 
     private void AskInChat_Click(object sender, RoutedEventArgs e)
     {
@@ -106,32 +105,54 @@ public sealed partial class MeetingDetailPage : Page
     }
 
     /// <summary>
-    /// Opens the passage an answer cited. A transcript citation scrolls to its line and outlines it;
-    /// a notes citation opens Notes. When the transcript has changed so the line cannot be found, the
-    /// tab still opens and the status bar says why nothing is highlighted.
+    /// macOS "Referenced passage": the excerpt at the top of the meeting, on the tab it came from. A
+    /// transcript line is also scrolled to and outlined. When the text has changed since the answer, the
+    /// original excerpt stays and says so.
     /// </summary>
-    private void ShowCitedPassage(Muesli.Windows.Services.Chat.MeetingChatCitation citation)
+    private void ShowCitedPassage(MeetingChatDocumentTarget target)
     {
-        var transcript = citation.Kind == Muesli.Windows.Services.Chat.MeetingChatPassageKind.Transcript;
-        ViewModel.ShowNotesTab = !transcript;
-        SyncTabBar();
-        if (!transcript)
+        var citation = target.Citation;
+        BackLabel.Text = "Back to Chat";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BackButton, "Back to chat");
+        CitedPassageTitle.Text = "Referenced passage · " + citation.Kind.Label();
+        CitedPassageText.Text = citation.Excerpt;
+        var text = citation.Kind switch
         {
-            return;
-        }
+            MeetingChatSourceKind.Transcript => ViewModel.Transcript,
+            MeetingChatSourceKind.ManualNotes => ViewModel.ManualNotes,
+            MeetingChatSourceKind.GeneratedNotes => ViewModel.Summary,
+            _ => ViewModel.Title
+        };
+        var range = target.Locate(text);
+        CitedPassageChanged.Visibility = BoolToVisibility(range is null);
+        CitedPassage.Visibility = Visibility.Visible;
+        int? index = target.ShowsTranscript && range is not null ? MeetingChatDocumentTarget.TranscriptMessageIndex(text, range) : null;
 
-        // The transcript panel was collapsed until now; let it lay out before scrolling inside it.
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        // The tab bar reports its first tab again while it loads, so the tab is chosen after that. The
+        // transcript also has to be laid out before it can scroll.
+        void Show(object sender, RoutedEventArgs e)
         {
-            UpdateLayout();
-            if (!SavedTranscriptFeed.Reveal(citation.Index, citation.Excerpt))
-                ViewModel.ReportCitedPassageChanged();
-        });
+            Loaded -= Show;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                ViewModel.ShowNotesTab = !target.ShowsTranscript;
+                SyncTabBar();
+                UpdateLayout();
+                if (index is { } message) SavedTranscriptFeed.Reveal(message);
+            });
+        }
+        Loaded += Show;
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)
     {
-        if (Frame.CanGoBack) Frame.GoBack();
+        // A cited meeting returns to the conversation it came from.
+        if (ChatTarget is { } target && App.MeetingChat is { } chat && chat.Sessions.Any(item => item.Id == target.SessionId))
+        {
+            chat.SelectChat(target.SessionId);
+            (App.Window as MainWindow)?.ShellPage?.OpenChat();
+        }
+        else if (Frame.CanGoBack) Frame.GoBack();
     }
 
     private void OnRecordingStarted(object? sender, EventArgs e) => Frame.Navigate(typeof(MeetingRecordingPage));

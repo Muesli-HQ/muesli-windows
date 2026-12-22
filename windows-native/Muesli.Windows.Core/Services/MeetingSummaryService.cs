@@ -370,7 +370,7 @@ public static class MeetingSummaryService
         var version = typeof(MeetingSummaryService).Assembly.GetName().Version?.ToString(3) ?? "0";
         return await ChatGptResponsesClient.RespondAsync(
             httpClient ?? ChatGptHttp, credential, ChatGptResponsesClient.NormalizeModel(settings.ChatGptModel),
-            prompt.System, prompt.User, version, cancellationToken);
+            prompt.System, prompt.User, version, cancellationToken, settings.MeetingSummaryReasoningEffort);
     }
 
     private static string CreateLocalSummary(string transcript, string meetingTitle, MuesliSettings settings)
@@ -426,7 +426,7 @@ public static class MeetingSummaryService
                 new { role = "system", content = prompt.System },
                 new { role = "user", content = prompt.User }
             },
-            reasoning = new { effort = "low" },
+            reasoning = new { effort = settings.MeetingSummaryReasoningEffort.Length > 0 ? ReasoningEffortPolicy.Resolved(model, settings.MeetingSummaryReasoningEffort) ?? "low" : "low" },
             text = new { verbosity = "low" },
             max_output_tokens = prompt.MaxOutputTokens
         };
@@ -636,7 +636,7 @@ public static class MeetingSummaryService
         return false;
     }
 
-    private static bool TryResolveCustomLlmUri(string? endpoint, out Uri uri)
+    internal static bool TryResolveCustomLlmUri(string? endpoint, out Uri uri)
     {
         uri = null!;
         var candidate = endpoint?.Trim() ?? "";
@@ -705,7 +705,7 @@ public static class MeetingSummaryService
         return new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json");
     }
 
-    private static string SummaryInstructions(string template)
+    internal static string SummaryInstructions(string template)
     {
         if (!string.IsNullOrWhiteSpace(template) && template.Contains('\n'))
         {
