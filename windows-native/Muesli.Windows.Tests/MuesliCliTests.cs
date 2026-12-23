@@ -814,6 +814,50 @@ public sealed class MuesliCliTests
     }
 
     [Fact]
+    public void AHistoryQueryKeepsLettersOutsideTheBasicPlaneWhole()
+    {
+        // The first character of the name is a surrogate pair in UTF-16.
+        using var store = MuesliPersistenceStore.OpenInMemory();
+        store.Meetings.Upsert(Meeting("whole", 1));
+        store.Meetings.SetNote("whole", MeetingNoteKind.Manual, "😀 met 𠮷田 today");
+        store.Meetings.Upsert(Meeting("part", 11));
+        store.Meetings.SetNote("part", MeetingNoteKind.Manual, "met 田 today");
+        store.Meetings.Upsert(Meeting("single", 21));
+        store.Meetings.SetNote("single", MeetingNoteKind.Manual, "the character 𠮷, alone");
+
+        string[] Sampled(string query) =>
+            [.. new LibraryHistoryReader(store).Sample(
+                Anchor, Anchor.AddHours(1), new HashSet<LibraryHistoryKind> { LibraryHistoryKind.Meetings }, query)
+                .Meetings.Select(passage => passage.MeetingId)];
+
+        Assert.Equal(["whole"], Sampled("𠮷田"));
+        Assert.Equal(["part"], Sampled("田"));
+        Assert.Equal(["single"], Sampled("𠮷"));
+        Assert.Empty(Sampled("😀"));
+    }
+
+    [Theory]
+    [InlineData("日", "語", 100)]
+    [InlineData("😀", "𠮷", 75)]
+    [InlineData("日", "e\u0301", 100)]
+    public void AMeetingExcerptHoldsTheWholeMatchedWordHoweverManyBytesComeBeforeIt(string before, string letter, int letters)
+    {
+        using var store = MuesliPersistenceStore.OpenInMemory();
+        var word = string.Concat(Enumerable.Repeat(letter, letters));
+        var note = $"{string.Concat(Enumerable.Repeat(before, 500))} {word} and more";
+        store.Meetings.Upsert(Meeting("m", 1));
+        store.Meetings.SetNote("m", MeetingNoteKind.Manual, note);
+
+        var passage = Assert.Single(new LibraryHistoryReader(store).Sample(
+            Anchor, Anchor.AddHours(1), new HashSet<LibraryHistoryKind> { LibraryHistoryKind.Meetings }, word).Meetings);
+
+        Assert.Contains(word, passage.Excerpt, StringComparison.Ordinal);
+        Assert.StartsWith(before, passage.Excerpt, StringComparison.Ordinal);
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(passage.Excerpt), 1, LibraryHistoryReader.PassageLimitBytes);
+        Assert.Equal(note.Substring(passage.Location, passage.Length), passage.Excerpt);
+    }
+
+    [Fact]
     public void AHistoryQueryOfSeveralWordsIsAPhraseForDictationsAndEveryWordForMeetings()
     {
         using var profile = new TestDirectory();

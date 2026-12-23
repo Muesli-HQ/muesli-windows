@@ -90,7 +90,7 @@ public sealed class LibraryHistoryReader
     // How many candidates are fetched at a time while looking for a portion's usable records.
     private const int PageSize = 8;
 
-    // How much text before the first matching word a passage keeps, so the match reads in context.
+    // The most text before the first matching word a passage keeps, so the match reads in context.
     private const int LeadCharacters = 200;
 
     private readonly MuesliPersistenceStore _store;
@@ -268,7 +268,7 @@ public sealed class LibraryHistoryReader
         // Each text is folded once, however many words there are: a transcript can be long.
         var found = new bool[words.Length];
         var chosen = -1;
-        var match = 0;
+        var match = (Start: 0, End: 0);
         for (var index = 0; index < texts.Length; index++)
         {
             if (string.IsNullOrWhiteSpace(texts[index].Text))
@@ -276,10 +276,10 @@ public sealed class LibraryHistoryReader
                 continue;
             }
 
-            var first = words.Length == 0 ? 0 : FirstMatch(texts[index].Text, words, found);
-            if (chosen < 0 && first >= 0)
+            var first = words.Length == 0 ? (0, 0) : FirstMatch(texts[index].Text, words, found);
+            if (chosen < 0 && first is { } place)
             {
-                (chosen, match) = (index, first);
+                (chosen, match) = (index, place);
             }
         }
 
@@ -289,7 +289,7 @@ public sealed class LibraryHistoryReader
         }
 
         var (kind, text) = texts[chosen];
-        var start = StartBefore(text, match);
+        var start = StartBefore(text, match.Start, match.End);
 
         var excerpt = Utf8Prefix(text[start..], PassageLimitBytes);
         return new MeetingPassage
@@ -322,18 +322,28 @@ public sealed class LibraryHistoryReader
         var folded = Fold(query).Folded;
         var words = new List<string>();
         var start = -1;
-        for (var index = 0; index <= folded.Length; index++)
+        var index = 0;
+        foreach (var rune in folded.EnumerateRunes())
         {
-            var inWord = index < folded.Length && char.IsLetterOrDigit(folded[index]);
-            if (inWord && start < 0)
+            if (!Rune.IsLetterOrDigit(rune))
+            {
+                if (start >= 0)
+                {
+                    words.Add(folded[start..index]);
+                    start = -1;
+                }
+            }
+            else if (start < 0)
             {
                 start = index;
             }
-            else if (!inWord && start >= 0)
-            {
-                words.Add(folded[start..index]);
-                start = -1;
-            }
+
+            index += rune.Utf16SequenceLength;
+        }
+
+        if (start >= 0)
+        {
+            words.Add(folded[start..]);
         }
 
         return [.. words.Distinct(StringComparer.Ordinal)];
@@ -341,23 +351,28 @@ public sealed class LibraryHistoryReader
 
     /// <summary>
     /// Where the earliest of <paramref name="words"/> stands in <paramref name="text"/> as a whole
-    /// word, or -1. Marks in <paramref name="found"/> each word that is there.
+    /// word and where that word ends, or null. Marks in <paramref name="found"/> each word that is
+    /// there.
     /// </summary>
-    private static int FirstMatch(string text, string[] words, bool[] found)
+    private static (int Start, int End)? FirstMatch(string text, string[] words, bool[] found)
     {
         var (folded, origins) = Fold(text);
-        var first = -1;
+        var (first, end) = (-1, -1);
         for (var word = 0; word < words.Length; word++)
         {
             var index = WholeWord(folded, words[word]);
             if (index >= 0)
             {
                 found[word] = true;
-                first = first < 0 ? index : Math.Min(first, index);
+                if (first < 0 || index < first)
+                {
+                    (first, end) = (index, index + words[word].Length);
+                }
             }
         }
 
-        return first < 0 ? -1 : origins[first];
+        // Up to the next character kept, so accents written after the last letter stay with it.
+        return first < 0 ? null : (origins[first], end < origins.Count ? origins[end] : text.Length);
     }
 
     /// <summary>Where <paramref name="word"/> first stands in <paramref name="folded"/> as a whole word, or -1.</summary>
@@ -372,8 +387,11 @@ public sealed class LibraryHistoryReader
             }
 
             var end = index + word.Length;
-            if ((index == 0 || !char.IsLetterOrDigit(folded[index - 1]))
-                && (end == folded.Length || !char.IsLetterOrDigit(folded[end])))
+            Rune.DecodeLastFromUtf16(folded.AsSpan(0, index), out var before, out _);
+            Rune.DecodeFromUtf16(folded.AsSpan(end), out var after, out _);
+
+            // At either end of the text there is no character, and the one decoded is not a letter.
+            if (!Rune.IsLetterOrDigit(before) && !Rune.IsLetterOrDigit(after))
             {
                 return index;
             }
@@ -394,41 +412,61 @@ public sealed class LibraryHistoryReader
     {
         var folded = new StringBuilder(text.Length);
         var origins = new List<int>(text.Length);
-        for (var index = 0; index < text.Length; index++)
-        {
-            var character = text[index];
-            if (character < 0x80)
-            {
-                folded.Append(char.ToUpperInvariant(character));
-                origins.Add(index);
-                continue;
-            }
+        var index = 0;
 
-            // A lone surrogate cannot be normalized; a pair carries no accent to remove.
-            var parts = char.IsSurrogate(character)
-                ? character.ToString()
-                : character.ToString().Normalize(NormalizationForm.FormD);
-            foreach (var part in parts)
+        // By whole characters, so a letter that takes two UTF-16 units stays a letter. Half of one
+        // on its own is read as the replacement character, which is no letter either.
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.IsAscii)
             {
-                if (CharUnicodeInfo.GetUnicodeCategory(part) != UnicodeCategory.NonSpacingMark)
+                folded.Append(char.ToUpperInvariant((char)rune.Value));
+                origins.Add(index);
+            }
+            else
+            {
+                foreach (var part in rune.ToString().Normalize(NormalizationForm.FormD).EnumerateRunes())
                 {
-                    folded.Append(char.ToUpperInvariant(part));
-                    origins.Add(index);
+                    if (Rune.GetUnicodeCategory(part) != UnicodeCategory.NonSpacingMark)
+                    {
+                        var upper = Rune.ToUpperInvariant(part).ToString();
+                        folded.Append(upper);
+                        for (var unit = 0; unit < upper.Length; unit++)
+                        {
+                            origins.Add(index);
+                        }
+                    }
                 }
             }
+
+            index += rune.Utf16SequenceLength;
         }
 
         return (folded.ToString(), origins);
     }
 
     /// <summary>
-    /// Where to start quoting so that the word at <paramref name="match"/> reads in context,
-    /// never in the middle of a character. The start of the text when there is no match.
+    /// Where to start quoting so that the word from <paramref name="match"/> to
+    /// <paramref name="matchEnd"/> reads in context, never in the middle of a character. The text
+    /// before it is cut short when a passage would otherwise have no room for the whole word.
     /// </summary>
-    private static int StartBefore(string text, int match)
+    private static int StartBefore(string text, int match, int matchEnd)
     {
-        var start = Math.Max(0, match - LeadCharacters);
-        return start > 0 && char.IsLowSurrogate(text[start]) ? start + 1 : start;
+        var room = PassageLimitBytes - Encoding.UTF8.GetByteCount(text.AsSpan(match, matchEnd - match));
+        var start = match;
+        while (start > 0)
+        {
+            Rune.DecodeLastFromUtf16(text.AsSpan(0, start), out var rune, out var length);
+            room -= rune.Utf8SequenceLength;
+            if (room < 0 || match - start + length > LeadCharacters)
+            {
+                break;
+            }
+
+            start -= length;
+        }
+
+        return start;
     }
 
     /// <summary>The longest prefix that fits in <paramref name="limit"/> UTF-8 bytes without splitting a character.</summary>
