@@ -132,15 +132,15 @@ public sealed partial class MeetingChatView
         row.Set("question", $"{turn.Question}|{string.Join('|', updates)}|{turn.State == MeetingChatTurnState.SourceDeleted}", () => QuestionView(turn, updates));
 
         var title = activities.Count == 0 ? "" : live && preview.Length == 0 ? activities[^1].Title : $"{activities.Count} research step{(activities.Count == 1 ? "" : "s")}";
-        row.Set("activity", activities.Count == 0 ? null : title + string.Concat(activities.Select(item => $"|{item.Id}{item.State}{item.Output?.Length}{item.Error?.Length}")),
-            () => Disclosure("activity:" + turn.Id, title, "\uE90F", () => ActivityRows(activities)));
+        row.Set("activity", activities.Count == 0 ? null : $"{runningTool}{title}" + string.Concat(activities.Select(item => $"|{item.Id}{item.State}{item.Output?.Length}{item.Error?.Length}")),
+            () => Disclosure("activity:" + turn.Id, title, "\uE90F", () => ActivityRows(turn, activities), runningTool));
         row.Set("reasoning", reasoning.Length == 0 ? null : $"{liveReasoning}{reasoning}",
-            () => Disclosure("reasoning:" + turn.Id, liveReasoning ? "Thinking…" : "Reasoning", "\uE82F", () => AnswerView(chat, reasoning, [], small: true)));
+            () => Disclosure("reasoning:" + turn.Id, liveReasoning ? "Thinking…" : "Reasoning", "\uE82F", () => AnswerView(chat, reasoning, [], small: true), liveReasoning));
 
         if (live && !runningTool && !liveReasoning && preview.Length == 0)
         {
             TextBlock? label = null;
-            row.Set("waiting", "waiting", () => label = Text("", 13, Secondary));
+            row.Set("waiting", "waiting", () => label = Shimmer(Text("", 13, Secondary)));
             _waitingLabel = label ?? _liveLabel;
             _liveLabel = _waitingLabel;
         }
@@ -212,44 +212,67 @@ public sealed partial class MeetingChatView
         return panel;
     }
 
-    private StackPanel ActivityRows(IReadOnlyList<MeetingChatActivity> activities)
+    /// <summary>macOS AITool: one card per step, which opens to show what was asked and what came back.</summary>
+    private StackPanel ActivityRows(MeetingChatTurn turn, IReadOnlyList<MeetingChatActivity> activities)
     {
         var rows = new StackPanel { Spacing = 10 };
         foreach (var activity in activities)
         {
-            var (glyph, state) = activity.State switch
+            var (glyph, state, color) = activity.State switch
             {
-                MeetingChatActivityState.Running => ("\uE916", "running"),
-                MeetingChatActivityState.Completed => ("\uE73E", "done"),
-                MeetingChatActivityState.Failed => ("\uE783", "failed"),
-                _ => ("\uE711", "stopped")
+                MeetingChatActivityState.Running => ("\uE823", "Running", Brush("MuesliAccentTextBrush")),
+                MeetingChatActivityState.Completed => ("\uE930", "Completed", Secondary),
+                MeetingChatActivityState.Failed => ("\uEA39", "Failed", Brush("MuesliErrorBrush")),
+                _ => ("\uEA39", "Cancelled", Secondary)
             };
-            var row = new StackPanel { Spacing = 3 };
-            var title = IconText(glyph, activity.Title, 13);
-            SetName(title, $"{activity.Title}, {state}");
-            row.Children.Add(title);
-            foreach (var detail in new[] { activity.Detail, activity.Output })
-                if (!string.IsNullOrWhiteSpace(detail))
+            var header = Columns("auto", "*", "auto", "auto", "auto");
+            header.ColumnSpacing = 6;
+            var title = Text(activity.Title, 12, Primary, maxLines: 1);
+            title.FontWeight = FontWeights.Medium;
+            var chevron = Icon("", 9, Secondary);
+            Place(header, 0, Icon("\uE90F", 13, Secondary));
+            Place(header, 1, title);
+            Place(header, 2, Icon(glyph, 13, color));
+            Place(header, 3, Text(state, 11, Secondary));
+            Place(header, 4, chevron);
+            var card = Disclosure($"tool:{turn.Id}:{activity.Id}", $"{activity.Title}, {state}", PlainButton(header, stretch: true), chevron, () =>
+            {
+                var sections = new StackPanel { Spacing = 12, Margin = new Thickness(8, 0, 8, 4) };
+                foreach (var (label, content) in new[] { ("Input", activity.Detail), ("Output", activity.Output), ("Error", activity.Error) })
                 {
-                    var text = Text(detail, 11, Secondary, maxLines: 6, selectable: true);
+                    if (string.IsNullOrWhiteSpace(content)) continue;
+                    var name = Text(label, 11, Secondary);
+                    name.FontWeight = FontWeights.SemiBold;
+                    var text = Text(content, 12, Primary, selectable: true);
                     text.FontFamily = MonoFont;
-                    text.Margin = new Thickness(19, 0, 0, 0);
-                    row.Children.Add(text);
+                    sections.Children.Add(new StackPanel { Spacing = 4, Children = { name, text } });
                 }
-            if (!string.IsNullOrWhiteSpace(activity.Error)) row.Children.Add(Text(activity.Error, 12, Brush("MuesliWarningTextBrush"), selectable: true));
-            rows.Children.Add(row);
+                return sections;
+            });
+            rows.Children.Add(new Border
+            {
+                Padding = new Thickness(4, 6, 4, 6), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
+                BorderBrush = Brush("MuesliBorderBrush"), Background = Brush("MuesliBackgroundRaisedBrush"), Child = card
+            });
         }
         return rows;
     }
 
-    /// <summary>macOS AIDisclosure: a quiet row that opens in place and stays open when it is redrawn.</summary>
-    private StackPanel Disclosure(string key, string title, string glyph, Func<UIElement> content)
+    /// <summary>macOS AIDisclosure: a quiet row that opens in place and stays open when it is redrawn. Its title
+    /// shimmers while the work it names is running.</summary>
+    private StackPanel Disclosure(string key, string title, string glyph, Func<UIElement> content, bool active = false)
     {
         var chevron = Icon("", 9, Secondary);
         var header = IconText(glyph, title);
+        if (active) Shimmer((TextBlock)header.Children[1]);
         header.Children.Add(chevron);
         var button = PlainButton(header);
         button.Margin = new Thickness(-8, 0, 0, 0);
+        return Disclosure(key, title, button, chevron, content);
+    }
+
+    private StackPanel Disclosure(string key, string name, Button button, FontIcon chevron, Func<UIElement> content)
+    {
         var body = new Border { Padding = new Thickness(0, 8, 0, 4), Visibility = Visibility.Collapsed };
         void Update()
         {
@@ -257,7 +280,7 @@ public sealed partial class MeetingChatView
             chevron.Glyph = open ? "\uE70E" : "\uE70D";
             if (open) body.Child ??= content();
             body.Visibility = Show(open);
-            SetName(button, $"{title}, {(open ? "expanded" : "collapsed")}");
+            SetName(button, $"{name}, {(open ? "expanded" : "collapsed")}");
         }
         button.Click += (_, _) => { if (!_openDisclosures.Remove(key)) _openDisclosures.Add(key); Update(); };
         Update();
@@ -477,7 +500,8 @@ public sealed partial class MeetingChatView
     {
         var icon = Icon("\uE8C8", 12, Secondary);
         var label = Text("Copy", 12, Secondary);
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        // Wide enough for either word, so nothing beside it moves.
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, MinWidth = 64 };
         content.Children.Add(icon);
         content.Children.Add(label);
         var button = PlainButton(content);
@@ -486,9 +510,11 @@ public sealed partial class MeetingChatView
         {
             try { await App.Clipboard.SetTextAsync(text); }
             catch (Exception error) when (error is System.Runtime.InteropServices.COMException or InvalidOperationException) { label.Text = "Try again"; return; }
-            (label.Text, icon.Glyph) = ("Copied", "\uE73E");
+            label.Text = "Copied";
+            SwapGlyph(icon, "\uE73E");
             await Task.Delay(2000);
-            (label.Text, icon.Glyph) = ("Copy", "\uE8C8");
+            label.Text = "Copy";
+            SwapGlyph(icon, "\uE8C8");
         };
         return button;
     }

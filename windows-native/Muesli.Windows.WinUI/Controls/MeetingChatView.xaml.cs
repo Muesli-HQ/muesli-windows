@@ -40,6 +40,7 @@ public sealed partial class MeetingChatView : UserControl
     {
         InitializeComponent();
         _waitingTimer.Tick += (_, _) => UpdateWaitingLabel();
+        Shimmer(SavingText);
         Loaded += OnLoaded;
         Unloaded += (_, _) => Detach();
         SizeChanged += (_, args) =>
