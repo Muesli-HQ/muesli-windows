@@ -234,10 +234,15 @@ public static partial class MeetingChatClient
             var basePrompt = MakePrompt(question, value, history, rollingSummary, budget, validateBudget: false, attachmentContext: attachmentContext, purpose: purpose);
             return new MeetingChatPrompt(basePrompt.System + systemSuffix, basePrompt.User + userSuffix);
         }
-        bool FitsValue(MeetingChatEvidence value) => Fits(Build(value), value, budget);
+        var fitted = FittedEvidence(evidence, value => Fits(Build(value), value, budget));
+        return (Build(fitted), fitted);
+    }
 
+    /// <summary>As much of the evidence, in order, as <paramref name="fits"/> accepts. Anything left out is reported as partial coverage.</summary>
+    internal static MeetingChatEvidence FittedEvidence(MeetingChatEvidence evidence, Func<MeetingChatEvidence, bool> fits)
+    {
         var fitted = evidence;
-        while (!FitsValue(fitted) && fitted.Passages.Count > 0)
+        while (!fits(fitted) && fitted.Passages.Count > 0)
         {
             var passages = fitted.Passages.Take(fitted.Passages.Count - 1).ToList();
             fitted = fitted with
@@ -246,7 +251,7 @@ public static partial class MeetingChatClient
                 Coverage = fitted.Coverage with { EvidenceMeetingCount = passages.Select(p => p.MeetingId).Distinct().Count(), IsPartialRecap = true }
             };
         }
-        if (!FitsValue(fitted)) throw MeetingChatException.PromptTooLarge();
+        if (!fits(fitted)) throw MeetingChatException.PromptTooLarge();
         // Dense Unicode can make even one whole passage exceed the remaining input budget. Keep a valid
         // prefix and its exact UTF-16 citation range instead of sending an empty packet despite evidence.
         if (fitted.Passages.Count == 0 && evidence.Passages.Count > 0)
@@ -263,11 +268,11 @@ public static partial class MeetingChatClient
             while (lower < upper)
             {
                 var count = (lower + upper + 1) / 2;
-                if (FitsValue(Candidate(count))) lower = count; else upper = count - 1;
+                if (fits(Candidate(count))) lower = count; else upper = count - 1;
             }
             if (lower > 0) fitted = Candidate(lower);
         }
-        return (Build(fitted), fitted);
+        return fitted;
     }
 
     /// <summary>
@@ -555,6 +560,10 @@ public static partial class MeetingChatClient
     public static string DisplayText(string markdown) => HtmlTag().Replace(MarkdownLink().Replace(markdown,
         match => match.Groups["code"].Success ? match.Value : match.Groups["label"].Value), match => match.Groups["code"].Success ? match.Value : "");
 
+    /// <summary>Differs from macOS, which removes every "**": code such as "2 ** 3" is left as written.</summary>
+    public static string WithoutBold(string markdown) =>
+        BoldText().Replace(markdown, match => match.Groups["code"].Success ? match.Value : match.Groups["text"].Value);
+
     private static IReadOnlyList<MeetingChatTurn> PromptHistory(IReadOnlyList<MeetingChatTurn> history) =>
         history.Where(turn => turn.State == MeetingChatTurnState.Completed && !string.IsNullOrWhiteSpace(turn.OriginalAnswer)).ToList();
 
@@ -585,6 +594,9 @@ public static partial class MeetingChatClient
     private static partial Regex HistoryHandlePattern();
 
     private const string Code = @"(?<code>```[\s\S]*?(?:```|\z)|`[^`\r\n]+`)|";
+
+    [GeneratedRegex(Code + @"\*\*(?<text>\S(?:[^\n]*?\S)?)\*\*")]
+    private static partial Regex BoldText();
 
     [GeneratedRegex(Code + @"!?\[(?<label>[^\]]*)\]\([^)]*\)")]
     private static partial Regex MarkdownLink();

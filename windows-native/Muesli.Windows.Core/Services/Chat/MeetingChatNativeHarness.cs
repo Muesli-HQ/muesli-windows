@@ -29,17 +29,25 @@ internal static class MeetingChatNativeHarness
 
     internal static Task<(MeetingChatAnswer Answer, MeetingChatEvidence Evidence)> RunAsync(MeetingChatRun run, MeetingChatContextBudget budget, CancellationToken cancellationToken)
     {
-        var evidence = run.Evidence;
         var attachments = run.Attachments;
         var skills = new ChatSkillToolSession(run.Skill, run.SkillCatalog);
-        var prompt = MeetingChatClient.MakePrompt(run.Question, evidence, run.History, run.RollingSummary, budget, attachmentContext: attachments.Context, purpose: run.Purpose);
-        var user = prompt.User;
-        if (evidence.Scope.Selection is { Kind: MeetingChatSelectionKind.Meetings, Ids.Count: > 0 } selection)
-            user += "\nSelected meeting IDs: " + string.Join(", ", selection.Ids);
-        var instructions = prompt.System + Instructions
+        MeetingChatPrompt Prompt(MeetingChatEvidence value)
+        {
+            var prompt = MeetingChatClient.MakePrompt(run.Question, value, run.History, run.RollingSummary, budget, validateBudget: false, attachmentContext: attachments.Context, purpose: run.Purpose);
+            return value.Scope.Selection is { Kind: MeetingChatSelectionKind.Meetings, Ids.Count: > 0 } selection
+                ? prompt with { User = prompt.User + "\nSelected meeting IDs: " + string.Join(", ", selection.Ids) } : prompt;
+        }
+        var evidence = run.Evidence;
+        var instructions = Prompt(evidence).System + Instructions
             + (attachments.Documents.Count == 0 ? "" : "\n" + ChatDocumentRequest.InstructionsFor(attachments.Documents))
             + (evidence.Coverage.EligibleMeetingCount > 0 || attachments.IsEmpty ? "" : "\nThis request has no meeting evidence. For an answer about attached documents, the final JSON status MUST be conversation. Do not use answered: that status requires retrieved meeting citations. Cite document filenames/pages in ordinary text.")
             + (run.Settings ? "\n" + ChatSettingsCall.Guidance : "") + skills.Guidance + (run.Library ? "\n" + ChatLibraryCall.Guidance : "");
+
+        var tools = run.Tools(skills);
+        // Differs from macOS, which refuses the question: a model with a small context gets the best passages that
+        // leave room for a tool call and its result, and can look up the rest.
+        evidence = MeetingChatClient.FittedEvidence(evidence, value =>
+            MuesliTaskRunner.NativeInputTokens(instructions, Prompt(value).User, tools, run.Control?.Instructions) + (value.Passages.Count > 0 ? 1_024 : 0) <= budget.MaximumInputTokens);
 
         MeetingChatToolResult? pending = null;
         var readPages = new Dictionary<string, HashSet<int>>();
@@ -50,8 +58,8 @@ internal static class MeetingChatNativeHarness
         return MuesliTaskRunner.RunNativeAsync(new MuesliNativeTask<MeetingChatToolCall, (MeetingChatAnswer Answer, MeetingChatEvidence Evidence)>
         {
             Instructions = instructions,
-            User = user,
-            Tools = run.Tools(skills),
+            User = Prompt(evidence).User,
+            Tools = tools,
             Images = attachments.Images,
             AllowedAnswerStatuses = () =>
             [
@@ -67,10 +75,11 @@ internal static class MeetingChatNativeHarness
             },
             Execute = async call =>
             {
-                var previous = evidence.Passages.Select(passage => passage.SourceKey).ToHashSet();
+                // A passage that was shortened to fit is new again once more of it has been read.
+                var previous = evidence.Passages.Select(passage => (passage.SourceKey, passage.Excerpt)).ToHashSet();
                 var result = pending = await run.Execute(call, evidence, cancellationToken);
                 if (result.DocumentOutput is { } ready) return new MuesliTaskToolOutput(ready, result.Images);
-                var passages = new JsonArray(result.Evidence.Passages.Where(passage => !previous.Contains(passage.SourceKey))
+                var passages = new JsonArray(result.Evidence.Passages.Where(passage => !previous.Contains((passage.SourceKey, passage.Excerpt)))
                     .Select(passage => (JsonNode)JsonSerializer.SerializeToNode(MeetingChatPassages.PromptSource(passage))!).ToArray());
                 return new MuesliTaskToolOutput(new JsonObject
                 {

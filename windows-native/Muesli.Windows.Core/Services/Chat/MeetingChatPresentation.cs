@@ -141,7 +141,7 @@ public static class MeetingChatExport
     }
 
     public static string ClipboardText(MeetingChatTurn turn, bool useEditedDraft = false) =>
-        AnswerText(turn, useEditedDraft).Replace("**", "", StringComparison.Ordinal);
+        MeetingChatClient.WithoutBold(AnswerText(turn, useEditedDraft));
 
     public static string Markdown(MeetingChatTurn turn, MeetingChatSession session, bool useEditedDraft)
     {
@@ -163,7 +163,7 @@ public static class MeetingChatExport
     }
 
     public static string PlainText(MeetingChatTurn turn, MeetingChatSession session, bool useEditedDraft) =>
-        Markdown(turn, session, useEditedDraft).Replace("**", "", StringComparison.Ordinal);
+        MeetingChatClient.WithoutBold(Markdown(turn, session, useEditedDraft));
 }
 
 /// <summary>Scope captions shown in the composer footer and tooltips (macOS MeetingChatView.scopeLabel and

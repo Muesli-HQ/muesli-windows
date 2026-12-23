@@ -142,6 +142,42 @@ public sealed class MeetingChatNativeHarnessTests
             Assert.True(MeetingChatContextBudget.EstimateTokens(request.Base.System + request.InputItems.ToJsonString() + request.Tools.ToJsonString()) <= Budget.MaximumInputTokens);
     }
 
+    [Theory]
+    [InlineData(8, "Launch moves to Friday. ")]
+    [InlineData(1, "\u65E5\u672C\u8A9E\u306E\u4F1A\u8B70\u3067\u3059\u3002")]
+    public async Task EvidenceIsFittedToASmallModelInsteadOfRefusingTheQuestion(int passages, string sentence)
+    {
+        var budget = new MeetingChatContextBudget("ollama", nativeTools: true, contextWindowTokens: 8_192);
+        var excerpt = string.Concat(Enumerable.Repeat(sentence, 1_500 / sentence.Length));
+        var first = Evidence(excerpt).Passages[0];
+        var evidence = Evidence() with
+        {
+            Coverage = new MeetingChatCoverage(1, 1, false),
+            Passages = Enumerable.Range(1, passages).Select(index => first with { Id = $"p{index}", SourceKey = $"S{index}" }).ToList()
+        };
+        var probe = new NativeProbe((self, _) => self.Requests.Count == 1 ? ReadCall("call-1", 0) : Text("""{"status":"answered","markdown":"Friday [[S1]]"}"""));
+        MeetingChatEvidence? supplied = null;
+        var (answer, _) = await MeetingChatClient.RunAsync(new MeetingChatRun
+        {
+            Question = "When is the launch?", Evidence = evidence, Generator = probe, Budget = budget, SkillCatalog = ChatSkill.Catalog([]), Settings = true,
+            Execute = (_, current, _) =>
+            {
+                supplied = current;
+                // The tool returns the first passage whole, whatever was left of it in the first request.
+                return Task.FromResult(new MeetingChatToolResult(current with { Passages = [first with { Id = "p1", SourceKey = "S1", Excerpt = "Whole passage." }] }, 1));
+            }
+        }, CancellationToken.None);
+        Assert.NotNull(supplied);
+        Assert.NotEmpty(supplied.Passages);
+        Assert.True(supplied.Passages.Sum(passage => passage.Excerpt.Length) < passages * excerpt.Length);
+        Assert.True(supplied.Coverage.IsPartialRecap);
+        Assert.Contains("Whole passage.", probe.Requests[1].InputItems.ToJsonString());
+        Assert.Equal(["S1"], answer.Citations.Select(citation => citation.SourceKey));
+        foreach (var request in probe.Requests)
+            Assert.True(MeetingChatContextBudget.EstimateTokens(request.Base.System + request.InputItems.ToJsonString(MeetingNativeToolTransport.Wire)
+                + request.Tools.ToJsonString(MeetingNativeToolTransport.Wire)) <= budget.MaximumInputTokens);
+    }
+
     [Fact]
     public async Task OversizedReplayFallsBackWithoutExecutingOrDanglingCalls()
     {

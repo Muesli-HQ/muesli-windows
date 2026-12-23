@@ -315,6 +315,16 @@ public sealed class MeetingChatCoordinatorTests : IDisposable
         Assert.Equal("ask @other", mention.RemovingFrom("ask @other"));
     }
 
+    [Theory]
+    [InlineData("**Use** this:\n```python\nresult = 2 ** 3\n```\nor `src/**/*.cs`.", "Use this:\n```python\nresult = 2 ** 3\n```\nor `src/**/*.cs`.")]
+    [InlineData("**One** and **two**, but 2 ** 3 is **eight**.", "One and two, but 2 ** 3 is eight.")]
+    public void CopyingAnAnswerRemovesBoldButNotCode(string answer, string copied) =>
+        Assert.Equal(copied, MeetingChatExport.ClipboardText(new MeetingChatTurn
+        {
+            Id = Guid.NewGuid(), SessionId = Guid.NewGuid(), Ordinal = 0, Question = "How?", Scope = MeetingChatScope.All,
+            State = MeetingChatTurnState.Completed, OriginalAnswer = answer, Provider = "OpenAI", Model = "m"
+        }));
+
     [Fact]
     public void ExportsRenumberCitationsAndGroupSourcesByMeeting()
     {

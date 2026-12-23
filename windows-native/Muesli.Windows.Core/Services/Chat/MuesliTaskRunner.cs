@@ -70,14 +70,23 @@ internal static class MuesliTaskRunner
         throw correction ?? new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);
     }
 
+    private static JsonObject UserMessage(string text) => new()
+    {
+        ["role"] = "user", ["content"] = new JsonArray(new JsonObject { ["type"] = "input_text", ["text"] = text })
+    };
+
+    /// <summary>What the first request of a native task costs, counted as <see cref="RunNativeAsync"/> counts it.</summary>
+    internal static int NativeInputTokens(string instructions, string user, JsonArray tools, string? guidance)
+    {
+        var items = new JsonArray(UserMessage(user));
+        if (guidance is { Length: > 0 }) items.Add(UserMessage(guidance));
+        return MeetingChatContextBudget.EstimateTokens(instructions + items.ToJsonString(MeetingNativeToolTransport.Wire) + tools.ToJsonString(MeetingNativeToolTransport.Wire));
+    }
+
     public static async Task<TOutput> RunNativeAsync<TCall, TOutput>(MuesliNativeTask<TCall, TOutput> task, IMeetingTextGenerator generator,
         MeetingChatContextBudget budget, Action<TCall, bool>? activity, Action<string>? progress, ChatTurnControl? control,
         Func<int, string, Task>? reasoningSummary, CancellationToken cancellationToken)
     {
-        static JsonObject UserMessage(string text) => new()
-        {
-            ["role"] = "user", ["content"] = new JsonArray(new JsonObject { ["type"] = "input_text", ["text"] = text })
-        };
         static JsonObject Output(string callId, string output) => new() { ["type"] = "function_call_output", ["call_id"] = callId, ["output"] = output };
         static JsonArray Array(IEnumerable<JsonObject> items) => new(items.Select(item => (JsonNode)item.DeepClone()).ToArray());
         static bool HasImage(JsonObject item) =>
