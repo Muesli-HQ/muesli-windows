@@ -297,6 +297,24 @@ public sealed class Phase6DetectionTests
         Assert.All(badges, badge => Assert.False(string.IsNullOrWhiteSpace(badge.Glyph)));
     }
 
+    [Theory]
+    [InlineData("Zoom", "zoom")]
+    [InlineData("Google Meet", "google-meet")]
+    [InlineData("Microsoft Teams", "teams")]
+    [InlineData("Slack", "slack")]
+    [InlineData("Webex", "")] // No packaged logo, as on macOS: the glyph badge is drawn instead.
+    [InlineData("Meeting", "")]
+    [InlineData(null, "")]
+    public void DetectedPlatformsShowTheirPackagedLogo(string? platform, string logo)
+    {
+        Assert.Equal(logo, MeetingPlatformBadges.For(platform).Logo);
+        if (logo.Length == 0) return;
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "Muesli.Windows.WinUI"))) root = root.Parent;
+        Assert.NotNull(root);
+        Assert.True(File.Exists(Path.Combine(root!.FullName, "Muesli.Windows.WinUI", "Assets", "platforms", logo + ".png")));
+    }
+
     [Fact]
     public void AnUnknownPlatformFallsBackToANeutralBadgeRatherThanThrowing()
     {

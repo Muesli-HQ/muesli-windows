@@ -78,6 +78,17 @@
                     </Grid>
                 </Border>
 
+                <!-- Replaces the badge when the platform has a packaged logo; the subtitle names it. -->
+                <Image
+                    x:Name="PlatformLogo"
+                    Width="26"
+                    Height="26"
+                    Canvas.Left="14"
+                    Canvas.Top="18"
+                    Stretch="Uniform"
+                    AutomationProperties.AccessibilityView="Raw"
+                    Visibility="Collapsed" />
+
                 <TextBlock
                     x:Name="TitleText"
                     Canvas.Left="49"
