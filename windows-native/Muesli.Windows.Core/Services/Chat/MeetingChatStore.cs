@@ -331,6 +331,9 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     public MeetingChatTurn? RestartTurn(Guid id, string provider, string model) => database.Write(connection =>
     {
         if (Turn(connection, id) is not { } turn || turn.State == MeetingChatTurnState.SourceDeleted) return null;
+        // Differs from macOS: an answer is never put in front of one that was written without it.
+        if (Sql.Rows(connection, "SELECT 1 FROM meeting_chat_turns WHERE session_id = $p0 AND ordinal > $p1 AND state = 'completed' LIMIT 1",
+                reader => reader.GetInt32(0), Key(turn.SessionId), turn.Ordinal).Count > 0) return null;
         // A later summary cannot precede this retried turn; failed turns were never fingerprinted, so
         // the turn trigger alone cannot invalidate it. The raw conversation can rebuild it.
         var session = Session(connection, turn.SessionId);

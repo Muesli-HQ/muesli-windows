@@ -136,6 +136,15 @@ public sealed class MeetingChatStoreTests : IDisposable
     }
 
     [Fact]
+    public void ALongTranscriptWithoutLineBreaksIsSplitRatherThanDropped()
+    {
+        var meeting = Meeting("Long", string.Concat(Enumerable.Repeat("The team went over the plan again. ", 1_500)) + "The launch codename is Saffron.");
+        var evidence = _chat.Retrieve("Saffron", new MeetingChatScope(MeetingChatSelection.Meetings([meeting])));
+        Assert.Contains(evidence.Passages, passage => passage.Excerpt.Contains("Saffron", StringComparison.Ordinal));
+        Assert.All(evidence.Passages, passage => Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(passage.Excerpt), 1, 1_500));
+    }
+
+    [Fact]
     public void AnchorSurvivesScopeChangesAndMultipleSelectionInventsNoAnchor()
     {
         var first = Meeting("One", "alpha");

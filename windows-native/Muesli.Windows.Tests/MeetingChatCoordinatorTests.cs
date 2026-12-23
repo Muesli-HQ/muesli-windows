@@ -78,6 +78,33 @@ public sealed class MeetingChatCoordinatorTests : IDisposable
         Assert.Equal("Chat answer failed. provider=openai reason=InvalidFormat", Assert.Single(log));
     }
 
+    // Differs from macOS, which retries any failed turn and so puts the new answer before ones written without it.
+    [Fact]
+    public async Task AFailedQuestionCanBeRetriedOnlyUntilALaterOneIsAnswered()
+    {
+        const string invalid = "not an answer", answered = """{"status":"conversation","markdown":"Done."}""";
+        var coordinator = Coordinator(new Replies(invalid, invalid, invalid, invalid));
+        await coordinator.SendAsync("First");
+        await coordinator.WaitForIdleAsync();
+        var failed = Assert.Single(coordinator.Turns);
+        Assert.Equal(MeetingChatTurnState.Failed, failed.State);
+        Assert.True(coordinator.CanRetry(failed));
+
+        var next = Coordinator(new Replies(answered));
+        next.Reload();
+        next.SelectChat(failed.SessionId);
+        for (var tries = 0; tries < 200 && next.Turns.Count == 0; tries++) await Task.Delay(25);
+        await next.SendAsync("Second");
+        await next.WaitForIdleAsync();
+        Assert.Equal([MeetingChatTurnState.Failed, MeetingChatTurnState.Completed], next.Turns.Select(turn => turn.State));
+        Assert.False(next.CanRetry(next.Turns[0]));
+        await next.RetryAsync(failed.Id);
+        await next.WaitForIdleAsync();
+        Assert.False(next.IsBusy);
+        Assert.Equal(MeetingChatTurnState.Failed, next.Turns[0].State);
+        Assert.Null(new MeetingChatStore(_persistence.Database).RestartTurn(failed.Id, "p", "m"));
+    }
+
     // Differs from macOS, which refuses both: chat never needs a meeting.
     [Theory]
     [InlineData(false)]

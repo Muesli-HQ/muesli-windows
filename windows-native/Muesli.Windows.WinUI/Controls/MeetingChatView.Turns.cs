@@ -152,7 +152,7 @@ public sealed partial class MeetingChatView
         row.Set("sources", turn.OriginalAnswer is not null && turn.Citations.Count > 0 ? $"{turn.Citations.Count}{chat.SourceMutationVersion}" : null,
             () => Disclosure("sources:" + turn.Id, MeetingChatSourceGroup.Label(turn.Citations), "\uE8A5", () => SourceRows(chat, turn)));
         row.Set("actions", turn.OriginalAnswer is null ? null : $"{turn.EditableDraft?.Length}", () => AnswerActions(chat, turn));
-        row.Set("failure", failed ? $"{turn.State}{turn.Error}{Locked}" : null, () => FailureView(chat, turn));
+        row.Set("failure", failed ? $"{turn.State}{turn.Error}{Locked}{chat.CanRetry(turn)}" : null, () => FailureView(chat, turn));
     }
 
     private TextBlock? _liveLabel;
@@ -203,8 +203,9 @@ public sealed partial class MeetingChatView
         Place(row, 0, Icon(deleted ? "\uE8A5" : "\uE783", 13, Secondary));
         Place(row, 1, Text(message, 13, Secondary, selectable: true));
         panel.Children.Add(row);
-        if (deleted) return panel;
+        if (!chat.CanRetry(turn)) return panel;
         var retry = PlainButton(IconText("\uE72C", "Try again"));
+        SetName(retry, "Try again");
         retry.IsEnabled = !Locked;
         retry.Click += async (_, _) => { _scrollToEnd = true; await chat.RetryAsync(turn.Id); };
         panel.Children.Add(retry);
@@ -466,6 +467,7 @@ public sealed partial class MeetingChatView
             Add("Export edited draft…", () => ExportAsync(turn, session, true));
         }
         var export = PlainButton(IconText("\uE896", "Export"));
+        SetName(export, "Export");
         export.Flyout = menu;
         row.Children.Add(export);
         return row;

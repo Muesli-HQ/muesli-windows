@@ -544,6 +544,10 @@ public sealed class MeetingChatCoordinator
         if (files.Count > 0) await Task.Run(() => _store.SetFileAttachments(sessionId, files));
     }
 
+    /// <summary>A question can be asked again until a later one is answered; the store enforces the same rule.</summary>
+    public bool CanRetry(MeetingChatTurn turn) => turn.State != MeetingChatTurnState.SourceDeleted &&
+        !Turns.Any(later => later.Ordinal > turn.Ordinal && later.State == MeetingChatTurnState.Completed);
+
     public async Task RetryAsync(Guid turnId, int? contextWindowTokens = null)
     {
         if (IsBusy || IsUpdatingChat || Turns.FirstOrDefault(item => item.Id == turnId) is not { } previous) return;
