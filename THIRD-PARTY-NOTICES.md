@@ -30,6 +30,14 @@ does not replace the applicable license texts in `licenses/` or upstream terms.
 - Use: optional local GGUF transcript cleanup (disabled by default).
 - Included text: `licenses/MIT.txt`.
 
+### PdfPig 0.1.16
+
+- Copyright: UglyToad and PdfPig contributors.
+- Source: https://github.com/UglyToad/PdfPig
+- License: Apache License 2.0.
+- Use: reading the text of PDF files attached to a chat.
+- Included text: `licenses/Apache-2.0.txt`.
+
 ### sherpa-onnx 1.13.4
 
 - Copyright: The Next-gen Kaldi development team and contributors.

@@ -57,6 +57,7 @@ public sealed record PickedFile(string Path, string DisplayName);
 public interface IFilePickerService
 {
     Task<PickedFile?> PickOpenFileAsync(FilePickerRequest request, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<PickedFile>> PickOpenFilesAsync(FilePickerRequest request, CancellationToken cancellationToken = default);
     Task<PickedFile?> PickSaveFileAsync(FilePickerRequest request, CancellationToken cancellationToken = default);
     Task<string?> PickFolderAsync(string title, CancellationToken cancellationToken = default);
 }

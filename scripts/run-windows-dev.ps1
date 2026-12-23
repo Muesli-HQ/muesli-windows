@@ -217,7 +217,19 @@ if ($iconImages) {
 Write-Host "Launching $packageName ($Configuration, x64)..." -ForegroundColor Cyan
 Write-Host "Layout: $slotLayout ($copied copied, $removed removed)" -ForegroundColor DarkGray
 Write-Host "Profile: $profileRoot" -ForegroundColor DarkGray
-Add-AppxPackage -Register (Join-Path $slotLayout 'AppxManifest.xml') -ForceUpdateFromAnyVersion
+$registration = @{ Register = $true; Path = (Join-Path $slotLayout 'AppxManifest.xml'); ForceUpdateFromAnyVersion = $true }
+try {
+    Add-AppxPackage @registration
+} catch {
+    # Windows refuses to register a changed manifest under the version already registered. Every build
+    # of a slot has the same version, so its old registration has to go first. The profile is outside
+    # the package, and what Windows keeps for the package is preserved.
+    $registered = Get-AppxPackage -Name $packageName
+    if (-not $registered -or $_.Exception.Message -notmatch '0x80073CFB') { throw }
+    Write-Host "The manifest changed; replacing the earlier $packageName registration..." -ForegroundColor DarkGray
+    $registered | Remove-AppxPackage -PreserveApplicationData
+    Add-AppxPackage @registration
+}
 $package = Get-AppxPackage -Name $packageName
 if (-not $package) { throw "$packageName did not register." }
 $aumid = "$($package.PackageFamilyName)!App"

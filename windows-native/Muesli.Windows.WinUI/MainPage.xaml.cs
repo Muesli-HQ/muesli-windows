@@ -4,8 +4,10 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Navigation;
 using Muesli.Windows.Core.Services;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Chat;
 using Muesli.Windows.WinUI.ViewModels;
 using Windows.System;
 using Windows.UI.ViewManagement;
@@ -355,8 +357,34 @@ public sealed partial class MainPage : Page
             DismissSearchQuery();
             _selectedTag = tag;
             RefreshNavigationVisuals();
+            // Chat in the sidebar opens the list of chats; Back returns to the conversation instead.
+            if (tag == "chat") App.MeetingChat?.ShowIndex();
             Navigate(tag);
         }
+    }
+
+    private void ContentFrame_Navigated(object sender, NavigationEventArgs e)
+    {
+        // A cited passage belongs to one visit to its meeting.
+        if (e.Content is not Pages.MeetingDetailPage) Pages.MeetingDetailPage.ChatTarget = null;
+        UpdateDockedChat(e.Parameter as string);
+    }
+
+    private string? _dockedChatMeetingId;
+
+    /// <summary>
+    /// macOS showsPersistentChat and suggestedScope: the composer sits under the pages that show history, and an
+    /// unused draft there is about the meeting or folder on screen.
+    /// </summary>
+    public void UpdateDockedChat(string? parameter = null)
+    {
+        if (parameter is not null || ContentFrame.Content is not Pages.MeetingDetailPage)
+            _dockedChatMeetingId = ContentFrame.Content is Pages.MeetingDetailPage ? parameter : null;
+        var folderId = ContentFrame.Content is Pages.MeetingsPage && _selectedTag.StartsWith("meetings:", StringComparison.OrdinalIgnoreCase)
+            ? _selectedTag["meetings:".Length..] : null;
+        DockedChat.SuggestScope(_dockedChatMeetingId is { Length: > 0 } id ? new MeetingChatScope(MeetingChatSelection.Meetings([id]))
+            : folderId is { Length: > 0 } ? new MeetingChatScope(MeetingChatSelection.Folder(folderId)) : MeetingChatScopePolicy.Empty);
+        DockedChat.SetActive(ContentFrame.Content is Pages.TimelinePage or Pages.DictationsPage or Pages.MeetingsPage or Pages.MeetingDetailPage);
     }
 
     /// <summary>Route for the meeting in progress; it lives under Meetings in the rail.</summary>
@@ -383,6 +411,7 @@ public sealed partial class MainPage : Page
         {
             "timeline" => typeof(Pages.TimelinePage),
             "dictations" => typeof(Pages.DictationsPage),
+            "chat" => typeof(Pages.ChatPage),
             "dictionary" => typeof(Pages.DictionaryPage),
             "models" => typeof(Pages.ModelsPage),
             "settings" => typeof(Pages.SettingsPage),
@@ -407,6 +436,34 @@ public sealed partial class MainPage : Page
         _selectedTag = "meetings";
         RefreshNavigationVisuals();
         ContentFrame.Navigate(typeof(Pages.MeetingDetailPage), meetingId);
+    }
+
+    /// <summary>
+    /// Opens the Chat page. With a meeting id it resumes the chat that started on that meeting or prepares one,
+    /// unless an answer is being written; without one it shows whatever the chat had open.
+    /// </summary>
+    public void OpenChat(string? meetingId = null)
+    {
+        if (meetingId is not null) App.MeetingChat?.EnterMeetingChat(meetingId);
+        DismissSearchQuery();
+        _selectedTag = "chat";
+        RefreshNavigationVisuals();
+        ContentFrame.Navigate(typeof(Pages.ChatPage));
+    }
+
+    /// <summary>Opens a meeting on the passage a chat answer cited.</summary>
+    public void OpenMeetingAt(MeetingChatDocumentTarget target)
+    {
+        Pages.MeetingDetailPage.ChatTarget = target;
+        OpenMeeting(target.Citation.MeetingId);
+    }
+
+    /// <summary>Moves the rail highlight without navigating, for a page reached by Back.</summary>
+    public void MarkSelected(string tag)
+    {
+        if (string.Equals(_selectedTag, tag, StringComparison.OrdinalIgnoreCase)) return;
+        _selectedTag = tag;
+        RefreshNavigationVisuals();
     }
 
     public void NavigateTo(string tag)
@@ -1037,6 +1094,7 @@ public sealed partial class MainPage : Page
         }
 
         RefreshNavigationVisuals();
+        UpdateDockedChat();
     }
 
     /// <summary>
@@ -1229,6 +1287,7 @@ public sealed partial class MainPage : Page
             yield return child;
         }
 
+        yield return ChatNav;
         // Insights is not a sidebar destination on macOS; the Timeline stat cards open it.
         yield return DictionaryNav;
         yield return ModelsNav;

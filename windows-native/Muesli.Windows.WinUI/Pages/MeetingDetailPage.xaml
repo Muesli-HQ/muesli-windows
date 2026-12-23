@@ -68,7 +68,7 @@
                         AutomationProperties.AutomationId="MeetingDetailBackButton">
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <FontIcon Glyph="&#xE76B;" FontSize="12" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
-                        <TextBlock Text="Back to Meetings" />
+                        <TextBlock x:Name="BackLabel" Text="Back to Meetings" />
                     </StackPanel>
                 </Button>
 
@@ -168,6 +168,18 @@
                                 <StackPanel Orientation="Horizontal" Spacing="7">
                                     <FontIcon Glyph="&#xE8C8;" FontSize="14" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                                     <TextBlock Text="Copy" />
+                                </StackPanel>
+                            </Button>
+                            <!-- Resumes or starts the chat about this meeting; more meetings can be added there. -->
+                            <Button x:Name="AskInChatButton"
+                                    Style="{StaticResource MeetingToolbarButtonStyle}"
+                                    Click="AskInChat_Click"
+                                    ToolTipService.ToolTip="Ask questions about this meeting in Chat"
+                                    AutomationProperties.Name="Ask about this meeting in Chat"
+                                    AutomationProperties.AutomationId="MeetingAskInChatButton">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <FontIcon Glyph="&#xE8BD;" FontSize="14" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                    <TextBlock Text="Ask" />
                                 </StackPanel>
                             </Button>
                             <!-- macOS exportMenu: the showing document, or the full meeting; Markdown or PDF is picked in the save dialog. -->
@@ -330,6 +342,25 @@
                                      Value="{x:Bind ViewModel.WorkProgress, Mode=OneWay}"
                                      Maximum="100"
                                      AutomationProperties.Name="Meeting operation progress" />
+                    </StackPanel>
+                </Border>
+
+                <!-- The passage a chat answer opened this meeting on. -->
+                <Border x:Name="CitedPassage"
+                        Visibility="Collapsed"
+                        Padding="16"
+                        CornerRadius="8"
+                        Background="{ThemeResource MuesliSelectedBrush}"
+                        AutomationProperties.AutomationId="MeetingCitedPassage">
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="CitedPassageTitle" FontSize="12" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+                        <TextBlock x:Name="CitedPassageText" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+                        <TextBlock x:Name="CitedPassageChanged"
+                                   Visibility="Collapsed"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource MuesliWarningTextBrush}"
+                                   Text="The exact passage has changed. This is the original excerpt from the answer." />
                     </StackPanel>
                 </Border>
 

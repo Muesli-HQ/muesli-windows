@@ -263,6 +263,7 @@ public sealed class SettingsStore
             CleanupModelId = CleanupModelCatalog.Normalize(settings.CleanupModelId),
             OpenAIModel = DefaultIfBlank(settings.OpenAIModel, "gpt-5.4-mini").Trim(),
             ChatGptModel = (settings.ChatGptModel ?? "").Trim(),
+            MeetingSummaryReasoningEffort = (settings.MeetingSummaryReasoningEffort ?? "").Trim().ToLowerInvariant(),
             ClaudeCodeModel = (settings.ClaudeCodeModel ?? "").Trim(),
             AnthropicModel = (settings.AnthropicModel ?? "").Trim(),
             DictationProvider = DictationProviders.Normalize(settings.DictationProvider),
@@ -691,6 +692,12 @@ public sealed record MuesliSettings
 
     /// <summary>Model used with "Sign in with ChatGPT"; blank means the default preset.</summary>
     public string ChatGptModel { get; init; } = "";
+
+    /// <summary>
+    /// macOS <c>meetingSummaryReasoningEffort</c>: the thinking level for ChatGPT and OpenAI models, shared
+    /// by meeting summaries and chat. Blank keeps each model's default.
+    /// </summary>
+    public string MeetingSummaryReasoningEffort { get; init; } = "";
 
     /// <summary>Claude Code model alias or id; blank follows Claude Code's own setting.</summary>
     public string ClaudeCodeModel { get; init; } = "";

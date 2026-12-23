@@ -19,7 +19,7 @@ public sealed record SchemaMigration(int Version, string Description, Action<Sql
 public static class PersistenceSchema
 {
     /// <summary>The schema this build writes and expects.</summary>
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public const string DictationKind = "dictation";
     public const string MeetingKind = "meeting";
@@ -229,7 +229,12 @@ public static class PersistenceSchema
             connection => Execute(connection, """
                 ALTER TABLE dictations ADD COLUMN app_id TEXT NULL;
                 ALTER TABLE dictations ADD COLUMN app_name TEXT NULL;
-                """))
+                """)),
+
+        new SchemaMigration(
+            3,
+            "Chat: threads, turns, what each answer was written from, and the meeting passage index.",
+            connection => Execute(connection, MeetingChatSchema.Sql))
     ];
 
     internal static void Execute(SqliteConnection connection, string sql)

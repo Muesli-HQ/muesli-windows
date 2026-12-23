@@ -1,0 +1,70 @@
+using Muesli.Windows.Services.Chat;
+using Muesli.Windows.Services;
+using Muesli.Windows.Services.Persistence;
+using Muesli.Windows.WinUI.Services;
+
+namespace Muesli.Windows.WinUI;
+
+public partial class App
+{
+    private static LibraryActivityWatcher? _chatActivity;
+    private static int _chatRefreshQueued;
+
+    /// <summary>
+    /// The one chat behind the Chat page and the composer docked under the other pages, so an answer goes on
+    /// while the user moves around. Null only when the library is not the SQLite one.
+    /// </summary>
+    public static MeetingChatCoordinator? MeetingChat { get; private set; }
+
+    /// <summary>Reads images and PDFs attached to a chat, and draws their previews.</summary>
+    public static ChatMediaReader ChatMedia { get; } = new();
+
+    private static void StartMeetingChat()
+    {
+        if (Library.History is not SqliteLibraryHistoryAdapter history) return;
+        var settings = new ChatSettingsCatalog(Settings.Load, Settings.Save);
+        IReadOnlyList<ChatSkill>? skills = null;
+        long skillsRevision = -1;
+        MeetingChat = new MeetingChatCoordinator(
+            new MeetingChatStore(history.Store.Database),
+            () => new MeetingSummaryTextGenerator(Settings.Load()),
+            action => UiDispatcher.TryEnqueue(action),
+            new MeetingChatServices
+            {
+                Media = ChatMedia,
+                Log = LogChat,
+                // Saving a setting tells open pages about it, so it happens on their thread.
+                Settings = async (call, cancellationToken) =>
+                {
+                    var result = "";
+                    await UiDispatcher.EnqueueAsync(() => result = settings.Execute(call), cancellationToken);
+                    return result;
+                },
+                Skills = () =>
+                {
+                    var revision = Library.Revision;
+                    if (skills is null || skillsRevision != revision) (skills, skillsRevision) = (ChatSkill.Catalog(Library.LoadMeetingTemplates()), revision);
+                    return skills;
+                }
+            });
+        // An answer must not go on using a meeting or dictation that was edited or deleted meanwhile.
+        Library.HistoryChanged += QueueChatRefresh;
+        _chatActivity = new LibraryActivityWatcher(Library, Dictation, Meetings, UiDispatcher, QueueChatRefresh);
+        _chatActivity.Start();
+        // The shell opened its first page before there was a chat to dock under it.
+        (Window as MainWindow)?.ShellPage?.UpdateDockedChat();
+    }
+
+    private static void LogChat(string message) => ((App)Current)._log.Info(message);
+
+    private static void QueueChatRefresh()
+    {
+        if (Interlocked.Exchange(ref _chatRefreshQueued, 1) == 1) return;
+        if (!UiDispatcher.TryEnqueue(() =>
+            {
+                Interlocked.Exchange(ref _chatRefreshQueued, 0);
+                MeetingChat?.RefreshForSourceChanges();
+            }))
+            Interlocked.Exchange(ref _chatRefreshQueued, 0);
+    }
+}

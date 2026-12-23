@@ -82,6 +82,25 @@ public sealed class LiveTranscriptFeed : UserControl
         if (scroll) DispatcherQueue.TryEnqueue(() => { UpdateLayout(); _scroll ??= FindScroll(_list); _scroll?.ChangeView(null, _scroll.ScrollableHeight, null, false); });
     }
 
+    /// <summary>Scrolls to one committed message, by its position in the transcript, and outlines it for a few seconds.</summary>
+    public void Reveal(int index)
+    {
+        if (index < 0 || index >= _committed.Count || _committed[index] is not Grid row) return;
+        _list.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+        var bubble = row.Children.OfType<Border>().FirstOrDefault();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
+        {
+            row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.3 });
+            if (bubble is null) return;
+            // A local value sits above the themed style; clearing it hands the border back to the theme.
+            bubble.BorderBrush = ThemeBrushes.Get("MuesliAccentBrush");
+            bubble.BorderThickness = new Thickness(2);
+            await Task.Delay(4000);
+            bubble.ClearValue(Border.BorderBrushProperty);
+            bubble.BorderThickness = new Thickness(1);
+        });
+    }
+
     private static ScrollViewer? FindScroll(DependencyObject parent)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
