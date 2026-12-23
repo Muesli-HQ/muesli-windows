@@ -104,6 +104,24 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
         return true;
     }
 
+    /// <summary>
+    /// Records the app a saved dictation was delivered to. Called only once its paste succeeded, so
+    /// a dictation whose paste failed or was cancelled never names an app that did not receive it.
+    /// </summary>
+    public bool TrySetDictationApp(string id, string? appId, string? appName)
+    {
+        using var transaction = _store.BeginTransaction();
+        var existing = _store.Dictations.Find(id);
+        if (existing is null) return false;
+        _store.Dictations.Upsert(existing with
+        {
+            AppId = DictationApps.NormalizeId(appId),
+            AppName = DictationApps.NormalizeName(appName)
+        });
+        transaction.Commit();
+        return true;
+    }
+
     public DictationCorrectionResult SaveCorrection(string id, string expectedText, string replacementText,
         string? phraseToRemember, string? rememberedReplacement,
         IReadOnlyList<DictionaryEntryRecord>? confirmedConflicts = null)

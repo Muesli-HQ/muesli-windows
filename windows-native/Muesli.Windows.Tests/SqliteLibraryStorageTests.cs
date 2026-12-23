@@ -66,12 +66,12 @@ public sealed class SqliteLibraryStorageTests
     }
 
     [Fact]
-    public void TheSchemaIsOneVersionStampedWithTheMuesliApplicationId()
+    public void TheSchemaIsAtTheCurrentVersionStampedWithTheMuesliApplicationId()
     {
         using var directory = new TestDirectory();
         using var database = MuesliDatabase.Open(directory.File("muesli.db"));
-        Assert.Equal(1, database.SchemaVersion);
-        Assert.Equal(new[] { 1 }, database.Read(SchemaMigrator.ReadHistory).Select(item => item.Version));
+        Assert.Equal(2, database.SchemaVersion);
+        Assert.Equal(new[] { 1, 2 }, database.Read(SchemaMigrator.ReadHistory).Select(item => item.Version));
         Assert.Equal(PersistenceSchema.ApplicationId, database.Read(connection =>
             Db.Command(connection, "PRAGMA application_id;").ScalarInt32()));
         var tables = database.Read(connection =>

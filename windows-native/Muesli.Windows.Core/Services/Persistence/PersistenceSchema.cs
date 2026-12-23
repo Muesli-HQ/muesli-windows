@@ -19,7 +19,7 @@ public sealed record SchemaMigration(int Version, string Description, Action<Sql
 public static class PersistenceSchema
 {
     /// <summary>The schema this build writes and expects.</summary>
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     public const string DictationKind = "dictation";
     public const string MeetingKind = "meeting";
@@ -215,7 +215,21 @@ public static class PersistenceSchema
                 Execute(connection, SearchIndexSchema);
                 Execute(connection, DictionarySchema);
                 Execute(connection, $"PRAGMA application_id = {ApplicationId};");
-            })
+            }),
+
+        // The first step after release: v0.1.0 and v0.1.1 shipped version 1. Both columns are NULL
+        // for dictations made before it, and for dictations that were not pasted into an app
+        // (dashboard, tray, voice notes). Nothing is backfilled: the app was never recorded.
+        // No index on app_id: one on (app_id, created_at_utc) made SQLite pick it for date-sorted
+        // searches and doubled their time (PersistenceLargeHistoryTests). A filter by app scans
+        // ix_dictations_created, which is fast at library sizes.
+        new SchemaMigration(
+            2,
+            "Dictations record the app they were pasted into.",
+            connection => Execute(connection, """
+                ALTER TABLE dictations ADD COLUMN app_id TEXT NULL;
+                ALTER TABLE dictations ADD COLUMN app_name TEXT NULL;
+                """))
     ];
 
     internal static void Execute(SqliteConnection connection, string sql)

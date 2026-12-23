@@ -21,7 +21,9 @@ internal static class LibraryHistoryMapper
             PersistenceTime.ToLocalDateTime(record.CreatedAtUtc),
             record.Text,
             record.DurationMs,
-            record.ModelProfile);
+            record.ModelProfile,
+            record.AppId,
+            record.AppName);
 
     public static DictationRecord ToRecord(PersistedDictation dictation)
     {
@@ -39,7 +41,9 @@ internal static class LibraryHistoryMapper
             FolderId = null,
             WordCount = CountWords(text),
             AudioPath = null,
-            AudioRetained = false
+            AudioRetained = false,
+            AppId = DictationApps.NormalizeId(dictation.AppId),
+            AppName = DictationApps.NormalizeName(dictation.AppName)
         };
     }
 

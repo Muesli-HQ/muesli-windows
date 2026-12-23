@@ -804,10 +804,11 @@ public sealed class WinUiDictationContext : IDisposable
             // transcription and cleanup: privacy mode switched on at any point until now keeps this
             // dictation out of history. Its kept audio copy is removed in finally.
             isPrivate = isPrivate || DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
+            var dictationId = $"dict_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}";
             if (!isPrivate)
             {
                 _library.History.AppendDictation(new PersistedDictation(
-                    $"dict_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}",
+                    dictationId,
                     DateTime.Now,
                     text,
                     result.DurationMs,
@@ -833,6 +834,7 @@ public sealed class WinUiDictationContext : IDisposable
                     Status = isPrivate ? DictationPrivacy.InsertedStatus
                         : fellBack ? "Dictation inserted (transcribed on this PC)" : "Dictation inserted";
                     analyticsDelivery = AnalyticsValue.Success;
+                    if (!isPrivate) RecordReceivingApp(dictationId, _pasteTarget);
                     // As on macOS, no dictionary suggestions are made from a private dictation.
                     if (!isPrivate) DictationPasted?.Invoke(text, prepared.DictionaryInput, _pasteTarget);
                 }
@@ -963,6 +965,24 @@ public sealed class WinUiDictationContext : IDisposable
             HotkeyTriggerTiming.DoubleTapWindow,
             () => _hotkeyState.DoubleTapWindowElapsed(),
             _timerCancellation.Token);
+    }
+
+    /// <summary>
+    /// Names the app a saved dictation was pasted into, once the paste has succeeded: a failed or
+    /// cancelled paste leaves the dictation without an app, since that app never received it. The
+    /// window still exists here. Never fails the dictation, whose text is already saved and pasted.
+    /// </summary>
+    private void RecordReceivingApp(string dictationId, IntPtr window)
+    {
+        try
+        {
+            if (WindowAppResolver.Resolve(window) is { } app && _library.RecordDictationApp(dictationId, app))
+                AppIcons.Remember(app);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _log.Error("The app a dictation was pasted into could not be recorded.", exception);
+        }
     }
 
     private async Task RunTimerAsync(

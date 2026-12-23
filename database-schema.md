@@ -95,6 +95,8 @@ One row per saved dictation.
 | `word_count` | INTEGER | Derived from `text` by `LibraryMetrics.CountWords`. Recompute it whenever `text` changes. |
 | `audio_path` | TEXT NULL | Capture this dictation came from, kept for provenance. |
 | `audio_retained` | INTEGER | 1 while Muesli still owns the file at `audio_path`. |
+| `app_id` | TEXT NULL | Added in version 2. The app the dictation was pasted into: its executable name, lower case and without `.exe` (`slack`, `chrome`). Filters and per-app formatting key on it. Written only after the paste succeeds, so NULL also when a paste failed or was cancelled. NULL for dictations from before version 2, and for voice notes and dashboard dictations, which paste nowhere. Never backfilled. |
+| `app_name` | TEXT NULL | Added in version 2. That app's display name from its version resource (`Slack`, `Google Chrome`). NULL whenever `app_id` is. |
 
 Indexes: `ix_dictations_created (created_at_utc DESC)`,
 `ix_dictations_folder (folder_id, created_at_utc DESC)`.
@@ -259,7 +261,7 @@ history. The authoritative version is `PRAGMA user_version`.
 ## Versioning
 
 - `PRAGMA user_version` is the schema version. This build writes and expects
-  `PersistenceSchema.CurrentVersion`, which is **1**.
+  `PersistenceSchema.CurrentVersion`, which is **2**.
 - `PRAGMA application_id` is `0x4D534C31` (`MSL1`). It marks a file as a Muesli library.
 - `SchemaMigrator.Migrate` applies every step newer than the file's version, each in its own
   transaction together with its version stamp.
@@ -269,8 +271,15 @@ history. The authoritative version is `PRAGMA user_version`.
   (`UnsupportedDatabaseException`). Unreleased development builds wrote versions 1 to 3 with no
   id; their numbers overlap this schema, so the id is what tells them apart.
 
-Version 1 is the first schema to ship. It is a single step on purpose: there was no released
+Version 1 is the first schema to ship (v0.1.0 and v0.1.1). It is a single step on purpose: there was no released
 database to upgrade from.
+
+| Version | What it changed |
+| --- | --- |
+| 1 | The initial schema. |
+| 2 | `dictations.app_id` and `dictations.app_name`: the app a dictation was pasted into. Both NULL on existing rows. No index: one on `(app_id, created_at_utc)` slowed date-sorted searches. |
+
+Once a build at version 2 has opened a library, v0.1.0 and v0.1.1 refuse it as coming from a newer Muesli.
 
 ## How to evolve the schema safely
 
