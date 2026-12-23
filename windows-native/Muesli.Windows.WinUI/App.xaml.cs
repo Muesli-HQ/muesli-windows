@@ -346,7 +346,8 @@ public partial class App : Application
                 if (!string.IsNullOrWhiteSpace(_lastMeetingTranscript))
                 {
                     _autoStop?.NoteTranscriptActivity(DateTimeOffset.UtcNow);
-                    if (Meetings.IsSourceMissing)
+                    // Speech in another meeting does not mean the recorded one is still going.
+                    if (Meetings.IsSourceMissing && _autoStop?.MovedToAnotherMeeting != true)
                     {
                         _autoStop?.SuppressWarning();
                         CloseMeetingEndSuggestion();
@@ -398,8 +399,9 @@ public partial class App : Application
             {
                 if (Meetings.EndSuggestions.LastMeetingActivity is { } activity) tracker.NoteTranscriptActivity(activity);
                 var missing = tracker.Observe(scan.DetectedMeeting?.Key, DateTimeOffset.UtcNow,
-                    scan.DetectedMeeting?.Platform);
-                if (missing && !Meetings.IsSourceMissing) PresentMeetingEndSuggestion(sourceMissing: true);
+                    scan.DetectedMeeting?.Platform, scan.DetectedMeeting?.BrowserUrl);
+                if (missing && !Meetings.IsSourceMissing)
+                    PresentMeetingEndSuggestion(sourceMissing: true, tracker.MovedToAnotherMeeting ? scan.DetectedMeeting?.Key : null);
                 else if (!missing && Meetings.IsSourceMissing)
                 {
                     CloseMeetingEndSuggestion();
@@ -566,10 +568,12 @@ public partial class App : Application
         await Dialogs.ShowWarningAsync(exception.Message, "Transcription model needed");
     }
 
-    private async Task StopDetectedMeetingAsync()
+    private async Task StopDetectedMeetingAsync(string? otherMeetingKey = null)
     {
         try { await Meetings.StopAndSaveAsync(); }
         catch (Exception exception) { _log.Error("Detected meeting finalization failed; captured audio remains recoverable.", exception); }
+        // The meeting the user moved to was not offered while this one was recording.
+        if (!Meetings.IsRecording) MeetingDetection.Reprompt(otherMeetingKey);
     }
 
     private void MonitorMeetingDiskSpace()
@@ -633,7 +637,7 @@ public partial class App : Application
             CloseMeetingEndSuggestion();
             return;
         }
-        if (_endSuggestionShownAt is { } shown && Meetings.EndSuggestions.LastMeetingActivity is { } activity && activity > shown)
+        if (_autoStop?.MovedToAnotherMeeting != true && _endSuggestionShownAt is { } shown && Meetings.EndSuggestions.LastMeetingActivity is { } activity && activity > shown)
             CloseMeetingEndSuggestion();
         if (Meetings.EndSuggestions.ShouldSuggest(DateTimeOffset.UtcNow)) PresentMeetingEndSuggestion(sourceMissing: false);
     }
@@ -646,11 +650,11 @@ public partial class App : Application
         Meetings.SetSourceMissing(false);
     }
 
-    private void PresentMeetingEndSuggestion(bool sourceMissing)
+    private void PresentMeetingEndSuggestion(bool sourceMissing, string? otherMeetingKey = null)
     {
         if (Meetings.ActiveMeetingId is not { } id || _meetingNotifications is null ||
             !Meetings.IsRecording || Meetings.IsBusy || !Meetings.EndSuggestions.CanOffer) return;
-        var request = MeetingNotificationRequestFactory.EndSuggestion(id, sourceMissing);
+        var request = MeetingNotificationRequestFactory.EndSuggestion(id, sourceMissing, otherMeetingKey is not null);
         var promptId = request.PromptId;
         _signalLossPromptId = promptId;
         // CanOffer already allows one offer per recording. Continuing a finished meeting is a new
@@ -662,7 +666,7 @@ public partial class App : Application
                 if (Meetings.ActiveMeetingId == id && action == MeetingNotificationAction.StopTranscribing)
                 {
                     Meetings.KeepRecording();
-                    _ = StopDetectedMeetingAsync();
+                    _ = StopDetectedMeetingAsync(otherMeetingKey);
                 }
             },
             OnDismiss: () => { if (Meetings.ActiveMeetingId == id) Meetings.KeepRecording(); },
@@ -977,8 +981,8 @@ public partial class App : Application
     {
         await Meetings.StartMeetingAsync(meeting.Title, meeting.ProcessId);
         _autoStop = new MeetingAutoStopTracker(MeetingRecordingStartOrigin.DetectedMeeting, meeting.Key,
-            sourcePlatform: meeting.Platform);
-        _autoStop.Observe(meeting.Key, DateTimeOffset.UtcNow, meeting.Platform);
+            sourcePlatform: meeting.Platform, sourceLink: meeting.BrowserUrl);
+        _autoStop.Observe(meeting.Key, DateTimeOffset.UtcNow, meeting.Platform, meeting.BrowserUrl);
         MeetingDetection.TrackRecording(meeting);
         // macOS starts a detected meeting in the background (.backgroundPill): only the floating
         // pill appears. The live transcript is one hover or click away, not pushed over the call.

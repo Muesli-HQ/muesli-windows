@@ -155,6 +155,12 @@ public sealed class MeetingDetectionService : IDisposable
                 isForeground: false, requiresMediaActivity: true, requiresDuplexAudio: !IsBrowserProcess(target.ProcessName));
             if (MeetingCandidateResolver.QualifiesAsMeeting(presence))
             {
+                // The same browser may have moved on to another call, which its audio cannot tell.
+                if (DetectAnotherMeetingInForeground(target) is { } other)
+                {
+                    if (publish) PublishMeeting(other);
+                    return CompleteScan(MeetingDetectionScan.Detected(other, "foreground"), stopwatch, 1);
+                }
                 var recorded = target with { Presence = presence };
                 // Keeps the resolver's view current, so earlier missed scans do not add up to an ending.
                 if (publish) PublishMeeting(recorded);
@@ -180,6 +186,17 @@ public sealed class MeetingDetectionService : IDisposable
             ? "No foreground window."
             : DescribeWindow(foreground, "Foreground not a meeting");
         return DetectVisibleMeetingWindow(publish, foregroundSummary, stopwatch, cancellationToken);
+    }
+
+    /// <summary>A live meeting in the foreground whose link names a different meeting than the recorded one.</summary>
+    private DetectedMeeting? DetectAnotherMeetingInForeground(DetectedMeeting target)
+    {
+        if (string.IsNullOrWhiteSpace(target.BrowserUrl)) return null;
+        var foreground = GetForegroundWindow();
+        return foreground != IntPtr.Zero && ObserveWindow(foreground) is { IsBrowser: true } observation &&
+            TryDetectMeeting(observation, isForeground: true, out var meeting) &&
+            MeetingUrlParser.AreDifferentMeetings(target.BrowserUrl, meeting.BrowserUrl)
+                ? meeting : null;
     }
 
     private MeetingDetectionScan DetectVisibleMeetingWindow(
@@ -355,9 +372,11 @@ public sealed class MeetingDetectionService : IDisposable
         var joinUrl = urlMatch?.JoinUrl ?? "";
         var identity = urlMatch is null ? observation.ProcessId.ToString() : joinUrl;
         var key = $"{platform}|{observation.ProcessName}|{identity}".ToLowerInvariant();
+        var recordingTarget = Volatile.Read(ref _recordingTarget);
         var presence = _signals.Capture(evidence, key, observation.ProcessId, isForeground,
             requiresMediaActivity: MeetingCandidateResolver.RequiresMediaActivity(urlMatch is not null, isForeground,
-                Volatile.Read(ref _recordingTarget)?.Presence?.CandidateMicrophoneInUse == true),
+                recordingTarget?.Presence?.CandidateMicrophoneInUse == true,
+                MeetingUrlParser.AreDifferentMeetings(recordingTarget?.BrowserUrl, joinUrl)),
             requiresDuplexAudio: urlMatch is null && !observation.IsBrowser);
         if (!MeetingCandidateResolver.QualifiesAsMeeting(presence)) return false;
         meeting = new DetectedMeeting(

@@ -214,4 +214,87 @@ public sealed class MeetingEndSuggestionTests
         Assert.False(tracker.Observe(null, Start.AddSeconds(125)));
         Assert.True(tracker.Observe(null, Start.AddSeconds(146)));
     }
+
+    private const string RoomA = "https://meet.google.com/abc-defg-hij";
+    private const string RoomB = "https://meet.google.com/xyz-uvwx-rst";
+
+    [Theory]
+    [InlineData(RoomA, RoomB, true)]
+    [InlineData(RoomA, "https://meet.google.com/ABC-defg-hij?authuser=1", false)]
+    [InlineData(RoomA, "https://zoom.us/j/81234567890", true)]
+    [InlineData("https://zoom.us/j/81234567890?pwd=x", "https://us02web.zoom.us/wc/81234567890/join", false)]
+    [InlineData("https://zoom.us/j/81234567890", "https://zoom.us/j/89999999999", true)]
+    [InlineData("https://zoom.us/my/priya", "https://zoom.us/wc/81234567890/join", false)] // Same room, two forms.
+    [InlineData("https://teams.microsoft.com/l/meetup-join/19%3ameeting_a%40thread.v2/0", "https://teams.microsoft.com/l/meetup-join/19:meeting_a@thread.v2/0?context=x", false)]
+    [InlineData("https://teams.microsoft.com/l/meetup-join/19%3ameeting_a%40thread.v2/0", "https://teams.microsoft.com/l/meetup-join/19%3ameeting_b%40thread.v2/0", true)]
+    [InlineData("https://teams.microsoft.com/l/meetup-join/19%3ameeting_a%40thread.v2/0", "https://teams.microsoft.com/dl/launcher/launcher.html?url=x", false)]
+    [InlineData("https://acme.webex.com/meet/priya", "https://acme.webex.com/join/priya", false)]
+    [InlineData("https://chime.aws/1234567890", "https://app.chime.aws/meetings/my-standup", false)]
+    [InlineData(RoomA, null, false)]
+    [InlineData("", RoomB, false)]
+    [InlineData(RoomA, "https://meet.google.com/landing", false)]
+    public void OnlyComparableLinksCanNameDifferentMeetings(string? first, string? second, bool different)
+    {
+        Assert.Equal(different, MeetingUrlParser.AreDifferentMeetings(first, second));
+        Assert.Equal(different, MeetingUrlParser.AreDifferentMeetings(second, first));
+    }
+
+    private static MeetingAutoStopTracker RecordingRoomA()
+    {
+        var tracker = new MeetingAutoStopTracker(MeetingRecordingStartOrigin.DetectedMeeting, "a",
+            sourcePlatform: MeetingUrlParser.GoogleMeet, sourceLink: RoomA);
+        tracker.Observe("a", Start, MeetingUrlParser.GoogleMeet, RoomA);
+        return tracker;
+    }
+
+    private static bool See(MeetingAutoStopTracker tracker, string link, int fromSecond, int toSecond)
+    {
+        var warned = false;
+        for (var second = fromSecond; second <= toSecond; second += 3)
+        {
+            tracker.NoteTranscriptActivity(Start.AddSeconds(second)); // People keep talking throughout.
+            warned = tracker.Observe(link == RoomA ? "a" : "b", Start.AddSeconds(second), MeetingUrlParser.GoogleMeet, link);
+        }
+        return warned;
+    }
+
+    [Fact]
+    public void JoiningAnotherMeetingOnTheSamePlatformEndsTheFirstEvenWhilePeopleTalk()
+    {
+        var tracker = RecordingRoomA();
+        Assert.False(See(tracker, RoomB, 3, 60));
+        Assert.False(tracker.MovedToAnotherMeeting);
+        Assert.True(See(tracker, RoomB, 63, 66));
+        Assert.True(tracker.MovedToAnotherMeeting);
+        Assert.False(See(tracker, RoomA, 69, 69)); // Going back withdraws it.
+        Assert.False(tracker.MovedToAnotherMeeting);
+        tracker.DismissWarning();
+        Assert.False(See(tracker, RoomB, 72, 180)); // "Keep recording" is respected.
+    }
+
+    [Fact]
+    public void LookingBrieflyAtAnotherMeetingLinkDoesNotAddUp()
+    {
+        var tracker = RecordingRoomA();
+        Assert.False(See(tracker, RoomB, 3, 45));
+        Assert.False(See(tracker, RoomA, 48, 48));
+        Assert.False(See(tracker, RoomB, 51, 99));
+        Assert.False(tracker.MovedToAnotherMeeting);
+    }
+
+    [Fact]
+    public void AnotherMeetingsLinkMustBeLiveBeforeItCountsDuringARecording() =>
+        Assert.True(MeetingCandidateResolver.RequiresMediaActivity(hasJoinUrl: true, isForeground: true,
+            recordingFollowsMicrophone: false, isAnotherMeeting: true));
+
+    [Fact]
+    public void MovedMeetingNoticeSaysSoAndSharesTheOneEndPrompt()
+    {
+        var moved = MeetingNotificationRequestFactory.EndSuggestion("session", sourceMissing: true, movedToAnotherMeeting: true);
+        var lost = MeetingNotificationRequestFactory.EndSuggestion("session", sourceMissing: true);
+        Assert.Equal("You're in a different meeting now.", moved.Subtitle);
+        Assert.Equal("Meeting no longer detected.", lost.Subtitle);
+        Assert.Equal(lost.PromptId, moved.PromptId);
+        Assert.Equal(MeetingNotificationAction.StopTranscribing, moved.SingleAction);
+    }
 }

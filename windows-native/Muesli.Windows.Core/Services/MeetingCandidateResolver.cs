@@ -92,10 +92,12 @@ public sealed class MeetingCandidateResolver
     /// <summary>
     /// Whether a window must also be using the microphone to count as a live meeting. A join link in
     /// the foreground is enough to offer a recording. It is not enough to say a recorded call is
-    /// still on, because the page shown after leaving keeps the same link.
+    /// still on, because the page shown after leaving keeps the same link. Nor does another
+    /// meeting's link say that the recorded call was left, until that meeting is live too.
     /// </summary>
-    public static bool RequiresMediaActivity(bool hasJoinUrl, bool isForeground, bool recordingFollowsMicrophone) =>
-        !hasJoinUrl || !isForeground || recordingFollowsMicrophone;
+    public static bool RequiresMediaActivity(bool hasJoinUrl, bool isForeground, bool recordingFollowsMicrophone,
+        bool isAnotherMeeting = false) =>
+        !hasJoinUrl || !isForeground || recordingFollowsMicrophone || isAnotherMeeting;
 
     public static string DescribeSuppression(MeetingPresenceSnapshot snapshot)
     {

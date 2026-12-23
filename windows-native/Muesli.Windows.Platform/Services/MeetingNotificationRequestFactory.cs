@@ -3,11 +3,13 @@ namespace Muesli.Windows.Services;
 /// <summary>Builds notification requests from detection results and deterministic preview states.</summary>
 public static class MeetingNotificationRequestFactory
 {
-    public static MeetingNotificationRequest EndSuggestion(string meetingId, bool sourceMissing = false) => new(
+    public static MeetingNotificationRequest EndSuggestion(string meetingId, bool sourceMissing = false,
+        bool movedToAnotherMeeting = false) => new(
         $"meeting-end:{meetingId}",
         sourceMissing ? MeetingNotificationKind.SignalLost : MeetingNotificationKind.EndingSuggested,
         sourceMissing ? "Still recording" : "All done?",
-        sourceMissing ? "Meeting no longer detected." : "Recording is still on.",
+        movedToAnotherMeeting ? "You're in a different meeting now."
+            : sourceMissing ? "Meeting no longer detected." : "Recording is still on.",
         "Meeting", "\uE7BA", "#3380FF", "M", "Stop & save", null, DismissAfterSeconds: 15);
 
     /// <summary>

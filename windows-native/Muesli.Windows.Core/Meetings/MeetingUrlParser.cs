@@ -59,6 +59,41 @@ public static class MeetingUrlParser
 
     public static bool IsSupportedMeetingUrl(string? value) => TryParse(value) is not null;
 
+    /// <summary>
+    /// True only when both links name a meeting and the meetings are certainly different. One meeting
+    /// can have several link forms (a Zoom personal link and its number, a Teams invite and its launcher
+    /// page), so forms that cannot be compared are not evidence of a different meeting.
+    /// </summary>
+    public static bool AreDifferentMeetings(string? first, string? second)
+    {
+        if (TryParse(first) is not { } a || TryParse(second) is not { } b) return false;
+        if (a.Platform != b.Platform) return true;
+        return RoomIdentity(a) is { } roomA && RoomIdentity(b) is { } roomB &&
+            roomA.Form == roomB.Form && !roomA.Id.Equals(roomB.Id, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static (string Form, string Id)? RoomIdentity(MeetingUrlMatch match)
+    {
+        if (string.IsNullOrWhiteSpace(match.MeetingCode)) return null;
+        var uri = new Uri(match.JoinUrl);
+        var segments = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        switch (match.Platform)
+        {
+            case Zoom:
+                return (ZoomNumericId.IsMatch(match.MeetingCode) ? "number" : "personal", match.MeetingCode);
+            case MicrosoftTeams when segments.Length > 2 && segments[1].Equals("meetup-join", StringComparison.OrdinalIgnoreCase):
+                return ("thread", Uri.UnescapeDataString(segments[2]));
+            case MicrosoftTeams when segments.Length > 1 && segments[0].Equals("meet", StringComparison.OrdinalIgnoreCase):
+                return ("number", segments[1]);
+            case MicrosoftTeams:
+                return null; // The launcher page does not name its meeting in the path.
+            case Webex:
+                return ("room", $"{uri.Host}/{match.MeetingCode}");
+            default:
+                return (match.MeetingCode.All(char.IsDigit) ? "number" : "name", match.MeetingCode);
+        }
+    }
+
     /// <summary>Host equality or a true subdomain match; never a substring match.</summary>
     private static bool IsHost(string host, string domain) =>
         host.Equals(domain, StringComparison.Ordinal) || host.EndsWith($".{domain}", StringComparison.Ordinal);
