@@ -108,9 +108,14 @@ public sealed class LibraryHistoryReader
     /// exactly as it does on macOS: its text or title contains the whole query, ignoring case.
     /// macOS finds meetings through a retrieval index Windows does not have, so a meeting
     /// qualifies here when its notes and displayed transcript together contain every word of the
-    /// query as a whole word, ignoring case and accents; the full-text index finds the candidates
-    /// and those texts confirm each one, because the index also covers text no passage is cut
-    /// from. A meeting's excerpt starts just before the first of the words.
+    /// query as a whole word, ignoring case and accents. A meeting's excerpt starts just before
+    /// the first of the words.
+    /// </para>
+    /// <para>
+    /// Both are matched on the records themselves, newest first and only until a portion is full.
+    /// The full-text index is not used even to find candidates: it covers text no passage is cut
+    /// from, and it keeps the accents of every alphabet but the Latin one, so it would lose
+    /// meetings this rule accepts.
     /// </para>
     /// </summary>
     /// <exception cref="ArgumentException">The interval or the query is outside the limits.</exception>
@@ -130,10 +135,6 @@ public sealed class LibraryHistoryReader
         var meetings = new List<MeetingPassage>();
         var history = new List<LibraryHistorySource>();
         var queried = !string.IsNullOrWhiteSpace(query);
-
-        // The index is asked for the same words the meeting's texts are checked for, so the two
-        // agree on what a multi-word query means: every word, in any order.
-        var indexQuery = string.Join(' ', words);
         var span = until - from;
         for (var bucket = 0; bucket < Buckets; bucket++)
         {
@@ -150,7 +151,7 @@ public sealed class LibraryHistoryReader
             // A query with no letters or digits has no words for a meeting to contain.
             if (kinds.Contains(LibraryHistoryKind.Meetings) && (!queried || words.Length > 0))
             {
-                meetings.AddRange(Ids(SearchRecordKinds.Meeting, start, last, indexQuery)
+                meetings.AddRange(Ids(LibraryHistoryKind.Meetings, start, last)
                     .Select(id => _store.Meetings.FindDetail(id))
                     .OfType<MeetingDetail>()
                     .Select(detail => Passage(detail, words))
@@ -160,9 +161,8 @@ public sealed class LibraryHistoryReader
 
             if (kinds.Contains(LibraryHistoryKind.Dictations))
             {
-                // The portion's dictations are read newest first and matched here, not through
-                // the index: the index matches words, and the macOS rule is a substring.
-                history.AddRange(Ids(SearchRecordKinds.Dictation, start, last, "")
+                // Text and title are searched as one string joined by a line break, as macOS does.
+                history.AddRange(Ids(LibraryHistoryKind.Dictations, start, last)
                     .Select(id => _store.Dictations.Find(id))
                     .OfType<DictationRecord>()
                     .Where(dictation => !string.IsNullOrWhiteSpace(dictation.Text)
@@ -195,53 +195,27 @@ public sealed class LibraryHistoryReader
     /// Candidate ids for one portion, newest first, fetched a page at a time and only as far as
     /// the caller reads: it stops once it has its two usable records.
     /// </summary>
-    private IEnumerable<string> Ids(SearchRecordKinds kind, DateTimeOffset since, DateTimeOffset until, string query)
+    private IEnumerable<string> Ids(LibraryHistoryKind kind, DateTimeOffset since, DateTimeOffset until)
     {
         for (var offset = 0; ; offset += PageSize)
         {
-            var page = Page(kind, since, until, query, offset);
+            string[] page = kind == LibraryHistoryKind.Meetings
+                ? [.. _store.Meetings
+                    .List(new MeetingQuery { Since = since, Until = until, Limit = PageSize, Offset = offset })
+                    .Select(meeting => meeting.Id)]
+                : [.. _store.Dictations
+                    .List(new DictationQuery { Since = since, Until = until, Limit = PageSize, Offset = offset })
+                    .Select(dictation => dictation.Id)];
             foreach (var id in page)
             {
                 yield return id;
             }
 
-            if (page.Count < PageSize)
+            if (page.Length < PageSize)
             {
                 yield break;
             }
         }
-    }
-
-    private List<string> Page(SearchRecordKinds kind, DateTimeOffset since, DateTimeOffset until, string query, int offset)
-    {
-        if (!string.IsNullOrWhiteSpace(query))
-        {
-            return [.. _store.Search.Search(new SearchQuery
-            {
-                Text = query,
-                Kinds = kind,
-
-                // Only the columns a passage is cut from. A match on a title, a folder or a
-                // speaker's name would bring back a meeting with nothing about the query in it.
-                Fields = SearchFields.Transcript | SearchFields.Notes,
-
-                // A script asked for this word, not for words that begin with it.
-                PrefixMatchLastTerm = false,
-                Since = since,
-                Until = until,
-                Sort = SearchSort.NewestFirst,
-                Limit = PageSize,
-                Offset = offset
-            }).Select(hit => hit.RecordId)];
-        }
-
-        return kind == SearchRecordKinds.Meeting
-            ? [.. _store.Meetings
-                .List(new MeetingQuery { Since = since, Until = until, Limit = PageSize, Offset = offset })
-                .Select(meeting => meeting.Id)]
-            : [.. _store.Dictations
-                .List(new DictationQuery { Since = since, Until = until, Limit = PageSize, Offset = offset })
-                .Select(dictation => dictation.Id)];
     }
 
     /// <summary>
@@ -273,9 +247,10 @@ public sealed class LibraryHistoryReader
     /// <summary>
     /// The one passage a meeting contributes: from its generated notes, else the user's own notes,
     /// else the transcript the app displays. With a query, the first of those that contains one of
-    /// its words is used instead and the passage starts just before that word; a meeting none of
-    /// whose texts contains one contributes nothing.
+    /// its words is used instead and the passage starts just before that word; a meeting whose
+    /// texts together lack one of them contributes nothing.
     /// </summary>
+    /// <param name="words">The query's words, from <see cref="Words"/>.</param>
     private static MeetingPassage? Passage(MeetingDetail detail, string[] words)
     {
         var generated = detail.Note(MeetingNoteKind.Generated) ?? "";
@@ -290,28 +265,39 @@ public sealed class LibraryHistoryReader
             (MeetingPassageKind.Transcript, transcript)
         ];
 
-        if (!words.All(word => texts.Any(text => Match(text.Text, word) >= 0)))
+        // Each text is folded once, however many words there are: a transcript can be long.
+        var found = new bool[words.Length];
+        var chosen = -1;
+        var match = 0;
+        for (var index = 0; index < texts.Length; index++)
+        {
+            if (string.IsNullOrWhiteSpace(texts[index].Text))
+            {
+                continue;
+            }
+
+            var first = words.Length == 0 ? 0 : FirstMatch(texts[index].Text, words, found);
+            if (chosen < 0 && first >= 0)
+            {
+                (chosen, match) = (index, first);
+            }
+        }
+
+        if (chosen < 0 || found.Contains(false))
         {
             return null;
         }
 
-        var chosen = texts
-            .Select(text => (text.Kind, text.Text, Match: FirstMatch(text.Text, words)))
-            .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text.Text) && (words.Length == 0 || text.Match >= 0));
-        if (chosen.Text is null)
-        {
-            return null;
-        }
+        var (kind, text) = texts[chosen];
+        var start = StartBefore(text, match);
 
-        var start = StartBefore(chosen.Text, chosen.Match);
-
-        var excerpt = Utf8Prefix(chosen.Text[start..], PassageLimitBytes);
+        var excerpt = Utf8Prefix(text[start..], PassageLimitBytes);
         return new MeetingPassage
         {
             MeetingId = detail.Meeting.Id,
             Title = detail.Meeting.Title,
             StartDate = detail.Meeting.CreatedAtUtc,
-            Kind = chosen.Kind,
+            Kind = kind,
             Excerpt = excerpt,
             Location = start,
             Length = excerpt.Length,
@@ -327,64 +313,69 @@ public sealed class LibraryHistoryReader
     }
 
     /// <summary>
-    /// The query as the full-text index sees it: runs of letters and digits, everything else a
-    /// separator.
+    /// The different words of a query, folded as the texts they are looked for in are: runs of
+    /// letters and digits, everything else a separator. Folding comes first, so an accent written
+    /// as a character of its own does not split the word it stands in.
     /// </summary>
     private static string[] Words(string query)
     {
+        var folded = Fold(query).Folded;
         var words = new List<string>();
         var start = -1;
-        for (var index = 0; index <= query.Length; index++)
+        for (var index = 0; index <= folded.Length; index++)
         {
-            var inWord = index < query.Length && char.IsLetterOrDigit(query[index]);
+            var inWord = index < folded.Length && char.IsLetterOrDigit(folded[index]);
             if (inWord && start < 0)
             {
                 start = index;
             }
             else if (!inWord && start >= 0)
             {
-                words.Add(query[start..index]);
+                words.Add(folded[start..index]);
                 start = -1;
             }
         }
 
-        return [.. words];
+        return [.. words.Distinct(StringComparer.Ordinal)];
     }
 
     /// <summary>
     /// Where the earliest of <paramref name="words"/> stands in <paramref name="text"/> as a whole
-    /// word, or -1. Case and accents are ignored, as they are by the full-text index.
+    /// word, or -1. Marks in <paramref name="found"/> each word that is there.
     /// </summary>
-    private static int FirstMatch(string text, string[] words) =>
-        words
-            .Select(word => Match(text, word))
-            .Where(index => index >= 0)
-            .DefaultIfEmpty(-1)
-            .Min();
-
-    /// <summary>Where <paramref name="word"/> first stands in <paramref name="text"/> as a whole word, or -1.</summary>
-    private static int Match(string text, string word)
+    private static int FirstMatch(string text, string[] words, bool[] found)
     {
         var (folded, origins) = Fold(text);
-        var (needle, _) = Fold(word);
-        if (needle.Length == 0)
+        var first = -1;
+        for (var word = 0; word < words.Length; word++)
         {
-            return -1;
+            var index = WholeWord(folded, words[word]);
+            if (index >= 0)
+            {
+                found[word] = true;
+                first = first < 0 ? index : Math.Min(first, index);
+            }
         }
 
+        return first < 0 ? -1 : origins[first];
+    }
+
+    /// <summary>Where <paramref name="word"/> first stands in <paramref name="folded"/> as a whole word, or -1.</summary>
+    private static int WholeWord(string folded, string word)
+    {
         for (var from = 0; from < folded.Length;)
         {
-            var index = folded.IndexOf(needle, from, StringComparison.Ordinal);
+            var index = folded.IndexOf(word, from, StringComparison.Ordinal);
             if (index < 0)
             {
                 return -1;
             }
 
-            var end = index + needle.Length;
+            var end = index + word.Length;
             if ((index == 0 || !char.IsLetterOrDigit(folded[index - 1]))
                 && (end == folded.Length || !char.IsLetterOrDigit(folded[end])))
             {
-                return origins[index];
+                return index;
             }
 
             from = index + 1;
@@ -395,11 +386,11 @@ public sealed class LibraryHistoryReader
 
     /// <summary>
     /// The text with case and accents removed, and for each character of the result where it came
-    /// from. Done by hand rather than with a culture-aware comparison, so the rule is the full-text
-    /// index's (drop accents, ignore case) and not a culture's. It needs the system's Unicode
-    /// data: a process built with invariant globalization would leave the accents in.
+    /// from. Done by hand rather than with a culture-aware comparison, so the rule
+    /// is the same for every alphabet and on every machine. It needs the system's Unicode data: a
+    /// process built with invariant globalization would leave the accents in.
     /// </summary>
-    private static (string Folded, int[] Origins) Fold(string text)
+    private static (string Folded, List<int> Origins) Fold(string text)
     {
         var folded = new StringBuilder(text.Length);
         var origins = new List<int>(text.Length);
@@ -427,7 +418,7 @@ public sealed class LibraryHistoryReader
             }
         }
 
-        return (folded.ToString(), [.. origins]);
+        return (folded.ToString(), origins);
     }
 
     /// <summary>

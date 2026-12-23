@@ -736,8 +736,8 @@ public sealed class MuesliCliTests
     [Fact]
     public void TheShippedToolIgnoresCaseAndAccentsWhenItMatchesAMeeting()
     {
-        // The executable itself, because it runs with invariant globalization and the test host
-        // does not: a culture-aware comparison passes here and fails for the user.
+        // The executable itself, because its globalization settings are its own: built without the
+        // system's Unicode data it would stop ignoring accents while the test host still did.
         using var profile = new TestDirectory();
         using (var store = MuesliPersistenceStore.Open(DatabasePath(profile)))
         {
@@ -750,11 +750,12 @@ public sealed class MuesliCliTests
         }
 
         // The tool's own build output, the only place its runtime sits beside it. The copy in
-        // this test folder has no runtime to start from.
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)).Parent!.Name;
-        var tool = Path.Combine(
-            TestRepositoryLayout.Root, "windows-native", "Muesli.Windows.Cli", "bin", "x64", configuration,
-            "net10.0-windows", "win-x64", "muesli-cli.exe");
+        // this test folder has no runtime to start from. Both projects are built with the same
+        // properties, so the tool is at the same place under its bin folder as this test is under
+        // its own: bin\x64\Release when a platform is named, bin\Release when, as in CI, it is not.
+        var projects = Path.Combine(TestRepositoryLayout.Root, "windows-native");
+        var build = Path.GetRelativePath(Path.Combine(projects, "Muesli.Windows.Tests", "bin"), AppContext.BaseDirectory);
+        var tool = Path.Combine(projects, "Muesli.Windows.Cli", "bin", build, "win-x64", "muesli-cli.exe");
         Assert.True(File.Exists(tool), $"The command line tool was not built at {tool}.");
 
         string[] Sampled(string query)
@@ -788,6 +789,28 @@ public sealed class MuesliCliTests
         Assert.Equal(["accent"], Sampled("CAFÉ"));
         Assert.Equal(["case"], Sampled("école"));
         Assert.Equal(["case"], Sampled("ecole"));
+    }
+
+    [Theory]
+    [InlineData("άλφα", "αλφα")]
+    [InlineData("ΆΛΦΑ", "άλφα")]
+    [InlineData("ёлка", "елка")]
+    [InlineData("école", "e\u0301cole")]
+    [InlineData("e\u0301cole", "ÉCOLE")]
+    public void AHistoryQueryIgnoresAccentsInAnyAlphabetAndHoweverTheyAreEncoded(string written, string query)
+    {
+        using var store = MuesliPersistenceStore.OpenInMemory();
+        store.Meetings.Upsert(Meeting("accent", 1));
+        store.Meetings.SetNote("accent", MeetingNoteKind.Manual, $"Notes: {written}, then lunch.");
+        store.Meetings.Upsert(Meeting("other", 2));
+        store.Meetings.SetNote("other", MeetingNoteKind.Manual, "lunch plans");
+
+        var packet = new LibraryHistoryReader(store).Sample(
+            Anchor, Anchor.AddHours(1), new HashSet<LibraryHistoryKind> { LibraryHistoryKind.Meetings }, query);
+
+        var passage = Assert.Single(packet.Meetings);
+        Assert.Equal("accent", passage.MeetingId);
+        Assert.StartsWith("Notes: ", passage.Excerpt);
     }
 
     [Fact]
@@ -973,24 +996,6 @@ public sealed class MuesliCliTests
         // Bytes, not characters: 101 three-byte characters are over, 300 one-byte ones are not.
         Assert.Equal(4, Run(profile, [.. interval, new string('日', 101)]).ExitCode);
         Assert.Equal(0, Run(profile, [.. interval, new string('a', 300)]).ExitCode);
-    }
-
-    [Fact]
-    public void SearchCanBeBoundedByDateOnBothEnds()
-    {
-        using var store = MuesliPersistenceStore.OpenInMemory();
-        foreach (var minute in new[] { 1, 2, 3 })
-        {
-            store.Dictations.Upsert(Dictation($"d{minute}", minute, "kestrel budget"));
-        }
-
-        var query = new SearchQuery { Text = "kestrel", Since = Anchor.AddMinutes(2), Until = Anchor.AddMinutes(2) };
-
-        Assert.Equal(["d2"], store.Search.Search(query).Select(hit => hit.RecordId));
-        Assert.Equal(["d2"], store.Search.Search(query with { Sort = SearchSort.NewestFirst }).Select(hit => hit.RecordId));
-        Assert.Equal(1, store.Search.CountMatches(query));
-        Assert.Equal(2, store.Search.CountMatches(query with { Until = null }));
-        Assert.Equal(3, store.Search.CountMatches(new SearchQuery { Text = "kestrel" }));
     }
 
     private static DictationRecord Dictation(string id, int minute, string text) => new()

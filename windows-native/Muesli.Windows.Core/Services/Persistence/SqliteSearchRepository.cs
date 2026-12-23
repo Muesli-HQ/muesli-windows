@@ -32,7 +32,10 @@ public sealed class SqliteSearchRepository : ISearchRepository
                 .Bind("$match", match)
                 .Bind("$limit", query.Limit)
                 .Bind("$offset", query.Offset);
-            BindFilters(command, query);
+            if (query.FolderId is not null)
+            {
+                command.Bind("$folderId", query.FolderId);
+            }
 
             using var reader = command.ExecuteReader();
             var hits = new List<SearchHit>();
@@ -68,10 +71,13 @@ public sealed class SqliteSearchRepository : ISearchRepository
                 connection,
                 $"""
                  SELECT count(*) FROM search_index
-                 WHERE search_index MATCH $match{KindFilter(query.Kinds)}{FolderFilter(query)}{DateFilter(query)};
+                 WHERE search_index MATCH $match{KindFilter(query.Kinds)}{FolderFilter(query)};
                  """)
                 .Bind("$match", match);
-            BindFilters(command, query);
+            if (query.FolderId is not null)
+            {
+                command.Bind("$folderId", query.FolderId);
+            }
 
             return command.ScalarInt32();
         });
@@ -89,7 +95,7 @@ public sealed class SqliteSearchRepository : ISearchRepository
     /// </summary>
     private static string Sql(SearchQuery query)
     {
-        var filters = $"{KindFilter(query.Kinds)}{FolderFilter(query)}{DateFilter(query)}";
+        var filters = $"{KindFilter(query.Kinds)}{FolderFilter(query)}";
         if (query.Sort != SearchSort.NewestFirst)
         {
             return $"""
@@ -246,27 +252,4 @@ public sealed class SqliteSearchRepository : ISearchRepository
 
     private static string FolderFilter(SearchQuery query) =>
         query.FolderId is null ? "" : " AND folder_id = $folderId";
-
-    /// <summary>Both bounds are inclusive, as they are in the history repositories.</summary>
-    private static string DateFilter(SearchQuery query) =>
-        (query.Since is null ? "" : " AND created_at >= $since") +
-        (query.Until is null ? "" : " AND created_at <= $until");
-
-    private static void BindFilters(SqliteCommand command, SearchQuery query)
-    {
-        if (query.FolderId is not null)
-        {
-            command.Bind("$folderId", query.FolderId);
-        }
-
-        if (query.Since is not null)
-        {
-            command.Bind("$since", query.Since.Value);
-        }
-
-        if (query.Until is not null)
-        {
-            command.Bind("$until", query.Until.Value);
-        }
-    }
 }
