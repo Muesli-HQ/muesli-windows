@@ -286,8 +286,8 @@ public sealed class WinUiMeetingContext : IDisposable
     private async Task StartCoreAsync(int? processId, CancellationToken cancellationToken, PersistedMeeting? resumedMeeting = null)
     {
         ThrowIfDisposed();
-        // Fail before opening either audio channel. A missing model cannot produce live or final
-        // text, and accepting the recording would make Start Transcribing appear to succeed.
+        // Fail before opening either audio channel. The final model writes the transcript, or fills
+        // the gaps a live model leaves, so a recording started without it could not be finished.
         if (!_transcription.IsSelectedModelReady)
             throw new MeetingModelNotReadyException(_transcription.ModelDisplayName);
         _suspendedForPower = false;

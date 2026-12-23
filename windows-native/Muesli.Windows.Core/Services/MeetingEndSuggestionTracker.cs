@@ -15,6 +15,7 @@ public sealed class MeetingEndSuggestionTracker
     private DateTimeOffset? _lastAudio;
     private DateTimeOffset? _lastSound;
     private DateTimeOffset? _lastActivity;
+    private DateTimeOffset? _lastMeetingActivity;
     private DateTimeOffset? _closingAt;
     private ClosingCue _cues;
     private string _partialMicrophone = "";
@@ -35,7 +36,12 @@ public sealed class MeetingEndSuggestionTracker
         @"(?:okay|ok|alright|all right|well|great|and|then|yes|yeah|everyone|everybody|you too|thanks|thank you))(?=\s|$)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    public DateTimeOffset? LastActivity { get { lock (_gate) return _lastActivity; } }
+    /// <summary>
+    /// The last sign that the conversation itself is going on: transcribed speech, or sound from the
+    /// call. Microphone sound alone is left out, because a fan or a keyboard would otherwise hold
+    /// back the source-loss notice for good and close a notice the user is reaching for.
+    /// </summary>
+    public DateTimeOffset? LastMeetingActivity { get { lock (_gate) return _lastMeetingActivity; } }
     public bool CanOffer { get { lock (_gate) return !_offered; } }
 
     public void BeginCapture(DateTimeOffset now, bool newRecording)
@@ -43,7 +49,7 @@ public sealed class MeetingEndSuggestionTracker
         lock (_gate)
         {
             _started = now;
-            _lastAudio = _lastSound = _lastActivity = _closingAt = null;
+            _lastAudio = _lastSound = _lastActivity = _lastMeetingActivity = _closingAt = null;
             _cues = ClosingCue.None;
             _partialMicrophone = _partialSystem = "";
             if (!newRecording) return;
@@ -55,7 +61,7 @@ public sealed class MeetingEndSuggestionTracker
     }
 
     /// <summary>Fresh capture packets distinguish actual quiet from a stalled transcript decoder.</summary>
-    public void ObserveAudio(ReadOnlySpan<float> samples, DateTimeOffset now)
+    public void ObserveAudio(LiveTranscriptChannel channel, ReadOnlySpan<float> samples, DateTimeOffset now)
     {
         if (samples.IsEmpty) return;
         double energy = 0;
@@ -64,9 +70,11 @@ public sealed class MeetingEndSuggestionTracker
         lock (_gate)
         {
             // A stopped/recovering capture feed is not evidence of silence.
-            if (_lastAudio is null || now - _lastAudio > TimeSpan.FromSeconds(3)) _lastActivity = now;
+            if (_lastAudio is null || now - _lastAudio > TimeSpan.FromSeconds(3)) _lastActivity = _lastMeetingActivity = now;
             _lastAudio = now;
-            if (audible) _lastSound = _lastActivity = now;
+            if (!audible) return;
+            _lastSound = _lastActivity = now;
+            if (channel == LiveTranscriptChannel.System) _lastMeetingActivity = now;
         }
     }
 
@@ -76,7 +84,7 @@ public sealed class MeetingEndSuggestionTracker
         {
             if ((!string.IsNullOrWhiteSpace(snapshot.PartialMicrophone) && snapshot.PartialMicrophone != _partialMicrophone) ||
                 (!string.IsNullOrWhiteSpace(snapshot.PartialSystem) && snapshot.PartialSystem != _partialSystem))
-                _lastActivity = now;
+                _lastActivity = _lastMeetingActivity = now;
             _partialMicrophone = snapshot.PartialMicrophone;
             _partialSystem = snapshot.PartialSystem;
             var dropped = snapshot.DroppedPackets != _dropped;
@@ -91,7 +99,7 @@ public sealed class MeetingEndSuggestionTracker
                 _seenOrder.Enqueue(segment.Id);
                 if (_seenOrder.Count > 128) _seen.Remove(_seenOrder.Dequeue());
                 if (string.IsNullOrWhiteSpace(segment.Text)) continue;
-                _lastActivity = now;
+                _lastActivity = _lastMeetingActivity = now;
                 if (_offered) continue;
                 var cues = Classify(segment.Text);
                 if (dropped || snapshot.QueuedPackets > 0 || cues == ClosingCue.None || _lastSound is null ||

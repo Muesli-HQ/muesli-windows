@@ -145,15 +145,21 @@ public sealed class MeetingDetectionService : IDisposable
         var stopwatch = Stopwatch.StartNew();
         var candidates = 0;
 
-        // A recording follows its own window before whatever happens to be in the foreground.
-        // Minimized meeting windows still own audio sessions; do not walk their UIA subtrees.
-        if (Volatile.Read(ref _recordingTarget) is { } target &&
-            ObserveWindow(target.WindowHandle) is { } tracked && tracked.ProcessId == target.ProcessId)
+        // A recording follows its own app's audio before whatever happens to be in the foreground.
+        // The window is not consulted: it may be minimized, or its title changed by another tab.
+        // When the app is quiet, the general scan below can still find the call elsewhere, such as
+        // a browser join link that handed over to the desktop client.
+        if (Volatile.Read(ref _recordingTarget) is { } target)
         {
             var presence = _signals.Capture(MeetingEvidenceStrength.Strong, target.Key, target.ProcessId,
-                isForeground: false, requiresMediaActivity: true, requiresDuplexAudio: !tracked.IsBrowser);
+                isForeground: false, requiresMediaActivity: true, requiresDuplexAudio: !IsBrowserProcess(target.ProcessName));
             if (MeetingCandidateResolver.QualifiesAsMeeting(presence))
-                return CompleteScan(MeetingDetectionScan.Detected(target with { Presence = presence }, "recording source"), stopwatch, 1);
+            {
+                var recorded = target with { Presence = presence };
+                // Keeps the resolver's view current, so earlier missed scans do not add up to an ending.
+                if (publish) PublishMeeting(recorded);
+                return CompleteScan(MeetingDetectionScan.Detected(recorded, "recording source"), stopwatch, 1);
+            }
         }
 
         var foreground = GetForegroundWindow();
@@ -350,7 +356,8 @@ public sealed class MeetingDetectionService : IDisposable
         var identity = urlMatch is null ? observation.ProcessId.ToString() : joinUrl;
         var key = $"{platform}|{observation.ProcessName}|{identity}".ToLowerInvariant();
         var presence = _signals.Capture(evidence, key, observation.ProcessId, isForeground,
-            requiresMediaActivity: urlMatch is null || !isForeground,
+            requiresMediaActivity: MeetingCandidateResolver.RequiresMediaActivity(urlMatch is not null, isForeground,
+                Volatile.Read(ref _recordingTarget)?.Presence?.CandidateMicrophoneInUse == true),
             requiresDuplexAudio: urlMatch is null && !observation.IsBrowser);
         if (!MeetingCandidateResolver.QualifiesAsMeeting(presence)) return false;
         meeting = new DetectedMeeting(

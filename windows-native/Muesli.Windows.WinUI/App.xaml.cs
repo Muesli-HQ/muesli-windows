@@ -94,6 +94,7 @@ public partial class App : Application
     private DictionarySuggestionPrompts? _dictionarySuggestions;
     private System.Threading.Timer? _meetingDiskMonitor;
     private int _meetingDiskStopRequested;
+    private Task _keepAudioQuestion = Task.CompletedTask;
 
     /// <summary>
     /// The native window handle (HWND). Use for file pickers,
@@ -395,7 +396,7 @@ public partial class App : Application
         {
             if (Meetings.IsRecording && !Meetings.IsBusy && _autoStop is { } tracker)
             {
-                if (Meetings.EndSuggestions.LastActivity is { } activity) tracker.NoteTranscriptActivity(activity);
+                if (Meetings.EndSuggestions.LastMeetingActivity is { } activity) tracker.NoteTranscriptActivity(activity);
                 var missing = tracker.Observe(scan.DetectedMeeting?.Key, DateTimeOffset.UtcNow,
                     scan.DetectedMeeting?.Platform);
                 if (missing && !Meetings.IsSourceMissing) PresentMeetingEndSuggestion(sourceMissing: true);
@@ -498,7 +499,8 @@ public partial class App : Application
     /// </summary>
     private Task<bool> AskToKeepRecordingAsync(string title)
     {
-        var answer = new TaskCompletionSource<bool>();
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _keepAudioQuestion = answer.Task;
         if (!UiDispatcher.TryEnqueue(async () =>
             {
                 try
@@ -548,8 +550,20 @@ public partial class App : Application
             return;
         }
         if (Meetings.IsBusy) return;
-        await Meetings.StartQuickNoteAsync();
+        try { await Meetings.StartQuickNoteAsync(); }
+        catch (MeetingModelNotReadyException exception)
+        {
+            await ShowMeetingModelNeededAsync(exception);
+            return;
+        }
         ((MainWindow)Window).ShowDashboard(MainPage.RecordingRoute);
+    }
+
+    /// <summary>A meeting started away from the dashboard needs a model first: open Models and say so.</summary>
+    private async Task ShowMeetingModelNeededAsync(MeetingModelNotReadyException exception)
+    {
+        (Window as MainWindow)?.ShowDashboard("models");
+        await Dialogs.ShowWarningAsync(exception.Message, "Transcription model needed");
     }
 
     private async Task StopDetectedMeetingAsync()
@@ -586,26 +600,25 @@ public partial class App : Application
         {
             if (!Meetings.IsRecording || Meetings.IsBusy) return;
             _log.Info("Meeting recording stopped because the capture drive has less than 1 GB free.");
-            await Meetings.StopAndSaveAsync();
-            (Window as MainWindow)?.ShowDashboard("meetings");
-            await Dialogs.ShowWarningAsync(
+            var (message, title) = (
                 "Less than 1 GB of disk space remains. Muesli stopped and saved the meeting.",
                 "Recording stopped");
-        }
-        catch (Exception exception)
-        {
-            _log.Error("Meeting finalization after a low-disk warning failed.", exception);
-            try
+            try { await Meetings.StopAndSaveAsync(); }
+            catch (Exception exception)
             {
-                (Window as MainWindow)?.ShowDashboard("meetings");
-                await Dialogs.ShowWarningAsync(
+                _log.Error("Meeting finalization after a low-disk warning failed.", exception);
+                (message, title) = (
                     "Less than 1 GB of disk space remains. The meeting could not be finalized; check Meetings for recoverable audio.",
                     "Recording needs attention");
             }
-            catch (Exception dialogException)
-            {
-                _log.Error("Could not show the low-disk meeting warning.", dialogException);
-            }
+            // Windows shows one dialog at a time, and Stop may be asking whether to keep the audio.
+            await _keepAudioQuestion;
+            (Window as MainWindow)?.ShowDashboard("meetings");
+            await Dialogs.ShowWarningAsync(message, title);
+        }
+        catch (Exception exception)
+        {
+            _log.Error("Could not show the low-disk meeting warning.", exception);
         }
         finally
         {
@@ -620,7 +633,7 @@ public partial class App : Application
             CloseMeetingEndSuggestion();
             return;
         }
-        if (_endSuggestionShownAt is { } shown && Meetings.EndSuggestions.LastActivity is { } activity && activity > shown)
+        if (_endSuggestionShownAt is { } shown && Meetings.EndSuggestions.LastMeetingActivity is { } activity && activity > shown)
             CloseMeetingEndSuggestion();
         if (Meetings.EndSuggestions.ShouldSuggest(DateTimeOffset.UtcNow)) PresentMeetingEndSuggestion(sourceMissing: false);
     }
@@ -640,6 +653,9 @@ public partial class App : Application
         var request = MeetingNotificationRequestFactory.EndSuggestion(id, sourceMissing);
         var promptId = request.PromptId;
         _signalLossPromptId = promptId;
+        // CanOffer already allows one offer per recording. Continuing a finished meeting is a new
+        // recording with the same id, so an answer given last time must not silence this one.
+        _meetingNotifications.Forget(promptId);
         var outcome = _meetingNotifications.Present(request, new MeetingNotificationCallbacks(
             OnAction: action =>
             {
@@ -941,8 +957,7 @@ public partial class App : Application
         }
         catch (MeetingModelNotReadyException exception)
         {
-            (Window as MainWindow)?.ShowDashboard("models");
-            await Dialogs.ShowWarningAsync(exception.Message, "Transcription model needed");
+            await ShowMeetingModelNeededAsync(exception);
         }
         catch (Exception exception)
         {

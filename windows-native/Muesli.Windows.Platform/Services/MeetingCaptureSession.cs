@@ -668,7 +668,7 @@ internal sealed class MeetingCaptureSession : IDisposable
 
     private void OnLivePcmSamples(object? sender, LivePcmSamplesEventArgs e)
     {
-        EndSuggestions.ObserveAudio(e.Samples, DateTimeOffset.UtcNow);
+        EndSuggestions.ObserveAudio(e.Channel, e.Samples, DateTimeOffset.UtcNow);
         _liveSession?.TryEnqueue(e);
         if (e.Channel == LiveTranscriptChannel.System)
         {

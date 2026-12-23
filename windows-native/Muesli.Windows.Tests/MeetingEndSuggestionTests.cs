@@ -23,14 +23,14 @@ public sealed class MeetingEndSuggestionTests
     private static void Say(MeetingEndSuggestionTracker tracker, string text, DateTimeOffset? at = null, string id = "closing")
     {
         var now = at ?? Closing;
-        tracker.ObserveAudio(Sound, now);
+        tracker.ObserveAudio(LiveTranscriptChannel.System, Sound, now);
         tracker.ObserveTranscript(Snapshot(text, id), now);
     }
 
     private static DateTimeOffset Quiet(MeetingEndSuggestionTracker tracker, int seconds = 26, DateTimeOffset? from = null)
     {
         var start = from ?? Closing;
-        for (var i = 1; i <= seconds; i++) tracker.ObserveAudio(Silence, start.AddSeconds(i));
+        for (var i = 1; i <= seconds; i++) tracker.ObserveAudio(LiveTranscriptChannel.System, Silence, start.AddSeconds(i));
         return start.AddSeconds(seconds);
     }
 
@@ -99,7 +99,7 @@ public sealed class MeetingEndSuggestionTests
         var tracker = Tracker();
         Say(tracker, "Thanks everyone. Goodbye.");
         Quiet(tracker, 24);
-        tracker.ObserveAudio(Sound, Closing.AddSeconds(24));
+        tracker.ObserveAudio(LiveTranscriptChannel.System, Sound, Closing.AddSeconds(24));
         Assert.False(tracker.ShouldSuggest(Quiet(tracker)));
         tracker.ObserveTranscript(new([], "Let's discuss", "", 0, 0, 0, 0), Closing.AddSeconds(30));
         Assert.False(tracker.ShouldSuggest(Quiet(tracker, 59)));
@@ -111,7 +111,7 @@ public sealed class MeetingEndSuggestionTests
         var tracker = Tracker();
         Say(tracker, "Thanks everyone. Goodbye.");
         Assert.False(tracker.ShouldSuggest(Closing.AddSeconds(26))); // No fresh capture.
-        tracker.ObserveAudio(Silence, Closing.AddSeconds(26));
+        tracker.ObserveAudio(LiveTranscriptChannel.System, Silence, Closing.AddSeconds(26));
         Assert.False(tracker.ShouldSuggest(Closing.AddSeconds(26))); // Recovery isn't quiet evidence.
 
         foreach (var snapshot in new[]
@@ -121,12 +121,12 @@ public sealed class MeetingEndSuggestionTests
         })
         {
             tracker = Tracker();
-            tracker.ObserveAudio(Sound, Closing);
+            tracker.ObserveAudio(LiveTranscriptChannel.System, Sound, Closing);
             tracker.ObserveTranscript(snapshot, Closing);
             Assert.False(tracker.ShouldSuggest(Quiet(tracker)));
         }
         tracker = Tracker();
-        tracker.ObserveAudio(Sound, Closing.AddSeconds(-30));
+        tracker.ObserveAudio(LiveTranscriptChannel.System, Sound, Closing.AddSeconds(-30));
         tracker.ObserveTranscript(Snapshot("Thanks everyone. Goodbye."), Closing);
         Assert.False(tracker.ShouldSuggest(Quiet(tracker)));
     }
@@ -155,6 +155,49 @@ public sealed class MeetingEndSuggestionTests
         state.SuppressForAuto(request.PromptId);
         Assert.False(state.Evaluate(request, false, true, false).Show);
         Assert.False(state.Evaluate(MeetingNotificationRequestFactory.EndSuggestion("session", !sourceMissing), false, true, false).Show);
+    }
+
+    [Fact]
+    public void MicrophoneNoiseIsNotMeetingActivityButCallAudioAndSpeechAre()
+    {
+        var tracker = Tracker();
+        tracker.ObserveAudio(LiveTranscriptChannel.System, Silence, Start.AddSeconds(1));
+        var baseline = tracker.LastMeetingActivity;
+        tracker.ObserveAudio(LiveTranscriptChannel.Microphone, Sound, Start.AddSeconds(2));
+        Assert.Equal(baseline, tracker.LastMeetingActivity);
+        tracker.ObserveAudio(LiveTranscriptChannel.System, Sound, Start.AddSeconds(3));
+        Assert.Equal(Start.AddSeconds(3), tracker.LastMeetingActivity);
+        tracker.ObserveTranscript(Snapshot("We still need to decide.", "speech"), Start.AddSeconds(4));
+        Assert.Equal(Start.AddSeconds(4), tracker.LastMeetingActivity);
+    }
+
+    [Fact]
+    public void MicrophoneNoiseStillDelaysTheClosingPhraseSuggestion()
+    {
+        var tracker = Tracker();
+        Say(tracker, "Thanks everyone. Goodbye.");
+        Quiet(tracker, 24);
+        tracker.ObserveAudio(LiveTranscriptChannel.Microphone, Sound, Closing.AddSeconds(24));
+        Assert.False(tracker.ShouldSuggest(Quiet(tracker)));
+    }
+
+    [Theory]
+    [InlineData(true, true, false, false)] // Offering: a join link in front is enough.
+    [InlineData(true, true, true, true)]   // Recording: the page after leaving keeps the link.
+    [InlineData(true, false, false, true)]
+    [InlineData(false, true, false, true)]
+    public void JoinLinkAloneDoesNotKeepARecordedCallAlive(bool url, bool foreground, bool recording, bool expected) =>
+        Assert.Equal(expected, MeetingCandidateResolver.RequiresMediaActivity(url, foreground, recording));
+
+    [Fact]
+    public void ContinuingAFinishedMeetingCanBeOfferedAnEndAgainOnceForgotten()
+    {
+        var request = MeetingNotificationRequestFactory.EndSuggestion("session");
+        var state = new MeetingNotificationSuppressionState();
+        state.MarkRecordingStarted(request.PromptId); // "Stop & save" on the first recording.
+        Assert.False(state.Evaluate(request, false, true, false).Show);
+        state.Forget(request.PromptId);
+        Assert.True(state.Evaluate(request, false, true, false).Show);
     }
 
     [Fact]

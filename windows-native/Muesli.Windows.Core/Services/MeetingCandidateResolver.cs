@@ -89,6 +89,14 @@ public sealed class MeetingCandidateResolver
         };
     }
 
+    /// <summary>
+    /// Whether a window must also be using the microphone to count as a live meeting. A join link in
+    /// the foreground is enough to offer a recording. It is not enough to say a recorded call is
+    /// still on, because the page shown after leaving keeps the same link.
+    /// </summary>
+    public static bool RequiresMediaActivity(bool hasJoinUrl, bool isForeground, bool recordingFollowsMicrophone) =>
+        !hasJoinUrl || !isForeground || recordingFollowsMicrophone;
+
     public static string DescribeSuppression(MeetingPresenceSnapshot snapshot)
     {
         if (string.IsNullOrWhiteSpace(snapshot.CandidateKey))
