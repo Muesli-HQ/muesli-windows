@@ -84,6 +84,7 @@ public partial class App : Application
     private PersistedMeeting? _pendingCompletedMeeting;
     private DispatcherTimer? _completionRetry;
     private DateTimeOffset? _endSuggestionShownAt;
+    private bool _silenceNoticeShown;
     private DispatcherTimer? _meetingEndMonitor;
     private bool _exiting;
     private readonly AppLogService _log = new();
@@ -383,7 +384,7 @@ public partial class App : Application
         Meetings.SourceWarningDismissed += (_, _) =>
         {
             _autoStop?.DismissWarning();
-            Meetings.EndSuggestions.MarkOffered();
+            Meetings.EndSuggestions.Decline();
             CloseMeetingEndSuggestion();
         };
         ComputerUse.Changed += (_, _) => Tray.Refresh();
@@ -638,9 +639,19 @@ public partial class App : Application
             CloseMeetingEndSuggestion();
             return;
         }
-        if (_autoStop?.EndsDespiteSpeech != true && _endSuggestionShownAt is { } shown && Meetings.EndSuggestions.LastMeetingActivity is { } activity && activity > shown)
+        var now = DateTimeOffset.UtcNow;
+        var quiet = Meetings.EndSuggestions.QuietFor(now);
+        if (_silenceNoticeShown)
+        {
+            // Sustained sound or speech answers the question; a chime does not.
+            if (!(quiet >= MeetingEndSuggestionTracker.SilenceNoticeAfter)) CloseMeetingEndSuggestion();
+        }
+        else if (_autoStop?.EndsDespiteSpeech != true && _endSuggestionShownAt is { } shown && Meetings.EndSuggestions.LastMeetingActivity is { } activity && activity > shown)
             CloseMeetingEndSuggestion();
-        if (Meetings.EndSuggestions.ShouldSuggest(DateTimeOffset.UtcNow)) PresentMeetingEndSuggestion(sourceMissing: false);
+        if (Meetings.EndSuggestions.ShouldSuggest(now)) PresentMeetingEndSuggestion(sourceMissing: false);
+        // Started by hand, so there is no meeting app whose call could be seen to end.
+        else if (_autoStop is null && _signalLossPromptId is null && Meetings.EndSuggestions.ShouldNoteSilence(now))
+            PresentMeetingEndSuggestion(sourceMissing: false, quietFor: quiet);
     }
 
     private void CloseMeetingEndSuggestion()
@@ -648,17 +659,19 @@ public partial class App : Application
         if (_signalLossPromptId is not null) _meetingNotifications?.Close();
         _signalLossPromptId = null;
         _endSuggestionShownAt = null;
+        _silenceNoticeShown = false;
         Meetings.SetSourceMissing(false);
     }
 
-    private void PresentMeetingEndSuggestion(bool sourceMissing, string? otherMeetingKey = null, bool callEnded = false)
+    private void PresentMeetingEndSuggestion(bool sourceMissing, string? otherMeetingKey = null, bool callEnded = false,
+        TimeSpan? quietFor = null)
     {
         if (Meetings.ActiveMeetingId is not { } id || _meetingNotifications is null ||
-            !Meetings.IsRecording || Meetings.IsBusy || !(callEnded || Meetings.EndSuggestions.CanOffer)) return;
-        var request = MeetingNotificationRequestFactory.EndSuggestion(id, sourceMissing, otherMeetingKey is not null, callEnded);
+            !Meetings.IsRecording || Meetings.IsBusy || !(callEnded || quietFor is not null || Meetings.EndSuggestions.CanOffer)) return;
+        var request = MeetingNotificationRequestFactory.EndSuggestion(id, sourceMissing, otherMeetingKey is not null, callEnded, quietFor);
         var promptId = request.PromptId;
         _signalLossPromptId = promptId;
-        // CanOffer allows one offer per recording, except that an ended call is always reported unless the
+        // CanOffer allows one offer per recording, except that an ended call or a long silence is reported unless the
         // user chose to keep recording: an earlier guess they ignored must not hide it. Continuing a
         // finished meeting is a new recording with the same id, so an answer given last time must not silence this one.
         _meetingNotifications.Forget(promptId);
@@ -681,8 +694,10 @@ public partial class App : Application
             }));
         if (outcome is MeetingNotificationOutcome.MeetingEndingSuggested or MeetingNotificationOutcome.MeetingSignalLost)
         {
-            Meetings.EndSuggestions.MarkOffered();
             _endSuggestionShownAt = DateTimeOffset.UtcNow;
+            _silenceNoticeShown = quietFor is not null;
+            if (_silenceNoticeShown) Meetings.EndSuggestions.MarkSilenceNoted(DateTimeOffset.UtcNow);
+            else Meetings.EndSuggestions.MarkOffered();
             Meetings.SetSourceMissing(sourceMissing);
         }
         else _signalLossPromptId = null;

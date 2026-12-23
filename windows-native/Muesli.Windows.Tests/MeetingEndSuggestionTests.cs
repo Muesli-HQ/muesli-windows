@@ -327,6 +327,101 @@ public sealed class MeetingEndSuggestionTests
         Assert.Equal(MeetingNotificationAction.StopTranscribing, request.SingleAction);
     }
 
+    // One second of audio per call, as the microphone keeps delivering while nobody talks.
+    private static readonly float[] QuietSecond = new float[16000];
+    private static readonly float[] LoudSecond = Enumerable.Repeat(0.1f, 16000).ToArray();
+
+    private static void Listen(MeetingEndSuggestionTracker tracker, float[] samples, int fromSecond, int toSecond)
+    {
+        for (var second = fromSecond; second <= toSecond; second++)
+            tracker.ObserveAudio(LiveTranscriptChannel.Microphone, samples, Start.AddSeconds(second));
+    }
+
+    private static bool NotesSilenceAt(MeetingEndSuggestionTracker tracker, int second) =>
+        tracker.ShouldNoteSilence(Start.AddSeconds(second));
+
+    [Fact]
+    public void FiveQuietMinutesAreReportedAndConversationStartsTheCountAgain()
+    {
+        var tracker = Tracker();
+        Listen(tracker, LoudSecond, 0, 60);
+        Listen(tracker, QuietSecond, 61, 359);
+        Assert.False(NotesSilenceAt(tracker, 359));
+        Listen(tracker, QuietSecond, 360, 360);
+        Assert.True(NotesSilenceAt(tracker, 360));
+
+        Listen(tracker, LoudSecond, 361, 361);
+        Assert.False(NotesSilenceAt(tracker, 361));
+        Listen(tracker, QuietSecond, 362, 661);
+        Assert.True(NotesSilenceAt(tracker, 661));
+
+        // Speech too soft to register as sound still counts once it is transcribed.
+        tracker.ObserveTranscript(Snapshot("One more thing.", "soft"), Start.AddSeconds(661));
+        Assert.False(NotesSilenceAt(tracker, 661));
+    }
+
+    [Fact]
+    public void KeyPressesAndChimesDoNotCountAsConversation()
+    {
+        var tracker = Tracker();
+        Listen(tracker, LoudSecond, 0, 1);
+        var click = LoudSecond[..800]; // 50 ms
+        for (var second = 2; second <= 312; second++) // Clicks within ten seconds of speech still belong to it.
+        {
+            tracker.ObserveAudio(LiveTranscriptChannel.Microphone, second % 2 == 0 ? click : QuietSecond, Start.AddSeconds(second));
+            if (second == 200) tracker.ObserveAudio(LiveTranscriptChannel.System, LoudSecond[..8000], Start.AddSeconds(second));
+        }
+        Assert.True(NotesSilenceAt(tracker, 312));
+    }
+
+    [Fact]
+    public void AStalledMicrophoneIsNotSilence()
+    {
+        var tracker = Tracker();
+        Assert.Null(tracker.QuietFor(Start.AddMinutes(10)));
+        Listen(tracker, QuietSecond, 0, 299);
+        Assert.False(NotesSilenceAt(tracker, 400)); // Nothing has been captured since 299.
+        Listen(tracker, QuietSecond, 400, 699);
+        Assert.False(NotesSilenceAt(tracker, 699));
+        Listen(tracker, QuietSecond, 700, 700);
+        Assert.True(NotesSilenceAt(tracker, 700));
+    }
+
+    [Fact]
+    public void AnIgnoredSilenceNoticeRepeatsAfterFifteenMinutesButKeepRecordingIsFinal()
+    {
+        var tracker = Tracker();
+        tracker.MarkOffered(); // An ignored "All done?" does not hide it.
+        Listen(tracker, QuietSecond, 0, 300);
+        Assert.True(NotesSilenceAt(tracker, 300));
+        tracker.MarkSilenceNoted(Start.AddSeconds(300));
+        Listen(tracker, QuietSecond, 301, 1199);
+        Assert.False(NotesSilenceAt(tracker, 1199));
+        Listen(tracker, QuietSecond, 1200, 1200);
+        Assert.True(NotesSilenceAt(tracker, 1200));
+
+        tracker.Decline();
+        Assert.False(tracker.CanOffer);
+        Listen(tracker, QuietSecond, 1201, 5000);
+        Assert.False(NotesSilenceAt(tracker, 5000));
+        tracker.BeginCapture(Start.AddSeconds(5001), newRecording: false); // Pause and resume.
+        Listen(tracker, QuietSecond, 5001, 5400);
+        Assert.False(NotesSilenceAt(tracker, 5400));
+        tracker.BeginCapture(Start.AddSeconds(5401), newRecording: true);
+        Listen(tracker, QuietSecond, 5401, 5701);
+        Assert.True(NotesSilenceAt(tracker, 5701));
+    }
+
+    [Fact]
+    public void TheSilenceNoticeSaysHowLongAndOnlyOffersToStop()
+    {
+        var request = MeetingNotificationRequestFactory.EndSuggestion("m", quietFor: TimeSpan.FromSeconds(1210));
+        Assert.Equal("Still recording", request.Title);
+        Assert.Equal("It's been quiet for 20 minutes.", request.Subtitle);
+        Assert.Equal(MeetingNotificationKind.EndingSuggested, request.Kind);
+        Assert.Equal(MeetingNotificationAction.StopTranscribing, request.SingleAction);
+    }
+
     private static MeetingAutoStopTracker RecordingRoomA()
     {
         var tracker = new MeetingAutoStopTracker(MeetingRecordingStartOrigin.DetectedMeeting, "a",
