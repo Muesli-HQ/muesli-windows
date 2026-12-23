@@ -130,7 +130,7 @@ public sealed partial class MeetingChatView : UserControl
 
     /// <summary>A docked composer nobody is using is one line high.</summary>
     private bool IsCompact => Docked && Coordinator is { } chat && !_focusWithin && !_expanded && _overlays == 0 && chat.ComposerDraft.Length == 0
-        && chat.ComposerFiles.Count == 0 && !chat.IsPreparingFiles && !chat.IsBusy && chat.ErrorMessage is null;
+        && chat.ComposerFiles.Count == 0 && chat.ComposerMcp is null && !chat.IsPreparingFiles && !chat.IsBusy && chat.ErrorMessage is null;
 
     /// <summary>Changes arrive in bursts while an answer streams; each burst is drawn once.</summary>
     private void QueueRender()

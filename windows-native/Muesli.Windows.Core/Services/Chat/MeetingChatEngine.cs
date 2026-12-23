@@ -1,4 +1,6 @@
 using System.Net.Http;
+using System.Text;
+using Muesli.Windows.Services.Mcp;
 
 namespace Muesli.Windows.Services.Chat;
 
@@ -23,6 +25,9 @@ public sealed class MeetingChatServices
 
     /// <summary>Runs one settings request. The app decides the thread, since saving notifies its screens.</summary>
     public Func<ChatSettingsCall, CancellationToken, Task<string>>? Settings { get; init; }
+
+    /// <summary>MCP connections the user may pick for a message. Null where the app offers none.</summary>
+    public McpConnections? Mcp { get; init; }
     public Func<IReadOnlyList<ChatSkill>> Skills { get; init; } = () => ChatSkill.Catalog([]);
 
     /// <summary>Receives a line about a failed answer: provider and reason code, never any text.</summary>
@@ -266,8 +271,11 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
     /// <summary>The body of macOS MeetingChatCoordinator.launch: files, memory, tool loop, atomic finish.</summary>
     public async Task<MeetingChatAnswer> AnswerAsync(MeetingChatTurn turn, IMeetingTextGenerator generator, bool isDraft,
         MeetingChatProgress? progress = null, ChatTurnControl? control = null, PreparedChatFiles? prepared = null,
-        int? contextWindowTokens = null, CancellationToken cancellationToken = default)
+        int? contextWindowTokens = null, MeetingChatMcp? mcp = null, CancellationToken cancellationToken = default)
     {
+        // One connection per attempt: a local server ends with the answer that used it.
+        await using var connection = mcp;
+
         async Task ValidateAsync(CancellationToken token)
         {
             if (!await CanPublishAsync(turn, token)) throw MeetingChatException.SourceChanged();
@@ -343,7 +351,16 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
                     progress?.ToolOutput?.Invoke("Attachment content returned");
                     return new MeetingChatToolResult(current) { DocumentOutput = output, Images = images };
                 }
-                case MeetingChatToolCall.Settings or MeetingChatToolCall.Library: throw new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);
+                case MeetingChatToolCall.Mcp request when mcp is not null:
+                {
+                    // Deleting a source or stopping the answer must end what it may still send.
+                    await ValidateAsync(token);
+                    var result = await mcp.ExecuteAsync(request, current, token);
+                    await ValidateAsync(token);
+                    if (request.Arguments is not null) progress?.ToolOutput?.Invoke(result.ToolError ?? $"{Encoding.UTF8.GetByteCount(result.DocumentOutput!):N0} bytes returned");
+                    return result;
+                }
+                case MeetingChatToolCall.Settings or MeetingChatToolCall.Library or MeetingChatToolCall.Mcp: throw new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);
                 default:
                 {
                     var (result, next, count, nextPage, exhausted) = await Task.Run(() => Execute(call, turn, current, nextSourceKey, native, budget.MaximumInputTokens / 4, token), token);
@@ -375,6 +392,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
             Discovery = !recentScope.Equals(MeetingChatScopePolicy.Empty),
             Library = general,
             Settings = _services.Settings is not null,
+            Mcp = mcp,
             ValidateContext = ValidateAsync,
             Control = control,
             Progress = progress?.Phase,
@@ -393,8 +411,10 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
                 var continues = call is MeetingChatToolCall.Library { Call: ChatLibraryCall.More more } && more.Cursor == lastHistoryCursor;
                 historyPages = continues ? historyPages + 1 : 1;
                 lastHistoryCursor = null;
-                progress?.ToolStarted?.Invoke(call.ActivityTitle, detail, continues);
-                progress?.Phase?.Invoke(call.ActivityTitle);
+                var title = call.ActivityTitle;
+                if (call is MeetingChatToolCall.Mcp request && mcp is not null) (title, detail) = mcp.Activity(request);
+                progress?.ToolStarted?.Invoke(title, detail, continues);
+                progress?.Phase?.Invoke(title);
             }
         }, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -438,7 +458,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
 
     public static string FailureMessage(Exception error, string provider = "Meeting AI") => error switch
     {
-        MeetingChatException or MeetingChatHarnessException or MeetingNativeToolTransportException or ChatFileException or ChatSkillException => error.Message,
+        MeetingChatException or MeetingChatHarnessException or MeetingNativeToolTransportException or ChatFileException or ChatSkillException or McpConnectionException => error.Message,
         MeetingChatContextBudget.SummaryException => "Could not fit conversation memory into this model’s context budget. Try again or choose a model with a larger context window. Your conversation is still saved.",
         SummaryProviderException { SafeReason: "missing-connection" or "missing-key" or "unsupported-provider" } => "Configure your meeting AI connection and model in Settings.",
         SummaryProviderException { SafeReason: "not-signed-in" } => "Your ChatGPT connection needs attention. Sign in again in AI Settings, then retry.",

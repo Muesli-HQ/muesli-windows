@@ -41,7 +41,8 @@ internal static class MeetingChatNativeHarness
         var instructions = Prompt(evidence).System + Instructions
             + (attachments.Documents.Count == 0 ? "" : "\n" + ChatDocumentRequest.InstructionsFor(attachments.Documents))
             + (evidence.Coverage.EligibleMeetingCount > 0 || attachments.IsEmpty ? "" : "\nThis request has no meeting evidence. For an answer about attached documents, the final JSON status MUST be conversation. Do not use answered: that status requires retrieved meeting citations. Cite document filenames/pages in ordinary text.")
-            + (run.Settings ? "\n" + ChatSettingsCall.Guidance : "") + skills.Guidance + (run.Library ? "\n" + ChatLibraryCall.Guidance : "");
+            + (run.Settings ? "\n" + ChatSettingsCall.Guidance : "") + skills.Guidance + (run.Library ? "\n" + ChatLibraryCall.Guidance : "")
+            + (run.Mcp is null ? "" : "\n" + MeetingChatMcp.AnswerGuidance);
 
         var tools = run.Tools(skills);
         // Differs from macOS, which refuses the question: a model with a small context gets the best passages that
@@ -53,6 +54,7 @@ internal static class MeetingChatNativeHarness
         var readPages = new Dictionary<string, HashSet<int>>();
         var fullyRead = new HashSet<string>();
         var hasToolContext = false;
+        var hasExternalEvidence = false;
         bool OtherContext() => run.General || hasToolContext || !attachments.IsEmpty;
 
         return MuesliTaskRunner.RunNativeAsync(new MuesliNativeTask<MeetingChatToolCall, (MeetingChatAnswer Answer, MeetingChatEvidence Evidence)>
@@ -65,7 +67,8 @@ internal static class MeetingChatNativeHarness
             [
                 "insufficient_evidence", .. run.General ? [] : new[] { "general" },
                 .. OtherContext() || MeetingChatClient.HasUsableConversation(run.History, run.RollingSummary) ? new[] { "conversation" } : [],
-                .. evidence.Passages.Count == 0 ? [] : new[] { "answered" }
+                .. evidence.Passages.Count == 0 ? [] : new[] { "answered" },
+                .. hasExternalEvidence ? new[] { "external" } : []
             ],
             Parse = (name, arguments) =>
             {
@@ -102,6 +105,7 @@ internal static class MeetingChatNativeHarness
                     return;
                 }
                 hasToolContext |= result.HasToolContext;
+                hasExternalEvidence |= result.HasExternalEvidence;
                 skills.Accept(call);
                 evidence = result.Evidence;
                 if (call is not MeetingChatToolCall.ReadMeeting read) return;
@@ -114,7 +118,7 @@ internal static class MeetingChatNativeHarness
             Validate = raw =>
             {
                 skills.CheckFinal();
-                return (MeetingChatClient.ValidateResponse(raw, evidence, run.History, detailedErrors: true, run.RollingSummary, OtherContext()), evidence);
+                return (MeetingChatClient.ValidateResponse(raw, evidence, run.History, detailedErrors: true, run.RollingSummary, OtherContext(), hasExternalEvidence), evidence);
             },
             ValidateContext = run.ValidateContext
         }, run.Generator, budget, run.Activity, run.Progress, run.Control, run.ReasoningSummary, cancellationToken);

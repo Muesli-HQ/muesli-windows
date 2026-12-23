@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Chat;
+using Muesli.Windows.Services.Mcp;
 using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI.Controls;
@@ -113,6 +114,55 @@ public sealed partial class MeetingChatView
         var chosen = Chosen();
         // Applying what a general chat already had does not narrow it to meetings.
         if (!chosen.Equals(chat.LookupScope)) await chat.SetScopeAsync(chosen);
+    }
+
+    /// <summary>macOS MeetingChatMCPPicker: the one connection the next message may use.</summary>
+    private async void Mcp_Click(object sender, RoutedEventArgs e)
+    {
+        if (Coordinator is not { } chat) return;
+        var session = chat.SelectedSessionId;
+        IReadOnlyList<McpConnection> connections;
+        try { connections = (await Task.Run(App.McpConnections.Store.Inventory)).Connections.Where(item => item.CanUse).ToList(); }
+        catch (Exception exception)
+        {
+            App.LogMcp("Connections could not be listed. type=" + exception.GetType().Name);
+            chat.ErrorMessage = "Your MCP connections could not be read. Try again.";
+            return;
+        }
+        if (!_attached || chat.SelectedSessionId != session) return;
+        if (connections.Count == 0 && chat.ComposerMcp is null) { Shell?.OpenSettings("experimental"); return; }
+        var flyout = new Flyout { Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
+        flyout.Opened += Overlay_Opened;
+        flyout.Closed += Overlay_Closed;
+        var panel = new StackPanel { Width = 290, Spacing = 8 };
+        panel.Children.Add(Text("Connection for this message", 14, Primary));
+        panel.Children.Add(Text("The model can send tool arguments, including meeting details, to the selected server.", 12, Secondary));
+        foreach (var connection in connections)
+        {
+            var selected = chat.ComposerMcp?.Name == connection.Name;
+            var row = Columns("*", "auto");
+            var label = new StackPanel { Spacing = 2 };
+            label.Children.Add(Text(connection.Name, 13, Primary, maxLines: 1));
+            label.Children.Add(Text(connection.Destination, 12, Secondary, maxLines: 1));
+            Place(row, 0, label);
+            if (selected) Place(row, 1, Icon("\uE73E", 12, Secondary));
+            var button = PlainButton(row, stretch: true);
+            SetName(button, $"Use {connection.Name}, {connection.Destination}" + (selected ? ", selected" : ""));
+            ToolTipService.SetToolTip(button, ToolNames(connection));
+            button.Click += (_, _) =>
+            {
+                flyout.Hide();
+                if (Locked || chat.SelectedSessionId != session) return;
+                chat.ComposerMcp = new MeetingChatMcpSelection(connection.Name, connection.Revision);
+                FocusComposer();
+            };
+            panel.Children.Add(button);
+        }
+        var manage = PlainButton(Text("Manage connections…", 12, Secondary));
+        manage.Click += (_, _) => { flyout.Hide(); Shell?.OpenSettings("experimental"); };
+        panel.Children.Add(manage);
+        flyout.Content = new ScrollViewer { MaxHeight = 360, Content = panel };
+        flyout.ShowAt(AddButton);
     }
 
     /// <summary>macOS MeetingChatModelPicker: the provider, model and thinking level shared with meeting summaries.</summary>

@@ -1,5 +1,6 @@
 using Muesli.Windows.Services.Chat;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Mcp;
 using Muesli.Windows.Services.Persistence;
 using Muesli.Windows.WinUI.Services;
 
@@ -15,6 +16,12 @@ public partial class App
     /// while the user moves around. Null only when the library is not the SQLite one.
     /// </summary>
     public static MeetingChatCoordinator? MeetingChat { get; private set; }
+
+    /// <summary>The MCP servers the user connected to chat. Their credentials are in Windows Credential Manager.</summary>
+    public static McpConnections McpConnections => field ??= new McpConnections(
+        new McpConnectionStore(Library.Profile.RootDirectory, new WindowsCredentialSecretStore(Library.Profile.RootDirectory)), new McpProcessLauncher());
+
+    public static void LogMcp(string message) => ((App)Current)._log.Info(message);
 
     /// <summary>Reads images and PDFs attached to a chat, and draws their previews.</summary>
     public static ChatMediaReader ChatMedia { get; } = new();
@@ -32,6 +39,7 @@ public partial class App
             new MeetingChatServices
             {
                 Media = ChatMedia,
+                Mcp = McpConnections,
                 Log = LogChat,
                 // Saving a setting tells open pages about it, so it happens on their thread.
                 Settings = async (call, cancellationToken) =>

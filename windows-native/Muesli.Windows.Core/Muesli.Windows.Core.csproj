@@ -26,6 +26,8 @@
     <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.27.0" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.13.4" />
     <PackageReference Include="SharpCompress" Version="0.48.1" />
+    <!-- MCP client for the connections chat can use. Muesli wraps its transports with its own size limits. -->
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
   </ItemGroup>
   <!--
     LLamaSharp.Backend.Cpu's props are imported before this deliberately RID-neutral library has

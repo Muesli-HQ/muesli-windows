@@ -1,3 +1,5 @@
+using Muesli.Windows.Services.Mcp;
+
 namespace Muesli.Windows.Services.Chat;
 
 public enum MeetingChatActivityState { Running, Completed, Failed, Cancelled }
@@ -38,6 +40,7 @@ public sealed class MeetingChatCoordinator
     private readonly Dictionary<Guid, (Guid Token, CancellationTokenSource Cancel)> _titles = [];
     private readonly Dictionary<Guid, string> _composerDrafts = [];
     private readonly Dictionary<Guid, List<ChatFileReference>> _fileDrafts = [];
+    private readonly Dictionary<Guid, MeetingChatMcpSelection> _mcpDrafts = [];
     private readonly Dictionary<Guid, Guid> _composerUndoIdentities = [];
     private readonly Dictionary<Guid, MeetingChatPendingMutation> _pendingMutations = [];
     private readonly Task _initialization;
@@ -138,6 +141,7 @@ public sealed class MeetingChatCoordinator
         get => _composerDrafts.GetValueOrDefault(Key, "");
         set
         {
+            if (ComposerMcp is { InlineStart: not null } selection) SetMcp(Key, selection.AfterEdit(ComposerDraft, value));
             _composerDrafts[Key] = value;
             _composerEditVersion = Guid.NewGuid();
             // Once text is typed, the scope it was typed under stays with it.
@@ -155,6 +159,19 @@ public sealed class MeetingChatCoordinator
 
     public IReadOnlyList<ChatFileReference> ComposerFiles =>
         _submittedFiles is { } submitted && submitted.Key == Key ? [] : _fileDrafts.GetValueOrDefault(Key) ?? SelectedSession?.FileAttachments ?? [];
+
+    /// <summary>The MCP connection picked for the next message. One message uses it up.</summary>
+    public MeetingChatMcpSelection? ComposerMcp { get => _mcpDrafts.GetValueOrDefault(Key); set { SetMcp(Key, value); Notify(); } }
+
+    private void SetMcp(Guid key, MeetingChatMcpSelection? selection)
+    {
+        if (selection is null) _mcpDrafts.Remove(key); else _mcpDrafts[key] = selection;
+    }
+
+    private void ConsumeMcp(Guid key, MeetingChatMcpSelection? used)
+    {
+        if (used is not null && _mcpDrafts.GetValueOrDefault(key)?.Id == used.Id) _mcpDrafts.Remove(key);
+    }
 
     /// <summary>A change means the editor's undo history must be cleared (chat switch or accepted send).</summary>
     public Guid ComposerUndoIdentity => SelectedSessionId is { } id ? _composerUndoIdentities.GetValueOrDefault(id, id) : _untitledComposerUndoIdentity;
@@ -191,6 +208,7 @@ public sealed class MeetingChatCoordinator
         _draftHadExplicitScope = _draftScopeWasChosen = scope is not null;
         _fileDrafts.Remove(Untitled);
         _composerDrafts.Remove(Untitled);
+        _mcpDrafts.Remove(Untitled);
         _composerEditVersion = Guid.NewGuid();
         _untitledComposerUndoIdentity = Guid.NewGuid();
         _errorMessage = null;
@@ -279,6 +297,7 @@ public sealed class MeetingChatCoordinator
         HasChatHistory = history.HasHistory;
         var ids = Sessions.Select(item => item.Id).Append(Untitled).ToHashSet();
         foreach (var key in _composerDrafts.Keys.Where(key => !ids.Contains(key)).ToList()) _composerDrafts.Remove(key);
+        foreach (var key in _mcpDrafts.Keys.Where(key => !ids.Contains(key)).ToList()) _mcpDrafts.Remove(key);
         if (SelectedSessionId == requested)
         {
             if (_errorMessage == HistoryReadError) _errorMessage = null;
@@ -456,7 +475,12 @@ public sealed class MeetingChatCoordinator
         {
             var updates = control.Updates;
             await Task.Run(() => _store.SaveSteering(turnId, control.AttemptId, updates));
-            if (_composerDrafts.GetValueOrDefault(key) == text) _composerDrafts.Remove(key);
+            if (_composerDrafts.GetValueOrDefault(key) == text)
+            {
+                _composerDrafts.Remove(key);
+                // Guidance cannot add a connection to an answer already being written.
+                if (_mcpDrafts.GetValueOrDefault(key) is { InlineStart: not null }) _mcpDrafts.Remove(key);
+            }
             // The answer may have ended, and the history been read, before the guidance was saved.
             if (ActiveTurnId != turnId) await RefreshHistoryAsync();
         }
@@ -484,6 +508,7 @@ public sealed class MeetingChatCoordinator
         ActivityTurnId = null;
         ReasoningSummaries = [];
         var submittedDraft = ComposerDraft;
+        var selection = ComposerMcp;
         var sessionId = SelectedSessionId;
         _activeSessionId = sessionId;
         if (files.Count > 0) _submittedFiles = (requestId, Key);
@@ -492,6 +517,9 @@ public sealed class MeetingChatCoordinator
         try
         {
             await _initialization;
+            if (ActiveRequestId != requestId) return;
+            // Checked before the question is saved: a connection that changed must be picked again, not left out.
+            var mcp = await OpenMcpAsync(selection);
             if (ActiveRequestId != requestId) return;
             PreparedChatFiles? prepared = null;
             if (files.Count > 0)
@@ -529,9 +557,10 @@ public sealed class MeetingChatCoordinator
             // An accepted send is an undo boundary even if the user started a new draft while saving.
             _composerUndoIdentities[id] = Guid.NewGuid();
             if (_composerDrafts.GetValueOrDefault(id) == submittedDraft && submittedDraft.Trim() == entered) _composerDrafts.Remove(id);
+            ConsumeMcp(id, selection);
             _fileDrafts[id] = [];
             _errorMessage = null;
-            Launch(turn, generator, isDraft, contextWindowTokens, prepared);
+            Launch(turn, generator, isDraft, contextWindowTokens, prepared, mcp);
             if (SelectedSessionId == id && Turns.All(item => item.Id != turn.Id)) Turns = [.. Turns, turn];
             Notify();
             // The turn keeps its own references, so follow-ups do not need the files attached again.
@@ -548,11 +577,15 @@ public sealed class MeetingChatCoordinator
         }
     }
 
+    private Task<MeetingChatMcp?> OpenMcpAsync(MeetingChatMcpSelection? selection) => Task.Run(() =>
+        selection is null ? null : (_services.Mcp ?? throw new McpConnectionException("Unknown MCP connection.")).Open(selection));
+
     /// <summary>Only the chat actually showing the composer may take its unsent text and files.</summary>
     private async Task AdoptUntitledComposerAsync(Guid sessionId)
     {
         if (SelectedSessionId != sessionId || _composerDrafts.ContainsKey(sessionId)) return;
         if (_composerDrafts.Remove(Untitled, out var draft)) _composerDrafts[sessionId] = draft;
+        if (_mcpDrafts.Remove(Untitled, out var mcp)) _mcpDrafts[sessionId] = mcp;
         var files = _fileDrafts.Remove(Untitled, out var attached) ? attached : [];
         if (files.Count > 0) _fileDrafts[sessionId] = files;
         if (_submittedFiles is { } submitted && submitted.Key == Untitled) _submittedFiles = (submitted.RequestId, sessionId);
@@ -576,11 +609,15 @@ public sealed class MeetingChatCoordinator
         Phase = "Saving question";
         ActivityTurnId = null;
         ReasoningSummaries = [];
+        // Permission was for one message, so asking again uses only what is picked now.
+        var (key, selection) = (Key, ComposerMcp);
         _activeSessionId = previous.SessionId;
         Notify();
         try
         {
             var generator = _generator();
+            var mcp = await OpenMcpAsync(selection);
+            if (ActiveRequestId != reservation) return;
             if (await Task.Run(() => _store.RestartTurn(turnId, ProviderLabel(generator.Provider), generator.Model)) is not { } turn) return;
             if (ActiveRequestId != reservation)
             {
@@ -588,8 +625,9 @@ public sealed class MeetingChatCoordinator
                 await RefreshHistoryAsync();
                 return;
             }
+            ConsumeMcp(key, selection);
             _errorMessage = null;
-            Launch(turn, generator, turn.IsDraft, contextWindowTokens, null);
+            Launch(turn, generator, turn.IsDraft, contextWindowTokens, null, mcp);
             await RefreshHistoryAsync();
         }
         catch (Exception error) { if (ActiveRequestId == reservation) _errorMessage = MeetingChatEngine.FailureMessage(error); }
@@ -600,7 +638,7 @@ public sealed class MeetingChatCoordinator
         }
     }
 
-    private void Launch(MeetingChatTurn turn, IMeetingTextGenerator generator, bool isDraft, int? contextWindowTokens, PreparedChatFiles? prepared)
+    private void Launch(MeetingChatTurn turn, IMeetingTextGenerator generator, bool isDraft, int? contextWindowTokens, PreparedChatFiles? prepared, MeetingChatMcp? mcp)
     {
         CancelTitle(turn.SessionId);
         var requestId = turn.AttemptId ?? Guid.NewGuid();
@@ -657,7 +695,7 @@ public sealed class MeetingChatCoordinator
             await Task.Yield();
             try
             {
-                var answer = await Task.Run(() => _engine.AnswerAsync(turn, generator, isDraft, progress, control, prepared, contextWindowTokens, cancel.Token), cancel.Token);
+                var answer = await Task.Run(() => _engine.AnswerAsync(turn, generator, isDraft, progress, control, prepared, contextWindowTokens, mcp, cancel.Token), cancel.Token);
                 if (ActiveRequestId == requestId && !answer.InsufficientEvidence) ScheduleTitle(turn, generator);
             }
             catch (Exception error)
@@ -768,6 +806,7 @@ public sealed class MeetingChatCoordinator
             {
                 _composerDrafts.Remove(id);
                 _fileDrafts.Remove(id);
+                _mcpDrafts.Remove(id);
                 _composerUndoIdentities.Remove(id);
             }
             await RefreshHistoryAsync();

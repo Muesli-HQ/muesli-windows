@@ -159,7 +159,7 @@
                             BorderBrush="{ThemeResource MuesliBorderBrush}" Background="{ThemeResource MuesliBackgroundRaisedBrush}">
                         <StackPanel Spacing="2">
                             <Grid x:Name="MentionHeader" Padding="8,6">
-                                <TextBlock Text="Attach a meeting" FontSize="12" FontWeight="SemiBold" />
+                                <TextBlock Text="Meetings and connections" FontSize="12" FontWeight="SemiBold" />
                                 <TextBlock Text="↑↓ Choose · ↵ Select · Esc Close" FontSize="10" HorizontalAlignment="Right"
                                            VerticalAlignment="Center" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                             </Grid>
@@ -199,7 +199,7 @@
                                  FontSize="14" BorderThickness="0" Background="Transparent"
                                  PlaceholderText="What’s on your mind? Type / for skills."
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 AutomationProperties.Name="Message. Type @ to attach a meeting or / for skills."
+                                 AutomationProperties.Name="Message. Type @ for meetings and MCP connections or / for skills."
                                  AutomationProperties.AutomationId="ChatComposer"
                                  TextChanging="ComposerBox_TextChanging" SelectionChanged="ComposerBox_SelectionChanged"
                                  PreviewKeyDown="ComposerBox_PreviewKeyDown">
@@ -228,6 +228,9 @@
                                         </MenuFlyoutItem>
                                         <MenuFlyoutItem Text="Meeting context…" Click="Scope_Click" AutomationProperties.AutomationId="ChatScope">
                                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9E9;" /></MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="MCP connections…" Click="Mcp_Click" AutomationProperties.AutomationId="ChatMcpConnections">
+                                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA86;" /></MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
                                     </MenuFlyout>
                                 </Button.Flyout>

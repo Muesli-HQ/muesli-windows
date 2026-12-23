@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Chat;
+using Muesli.Windows.Services.Mcp;
 using Muesli.Windows.WinUI.Services;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -30,6 +31,8 @@ public sealed partial class MeetingChatView
     private object? _suggestionQuery;
     private MeetingChatMentionQuery? _dismissedMention;
     private ChatSkillQuery? _dismissedSkill;
+    private IReadOnlyList<McpConnection> _connectionChoices = [];
+    private bool _mentioning;
     private string _chipsSignature = "";
     private string _filesSignature = "";
 
@@ -57,7 +60,7 @@ public sealed partial class MeetingChatView
         Footer.Visibility = Show(!IsCompact);
         AddButton.IsEnabled = ModelButton.IsEnabled = !disabled;
         var scope = ScopeLabel(chat);
-        ToolTipService.SetToolTip(AddButton, "Add files or choose meeting context. Current context: " + scope);
+        ToolTipService.SetToolTip(AddButton, "Add files, choose meeting context, or use an MCP connection. Current context: " + scope);
         // Attached meetings already have chips, so only their dates are repeated here.
         var dates = MeetingChatScopePresentation.DateLabel(chat.Scope);
         ScopeText.Text = AttachedIds(chat) is { Count: > 0 } ? dates ?? "" : string.Join(" · ", new[] { scope, dates }.OfType<string>());
@@ -180,12 +183,31 @@ public sealed partial class MeetingChatView
 
     private MeetingChatMentionQuery? CurrentMention() =>
         !Locked && _focusWithin && MeetingChatMentionQuery.Find(ComposerBox.Text, ComposerBox.SelectionStart, ComposerBox.SelectionLength) is { } mention
-        && mention != _dismissedMention ? mention : null;
+        && mention != _dismissedMention && !IsChosenConnection(mention) ? mention : null;
+
+    // The box shows the draft without its skill tag, and a choice is placed in the whole draft.
+    private int DraftOffset(MeetingChatCoordinator chat) => chat.ComposerDraft.Length - ComposerBox.Text.Length;
+
+    private bool IsChosenConnection(MeetingChatMentionQuery mention) => Coordinator is { ComposerMcp.InlineStart: { } start } chat && start == mention.Start + DraftOffset(chat);
+
+    /// <summary>Reads the usable connections each time the @ menu opens. A failure only leaves them out of the menu.</summary>
+    private async Task LoadConnectionChoicesAsync()
+    {
+        try { _connectionChoices = (await Task.Run(App.McpConnections.Store.Inventory)).Connections.Where(item => item.CanUse).ToList(); }
+        catch (Exception exception)
+        {
+            _connectionChoices = [];
+            App.LogMcp("Connections could not be listed. type=" + exception.GetType().Name);
+        }
+        QueueRender();
+    }
 
     private void RenderSuggestions(MeetingChatCoordinator chat)
     {
         var skillQuery = CurrentSkillQuery(chat);
         var mention = skillQuery is null ? CurrentMention() : null;
+        if (mention is not null && !_mentioning) _ = LoadConnectionChoicesAsync();
+        _mentioning = mention is not null;
         object? query = (object?)skillQuery ?? mention;
         if (!Equals(query, _suggestionQuery)) _suggestionIndex = 0;
         _suggestionQuery = query;
@@ -197,7 +219,7 @@ public sealed partial class MeetingChatView
             return;
         }
 
-        var signature = $"{query}|{ActualTheme}|{chat.SourceChoices.Count}|{chat.Skills.Count}|{chat.Scope}|{string.Join(',', AttachedIds(chat) ?? [])}";
+        var signature = $"{query}|{ActualTheme}|{chat.SourceChoices.Count}|{chat.Skills.Count}|{chat.Scope}|{string.Join(',', AttachedIds(chat) ?? [])}|{chat.ComposerMcp?.Name}|{string.Join(',', _connectionChoices.Select(item => item.Revision))}";
         if (signature != _suggestionsSignature)
         {
             _suggestionsSignature = signature;
@@ -224,8 +246,8 @@ public sealed partial class MeetingChatView
         SuggestionsScroll.MaxHeight = skillQuery is not null ? 170 : 165;
         SuggestionsScroll.Visibility = Show(_suggestions.Count > 0);
         SuggestionsEmpty.Visibility = Show(_suggestions.Count == 0);
-        SuggestionsEmpty.Text = mention is null ? "No matching skills" : $"No meetings match “{mention.Query}”.";
-        MentionNote.Visibility = Show(mention is not null && _suggestions.Count > 0 && AttachedIds(chat) is null);
+        SuggestionsEmpty.Text = mention is null ? "No matching skills" : $"No meetings or connections match “{mention.Query}”.";
+        MentionNote.Visibility = Show(mention is not null && _suggestions.Any(item => !item.Key.StartsWith(McpKey, StringComparison.Ordinal)) && AttachedIds(chat) is null);
         SuggestionsCard.Width = skillQuery is not null ? 280 : Math.Max(280, Field.ActualWidth);
         SuggestionsPopup.IsOpen = true;
     }
@@ -259,8 +281,19 @@ public sealed partial class MeetingChatView
 
     private List<Suggestion> MentionSuggestions(MeetingChatCoordinator chat, MeetingChatMentionQuery mention)
     {
+        var connections = _connectionChoices.Where(item => mention.Query.Length == 0 || item.Name.Contains(mention.Query, StringComparison.CurrentCultureIgnoreCase)).Select(connection =>
+        {
+            var row = Columns("auto", "*", "auto");
+            Place(row, 0, Icon("\uEA86", 14, Secondary));
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(Text(connection.Name, 13, Primary, maxLines: 1));
+            text.Children.Add(Text("MCP connection · " + connection.Destination, 12, Secondary, maxLines: 1));
+            Place(row, 1, text);
+            if (chat.ComposerMcp?.Name == connection.Name) Place(row, 2, Icon("\uE73E", 12, Secondary));
+            return new Suggestion(McpKey + connection.Name, row, $"Use MCP connection {connection.Name}", ToolNames(connection), () => ChooseConnection(chat, connection, mention));
+        });
         var attached = AttachedIds(chat) ?? [];
-        return chat.SourceChoices.Where(item => mention.Query.Length == 0 || item.Title.Contains(mention.Query, StringComparison.CurrentCultureIgnoreCase)).Take(50).Select(meeting =>
+        return connections.Concat(chat.SourceChoices.Where(item => mention.Query.Length == 0 || item.Title.Contains(mention.Query, StringComparison.CurrentCultureIgnoreCase)).Take(50).Select(meeting =>
         {
             var row = Columns("auto", "*", "auto");
             var date = MeetingChatFormat.AbbreviatedDate(meeting.StartDate);
@@ -271,7 +304,23 @@ public sealed partial class MeetingChatView
             Place(row, 1, text);
             if (attached.Contains(meeting.Id)) Place(row, 2, Icon("\uE73E", 12, Secondary));
             return new Suggestion(meeting.Id, row, $"Attach {meeting.Title}, {date}", null, () => AttachMeeting(chat, meeting.Id, mention));
-        }).ToList();
+        })).ToList();
+    }
+
+    private const string McpKey = "mcp:";
+
+    private static string ToolNames(McpConnection connection) => string.Join(", ", connection.Tools.Select(tool => tool.Name));
+
+    /// <summary>Puts "@name" in the text. Picking it here is what allows the connection; typing the same text is not.</summary>
+    private void ChooseConnection(MeetingChatCoordinator chat, McpConnection connection, MeetingChatMentionQuery mention)
+    {
+        if (CurrentMention() != mention) return;
+        var box = ComposerBox.Text;
+        var selection = new MeetingChatMcpSelection(connection.Name, connection.Revision) { InlineStart = mention.Start + DraftOffset(chat) };
+        var after = box[(mention.Start + mention.Length)..];
+        var space = after.Length > 0 && char.IsWhiteSpace(after[0]) ? "" : " ";
+        SetDraft(chat, box[..mention.Start] + selection.Token + space + after, mention.Start + selection.Token.Length + 1, _skill);
+        chat.ComposerMcp = selection;
     }
 
     private async void AttachMeeting(MeetingChatCoordinator chat, string meetingId, MeetingChatMentionQuery mention)
@@ -342,13 +391,17 @@ public sealed partial class MeetingChatView
         var open = Docked && _suggestedScope.Selection is { Kind: MeetingChatSelectionKind.Meetings, Ids: [var id] } ? id : null;
         var chips = (AttachedIds(chat) ?? []).Where(item => item != open)
             .Select(item => (Id: item, Title: chat.SourceChoices.FirstOrDefault(source => source.Id == item)?.Title ?? "Unavailable meeting")).ToList();
-        ChipsScroll.Visibility = Show(chips.Count > 0 || _skill is not null);
-        var signature = $"{_skill?.Id}|{Locked}|{ActualTheme}|{string.Join('|', chips)}";
+        // macOS marks an @ choice in the text itself. A text box cannot, so here every choice has a chip.
+        var connection = chat.ComposerMcp?.Name;
+        ChipsScroll.Visibility = Show(chips.Count > 0 || _skill is not null || connection is not null);
+        var signature = $"{_skill?.Id}|{connection}|{Locked}|{ActualTheme}|{string.Join('|', chips)}";
         if (signature == _chipsSignature) return;
         _chipsSignature = signature;
         ChipsList.Children.Clear();
         if (_skill is { } skill)
             ChipsList.Children.Add(Chip("\uE945", skill.Title, "Remove skill " + skill.Title, true, () => SetDraft(chat, ComposerBox.Text, ComposerBox.SelectionStart, null)));
+        if (connection is not null)
+            ChipsList.Children.Add(Chip("\uEA86", connection, $"Remove MCP connection {connection} from this message", !Locked, () => chat.ComposerMcp = null));
         foreach (var chip in chips)
             ChipsList.Children.Add(Chip("\uE8A5", chip.Title, $"Remove {chip.Title} from context", !Locked, async () => await chat.RemoveMeetingFromScopeAsync(chip.Id)));
     }
