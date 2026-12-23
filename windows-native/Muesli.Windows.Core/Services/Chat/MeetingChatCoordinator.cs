@@ -513,8 +513,13 @@ public sealed class MeetingChatCoordinator
             }
             if (ActiveRequestId != requestId || sessionId is not { } id) return;
             _activeSessionId = id;
-            var turn = await Task.Run(() => _store.BeginTurn(id, question, scope, ProviderLabel(generator.Provider), generator.Model, requestId,
-                files, invocation?.Skill.Title, lookupScope));
+            var turn = await Task.Run(async () =>
+            {
+                // An answer drawn from a file that has since changed must not pass that file on to this question.
+                await _engine.ValidateFileSourcesAsync(id);
+                return _store.BeginTurn(id, question, scope, ProviderLabel(generator.Provider), generator.Model, requestId,
+                    files, invocation?.Skill.Title, lookupScope);
+            });
             if (ActiveRequestId != requestId)
             {
                 await Task.Run(() => TrySetState(turn.Id, MeetingChatTurnState.Stopped, null, requestId));

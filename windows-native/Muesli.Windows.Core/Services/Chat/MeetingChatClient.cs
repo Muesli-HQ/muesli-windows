@@ -342,16 +342,26 @@ public static partial class MeetingChatClient
                 }
             }
             var finalOnly = !toolsAllowed || budgetExhausted || correction is not null || calls.Count >= toolLimit || definitions.Count == 0;
-            var systemSuffix = "\n" + (finalOnly ? FinalInstruction : tools) + (run.Settings ? "\n" + ChatSettingsCall.Guidance : "")
+            string SystemSuffix() => "\n" + (finalOnly ? FinalInstruction : tools) + (run.Settings ? "\n" + ChatSettingsCall.Guidance : "")
                 + (correction is null ? "" : "\n" + correction.Correction + " Regenerate a concise answer from the current sources. Do not invent or automatically attach citations.");
+            var systemSuffix = SystemSuffix();
             string raw;
             while (true)
             {
                 var submittedUpdates = control?.UpdateCount ?? 0;
                 var fitted = Fitted(systemSuffix, log, images.Count);
                 // The model may only continue to the next page if this request really contains all of this one.
+                // Differs from macOS, which fails the answer: it finishes from the part that fits, with the room
+                // the tools took.
                 if (pendingMeetingPage.Any(passage => !fitted.Evidence.Passages.Any(kept => kept.Id == passage.Id && kept.Excerpt == passage.Excerpt)))
-                    throw MeetingChatException.PromptTooLarge();
+                {
+                    pendingMeetingPage = [];
+                    budgetExhausted = finalOnly = true;
+                    transcript.Add(Entry("result", "budget_exhausted: The selected model context is full. Only part of the last page was supplied. Answer from the current sources and disclose that the rest was not read."));
+                    log = Log(transcript);
+                    systemSuffix = SystemSuffix();
+                    continue;
+                }
                 run.Progress?.Invoke(correction?.ProgressLabel ?? "Preparing answer");
                 await run.ValidateContext(cancellationToken);
                 raw = await run.Generator.GenerateAsync(new MeetingTextGenerationRequest(fitted.Prompt.System, fitted.Prompt.User, budget.MaximumOutputTokens,

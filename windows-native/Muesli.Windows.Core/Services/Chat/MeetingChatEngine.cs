@@ -94,7 +94,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
     /// <summary>Runs one meeting tool inside the scope this turn was sent with.</summary>
     public (MeetingChatEvidence Evidence, int NextSourceKey, int IncomingCount, int? NextPage, bool Exhausted) Execute(
         MeetingChatToolCall call, MeetingChatTurn turn, MeetingChatEvidence evidence, int nextSourceKey, bool native = false,
-        CancellationToken cancellationToken = default)
+        int? pageTokens = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!store.DependenciesAreCurrent(evidence.Dependencies)) throw MeetingChatException.SourceChanged();
@@ -165,7 +165,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
             {
                 var issued = evidence.Passages.Any(p => p.MeetingId == meeting.Id);
                 var source = ScopedSource(meeting.Id, issued || store.PermitsLibrary(turn.SessionId) ? searchScope : turn.Scope) ?? throw MeetingChatException.SourceChanged();
-                (incoming, nextPage) = MeetingPage(source, meeting.Page, native ? 40_000 : 6_000, cancellationToken);
+                (incoming, nextPage) = MeetingPage(source, meeting.Page, native ? 40_000 : 6_000, native ? null : pageTokens, cancellationToken);
                 incomingIsPartialRecap = nextPage is not null || meeting.Page > 0;
                 break;
             }
@@ -221,27 +221,31 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
     }
 
     /// <summary>Stable pages cover every source kind in original order with exact ranges. Page boundaries
-    /// reserve room for issued source markers before serialization.</summary>
+    /// reserve room for issued source markers before serialization. A model with a small context gets smaller pages,
+    /// by <paramref name="tokenLimit"/>, but never less than one passage.</summary>
     public static (IReadOnlyList<MeetingChatPassage> Passages, int? NextPage) MeetingPage(MeetingChatSourceSnapshot source, int page,
-        int byteLimit = 40_000, CancellationToken cancellationToken = default)
+        int byteLimit = 40_000, int? tokenLimit = null, CancellationToken cancellationToken = default)
     {
         if (page is < 0 or >= 10_000) throw MeetingChatException.InvalidResponse();
         var currentPage = 0;
         var selected = new List<MeetingChatPassage>();
         var bytes = 0;
+        var tokens = 0;
         foreach (var passage in MeetingChatPassages.Extract(source))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var size = MeetingChatPassages.PromptByteCount(passage) + 16;
             if (size > byteLimit) throw MeetingChatException.PromptTooLarge();
-            if (bytes + size > byteLimit)
+            var cost = tokenLimit is null ? 0 : MeetingChatPassages.PromptTokens(passage);
+            if (bytes + size > byteLimit || bytes > 0 && tokens + cost > tokenLimit)
             {
                 if (currentPage == page) return (selected, page + 1);
                 currentPage++;
-                bytes = 0;
+                bytes = tokens = 0;
             }
             if (currentPage == page) selected.Add(passage);
             bytes += size;
+            tokens += cost;
         }
         if (currentPage != page) throw MeetingChatException.InvalidResponse();
         return (selected, null);
@@ -342,7 +346,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
                 case MeetingChatToolCall.Settings or MeetingChatToolCall.Library: throw new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);
                 default:
                 {
-                    var (result, next, count, nextPage, exhausted) = await Task.Run(() => Execute(call, turn, current, nextSourceKey, native, token), token);
+                    var (result, next, count, nextPage, exhausted) = await Task.Run(() => Execute(call, turn, current, nextSourceKey, native, budget.MaximumInputTokens / 4, token), token);
                     nextSourceKey = next;
                     if (exhausted)
                     {

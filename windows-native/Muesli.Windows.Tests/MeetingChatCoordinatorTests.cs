@@ -67,6 +67,36 @@ public sealed class MeetingChatCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task AnEditedFileCanBeAttachedAgainInTheSameChat()
+    {
+        var folder = Directory.CreateTempSubdirectory("muesli-chat-tests-").FullName;
+        try
+        {
+            // No title is written after such an answer. Writing one checks the files too, and would hide a missing check.
+            const string reply = """{"status":"insufficient_evidence","markdown":"Not found."}""";
+            var path = Path.Combine(folder, "plan.txt");
+            File.WriteAllText(path, "The budget is 10.");
+            var coordinator = Coordinator(new Replies(reply, reply));
+            await coordinator.AttachFilesAsync([path]);
+            await coordinator.SendAsync("What is the budget?");
+            await coordinator.WaitForIdleAsync();
+            Assert.Equal(MeetingChatTurnState.Completed, Assert.Single(coordinator.Turns).State);
+
+            File.WriteAllText(path, "The budget is 12,000.");
+            await coordinator.AttachFilesAsync([path]);
+            await coordinator.SendAsync("And now?");
+            await coordinator.WaitForIdleAsync();
+            coordinator.Reload();
+            await coordinator.WaitForIdleAsync();
+            var turns = new MeetingChatStore(_persistence.Database).Turns(coordinator.SelectedSessionId!.Value);
+            Assert.Equal([MeetingChatTurnState.SourceDeleted, MeetingChatTurnState.Completed], turns.Select(turn => turn.State));
+            // The new question depends only on the version it was sent with.
+            Assert.Equal(turns[1].FileAttachments!.Single().Id, Assert.Single(turns[1].FileDependencies!).Id);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public async Task AFailedAnswerIsLoggedAsAReasonWithoutAnyText()
     {
         var log = new List<string>();

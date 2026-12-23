@@ -211,6 +211,9 @@ public static partial class MeetingChatPassages
     public static int PromptByteCount(MeetingChatPassage passage) =>
         Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(PromptSource(passage), PromptJson)) + 8;
 
+    public static int PromptTokens(MeetingChatPassage passage) =>
+        MeetingChatContextBudget.EstimateTokens(JsonSerializer.Serialize(PromptSource(passage), PromptJson));
+
     /// <summary>Unescaped like macOS JSONSerialization, so non-Latin excerpts reach the model readable.</summary>
     internal static JsonSerializerOptions PromptJson { get; } = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 

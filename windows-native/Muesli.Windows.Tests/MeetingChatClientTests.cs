@@ -11,6 +11,7 @@ public sealed class MeetingChatClientTests : IDisposable
 {
     private sealed class ScriptedReplies(params string[] replies) : IMeetingTextGenerator
     {
+        public int? ChatContextTokens { get; init; }
         private readonly Queue<string> _replies = new(replies);
         public List<MeetingTextGenerationRequest> Requests { get; } = [];
         public Func<Task>? BeforeReply { get; init; }
@@ -23,7 +24,9 @@ public sealed class MeetingChatClientTests : IDisposable
         {
             Requests.Add(request);
             if (BeforeReply is not null) await BeforeReply();
-            return _replies.Count > 0 ? _replies.Dequeue() : """{"status":"answered","markdown":"Friday [[S1]]"}""";
+            var reply = _replies.Count > 0 ? _replies.Dequeue() : """{"status":"answered","markdown":"Friday [[S1]]"}""";
+            // Cites the first source this request really supplied.
+            return reply.Replace("[[first]]", $"[[{System.Text.RegularExpressions.Regex.Match(request.User, "\"id\":\"(S[0-9]+)\"").Groups[1].Value}]]");
         }
     }
 
@@ -346,6 +349,46 @@ public sealed class MeetingChatClientTests : IDisposable
         };
         Assert.Equal(code + "Friday [1]", MeetingChatExport.ClipboardText(turn));
         Assert.EndsWith(code + "Friday ", MeetingChatHistory.PromptBlock(turn));
+    }
+
+    [Theory]
+    [InlineData("launch moves to Friday after the review", 400, 1, true)]
+    [InlineData("\u65E5\u672C\u8A9E\u306E\u4F1A\u8B70\u3067\u3059\u3002\u91D1\u66DC\u65E5\u306B\u6C7A\u307E\u308A\u307E\u3057\u305F\u3002", 100, 1, true)]
+    [InlineData("\u65E5\u672C\u8A9E\u306E\u4F1A\u8B70\u3067\u3059\u3002\u91D1\u66DC\u65E5\u306B\u6C7A\u307E\u308A\u307E\u3057\u305F\u3002", 6, 200, false)]
+    public async Task ASmallModelWithoutToolCallingCanReadALongMeeting(string sentence, int lines, int repeats, bool pageFits)
+    {
+        var id = Meeting("Launch", string.Join("\n", Enumerable.Range(0, lines).Select(index => $"You: launch {index} " + string.Concat(Enumerable.Repeat(sentence, repeats)))));
+        var read = $$"""{"tool":"read_history","handle":"meeting:{{id}}","offset":0}""";
+        var generator = new ScriptedReplies(read, """{"status":"answered","markdown":"Friday [[first]]"}""") { ChatContextTokens = 8_192 };
+        var (engine, turn) = Begin(new MeetingChatScope(MeetingChatSelection.Meetings([id])), pageFits ? "launch" : "launch? " + string.Concat(Enumerable.Repeat("Keep it short. ", 120)));
+        await engine.AnswerAsync(turn, generator, isDraft: false);
+        var stored = engine.Store.Turns(turn.SessionId).Single();
+        Assert.Equal(MeetingChatTurnState.Completed, stored.State);
+        Assert.True(stored.Coverage!.IsPartialRecap);
+        Assert.Equal(2, generator.Requests.Count);
+        // A page that fits may be followed by the next one; otherwise the answer finishes from the part supplied.
+        Assert.Equal(pageFits, generator.Requests[1].System.Contains("\"read_history\""));
+        Assert.Equal(!pageFits, generator.Requests[1].User.Contains("budget_exhausted"));
+        Assert.Contains("launch 0", generator.Requests[1].User);
+        foreach (var request in generator.Requests)
+            Assert.True(MeetingChatContextBudget.EstimateTokens(request.System + request.User) <= 4_096);
+    }
+
+    [Fact]
+    public void SmallerPagesStillCoverTheWholeMeetingInOrder()
+    {
+        var id = Meeting("Launch", string.Join("\n", Enumerable.Range(0, 60).Select(index => $"You: launch item {index}")) + "\n" + string.Concat(Enumerable.Repeat("\u65E5\u672C\u8A9E", 900)));
+        var source = new MeetingChatStore(_persistence.Database).SourceSnapshots(new MeetingChatScope(MeetingChatSelection.Meetings([id]))).Single();
+        var pages = new List<IReadOnlyList<MeetingChatPassage>>();
+        for (int? page = 0; page is { } current;)
+        {
+            var (passages, next) = MeetingChatEngine.MeetingPage(source, current, 6_000, tokenLimit: 1_024);
+            pages.Add(passages);
+            page = next;
+        }
+        Assert.True(pages.Count > 3);
+        Assert.DoesNotContain(pages, page => page.Count == 0);
+        Assert.Equal(MeetingChatPassages.Extract(source).Select(passage => passage.Id), pages.SelectMany(page => page).Select(passage => passage.Id));
     }
 
     [Fact]
