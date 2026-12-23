@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Muesli.Windows.WinUI.Pages"
     xmlns:vm="using:Muesli.Windows.WinUI.ViewModels"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
     XYFocusKeyboardNavigation="Enabled">
     <Page.Resources>
         <local:PermissionBrushConverter x:Key="PermissionBrushConverter" />
@@ -187,6 +188,7 @@
                             <SelectorBarItem Text="Computer Use" Visibility="Collapsed" AutomationProperties.Name="Settings: Computer Use" AutomationProperties.AutomationId="SettingsComputerUseTab" />
                             <SelectorBarItem Text="Meetings" AutomationProperties.Name="Settings: Meetings" AutomationProperties.AutomationId="SettingsMeetingsTab" />
                             <SelectorBarItem Text="Appearance" AutomationProperties.Name="Settings: Appearance" AutomationProperties.AutomationId="SettingsAppearanceTab" />
+                            <SelectorBarItem Text="Experimental" AutomationProperties.Name="Settings: Experimental" AutomationProperties.AutomationId="SettingsExperimentalTab" />
                         </SelectorBar>
                     </ScrollViewer>
                 </Border>
@@ -1314,6 +1316,12 @@
                             </Grid>
                         </StackPanel>
                     </Border>
+                </StackPanel>
+
+                <!-- EXPERIMENTAL -->
+                <StackPanel x:Name="ExperimentalPanel" Spacing="14" Visibility="Collapsed">
+                    <TextBlock Text="MCP CONNECTIONS" Style="{StaticResource SettingsSectionLabelStyle}" />
+                    <controls:McpConnectionsView />
                 </StackPanel>
 
                 <!-- APPEARANCE -->

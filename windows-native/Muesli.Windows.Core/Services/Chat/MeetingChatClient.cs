@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Muesli.Windows.Services.Mcp;
 
 namespace Muesli.Windows.Services.Chat;
 
@@ -23,9 +24,12 @@ public abstract record MeetingChatToolCall
     public sealed record ReadMeeting(string Id, int Page) : MeetingChatToolCall;
     public sealed record Document(ChatDocumentRequest Request) : MeetingChatToolCall;
 
+    /// <param name="Arguments">The JSON object to send, or null to read the tool's description.</param>
+    public sealed record Mcp(string Name, string? Arguments) : MeetingChatToolCall;
+
     internal void CheckAccess(bool library, bool meetings, bool settings)
     {
-        var allowed = this switch { Settings => settings, Library => library, Document or ReadSkill => true, _ => meetings };
+        var allowed = this switch { Settings => settings, Library => library, Document or ReadSkill or Mcp => true, _ => meetings };
         if (!allowed) throw new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);
     }
 
@@ -37,6 +41,7 @@ public abstract record MeetingChatToolCall
         Read or ReadMeeting => "Read history",
         ReadSkill => "Read skill",
         Document document => document.Request.Title,
+        Mcp mcp => mcp.Arguments is null ? "Inspect MCP tool" : "Call MCP tool",
         _ => "Search history"
     };
 
@@ -51,6 +56,7 @@ public abstract record MeetingChatToolCall
         Browse => "Representative excerpts from current meeting scope",
         ReadMeeting meeting => $"Meeting {meeting.Id} · page {meeting.Page + 1}",
         Document document => document.Request.FileId + " · " + document.Request.Detail,
+        Mcp mcp => mcp.Arguments is null ? mcp.Name : mcp.Name + " · " + mcp.Arguments,
         _ => ""
     };
 
@@ -75,6 +81,12 @@ public sealed record MeetingChatToolResult(MeetingChatEvidence Evidence, int? Ma
     public IReadOnlyList<ChatImageInput> Images { get; init; } = [];
     public bool HasLibraryEvidence { get; init; }
     public bool HasSettingsContext { get; init; }
+
+    /// <summary>An MCP server answered. Only then may the answer have external status.</summary>
+    public bool HasExternalEvidence { get; init; }
+
+    /// <summary>The tool ran and failed, which the user should see. The model was told too.</summary>
+    public string? ToolError { get; init; }
     public string? NextHistoryCursor { get; init; }
     public string? ActivitySummary { get; init; }
     internal bool HasToolContext => HasLibraryEvidence || HasSettingsContext;
@@ -100,6 +112,9 @@ internal sealed record MeetingChatRun
     /// <summary>A general chat: all saved history may be searched, and ordinary questions are answered directly.</summary>
     public bool Library { get; init; }
     public bool Settings { get; init; }
+
+    /// <summary>The connection the user picked for this message, or null. No other one can be reached.</summary>
+    public MeetingChatMcp? Mcp { get; init; }
     public Func<CancellationToken, Task> ValidateContext { get; init; } = _ => Task.CompletedTask;
     public Action<MeetingChatToolCall, bool>? Activity { get; init; }
     public Action<string>? Progress { get; init; }
@@ -117,7 +132,7 @@ internal sealed record MeetingChatRun
     [
         .. ChatLibraryCall.Definitions(Library, Meetings), .. skills.Definitions,
         .. Attachments.Documents.Count > 0 ? ChatDocumentRequest.Definitions(Attachments.Documents, Generator.SupportsImages) : [],
-        .. Settings ? new[] { ChatSettingsCall.Definition } : []
+        .. Settings ? new[] { ChatSettingsCall.Definition } : [], .. Mcp?.Definitions ?? []
     ]);
 }
 
@@ -288,7 +303,7 @@ public static partial class MeetingChatClient
         {
             var (generator, budget) = await MuesliTaskRunner.PrepareAsync(run.Generator, run.Budget, run.Attachments.Images.Count, cancellationToken);
             run = run with { Generator = generator, Budget = budget };
-            if (!run.General && !run.Settings && !run.Meetings && run.Skill is null && run.SkillCatalog.Count == 0 && run.Attachments.IsEmpty && !HasUsableConversation(run.History, run.RollingSummary))
+            if (!run.General && !run.Settings && run.Mcp is null && !run.Meetings && run.Skill is null && run.SkillCatalog.Count == 0 && run.Attachments.IsEmpty && !HasUsableConversation(run.History, run.RollingSummary))
             {
                 return (new MeetingChatAnswer("There are no saved meeting sources in this scope. Select a meeting with a transcript or notes to start chatting.",
                     [], true, run.Evidence.Coverage), run.Evidence);
@@ -312,7 +327,8 @@ public static partial class MeetingChatClient
         var images = attachments.Images.ToList();
         var skills = new ChatSkillToolSession(run.Skill, run.SkillCatalog);
         var hasToolContext = false;
-        var toolLimit = !run.Library && run.Skill is null && attachments.Documents.Count == 0 ? 3 : MuesliTaskRunner.MaximumToolCalls;
+        var hasExternalEvidence = false;
+        var toolLimit = run.Mcp is null && !run.Library && run.Skill is null && attachments.Documents.Count == 0 ? 3 : MuesliTaskRunner.MaximumToolCalls;
         var calls = new List<MeetingChatToolCall>();
         var budgetExhausted = false;
         var definitions = run.Tools(skills);
@@ -343,6 +359,7 @@ public static partial class MeetingChatClient
             }
             var finalOnly = !toolsAllowed || budgetExhausted || correction is not null || calls.Count >= toolLimit || definitions.Count == 0;
             string SystemSuffix() => "\n" + (finalOnly ? FinalInstruction : tools) + (run.Settings ? "\n" + ChatSettingsCall.Guidance : "")
+                + (run.Mcp is null ? "" : "\n" + MeetingChatMcp.AnswerGuidance)
                 + (correction is null ? "" : "\n" + correction.Correction + " Regenerate a concise answer from the current sources. Do not invent or automatically attach citations.");
             var systemSuffix = SystemSuffix();
             string raw;
@@ -383,7 +400,7 @@ public static partial class MeetingChatClient
                 {
                     skills.CheckFinal();
                     run.Progress?.Invoke("Checking source references");
-                    var answer = ValidateResponse(raw, evidence, run.History, detailedErrors: true, run.RollingSummary, run.General || hasToolContext || !attachments.IsEmpty);
+                    var answer = ValidateResponse(raw, evidence, run.History, detailedErrors: true, run.RollingSummary, run.General || hasToolContext || !attachments.IsEmpty, hasExternalEvidence);
                     control?.FinishInference();
                     return (true, (answer, evidence));
                 }
@@ -415,6 +432,7 @@ public static partial class MeetingChatClient
                     transcript = candidate;
                     images.AddRange(result.Images);
                     hasToolContext |= result.HasToolContext;
+                    hasExternalEvidence |= result.HasExternalEvidence;
                     skills.Accept(call);
                     return true;
                 }
@@ -455,6 +473,7 @@ public static partial class MeetingChatClient
             MeetingChatToolCall.Read read => evidence.Passages.Any(passage => passage.SourceKey == read.Source),
             MeetingChatToolCall.Document document => run.Attachments.Documents.Any(file => file.Id == document.Request.FileId)
                 && (document.Request is not (ChatDocumentRequest.Render or ChatDocumentRequest.ViewImage) || run.Generator.SupportsImages),
+            MeetingChatToolCall.Mcp mcp => run.Mcp?.Allows(mcp.Name) == true,
             _ => true
         };
         if (!allowed) throw new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);
@@ -478,6 +497,11 @@ public static partial class MeetingChatClient
             case ChatSettingsCall.Name: return new MeetingChatToolCall.Settings(ChatSettingsCall.Parse(payload));
             case "read_skill":
                 return keys.SetEquals(["tool", "id"]) && Text("id", 256) is { } skill ? new MeetingChatToolCall.ReadSkill(skill) : throw Protocol();
+            case "describe_mcp_tool":
+                return keys.SetEquals(["tool", "name"]) && Text("name", 128) is { } described ? new MeetingChatToolCall.Mcp(described, null) : throw Protocol();
+            case "call_mcp_tool":
+                return keys.SetEquals(["tool", "name", "arguments_json"]) && Text("name", 128) is { } called && Text("arguments_json", McpToolSession.MaximumArgumentBytes) is { } input
+                    ? new MeetingChatToolCall.Mcp(called, input) : throw Protocol();
             case "query_history_sql":
                 return keys.SetEquals(["tool", "sql"]) && Text("sql", 8_192) is { } sql ? new MeetingChatToolCall.Library(new ChatLibraryCall.Sql(sql)) : throw Protocol();
             case "read_history":
@@ -520,14 +544,14 @@ public static partial class MeetingChatClient
     }
 
     public static MeetingChatAnswer ValidateResponse(string raw, MeetingChatEvidence evidence, IReadOnlyList<MeetingChatTurn>? history = null,
-        bool detailedErrors = false, string? rollingSummary = null, bool hasOtherContext = false)
+        bool detailedErrors = false, string? rollingSummary = null, bool hasOtherContext = false, bool hasExternalEvidence = false)
     {
         Exception Invalid(MeetingChatHarnessIssue issue) => detailedErrors ? new MeetingChatHarnessException(issue) : MeetingChatException.InvalidResponse();
         history ??= [];
         if (MeetingNativeToolTransport.ParseObject(Unfenced(raw)) is not { Count: 2 } payload
             || MeetingNativeToolTransport.Str(payload["status"]) is not { } status || MeetingNativeToolTransport.Str(payload["markdown"]) is not { } markdown)
             throw Invalid(MeetingChatHarnessIssue.InvalidFormat);
-        if (status is not ("conversation" or "answered" or "insufficient_evidence" or "general") || markdown.Trim().Length == 0)
+        if (status is not ("conversation" or "answered" or "insufficient_evidence" or "general" or "external") || markdown.Trim().Length == 0)
             throw Invalid(MeetingChatHarnessIssue.InvalidFormat);
         if (status == "conversation" && !hasOtherContext && !HasUsableConversation(history, rollingSummary)) throw Invalid(MeetingChatHarnessIssue.MissingHistory);
         var citations = new List<MeetingChatCitation>();
@@ -538,6 +562,8 @@ public static partial class MeetingChatClient
             if (seen.Add(key)) citations.Add(passage.Citation);
         }
         if (status == "answered" && citations.Count == 0) throw Invalid(MeetingChatHarnessIssue.MissingCitations);
+        // An answer cannot claim an outside source that was never reached, or pass it off as a meeting.
+        if (status == "external" && (!hasExternalEvidence || citations.Count > 0)) throw Invalid(MeetingChatHarnessIssue.InvalidFormat);
         if (status == "general" && citations.Count > 0) throw Invalid(MeetingChatHarnessIssue.InvalidFormat);
         return new MeetingChatAnswer(markdown, citations, status == "insufficient_evidence", evidence.Coverage);
     }

@@ -458,6 +458,13 @@ public sealed partial class MainPage : Page
         OpenMeeting(target.Citation.MeetingId);
     }
 
+    /// <summary>Opens Settings at one of its sections.</summary>
+    public void OpenSettings(string section)
+    {
+        SyncRailSelection("settings");
+        ContentFrame.Navigate(typeof(Pages.SettingsPage), section);
+    }
+
     /// <summary>Moves the rail highlight without navigating, for a page reached by Back.</summary>
     public void MarkSelected(string tag)
     {
