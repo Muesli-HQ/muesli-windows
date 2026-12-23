@@ -198,13 +198,10 @@ public static class MeetingChatJson
 }
 
 /// <summary>A shared history representation; historical source markers are removed, they are not current evidence.</summary>
-public static partial class MeetingChatHistory
+public static class MeetingChatHistory
 {
     public static string PromptBlock(MeetingChatTurn turn) =>
-        $"Question: {turn.QuestionWithSteering}\nPrior assistant reply (conversation context, not source evidence): {SourceMarker().Replace(turn.OriginalAnswer ?? "", "")}";
-
-    [GeneratedRegex(@"\[\[[^\]]+\]\]")]
-    private static partial Regex SourceMarker();
+        $"Question: {turn.QuestionWithSteering}\nPrior assistant reply (conversation context, not source evidence): {MeetingChatClient.ReplaceMarkers(turn.OriginalAnswer ?? "", _ => "")}";
 }
 
 public static partial class MeetingChatPassages

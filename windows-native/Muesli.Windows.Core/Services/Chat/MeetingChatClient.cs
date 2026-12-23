@@ -68,6 +68,8 @@ public abstract record MeetingChatToolCall
 
 public sealed record MeetingChatToolResult(MeetingChatEvidence Evidence, int? MatchedPassageCount = null, int? NextPage = null)
 {
+    /// <summary>One answer holds no more passages. Nothing was read, and the answer finishes from what it has.</summary>
+    public bool Exhausted { get; init; }
     /// <summary>Ready-made JSON for tools that return no citable meeting passages.</summary>
     public string? DocumentOutput { get; init; }
     public IReadOnlyList<ChatImageInput> Images { get; init; } = [];
@@ -520,9 +522,8 @@ public static partial class MeetingChatClient
         if (status == "conversation" && !hasOtherContext && !HasUsableConversation(history, rollingSummary)) throw Invalid(MeetingChatHarnessIssue.MissingHistory);
         var citations = new List<MeetingChatCitation>();
         var seen = new HashSet<string>();
-        foreach (Match match in CitationPattern().Matches(markdown))
+        foreach (var key in CitationPattern().Matches(markdown).Where(match => !match.Groups["code"].Success).Select(match => match.Groups["key"].Value))
         {
-            var key = match.Groups[1].Value;
             var passage = evidence.Passages.FirstOrDefault(p => p.SourceKey == key) ?? throw Invalid(MeetingChatHarnessIssue.UnknownCitation);
             if (seen.Add(key)) citations.Add(passage.Citation);
         }
@@ -560,6 +561,11 @@ public static partial class MeetingChatClient
     public static string DisplayText(string markdown) => HtmlTag().Replace(MarkdownLink().Replace(markdown,
         match => match.Groups["code"].Success ? match.Value : match.Groups["label"].Value), match => match.Groups["code"].Success ? match.Value : "");
 
+    /// <summary>Replaces source markers such as [[S1]]; null leaves one as it is. Differs from macOS, which also takes
+    /// code such as "[[1, 2]]" for a marker.</summary>
+    public static string ReplaceMarkers(string markdown, Func<string, string?> replacement) => CitationPattern().Replace(markdown,
+        match => match.Groups["code"].Success ? match.Value : replacement(match.Groups["key"].Value) ?? match.Value);
+
     /// <summary>Differs from macOS, which removes every "**": code such as "2 ** 3" is left as written.</summary>
     public static string WithoutBold(string markdown) =>
         BoldText().Replace(markdown, match => match.Groups["code"].Success ? match.Value : match.Groups["text"].Value);
@@ -584,7 +590,7 @@ public static partial class MeetingChatClient
         return elements;
     }
 
-    [GeneratedRegex(@"\[\[([^\]]+)\]\]")]
+    [GeneratedRegex(Code + @"\[\[(?<key>[^\]]+)\]\]")]
     private static partial Regex CitationPattern();
 
     [GeneratedRegex("^S[1-9][0-9]{0,5}$")]
@@ -593,7 +599,7 @@ public static partial class MeetingChatClient
     [GeneratedRegex("^H[1-9][0-9]{0,5}$")]
     private static partial Regex HistoryHandlePattern();
 
-    private const string Code = @"(?<code>```[\s\S]*?(?:```|\z)|`[^`\r\n]+`)|";
+    private const string Code = @"(?<code>(?:(?<fence>`{3,})|(?m:^[ \t]*)(?<fence>~{3,}))[\s\S]*?(?:\k<fence>|\z)|`[^`\r\n]+`)|";
 
     [GeneratedRegex(Code + @"\*\*(?<text>\S(?:[^\n]*?\S)?)\*\*")]
     private static partial Regex BoldText();

@@ -3,7 +3,11 @@ using System.Text.Json.Nodes;
 
 namespace Muesli.Windows.Services.Chat;
 
-internal sealed record MuesliTaskToolOutput(string Text, IReadOnlyList<ChatImageInput> Images);
+internal sealed record MuesliTaskToolOutput(string Text, IReadOnlyList<ChatImageInput> Images)
+{
+    /// <summary>The task can take in nothing more, however much room the request has.</summary>
+    public bool Exhausted { get; init; }
+}
 
 /// <summary>
 /// A task supplies policy and source operations; the runner owns provider execution. Nothing here outlives
@@ -226,12 +230,12 @@ internal static class MuesliTaskRunner
                         })
                     ];
                     var pending = fallbacks.Skip(index + 1);
-                    if (!Fits([.. input, .. tail, .. pending], reserve: 512) && await CompactAsync(input.Take(batchStart).ToList()) is { } reduced)
+                    if (!result.Exhausted && !Fits([.. input, .. tail, .. pending], reserve: 512) && await CompactAsync(input.Take(batchStart).ToList()) is { } reduced)
                     {
                         input = [.. reduced, .. input.Skip(batchStart)];
                         batchStart = reduced.Count;
                     }
-                    var fits = Fits([.. input, .. tail, .. pending], reserve: 512);
+                    var fits = !result.Exhausted && Fits([.. input, .. tail, .. pending], reserve: 512);
                     if (fits) input.AddRange(tail);
                     else
                     {

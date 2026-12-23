@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Muesli.Windows.Services.Chat;
 
@@ -9,7 +8,7 @@ namespace Muesli.Windows.Services.Chat;
 /// prose, but approximate, NOT an upper bound. Operational context caps are not claims about a
 /// model's actual capacity.
 /// </summary>
-public sealed partial class MeetingChatContextBudget
+public sealed class MeetingChatContextBudget
 {
     public int MaximumInputTokens { get; private init; }
     public int MaximumOutputTokens { get; }
@@ -122,7 +121,7 @@ public sealed partial class MeetingChatContextBudget
                 var output = await generator.GenerateAsync(new MeetingTextGenerationRequest(instructions, user, _summaryOutputTokens, MaximumOutputTokens), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 await validateContext(cancellationToken);
-                var clean = MarkerPattern().Replace(output.Trim(), "");
+                var clean = MeetingChatClient.ReplaceMarkers(output.Trim(), _ => "");
                 if (clean.Length == 0) throw new SummaryException("emptyOutput");
                 if (EstimateTokens(clean) <= SummaryTokens)
                 {
@@ -178,7 +177,4 @@ public sealed partial class MeetingChatContextBudget
         if (batch.Length > 0) batches.Add(batch);
         return batches;
     }
-
-    [GeneratedRegex(@"\[\[[^\]]+\]\]")]
-    private static partial Regex MarkerPattern();
 }

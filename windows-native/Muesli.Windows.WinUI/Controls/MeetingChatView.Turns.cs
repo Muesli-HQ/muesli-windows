@@ -343,8 +343,7 @@ public sealed partial class MeetingChatView
     private Paragraph Paragraph(MeetingChatCoordinator chat, string source, IReadOnlyList<MeetingChatCitation> citations, FrameworkElement anchor, bool small, bool bold = false)
     {
         // Placeholders survive the inline parser, which would read [[S1]] as text and links as links.
-        for (var index = 0; index < citations.Count; index++)
-            source = source.Replace($"[[{citations[index].SourceKey}]]", $"[{index + 1}](citation:{index})", StringComparison.Ordinal);
+        source = MeetingChatClient.ReplaceMarkers(source, key => MeetingChatExport.CitationIndex(citations, key) is { } index ? $"[{index + 1}](citation:{index})" : null);
         var (line, indent) = ChatMarkdown.ParseLine(source);
         var paragraph = new Paragraph { Margin = new Thickness(indent * 18, line.Heading > 0 ? 8 : 0, 0, line.Heading > 0 ? 6 : 2) };
         if (line.Heading > 0 && !small)

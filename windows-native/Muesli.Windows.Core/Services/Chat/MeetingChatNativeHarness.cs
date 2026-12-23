@@ -78,6 +78,7 @@ internal static class MeetingChatNativeHarness
                 // A passage that was shortened to fit is new again once more of it has been read.
                 var previous = evidence.Passages.Select(passage => (passage.SourceKey, passage.Excerpt)).ToHashSet();
                 var result = pending = await run.Execute(call, evidence, cancellationToken);
+                if (result.Exhausted) return new MuesliTaskToolOutput("", []) { Exhausted = true };
                 if (result.DocumentOutput is { } ready) return new MuesliTaskToolOutput(ready, result.Images);
                 var passages = new JsonArray(result.Evidence.Passages.Where(passage => !previous.Contains((passage.SourceKey, passage.Excerpt)))
                     .Select(passage => (JsonNode)JsonSerializer.SerializeToNode(MeetingChatPassages.PromptSource(passage))!).ToArray());

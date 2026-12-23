@@ -1,4 +1,5 @@
 using Muesli.Windows.Services.Chat;
+using System.Text.Json.Nodes;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Persistence;
 
@@ -281,6 +282,70 @@ public sealed class MeetingChatClientTests : IDisposable
         var stored = engine.Store.Turns(turn.SessionId).Single();
         Assert.Equal(MeetingChatTurnState.Completed, stored.State);
         Assert.Equal(id, stored.Citations.Single().MeetingId);
+    }
+
+    private sealed class PageReader(string meetingId) : IMeetingTextGenerator
+    {
+        public List<MeetingNativeToolRequest> Requests { get; } = [];
+        public string Provider => "openai";
+        public string Model => "test";
+        public bool SupportsNativeTools => true;
+        public int? ChatContextTokens => 1_000_000;
+        public Task<string> GenerateAsync(MeetingTextGenerationRequest request, CancellationToken cancellationToken) => throw new InvalidOperationException();
+        public Task<MeetingNativeToolResponse> GenerateNativeAsync(MeetingNativeToolRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            if (!request.AllowTools) return Task.FromResult(new MeetingNativeToolResponse([], [], """{"status":"answered","markdown":"Friday [[S1]]. Later pages were not read."}"""));
+            var id = $"call-{Requests.Count}";
+            var arguments = $$"""{"handle":"meeting:{{meetingId}}","offset":{{Requests.Count - 1}}}""";
+            return Task.FromResult(new MeetingNativeToolResponse(
+                [new JsonObject { ["type"] = "function_call", ["name"] = "read_history", ["call_id"] = id, ["arguments"] = arguments }],
+                [new MeetingNativeToolCall(id, "read_history", arguments)], ""));
+        }
+    }
+
+    [Fact]
+    public async Task ReadingMoreThanOneAnswerHoldsFinishesFromWhatWasRead()
+    {
+        var id = Meeting("Launch", string.Join("\n", Enumerable.Range(0, 5_000).Select(index => $"You: launch item {index} moves to Friday after the review is finished")));
+        var generator = new PageReader(id);
+        var (engine, turn) = Begin(new MeetingChatScope(MeetingChatSelection.Meetings([id])), "launch");
+        await engine.AnswerAsync(turn, generator, isDraft: false);
+        var stored = engine.Store.Turns(turn.SessionId).Single();
+        Assert.Equal(MeetingChatTurnState.Completed, stored.State);
+        Assert.Equal(id, stored.Citations.Single().MeetingId);
+        Assert.True(stored.Coverage!.IsPartialRecap);
+        Assert.True(generator.Requests.Count > 3);
+        Assert.False(generator.Requests[^1].AllowTools);
+        // The pages before the limit were delivered; the one past it was refused, not dropped without a word.
+        var outputs = generator.Requests[^1].InputItems.OfType<JsonObject>().Select(item => MeetingNativeToolTransport.Str(item["output"])).OfType<string>().ToList();
+        Assert.Contains("budget_exhausted", outputs[^1]);
+        Assert.All(outputs.SkipLast(1), output => Assert.Contains("launch item", output));
+    }
+
+    [Fact]
+    public void DoubleBracketsInCodeAreNotSourceReferences()
+    {
+        const string code = "Use:\n```python\nmatrix = [[1, 2]]\n```\nor `[[S1]]`, or\n~~~\n[[3]]\n~~~\n";
+        var evidence = new MeetingChatEvidence(MeetingChatScopePolicy.Empty, [], [], new MeetingChatCoverage(0, 0, false), new MeetingChatRetrievalMetrics());
+        string Reply(string status, string markdown) => new JsonObject { ["status"] = status, ["markdown"] = markdown }.ToJsonString();
+        var answer = MeetingChatClient.ValidateResponse(Reply("general", code), evidence, detailedErrors: true);
+        Assert.Equal(code, answer.Markdown);
+        Assert.Empty(answer.Citations);
+        // Outside code an unknown marker is still an invented source, and one inside code supports nothing.
+        Assert.Equal(MeetingChatHarnessIssue.UnknownCitation, Assert.Throws<MeetingChatHarnessException>(
+            () => MeetingChatClient.ValidateResponse(Reply("general", code + "[[S9]]"), evidence, detailedErrors: true)).Issue);
+        Assert.Equal(MeetingChatHarnessIssue.MissingCitations, Assert.Throws<MeetingChatHarnessException>(
+            () => MeetingChatClient.ValidateResponse(Reply("answered", code), evidence, detailedErrors: true)).Issue);
+
+        var citation = new MeetingChatCitation("S1", "m", "Launch", DateTimeOffset.UnixEpoch, MeetingChatSourceKind.Transcript, "x", new(0, 1), null, "r1");
+        var turn = new MeetingChatTurn
+        {
+            Id = Guid.NewGuid(), SessionId = Guid.NewGuid(), Ordinal = 0, Question = "How?", Scope = MeetingChatScope.All, State = MeetingChatTurnState.Completed,
+            OriginalAnswer = code + "Friday [[S1]]", Provider = "OpenAI", Model = "m", Citations = [citation]
+        };
+        Assert.Equal(code + "Friday [1]", MeetingChatExport.ClipboardText(turn));
+        Assert.EndsWith(code + "Friday ", MeetingChatHistory.PromptBlock(turn));
     }
 
     [Fact]

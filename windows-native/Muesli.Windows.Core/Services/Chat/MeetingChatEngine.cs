@@ -92,7 +92,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
     }
 
     /// <summary>Runs one meeting tool inside the scope this turn was sent with.</summary>
-    public (MeetingChatEvidence Evidence, int NextSourceKey, int IncomingCount, int? NextPage) Execute(
+    public (MeetingChatEvidence Evidence, int NextSourceKey, int IncomingCount, int? NextPage, bool Exhausted) Execute(
         MeetingChatToolCall call, MeetingChatTurn turn, MeetingChatEvidence evidence, int nextSourceKey, bool native = false,
         CancellationToken cancellationToken = default)
     {
@@ -107,7 +107,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
         {
             case MeetingChatToolCall.FindMeetings find:
             {
-                if (find.Query.Intersecting(searchScope) is not { } range) return (evidence, nextSourceKey, 0, null);
+                if (find.Query.Intersecting(searchScope) is not { } range) return (evidence, nextSourceKey, 0, null, false);
                 (incoming, incomingIsPartialRecap) = store.DiscoverMeetings(range, find.Query.Title, find.Query.Limit, DateTimeOffset.UtcNow);
                 eligibleCount = Math.Max(eligibleCount, incoming.Count);
                 break;
@@ -118,7 +118,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
                 List<MeetingChatDependency> filtered = [];
                 if (search.Filter is { } filter)
                 {
-                    if (filter.Intersecting(permitted) is not { } range) return (evidence, nextSourceKey, 0, null);
+                    if (filter.Intersecting(permitted) is not { } range) return (evidence, nextSourceKey, 0, null, false);
                     permitted = range;
                     if (filter.RestrictToLatest || filter.Title.Length > 0)
                     {
@@ -187,8 +187,8 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
             if (bytes + size > (native ? 200_000 : 10_000))
             {
                 // A native tool result must never quietly discard earlier pages or claim to have read
-                // a full page that the model cannot see.
-                if (native) throw MeetingChatException.PromptTooLarge();
+                // a full page that the model cannot see. Differs from macOS, which fails the whole answer.
+                if (native) return (evidence, nextSourceKey, 0, null, true);
                 omittedForBudget = true;
                 continue;
             }
@@ -207,7 +207,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
         };
         // Attach before the next network call so deletion invalidates every source already disclosed.
         store.AttachEvidence(turn.Id, result.Dependencies, turn.AttemptId);
-        return (result, nextKey, incoming.Count, nextPage);
+        return (result, nextKey, incoming.Count, nextPage, false);
     }
 
     private MeetingChatSourceSnapshot? ScopedSource(string id, MeetingChatScope scope)
@@ -342,8 +342,13 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
                 case MeetingChatToolCall.Settings or MeetingChatToolCall.Library: throw new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);
                 default:
                 {
-                    var (result, next, count, nextPage) = await Task.Run(() => Execute(call, turn, current, nextSourceKey, native, token), token);
+                    var (result, next, count, nextPage, exhausted) = await Task.Run(() => Execute(call, turn, current, nextSourceKey, native, token), token);
                     nextSourceKey = next;
+                    if (exhausted)
+                    {
+                        progress?.ToolOutput?.Invoke("Not read. This answer already holds as much meeting text as it can.");
+                        return new MeetingChatToolResult(result) { Exhausted = true };
+                    }
                     progress?.ToolOutput?.Invoke($"{count} passages returned · {result.Coverage.EvidenceMeetingCount} meetings in the current source packet");
                     return new MeetingChatToolResult(result, count, nextPage);
                 }

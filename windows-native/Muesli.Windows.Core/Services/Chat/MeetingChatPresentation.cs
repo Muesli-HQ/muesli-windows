@@ -135,9 +135,13 @@ public static class MeetingChatExport
     public static string AnswerText(MeetingChatTurn turn, bool useEditedDraft = false)
     {
         var answer = MeetingChatClient.DisplayText(useEditedDraft ? turn.EditableDraft ?? turn.OriginalAnswer ?? "" : turn.OriginalAnswer ?? "");
-        for (var index = 0; index < turn.Citations.Count; index++)
-            answer = answer.Replace($"[[{turn.Citations[index].SourceKey}]]", $"[{index + 1}]", StringComparison.Ordinal);
-        return answer;
+        return MeetingChatClient.ReplaceMarkers(answer, key => CitationIndex(turn.Citations, key) is { } index ? $"[{index + 1}]" : null);
+    }
+
+    public static int? CitationIndex(IReadOnlyList<MeetingChatCitation> citations, string key)
+    {
+        for (var index = 0; index < citations.Count; index++) if (citations[index].SourceKey == key) return index;
+        return null;
     }
 
     public static string ClipboardText(MeetingChatTurn turn, bool useEditedDraft = false) =>
