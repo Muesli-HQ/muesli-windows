@@ -37,6 +37,18 @@ public static class IndicatorWaveform
         FloatingIndicatorLayout.WaveformMinHeight +
         FloatingIndicatorLayout.WaveformAmplitudeSpan * Math.Clamp(amplitude, 0, 1);
 
+    /// <summary>
+    /// Bar width and distance between bars, in DIPs that land on whole pixels at this display scale
+    /// so all five bars look equally wide and sharp.
+    /// </summary>
+    public static (double BarWidth, double Pitch) BarGeometry(double scale)
+    {
+        if (!double.IsFinite(scale) || scale <= 0) scale = 1;
+        var pitch = Math.Round((FloatingIndicatorLayout.WaveformBarWidth + FloatingIndicatorLayout.WaveformBarSpacing) * scale);
+        var width = Math.Round(FloatingIndicatorLayout.WaveformBarWidth * scale, MidpointRounding.AwayFromZero);
+        return (width / scale, pitch / scale);
+    }
+
     /// <summary>Recording bar height for a smoothed amplitude in [0,1].</summary>
     public static double LevelBarHeight(double smoothedAmplitude, int index) =>
         BarHeight(smoothedAmplitude * Weight(index));

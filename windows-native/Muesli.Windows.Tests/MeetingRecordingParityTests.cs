@@ -42,6 +42,25 @@ public sealed class MeetingRecordingParityTests
     }
 
     [Fact]
+    public void WaveformLevelIsSteadyAcrossSyllablesButStillFollowsTheVoice()
+    {
+        long now = 0;
+        var meter = new MeetingLevelMeter(() => now, ticksPerSecond: 1000);
+        var levels = new List<double>();
+        // Speech as Windows delivers it: 50 ms buffers that alternate between a vowel and a gap.
+        for (; now < 3000; now += 50)
+        {
+            meter.Note(MeetingAudioChannel.Microphone, now / 50 % 2 == 0 ? 0.05 : 0.002);
+            if (now >= 1000) levels.Add(IndicatorWaveform.AmplitudeFromRms(meter.Current));
+        }
+        Assert.True(levels.Max() - levels.Min() < 0.12, $"The bars swing by {levels.Max() - levels.Min():0.00}.");
+
+        var speaking = IndicatorWaveform.AmplitudeFromRms(meter.Current);
+        for (var until = now + 300; now < until; now += 50) meter.Note(MeetingAudioChannel.Microphone, 0.0005);
+        Assert.True(IndicatorWaveform.AmplitudeFromRms(meter.Current) < speaking / 5);
+    }
+
+    [Fact]
     public void CaptureLevelsAreFedFromAudioBuffersNotFromLiveTranscriptSnapshots()
     {
         var capture = File.ReadAllText(TestRepositoryLayout.Combine(
