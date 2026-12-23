@@ -320,6 +320,8 @@ database to upgrade from.
 
 Once a build at version 2 has opened a library, v0.1.0 and v0.1.1 refuse it as coming from a newer Muesli.
 
+v0.2.0 ships versions 2 and 3, so both are frozen: the next change is version 4.
+
 ## How to evolve the schema safely
 
 1. **Never edit a shipped version** once a build carrying it has shipped. A database in the wild has
