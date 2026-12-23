@@ -346,8 +346,8 @@ public partial class App : Application
                 if (!string.IsNullOrWhiteSpace(_lastMeetingTranscript))
                 {
                     _autoStop?.NoteTranscriptActivity(DateTimeOffset.UtcNow);
-                    // Speech in another meeting does not mean the recorded one is still going.
-                    if (Meetings.IsSourceMissing && _autoStop?.MovedToAnotherMeeting != true)
+                    // Speech after the call, or in another one, does not mean the recorded one is still going.
+                    if (Meetings.IsSourceMissing && _autoStop?.EndsDespiteSpeech != true)
                     {
                         _autoStop?.SuppressWarning();
                         CloseMeetingEndSuggestion();
@@ -399,9 +399,10 @@ public partial class App : Application
             {
                 if (Meetings.EndSuggestions.LastMeetingActivity is { } activity) tracker.NoteTranscriptActivity(activity);
                 var missing = tracker.Observe(scan.DetectedMeeting?.Key, DateTimeOffset.UtcNow,
-                    scan.DetectedMeeting?.Platform, scan.DetectedMeeting?.BrowserUrl);
+                    scan.DetectedMeeting?.Platform, scan.DetectedMeeting?.BrowserUrl, scan.SourceAudio,
+                    scan.DetectedMeeting?.Presence?.CandidateMicrophoneInUse == true);
                 if (missing && !Meetings.IsSourceMissing)
-                    PresentMeetingEndSuggestion(sourceMissing: true, tracker.MovedToAnotherMeeting ? scan.DetectedMeeting?.Key : null);
+                    PresentMeetingEndSuggestion(sourceMissing: true, tracker.MovedToAnotherMeeting ? scan.DetectedMeeting?.Key : null, tracker.CallEnded);
                 else if (!missing && Meetings.IsSourceMissing)
                 {
                     CloseMeetingEndSuggestion();
@@ -637,7 +638,7 @@ public partial class App : Application
             CloseMeetingEndSuggestion();
             return;
         }
-        if (_autoStop?.MovedToAnotherMeeting != true && _endSuggestionShownAt is { } shown && Meetings.EndSuggestions.LastMeetingActivity is { } activity && activity > shown)
+        if (_autoStop?.EndsDespiteSpeech != true && _endSuggestionShownAt is { } shown && Meetings.EndSuggestions.LastMeetingActivity is { } activity && activity > shown)
             CloseMeetingEndSuggestion();
         if (Meetings.EndSuggestions.ShouldSuggest(DateTimeOffset.UtcNow)) PresentMeetingEndSuggestion(sourceMissing: false);
     }
@@ -650,15 +651,16 @@ public partial class App : Application
         Meetings.SetSourceMissing(false);
     }
 
-    private void PresentMeetingEndSuggestion(bool sourceMissing, string? otherMeetingKey = null)
+    private void PresentMeetingEndSuggestion(bool sourceMissing, string? otherMeetingKey = null, bool callEnded = false)
     {
         if (Meetings.ActiveMeetingId is not { } id || _meetingNotifications is null ||
-            !Meetings.IsRecording || Meetings.IsBusy || !Meetings.EndSuggestions.CanOffer) return;
-        var request = MeetingNotificationRequestFactory.EndSuggestion(id, sourceMissing, otherMeetingKey is not null);
+            !Meetings.IsRecording || Meetings.IsBusy || !(callEnded || Meetings.EndSuggestions.CanOffer)) return;
+        var request = MeetingNotificationRequestFactory.EndSuggestion(id, sourceMissing, otherMeetingKey is not null, callEnded);
         var promptId = request.PromptId;
         _signalLossPromptId = promptId;
-        // CanOffer already allows one offer per recording. Continuing a finished meeting is a new
-        // recording with the same id, so an answer given last time must not silence this one.
+        // CanOffer allows one offer per recording, except that an ended call is always reported unless the
+        // user chose to keep recording: an earlier guess they ignored must not hide it. Continuing a
+        // finished meeting is a new recording with the same id, so an answer given last time must not silence this one.
         _meetingNotifications.Forget(promptId);
         var outcome = _meetingNotifications.Present(request, new MeetingNotificationCallbacks(
             OnAction: action =>
@@ -670,7 +672,13 @@ public partial class App : Application
                 }
             },
             OnDismiss: () => { if (Meetings.ActiveMeetingId == id) Meetings.KeepRecording(); },
-            OnAutoDismiss: () => { if (Meetings.ActiveMeetingId == id) Meetings.KeepRecording(); }));
+            OnAutoDismiss: () =>
+            {
+                if (Meetings.ActiveMeetingId != id) return;
+                // Nobody answered. That is not "keep recording", so a later end of the call is still reported.
+                _autoStop?.SuppressWarning();
+                CloseMeetingEndSuggestion();
+            }));
         if (outcome is MeetingNotificationOutcome.MeetingEndingSuggested or MeetingNotificationOutcome.MeetingSignalLost)
         {
             Meetings.EndSuggestions.MarkOffered();

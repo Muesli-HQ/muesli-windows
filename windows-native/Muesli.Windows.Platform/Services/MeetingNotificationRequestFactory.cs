@@ -4,13 +4,13 @@ namespace Muesli.Windows.Services;
 public static class MeetingNotificationRequestFactory
 {
     public static MeetingNotificationRequest EndSuggestion(string meetingId, bool sourceMissing = false,
-        bool movedToAnotherMeeting = false) => new(
+        bool movedToAnotherMeeting = false, bool callEnded = false) => new(
         $"meeting-end:{meetingId}",
         sourceMissing ? MeetingNotificationKind.SignalLost : MeetingNotificationKind.EndingSuggested,
         sourceMissing ? "Still recording" : "All done?",
         movedToAnotherMeeting ? "You're in a different meeting now."
-            : sourceMissing ? "Meeting no longer detected." : "Recording is still on.",
-        "Meeting", "\uE7BA", "#3380FF", "M", "Stop & save", null, DismissAfterSeconds: 15);
+            : callEnded ? "Your call has ended." : sourceMissing ? "Meeting no longer detected." : "Recording is still on.",
+        "Meeting", "\uE7BA", "#3380FF", "M", "Stop & save", null, DismissAfterSeconds: callEnded ? 30 : 15);
 
     /// <summary>
     /// An already-joined, detected meeting is transcribe-only: it never opens the meeting URL.
@@ -83,6 +83,7 @@ public static class MeetingNotificationRequestFactory
         return normalized switch
         {
             "ending" => new[] { EndSuggestion("preview") },
+            "call-ended" => new[] { EndSuggestion("preview", sourceMissing: true, callEnded: true) },
             "signal-lost" => new[] { EndSuggestion("preview", sourceMissing: true) },
             "zoom" => new[] { zoom },
             "long-title" => new[] { longTitle },

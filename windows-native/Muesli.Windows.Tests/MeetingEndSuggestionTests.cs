@@ -239,6 +239,94 @@ public sealed class MeetingEndSuggestionTests
         Assert.Equal(different, MeetingUrlParser.AreDifferentMeetings(second, first));
     }
 
+    // Observes room A every scan (3 s) with the app's audio as given, while the user keeps talking.
+    private static bool Hear(MeetingAutoStopTracker tracker, MeetingSourceAudio audio, int fromSecond, int toSecond,
+        bool pageVisible = false, bool visibleUsesMicrophone = false)
+    {
+        var notify = false;
+        for (var second = fromSecond; second <= toSecond; second += 3)
+        {
+            tracker.NoteTranscriptActivity(Start.AddSeconds(second));
+            notify = tracker.Observe(pageVisible ? "a" : null, Start.AddSeconds(second),
+                pageVisible ? MeetingUrlParser.GoogleMeet : null, pageVisible ? RoomA : null, audio, visibleUsesMicrophone);
+        }
+        return notify;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // The "You left the meeting" page keeps the link.
+    public void ACallThatReleasedItsAudioIsReportedAfterFifteenSecondsEvenWhileTheUserTalks(bool pageVisible)
+    {
+        var tracker = RecordingRoomA();
+        Assert.False(Hear(tracker, MeetingSourceAudio.InUse, 3, 60, pageVisible: true, visibleUsesMicrophone: true));
+        Assert.False(Hear(tracker, MeetingSourceAudio.Released, 63, 75, pageVisible));
+        Assert.True(Hear(tracker, MeetingSourceAudio.Released, 78, 78, pageVisible));
+        Assert.True(tracker.CallEnded);
+        Assert.True(tracker.EndsDespiteSpeech);
+    }
+
+    [Fact]
+    public void MutingIsNotTheEndOfACall()
+    {
+        // The speakers stay open while muted, even in an app that lets go of the microphone.
+        var tracker = RecordingRoomA();
+        Assert.False(Hear(tracker, MeetingSourceAudio.InUse, 3, 1800));
+        Assert.False(tracker.CallEnded);
+    }
+
+    [Fact]
+    public void OnlyAnUnbrokenReadableAbsenceCounts()
+    {
+        var tracker = RecordingRoomA();
+        // Never heard: the call is somewhere Muesli cannot see, so nothing has ended.
+        Assert.False(Hear(tracker, MeetingSourceAudio.Released, 3, 120));
+        Assert.False(tracker.CallEnded);
+        Hear(tracker, MeetingSourceAudio.InUse, 123, 123);
+        Hear(tracker, MeetingSourceAudio.Released, 126, 138);
+        Hear(tracker, MeetingSourceAudio.Unknown, 141, 141); // Windows could not say.
+        Hear(tracker, MeetingSourceAudio.Released, 144, 156);
+        Assert.False(tracker.CallEnded);
+        Hear(tracker, MeetingSourceAudio.InUse, 159, 159); // A breakout room.
+        Hear(tracker, MeetingSourceAudio.Released, 162, 174);
+        Assert.False(tracker.CallEnded);
+        Hear(tracker, MeetingSourceAudio.Released, 177, 177);
+        Assert.True(tracker.CallEnded);
+    }
+
+    [Fact]
+    public void ACallHandedToTheDesktopAppHasNotEnded()
+    {
+        var tracker = RecordingRoomA();
+        Hear(tracker, MeetingSourceAudio.InUse, 3, 9);
+        Assert.False(Hear(tracker, MeetingSourceAudio.Released, 12, 120, pageVisible: true, visibleUsesMicrophone: true));
+        Assert.False(tracker.CallEnded);
+    }
+
+    [Fact]
+    public void AnIgnoredNoticeReturnsAfterRejoiningButKeepRecordingIsFinal()
+    {
+        var tracker = RecordingRoomA();
+        Hear(tracker, MeetingSourceAudio.InUse, 3, 9);
+        Assert.True(Hear(tracker, MeetingSourceAudio.Released, 12, 30));
+        tracker.SuppressWarning(); // The notice timed out.
+        Assert.False(Hear(tracker, MeetingSourceAudio.Released, 33, 300));
+        Assert.False(Hear(tracker, MeetingSourceAudio.InUse, 303, 330)); // Rejoined.
+        Assert.True(Hear(tracker, MeetingSourceAudio.Released, 333, 351));
+        tracker.DismissWarning();
+        Hear(tracker, MeetingSourceAudio.InUse, 354, 360);
+        Assert.False(Hear(tracker, MeetingSourceAudio.Released, 363, 600));
+    }
+
+    [Fact]
+    public void TheEndedNoticeOnlyOffersToStop()
+    {
+        var request = MeetingNotificationRequestFactory.EndSuggestion("m", sourceMissing: true, callEnded: true);
+        Assert.Equal("Your call has ended.", request.Subtitle);
+        Assert.Equal(30, request.DismissAfterSeconds);
+        Assert.Equal(MeetingNotificationAction.StopTranscribing, request.SingleAction);
+    }
+
     private static MeetingAutoStopTracker RecordingRoomA()
     {
         var tracker = new MeetingAutoStopTracker(MeetingRecordingStartOrigin.DetectedMeeting, "a",

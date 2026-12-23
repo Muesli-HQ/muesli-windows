@@ -32,6 +32,8 @@ public sealed class MeetingDetectionService : IDisposable
     private int _scanCount;
     private int _disposed;
     private DetectedMeeting? _recordingTarget;
+    private MeetingSourceAudio _sourceAudio;
+    private string _lastSourceAudioLog = "";
 
     public event EventHandler<DetectedMeeting>? MeetingDetected;
     public event EventHandler<MeetingDetectionScan>? ScanCompleted;
@@ -144,6 +146,7 @@ public sealed class MeetingDetectionService : IDisposable
         _scanCount++;
         var stopwatch = Stopwatch.StartNew();
         var candidates = 0;
+        _sourceAudio = ReadSourceAudio(Volatile.Read(ref _recordingTarget));
 
         // A recording follows its own app's audio before whatever happens to be in the foreground.
         // The window is not consulted: it may be minimized, or its title changed by another tab.
@@ -186,6 +189,29 @@ public sealed class MeetingDetectionService : IDisposable
             ? "No foreground window."
             : DescribeWindow(foreground, "Foreground not a meeting");
         return DetectVisibleMeetingWindow(publish, foregroundSummary, stopwatch, cancellationToken);
+    }
+
+    private MeetingSourceAudio ReadSourceAudio(DetectedMeeting? target)
+    {
+        if (target is null)
+        {
+            _lastSourceAudioLog = "";
+            return MeetingSourceAudio.Unknown;
+        }
+        var audio = _signals.ReadAppAudio(target.ProcessName);
+        // Logged on change only: this is what tells a mute from the end of a call.
+        var state = audio is { } read ? $"microphone={read.Microphone}; speakers={read.Speakers}" : "unreadable";
+        if (state != _lastSourceAudioLog)
+        {
+            _lastSourceAudioLog = state;
+            _logService.Info($"Recorded meeting app audio. process={target.ProcessName}; {state}");
+        }
+        return audio switch
+        {
+            null => MeetingSourceAudio.Unknown,
+            (false, false) => MeetingSourceAudio.Released,
+            _ => MeetingSourceAudio.InUse
+        };
     }
 
     /// <summary>A live meeting in the foreground whose link names a different meeting than the recorded one.</summary>
@@ -387,7 +413,7 @@ public sealed class MeetingDetectionService : IDisposable
 
     private MeetingDetectionScan CompleteScan(MeetingDetectionScan scan, Stopwatch stopwatch, int candidates)
     {
-        var enriched = scan with { ElapsedMs = stopwatch.ElapsedMilliseconds, CandidateCount = candidates };
+        var enriched = scan with { ElapsedMs = stopwatch.ElapsedMilliseconds, CandidateCount = candidates, SourceAudio = _sourceAudio };
         ScanCompleted?.Invoke(this, enriched);
         if (enriched.DetectedMeeting is not null || _scanCount % 10 == 1)
         {
@@ -684,6 +710,9 @@ public sealed record MeetingDetectionScan(
 {
     public long ElapsedMs { get; init; }
     public int CandidateCount { get; init; }
+
+    /// <summary>What the recorded meeting's app is doing; unknown when no detected meeting is being recorded.</summary>
+    public MeetingSourceAudio SourceAudio { get; init; }
 
     public static MeetingDetectionScan Detected(DetectedMeeting meeting, string source)
     {
