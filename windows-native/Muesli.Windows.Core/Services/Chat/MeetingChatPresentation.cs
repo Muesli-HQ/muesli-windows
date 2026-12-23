@@ -22,7 +22,9 @@ public static class MeetingChatQuickActions
     };
 
     /// <param name="now">Local wall-clock time; the weekly window is today and the six days before it.</param>
-    public static MeetingChatPreparedPrompt Prepare(this MeetingChatQuickAction action, MeetingChatScope scope, DateTimeOffset now, string? userDisplayName)
+    /// <param name="zone">Where those days begin and end; this PC's time zone unless a test says otherwise.</param>
+    public static MeetingChatPreparedPrompt Prepare(this MeetingChatQuickAction action, MeetingChatScope scope, DateTimeOffset now, string? userDisplayName,
+        TimeZoneInfo? zone = null)
     {
         switch (action)
         {
@@ -36,9 +38,9 @@ public static class MeetingChatQuickActions
             case MeetingChatQuickAction.DraftFollowUp:
                 return new("Draft a concise follow-up email based on these meetings. Include agreed decisions and next steps with stated owners and dates. Cite sources and flag unknown details.", scope, IsDraft: true);
             default:
-                var today = new DateTimeOffset(now.Date, now.Offset);
-                var lower = today.AddDays(-6);
-                var upper = today.AddDays(1);
+                // Each day starts at its own offset, which differs across a clock change.
+                var lower = MeetingChatScopePolicy.StartOfDay(now.Date.AddDays(-6), zone);
+                var upper = MeetingChatScopePolicy.StartOfDay(now.Date.AddDays(1), zone);
                 var start = scope.StartDate is { } s && s > lower ? s : lower;
                 var end = scope.EndDateExclusive is { } e && e < upper ? e : upper;
                 if (start >= end)

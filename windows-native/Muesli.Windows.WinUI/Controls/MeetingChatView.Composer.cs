@@ -240,10 +240,10 @@ public sealed partial class MeetingChatView
         var duplicate = new MenuFlyoutItem { Text = "Duplicate…" };
         duplicate.Click += async (_, _) => await EditSkillAsync(new ChatSkillDraft(null, skill.Title + " copy", skill.Instructions));
         menu.Items.Add(duplicate);
-        if (skill.IsPersonal)
+        if (skill.TemplateId is { } templateId)
         {
             var edit = new MenuFlyoutItem { Text = "Edit…" };
-            edit.Click += async (_, _) => await EditSkillAsync(new ChatSkillDraft(skill.Id[ChatSkill.TemplatePrefix.Length..], skill.Title, skill.Instructions));
+            edit.Click += async (_, _) => await EditSkillAsync(new ChatSkillDraft(templateId, skill.Title, skill.Instructions));
             menu.Items.Add(edit);
         }
         return new Suggestion(skill.Id, row, "Use skill: " + skill.Title, skill.Summary, () => ChooseSkill(chat, skill), menu);
@@ -497,7 +497,7 @@ public sealed partial class MeetingChatView
         if (Coordinator is not { } chat) return;
         if (chat.IsBusy)
         {
-            if (chat.CanSteerSelection && chat.ComposerDraft.Trim().Length > 0 && !chat.Steer(chat.ComposerDraft))
+            if (chat.CanSteerSelection && chat.ComposerDraft.Trim().Length > 0 && !await chat.SteerAsync(chat.ComposerDraft))
                 chat.ErrorMessage = "This update could not be added. Your draft is still here.";
             return;
         }

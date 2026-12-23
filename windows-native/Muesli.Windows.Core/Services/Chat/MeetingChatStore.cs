@@ -321,6 +321,17 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         SaveTurn(connection, turn);
     });
 
+    /// <summary>
+    /// Keeps guidance with the attempt it was given to, also when that attempt has just failed or been stopped.
+    /// A completed answer already recorded the guidance it was written with.
+    /// </summary>
+    public void SaveSteering(Guid turnId, Guid attemptId, IReadOnlyList<string> messages) => database.Write(connection =>
+    {
+        if (Turn(connection, turnId) is not { State: not (MeetingChatTurnState.Completed or MeetingChatTurnState.SourceDeleted) } turn || turn.AttemptId != attemptId) return;
+        turn.SteeringMessages = messages.ToList();
+        SaveTurn(connection, turn);
+    });
+
     public void SaveDraft(Guid turnId, string text) => database.Write(connection =>
     {
         if (Turn(connection, turnId) is not { State: MeetingChatTurnState.Completed } turn) return;

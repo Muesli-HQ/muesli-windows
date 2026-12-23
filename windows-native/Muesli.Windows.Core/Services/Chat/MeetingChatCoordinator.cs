@@ -102,6 +102,7 @@ public sealed class MeetingChatCoordinator
     public bool IsBusy => ActiveRequestId is not null;
     /// <summary>The answer being prepared belongs to the conversation on screen.</summary>
     public bool IsSelectionActive => IsBusy && _activeSessionId == SelectedSessionId;
+    private bool _savingGuidance;
     public bool CanSteerSelection => ActiveTurnId is not null && _activeSessionId == SelectedSessionId && TurnControl is { Closed: false };
 
     private string? _errorMessage;
@@ -442,12 +443,25 @@ public sealed class MeetingChatCoordinator
         finally { _pendingMutations.Remove(id); Notify(); }
     }
 
-    /// <summary>Adds guidance to the answer being written.</summary>
-    public bool Steer(string text)
+    /// <summary>
+    /// Adds guidance to the answer being written. It is saved before the composer lets go of it, so it is still
+    /// there, and is used by Try again, when the answer fails, is stopped or is cut off by a restart.
+    /// </summary>
+    public async Task<bool> SteerAsync(string text)
     {
-        if (!CanSteerSelection || TurnControl?.Steer(text) != true) return false;
-        if (ComposerDraft == text) _composerDrafts.Remove(Key);
-        Notify();
+        if (_savingGuidance || !CanSteerSelection || TurnControl is not { } control || ActiveTurnId is not { } turnId || !control.Steer(text)) return false;
+        var key = Key;
+        _savingGuidance = true;
+        try
+        {
+            var updates = control.Updates;
+            await Task.Run(() => _store.SaveSteering(turnId, control.AttemptId, updates));
+            if (_composerDrafts.GetValueOrDefault(key) == text) _composerDrafts.Remove(key);
+            // The answer may have ended, and the history been read, before the guidance was saved.
+            if (ActiveTurnId != turnId) await RefreshHistoryAsync();
+        }
+        catch (Exception error) { _errorMessage = MeetingChatEngine.FailureMessage(error); }
+        finally { _savingGuidance = false; Notify(); }
         return true;
     }
 

@@ -234,16 +234,67 @@ public sealed class MeetingChatCoordinatorTests : IDisposable
         Assert.Null(turn.OriginalAnswer);
     }
 
+    [Theory]
+    [InlineData("stopped")]
+    [InlineData("failed")]
+    [InlineData("restarted")]
+    public async Task GuidanceSurvivesAnAnswerThatDoesNotFinishAndIsUsedByTryAgain(string ending)
+    {
+        var gate = new TaskCompletionSource();
+        var coordinator = Coordinator(new Replies("bad", "bad", "bad", "bad") { Gate = gate });
+        await coordinator.SendAsync("Plan my week");
+        for (var tries = 0; tries < 200 && coordinator.SelectedSessionId is null; tries++) await Task.Delay(25);
+        coordinator.ComposerDraft = "Keep Friday free";
+        Assert.True(await coordinator.SteerAsync(coordinator.ComposerDraft));
+        Assert.Equal("", coordinator.ComposerDraft);
+        var store = new MeetingChatStore(_persistence.Database);
+        if (ending == "stopped") coordinator.Stop();
+        // What the next launch does to an answer that was in flight.
+        if (ending == "restarted") store.InterruptPendingTurns();
+        gate.SetResult();
+        await coordinator.WaitForIdleAsync();
+
+        var next = Coordinator(new Replies("""{"status":"conversation","markdown":"Done."}"""));
+        next.Reload();
+        next.SelectChat(coordinator.SelectedSessionId!.Value);
+        for (var tries = 0; tries < 200 && next.Turns.Count == 0; tries++) await Task.Delay(25);
+        var turn = Assert.Single(next.Turns);
+        Assert.NotEqual(MeetingChatTurnState.Completed, turn.State);
+        Assert.Equal(["Keep Friday free"], turn.SteeringMessages);
+        await next.RetryAsync(turn.Id);
+        await next.WaitForIdleAsync();
+        turn = Assert.Single(next.Turns);
+        Assert.Equal(MeetingChatTurnState.Completed, turn.State);
+        Assert.Equal(["Keep Friday free"], turn.SteeringMessages);
+        // Guidance belongs to one attempt, and a finished answer keeps what it was written with.
+        store.SaveSteering(turn.Id, turn.AttemptId!.Value, ["Too late"]);
+        Assert.Equal(["Keep Friday free"], store.CurrentTurn(turn.Id)!.SteeringMessages);
+    }
+
+    [Theory]
+    [InlineData(2026, 3, 10, -5, -4)]
+    [InlineData(2026, 11, 3, -4, -5)]
+    public void WeeklyRecapCoversSevenLocalDaysAcrossAClockChange(int year, int month, int day, int startOffset, int endOffset)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        var today = new DateTime(year, month, day);
+        var now = new DateTimeOffset(today.AddHours(15), zone.GetUtcOffset(today.AddHours(15)));
+        var scope = MeetingChatQuickAction.WeeklyRecap.Prepare(MeetingChatScope.All, now, null, zone).Scope;
+        Assert.Equal(new DateTimeOffset(today.AddDays(-6), TimeSpan.FromHours(startOffset)), scope.StartDate);
+        Assert.Equal(new DateTimeOffset(today.AddDays(1), TimeSpan.FromHours(endOffset)), scope.EndDateExclusive);
+    }
+
     [Fact]
     public void WeeklyRecapIntersectsTheFilterAndNeverWidensIt()
     {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
         var now = new DateTimeOffset(2026, 10, 31, 15, 0, 0, TimeSpan.FromHours(5.5));
-        var recap = MeetingChatQuickAction.WeeklyRecap.Prepare(MeetingChatScope.All, now, null);
+        var recap = MeetingChatQuickAction.WeeklyRecap.Prepare(MeetingChatScope.All, now, null, zone);
         Assert.Equal(new DateTimeOffset(2026, 10, 25, 0, 0, 0, now.Offset), recap.Scope.StartDate);
         Assert.Equal(new DateTimeOffset(2026, 11, 1, 0, 0, 0, now.Offset), recap.Scope.EndDateExclusive);
 
         var old = MeetingChatScope.All with { StartDate = now.AddDays(-30), EndDateExclusive = now.AddDays(-20) };
-        var empty = MeetingChatQuickAction.WeeklyRecap.Prepare(old, now, null);
+        var empty = MeetingChatQuickAction.WeeklyRecap.Prepare(old, now, null, zone);
         Assert.Equal(empty.Scope.StartDate, empty.Scope.EndDateExclusive);
         Assert.StartsWith("The selected date range does not overlap", empty.Text);
 

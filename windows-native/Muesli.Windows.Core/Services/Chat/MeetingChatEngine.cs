@@ -279,10 +279,14 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
             prepared = await PrepareFilesAsync(files, generator, cancellationToken);
         }
         await ValidateFileSourcesAsync(turn.SessionId, cancellationToken: cancellationToken);
-        // Documents from earlier turns this answer builds on stay readable without attaching them again.
+        // Files from earlier turns this answer builds on stay readable without attaching them again. This turn's
+        // own images are supplied with the question; earlier ones only when the model asks, so a provider that
+        // cannot see images still answers.
+        var own = (turn.FileAttachments ?? []).Select(file => file.Id).ToHashSet();
+        var canView = generator.SupportsImages && _services.Media is not null;
         var attachments = (prepared ?? PreparedChatFiles.Empty) with
         {
-            Documents = (turn.FileDependencies ?? turn.FileAttachments ?? []).Where(file => file.Kind != ChatFileKind.Image).ToList()
+            Documents = (turn.FileDependencies ?? turn.FileAttachments ?? []).Where(file => file.Kind != ChatFileKind.Image || canView && !own.Contains(file.Id)).ToList()
         };
         var documentTools = new ChatDocumentTools(attachments.Documents, generator.SupportsImages, _services.Media, budget.MaximumInputTokens * 3 / 4);
 

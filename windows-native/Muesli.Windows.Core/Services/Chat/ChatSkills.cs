@@ -8,8 +8,12 @@ namespace Muesli.Windows.Services.Chat;
 /// macOS MuesliHistoryTask (e4a58e1): one task the user can start with "/". The first five are built in; every
 /// meeting template, built in or custom, is offered too.
 /// </summary>
-public sealed record ChatSkill(string Id, string Title, string Summary, string Instructions, bool RequiresQuery = false, bool IsPersonal = false)
+public sealed record ChatSkill(string Id, string Title, string Summary, string Instructions, bool RequiresQuery = false, string? TemplateId = null)
 {
+    /// <summary>One of the user's own meeting templates. <see cref="Id"/> is a tag made from its id and cannot be turned back into it.</summary>
+    public bool IsPersonal => TemplateId is not null;
+
+
     public const string TemplatePrefix = "template-";
 
     public static ChatSkill DailyRecap { get; } = new("daily-recap", "Daily recap", "A summary of your day’s work, decisions and possible next steps.", """
@@ -52,7 +56,7 @@ public sealed record ChatSkill(string Id, string Title, string Summary, string I
         .. MeetingSummaryService.BuiltInTemplateNames.Select(name => new ChatSkill(TemplatePrefix + Slug(name), name == "Auto" ? "Meeting summary" : name,
             "Meeting template", MeetingSummaryService.SummaryInstructions(name))),
         .. custom.Where(template => template.Prompt.Trim().Length > 0).Select(template =>
-            new ChatSkill(TemplatePrefix + Slug(template.Id), template.Name, "Your meeting template", template.Prompt, IsPersonal: true))
+            new ChatSkill(TemplatePrefix + Slug(template.Id), template.Name, "Your meeting template", template.Prompt, TemplateId: template.Id))
     ];
 
     private static string Slug(string value) =>
@@ -160,10 +164,11 @@ public static class MeetingChatScopePolicy
         return (meetings.Where(item => item.StartDate <= current).Select(item => item.StartDate.ToLocalTime().Date).DefaultIfEmpty(current.Date).Min(), current.Date);
     }
 
-    public static DateTimeOffset StartOfDay(DateTime day)
+    public static DateTimeOffset StartOfDay(DateTime day, TimeZoneInfo? zone = null)
     {
+        zone ??= TimeZoneInfo.Local;
         var date = DateTime.SpecifyKind(day.Date, DateTimeKind.Unspecified);
-        while (TimeZoneInfo.Local.IsInvalidTime(date)) date = date.AddMinutes(30);
-        return new DateTimeOffset(date, TimeZoneInfo.Local.GetUtcOffset(date));
+        while (zone.IsInvalidTime(date)) date = date.AddMinutes(30);
+        return new DateTimeOffset(date, zone.GetUtcOffset(date));
     }
 }

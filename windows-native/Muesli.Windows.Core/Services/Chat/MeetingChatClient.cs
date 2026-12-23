@@ -114,7 +114,7 @@ internal sealed record MeetingChatRun
     public JsonArray Tools(ChatSkillToolSession skills) => new(
     [
         .. ChatLibraryCall.Definitions(Library, Meetings), .. skills.Definitions,
-        .. Attachments.Documents.Count > 0 ? ChatDocumentRequest.Definitions(Generator.SupportsImages) : [],
+        .. Attachments.Documents.Count > 0 ? ChatDocumentRequest.Definitions(Attachments.Documents, Generator.SupportsImages) : [],
         .. Settings ? new[] { ChatSettingsCall.Definition } : []
     ]);
 }
@@ -315,7 +315,7 @@ public static partial class MeetingChatClient
             {definitions.ToJsonString(LogJson)}
             {(run.Library ? ChatLibraryCall.Guidance : "")}
             {skills.Guidance}
-            {(attachments.Documents.Count == 0 ? "" : ChatDocumentRequest.Instructions)}
+            {ChatDocumentRequest.InstructionsFor(attachments.Documents)}
             """;
         static string Log(IEnumerable<SortedDictionary<string, string>> entries) => JsonSerializer.Serialize(entries, LogJson);
         (MeetingChatPrompt Prompt, MeetingChatEvidence Evidence) Fitted(string system, string log, int imageCount) =>
@@ -350,7 +350,7 @@ public static partial class MeetingChatClient
                 raw = await run.Generator.GenerateAsync(new MeetingTextGenerationRequest(fitted.Prompt.System, fitted.Prompt.User, budget.MaximumOutputTokens,
                     budget.MaximumOutputTokens, MeetingChatNativeHarness.OnReasoningSummary(run.ReasoningSummary, iteration))
                 {
-                    OnAnswerPreview = control?.PreviewReceiver(run.ValidateContext, cancellationToken), Images = images
+                    OnAnswerPreview = control?.PreviewReceiver(run.ValidateContext, cancellationToken), Images = [.. images]
                 }, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 await run.ValidateContext(cancellationToken);
@@ -437,7 +437,7 @@ public static partial class MeetingChatClient
             // A marker is a read capability only while the harness is supplying it.
             MeetingChatToolCall.Read read => evidence.Passages.Any(passage => passage.SourceKey == read.Source),
             MeetingChatToolCall.Document document => run.Attachments.Documents.Any(file => file.Id == document.Request.FileId)
-                && (document.Request is not ChatDocumentRequest.Render || run.Generator.SupportsImages),
+                && (document.Request is not (ChatDocumentRequest.Render or ChatDocumentRequest.ViewImage) || run.Generator.SupportsImages),
             _ => true
         };
         if (!allowed) throw new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);

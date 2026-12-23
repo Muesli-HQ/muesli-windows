@@ -37,7 +37,7 @@ internal static class MeetingChatNativeHarness
         if (evidence.Scope.Selection is { Kind: MeetingChatSelectionKind.Meetings, Ids.Count: > 0 } selection)
             user += "\nSelected meeting IDs: " + string.Join(", ", selection.Ids);
         var instructions = prompt.System + Instructions
-            + (attachments.Documents.Count == 0 ? "" : "\n" + ChatDocumentRequest.Instructions)
+            + (attachments.Documents.Count == 0 ? "" : "\n" + ChatDocumentRequest.InstructionsFor(attachments.Documents))
             + (evidence.Coverage.EligibleMeetingCount > 0 || attachments.IsEmpty ? "" : "\nThis request has no meeting evidence. For an answer about attached documents, the final JSON status MUST be conversation. Do not use answered: that status requires retrieved meeting citations. Cite document filenames/pages in ordinary text.")
             + (run.Settings ? "\n" + ChatSettingsCall.Guidance : "") + skills.Guidance + (run.Library ? "\n" + ChatLibraryCall.Guidance : "");
 

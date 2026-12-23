@@ -13,7 +13,7 @@ public sealed class ChatHarnessToolTests : IDisposable
     {
         private readonly Queue<string> _replies = new(replies);
         public List<MeetingTextGenerationRequest> Requests { get; } = [];
-        public string Provider => "openai";
+        public string Provider { get; init; } = "openai";
         public string Model => "test";
 
         public Task<string> GenerateAsync(MeetingTextGenerationRequest request, CancellationToken cancellationToken)
@@ -149,6 +149,15 @@ public sealed class ChatHarnessToolTests : IDisposable
         [new PersistedMeetingTemplate { Id = "template_abc", Name = "Standup", Prompt = "Summarize my day in three bullets." }]);
 
     [Fact]
+    public void APersonalSkillKnowsTheTemplateItCameFrom()
+    {
+        // The tag cannot hold the underscore, so it is not the template's id.
+        var skill = Assert.Single(Catalog, item => item.IsPersonal);
+        Assert.Equal("template_abc", skill.TemplateId);
+        Assert.DoesNotContain("_", skill.Id);
+    }
+
+    [Fact]
     public void SkillTagsShowAsAChipAndStayInTheDraft()
     {
         var brief = ChatComposerText.From("$project-brief Atlas\nlaunch", Catalog);
@@ -208,6 +217,50 @@ public sealed class ChatHarnessToolTests : IDisposable
         await Assert.ThrowsAsync<ChatFileException>(() => ChatFileReader.ReferencesAsync([FileWith("run.exe", "x")], []));
         var many = Enumerable.Range(0, ChatFileReader.MaximumFiles + 1).Select(index => FileWith($"{index}.txt", $"text {index}")).ToList();
         await Assert.ThrowsAsync<ChatFileException>(() => ChatFileReader.ReferencesAsync(many, []));
+    }
+
+    private sealed class Photos : IChatMediaReader
+    {
+        public Task<byte[]> ReadImageAsync(string path, int maximumPixels, CancellationToken cancellationToken) => File.ReadAllBytesAsync(path, cancellationToken);
+        public Task<IChatPdf> OpenPdfAsync(string path, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnImageFromAnEarlierMessageCanBeOpenedAgain(bool providerSeesImages)
+    {
+        const string reply = """{"status":"conversation","markdown":"Done."}""";
+        var image = Assert.Single(await ChatFileReader.ReferencesAsync([FileWith("whiteboard.png", "pixels")], []));
+        var engine = new MeetingChatEngine(_chat, new MeetingChatServices { Media = new Photos() });
+        var session = _chat.CreateSession(MeetingChatScopePolicy.Empty, "New chat", allowsRequestedMeetingDiscovery: true);
+        MeetingChatTurn Ask(string question, params ChatFileReference[] files) =>
+            _chat.BeginTurn(session.Id, question, MeetingChatScopePolicy.Empty, "openai", "test", Guid.NewGuid(), files, skillRecentMeetingScope: MeetingChatScope.All);
+
+        var first = new Scripted(reply);
+        await engine.AnswerAsync(Ask("What is this?", image), first, isDraft: false);
+        Assert.Single(first.Requests[0].Images);
+        Assert.DoesNotContain("view_image", first.Requests[0].System);
+
+        var view = $$"""{"tool":"view_image","document_id":"{{image.Id}}"}""";
+        var second = providerSeesImages ? new Scripted(view, reply) : new Scripted(reply) { Provider = "ollama" };
+        await engine.AnswerAsync(Ask("What color is the arrow?"), second, isDraft: false);
+        // Nothing is sent again until the model asks for it.
+        Assert.Empty(second.Requests[0].Images);
+        Assert.Equal(providerSeesImages, second.Requests[0].System.Contains("view_image") && second.Requests[0].User.Contains("whiteboard.png"));
+        if (providerSeesImages) Assert.Equal("pixels", Encoding.UTF8.GetString(Assert.Single(second.Requests[1].Images).Data));
+        Assert.All(_chat.Turns(session.Id), turn => Assert.Equal(MeetingChatTurnState.Completed, turn.State));
+    }
+
+    [Fact]
+    public async Task EarlierImagesAreBoundedAndOnlyListedOnesOpen()
+    {
+        var files = await ChatFileReader.ReferencesAsync([FileWith("a.png", "a"), FileWith("notes.txt", "text")], []);
+        var tools = new ChatDocumentTools(files, supportsVision: true, new Photos());
+        for (var index = 0; index < 3; index++) Assert.Single((await tools.ExecuteAsync(new ChatDocumentRequest.ViewImage(files[0].Id), default)).Images);
+        Assert.Contains("image_budget_exhausted", (await tools.ExecuteAsync(new ChatDocumentRequest.ViewImage(files[0].Id), default)).Output);
+        Assert.Contains("unknown_image", (await tools.ExecuteAsync(new ChatDocumentRequest.ViewImage(files[1].Id), default)).Output);
+        Assert.Contains("unknown_document", (await tools.ExecuteAsync(new ChatDocumentRequest.Read(files[0].Id, 1, 0, null), default)).Output);
     }
 
     [Fact]
