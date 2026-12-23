@@ -59,6 +59,8 @@ The About page includes an explicit capture-inspection action for legacy or inte
 
 When enabled, Muesli examines foreground and visible-window metadata, supported meeting-app process names, and—where browser accessibility permits—meeting URLs to recognize Google Meet, Zoom, Teams, and Webex. Detection happens locally. Logs record process/platform diagnostics and hashes or redacted values rather than complete titles, URLs, meeting codes, document names, or email subjects.
 
+While a meeting records, Muesli checks on this PC whether it seems to have ended: whether the meeting app is still using audio, and whether the last transcribed words sound like a goodbye followed by quiet. It then offers **Stop & save** once. The check sends nothing, logs no transcript text, and never stops a recording by itself. Separately, Muesli stops and saves a recording when the drive it records to has less than 1 GB free.
+
 For a detected meeting with a live process ID on a supported Windows build, Muesli first attempts Windows process-tree loopback for the remote-participant track. If targeted activation is unavailable or fails, the app explicitly warns that it is using render-endpoint loopback. Endpoint loopback can include unrelated sounds played through that Windows output device. Manual recordings do not claim process isolation.
 
 ## Optional post-meeting automation

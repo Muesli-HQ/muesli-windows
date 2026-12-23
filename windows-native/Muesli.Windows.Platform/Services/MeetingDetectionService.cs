@@ -31,6 +31,9 @@ public sealed class MeetingDetectionService : IDisposable
     private Task? _loopTask;
     private int _scanCount;
     private int _disposed;
+    private DetectedMeeting? _recordingTarget;
+    private MeetingSourceAudio _sourceAudio;
+    private string _lastSourceAudioLog = "";
 
     public event EventHandler<DetectedMeeting>? MeetingDetected;
     public event EventHandler<MeetingDetectionScan>? ScanCompleted;
@@ -105,6 +108,9 @@ public sealed class MeetingDetectionService : IDisposable
 
     public void ResumeAfterOwnAudio() => _suppression.ResumeAfterCooldown(DateTimeOffset.UtcNow);
 
+    /// <summary>The detected meeting being recorded, which scans follow first; null when none is.</summary>
+    public void TrackRecording(DetectedMeeting? meeting) => Volatile.Write(ref _recordingTarget, meeting);
+
     public MeetingDetectionScan CheckNow(bool publish = true) =>
         ScanAsync(publish, CancellationToken.None).GetAwaiter().GetResult();
 
@@ -140,6 +146,30 @@ public sealed class MeetingDetectionService : IDisposable
         _scanCount++;
         var stopwatch = Stopwatch.StartNew();
         var candidates = 0;
+        _sourceAudio = ReadSourceAudio(Volatile.Read(ref _recordingTarget));
+
+        // A recording follows its own app's audio before whatever happens to be in the foreground.
+        // The window is not consulted: it may be minimized, or its title changed by another tab.
+        // When the app is quiet, the general scan below can still find the call elsewhere, such as
+        // a browser join link that handed over to the desktop client.
+        if (Volatile.Read(ref _recordingTarget) is { } target)
+        {
+            var presence = _signals.Capture(MeetingEvidenceStrength.Strong, target.Key, target.ProcessId,
+                isForeground: false, requiresMediaActivity: true, requiresDuplexAudio: !IsBrowserProcess(target.ProcessName));
+            if (MeetingCandidateResolver.QualifiesAsMeeting(presence))
+            {
+                // The same browser may have moved on to another call, which its audio cannot tell.
+                if (DetectAnotherMeetingInForeground(target) is { } other)
+                {
+                    if (publish) PublishMeeting(other);
+                    return CompleteScan(MeetingDetectionScan.Detected(other, "foreground"), stopwatch, 1);
+                }
+                var recorded = target with { Presence = presence };
+                // Keeps the resolver's view current, so earlier missed scans do not add up to an ending.
+                if (publish) PublishMeeting(recorded);
+                return CompleteScan(MeetingDetectionScan.Detected(recorded, "recording source"), stopwatch, 1);
+            }
+        }
 
         var foreground = GetForegroundWindow();
         if (foreground != IntPtr.Zero &&
@@ -161,6 +191,40 @@ public sealed class MeetingDetectionService : IDisposable
         return DetectVisibleMeetingWindow(publish, foregroundSummary, stopwatch, cancellationToken);
     }
 
+    private MeetingSourceAudio ReadSourceAudio(DetectedMeeting? target)
+    {
+        if (target is null)
+        {
+            _lastSourceAudioLog = "";
+            return MeetingSourceAudio.Unknown;
+        }
+        var audio = _signals.ReadAppAudio(target.ProcessName);
+        // Logged on change only: this is what tells a mute from the end of a call.
+        var state = audio is { } read ? $"microphone={read.Microphone}; speakers={read.Speakers}" : "unreadable";
+        if (state != _lastSourceAudioLog)
+        {
+            _lastSourceAudioLog = state;
+            _logService.Info($"Recorded meeting app audio. process={target.ProcessName}; {state}");
+        }
+        return audio switch
+        {
+            null => MeetingSourceAudio.Unknown,
+            (false, false) => MeetingSourceAudio.Released,
+            _ => MeetingSourceAudio.InUse
+        };
+    }
+
+    /// <summary>A live meeting in the foreground whose link names a different meeting than the recorded one.</summary>
+    private DetectedMeeting? DetectAnotherMeetingInForeground(DetectedMeeting target)
+    {
+        if (string.IsNullOrWhiteSpace(target.BrowserUrl)) return null;
+        var foreground = GetForegroundWindow();
+        return foreground != IntPtr.Zero && ObserveWindow(foreground) is { IsBrowser: true } observation &&
+            TryDetectMeeting(observation, isForeground: true, out var meeting) &&
+            MeetingUrlParser.AreDifferentMeetings(target.BrowserUrl, meeting.BrowserUrl)
+                ? meeting : null;
+    }
+
     private MeetingDetectionScan DetectVisibleMeetingWindow(
         bool publish, string foregroundSummary, Stopwatch stopwatch, CancellationToken cancellationToken)
     {
@@ -168,7 +232,7 @@ public sealed class MeetingDetectionService : IDisposable
         var visibleWindowCount = 0;
         EnumWindows((handle, _) =>
         {
-            if (!IsWindowVisible(handle) || IsIconic(handle) || IsWindowCloaked(handle) || handle == IntPtr.Zero)
+            if (!IsWindowVisible(handle) || IsWindowCloaked(handle) || handle == IntPtr.Zero)
             {
                 return true;
             }
@@ -176,6 +240,9 @@ public sealed class MeetingDetectionService : IDisposable
             visibleWindowCount++;
             if (ObserveWindow(handle) is { } observation)
             {
+                // Dedicated clients can be corroborated from their audio sessions when minimized.
+                // Unknown minimized browser windows are not candidates for expensive UIA walks.
+                if (IsIconic(handle) && !MeetingPresenceSignals.IsDedicatedMeetingProcess(observation.ProcessName)) return true;
                 observations.Add(observation);
             }
 
@@ -331,8 +398,11 @@ public sealed class MeetingDetectionService : IDisposable
         var joinUrl = urlMatch?.JoinUrl ?? "";
         var identity = urlMatch is null ? observation.ProcessId.ToString() : joinUrl;
         var key = $"{platform}|{observation.ProcessName}|{identity}".ToLowerInvariant();
+        var recordingTarget = Volatile.Read(ref _recordingTarget);
         var presence = _signals.Capture(evidence, key, observation.ProcessId, isForeground,
-            requiresMediaActivity: urlMatch is null || !isForeground,
+            requiresMediaActivity: MeetingCandidateResolver.RequiresMediaActivity(urlMatch is not null, isForeground,
+                recordingTarget?.Presence?.CandidateMicrophoneInUse == true,
+                MeetingUrlParser.AreDifferentMeetings(recordingTarget?.BrowserUrl, joinUrl)),
             requiresDuplexAudio: urlMatch is null && !observation.IsBrowser);
         if (!MeetingCandidateResolver.QualifiesAsMeeting(presence)) return false;
         meeting = new DetectedMeeting(
@@ -343,7 +413,7 @@ public sealed class MeetingDetectionService : IDisposable
 
     private MeetingDetectionScan CompleteScan(MeetingDetectionScan scan, Stopwatch stopwatch, int candidates)
     {
-        var enriched = scan with { ElapsedMs = stopwatch.ElapsedMilliseconds, CandidateCount = candidates };
+        var enriched = scan with { ElapsedMs = stopwatch.ElapsedMilliseconds, CandidateCount = candidates, SourceAudio = _sourceAudio };
         ScanCompleted?.Invoke(this, enriched);
         if (enriched.DetectedMeeting is not null || _scanCount % 10 == 1)
         {
@@ -640,6 +710,9 @@ public sealed record MeetingDetectionScan(
 {
     public long ElapsedMs { get; init; }
     public int CandidateCount { get; init; }
+
+    /// <summary>What the recorded meeting's app is doing; unknown when no detected meeting is being recorded.</summary>
+    public MeetingSourceAudio SourceAudio { get; init; }
 
     public static MeetingDetectionScan Detected(DetectedMeeting meeting, string source)
     {

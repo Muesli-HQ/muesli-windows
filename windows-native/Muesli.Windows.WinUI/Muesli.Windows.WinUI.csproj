@@ -64,6 +64,8 @@
       (nvidia/openai/qwen/cohere) so the marks are repository-owned rather than fetched.
     -->
     <Content Include="Assets\vendor\*.png" />
+    <!-- Meeting platform logos for the detection notification, from the macOS repository's assets. -->
+    <Content Include="Assets\platforms\*.png" />
   </ItemGroup>
 
   <ItemGroup>

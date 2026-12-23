@@ -260,6 +260,23 @@ public sealed partial class MeetingNotificationWindow : Window
         // A notice that is not about a call app ("Transcription complete") has no badge, as on macOS.
         var hasIcon = !string.IsNullOrEmpty(_request.Glyph);
         PlatformBadge.Visibility = hasIcon ? Visibility.Visible : Visibility.Collapsed;
+        if (hasIcon && MeetingPlatformBadges.For(_request.Platform).Logo is { Length: > 0 } logo)
+        {
+            // Decoded near its drawn size for a sharp result; the badge returns if the file cannot load.
+            PlatformLogo.ImageFailed += (_, _) =>
+            {
+                PlatformLogo.Visibility = Visibility.Collapsed;
+                PlatformBadge.Visibility = Visibility.Visible;
+            };
+            PlatformLogo.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+            {
+                DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Logical,
+                DecodePixelHeight = 26,
+                UriSource = new Uri($"ms-appx:///Assets/platforms/{logo}.png")
+            };
+            PlatformLogo.Visibility = Visibility.Visible;
+            PlatformBadge.Visibility = Visibility.Collapsed;
+        }
         var textX = MeetingNotificationLayout.TextX(hasIcon);
 
         var titleWidth = MeasureTextDip(_request.Title, 13, semibold: true);
@@ -349,6 +366,7 @@ public sealed partial class MeetingNotificationWindow : Window
         AutomationProperties.SetName(SubtitleText, _request.Subtitle);
         AutomationProperties.SetAutomationId(CountdownBar, "MeetingNotificationCountdown");
         AutomationProperties.SetName(CountdownBar, "Time before this notification closes");
+        if (_request.IsEndSuggestion) CountdownBar.Visibility = Visibility.Collapsed;
         AutomationProperties.SetAutomationId(PlatformBadge, "MeetingNotificationPlatformBadge");
         AutomationProperties.SetName(PlatformBadge, $"Meeting platform: {_request.Platform}");
         AutomationProperties.SetAutomationId(SingleActionButton, "MeetingNotificationPrimaryAction");
@@ -357,8 +375,9 @@ public sealed partial class MeetingNotificationWindow : Window
         AutomationProperties.SetName(PrimaryJoinButton, _request.DefaultAction.Label());
         AutomationProperties.SetAutomationId(ChevronButton, "MeetingNotificationChevron");
         AutomationProperties.SetAutomationId(DismissButton, "MeetingNotificationDismiss");
-        AutomationProperties.SetName(DismissButton, "Dismiss");
-        ToolTipService.SetToolTip(DismissButton, "Dismiss");
+        var dismissLabel = _request.IsEndSuggestion ? "Keep recording" : "Dismiss";
+        AutomationProperties.SetName(DismissButton, dismissLabel);
+        ToolTipService.SetToolTip(DismissButton, dismissLabel);
     }
 
     private void ApplyHighContrastIfNeeded()

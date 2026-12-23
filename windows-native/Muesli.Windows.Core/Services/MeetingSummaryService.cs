@@ -13,6 +13,13 @@ public static class MeetingSummaryService
         Timeout = TimeSpan.FromSeconds(90)
     };
 
+    // A local model may need to load several GB into GPU memory before it can process
+    // a long transcript. Keep a finite limit, but do not apply the cloud request limit.
+    private static readonly HttpClient LocalModelHttp = new()
+    {
+        Timeout = TimeSpan.FromMinutes(20)
+    };
+
     private static readonly string[] BuiltIns =
     [
         "Auto",
@@ -307,8 +314,8 @@ public static class MeetingSummaryService
             "openai" => SummarizeWithOpenAIAsync(prompt, settings, httpClient ?? Http, cancellationToken),
             SummaryProviderDisclosure.Anthropic => SummarizeWithAnthropicAsync(prompt, settings, httpClient ?? AnthropicHttp, cancellationToken),
             "openrouter" => SummarizeWithOpenRouterAsync(prompt, settings, httpClient ?? Http, cancellationToken),
-            "ollama" => SummarizeWithOllamaAsync(prompt, settings, httpClient ?? Http, cancellationToken),
-            "lmstudio" => SummarizeWithLmStudioAsync(prompt, settings, httpClient ?? Http, cancellationToken),
+            "ollama" => SummarizeWithOllamaAsync(prompt, settings, httpClient ?? LocalModelHttp, cancellationToken),
+            "lmstudio" => SummarizeWithLmStudioAsync(prompt, settings, httpClient ?? LocalModelHttp, cancellationToken),
             "custom" => SummarizeWithCustomLlmAsync(prompt, settings, httpClient ?? Http, cancellationToken),
             SummaryProviderDisclosure.ChatGpt => SummarizeWithChatGptAsync(prompt, settings, httpClient, cancellationToken),
             SummaryProviderDisclosure.ClaudeCode => ClaudeCodeSummarizer.RunAsync(
