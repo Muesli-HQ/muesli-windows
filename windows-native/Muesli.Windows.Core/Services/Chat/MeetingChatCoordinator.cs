@@ -375,9 +375,10 @@ public sealed class MeetingChatCoordinator
         var scope = adding ? new MeetingChatScope(MeetingChatSelection.Meetings(attached)) : Scope with { Selection = MeetingChatSelection.Meetings(attached) };
         if (!adding && SelectedSessionId is null)
         {
-            // Nothing is saved yet, so removing what the page suggested only changes this draft.
+            // Nothing is saved yet, so removing what the page suggested only changes this draft. It is still
+            // a choice: taking the last meeting away does not open the rest of the saved history.
             _draftScope = scope;
-            _draftScopeWasChosen = true;
+            _draftScopeWasChosen = _draftHadExplicitScope = true;
             Notify();
             return true;
         }

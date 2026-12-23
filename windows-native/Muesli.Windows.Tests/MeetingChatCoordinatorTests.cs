@@ -137,6 +137,27 @@ public sealed class MeetingChatCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task RemovingTheMeetingAPageSuggestedDoesNotOpenSavedHistory()
+    {
+        var id = Meeting("Launch", "Launch Friday");
+        var coordinator = Coordinator(new Replies("""{"status":"conversation","markdown":"Paris."}"""));
+        coordinator.PrepareContextualDraft(new MeetingChatScope(MeetingChatSelection.Meetings([id])));
+        Assert.True(await coordinator.RemoveMeetingFromScopeAsync(id));
+        Assert.False(coordinator.IsGeneralChat);
+        Assert.Equal(MeetingChatScopePolicy.Empty, coordinator.LookupScope);
+
+        coordinator.ComposerDraft = "What is the capital of France?";
+        await coordinator.SendAsync(coordinator.ComposerDraft);
+        await coordinator.WaitForIdleAsync();
+        Assert.Equal(MeetingChatTurnState.Completed, Assert.Single(coordinator.Turns).State);
+        Assert.False(coordinator.IsGeneralChat);
+        Assert.False(new MeetingChatStore(_persistence.Database).PermitsLibrary(coordinator.SelectedSessionId!.Value));
+
+        coordinator.StartDraft();
+        Assert.True(coordinator.IsGeneralChat);
+    }
+
+    [Fact]
     public async Task AttachingClearsDatesAndRemovingTheLastMeetingKeepsAnEmptyScope()
     {
         var id = Meeting("Launch", "Launch Friday");

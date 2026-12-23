@@ -264,6 +264,46 @@ public sealed class MeetingChatNativeHarnessTests
         Assert.DoesNotContain(shown, text => text.Contains("RAW") || text.Contains("SECRET"));
     }
 
+    /// <summary>Sends headers and the start of a reply, then nothing until the read is cancelled.</summary>
+    private sealed class StalledReply : HttpMessageHandler
+    {
+        private sealed class StalledStream : MemoryStream
+        {
+            private bool _started;
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                if (_started) await Task.Delay(Timeout.Infinite, cancellationToken);
+                _started = true;
+                return Encoding.UTF8.GetBytes(": waiting\n", buffer.Span);
+            }
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) });
+    }
+
+    [Theory]
+    [InlineData("openai")]
+    [InlineData("custom")]
+    public async Task AReplyThatStallsAfterItsHeadersTimesOut(string provider)
+    {
+        var settings = new MuesliSettings
+        {
+            MeetingSummaryProvider = provider, ResolvedOpenAIApiKey = "test-key", CustomLlmEndpoint = "http://localhost:1/v1/chat/completions", CustomLlmModel = "test"
+        };
+        using var http = new HttpClient(new StalledReply());
+        var generator = new MeetingSummaryTextGenerator(settings, http) { RequestTimeout = TimeSpan.FromMilliseconds(100) };
+        var request = new MeetingTextGenerationRequest("system", "user") { OnAnswerPreview = _ => Task.CompletedTask };
+        var error = await Assert.ThrowsAsync<SummaryProviderException>(() => generator.GenerateAsync(request, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Equal("timeout", error.SafeReason);
+
+        // Stopping is still a stop, not a timeout.
+        using var stop = new CancellationTokenSource(100);
+        var patient = new MeetingSummaryTextGenerator(settings, http);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => patient.GenerateAsync(request, stop.Token).WaitAsync(TimeSpan.FromSeconds(20)));
+    }
+
     [Fact]
     public void SummaryThinkingFollowsTheModelsLevelsAndDefaults()
     {

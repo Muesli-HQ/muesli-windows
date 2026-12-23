@@ -41,8 +41,12 @@ public interface IMeetingTextGenerator
 public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpClient? httpClient = null, LocalChatCapabilities? local = null)
     : IMeetingTextGenerator
 {
-    /// <summary>One request may think for minutes, but heartbeats must not hold a chat open indefinitely.</summary>
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(300) };
+    // HttpClient stops timing a streamed response once its headers arrive, so RequestTimeout is the limit.
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>One request may think for minutes, but a stalled reply or heartbeats must not hold a chat
+    /// open indefinitely. Covers the whole request, including reading the reply.</summary>
+    internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(300);
 
     private readonly HttpClient _http = httpClient ?? Http;
 
@@ -70,7 +74,7 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
     public async Task<IMeetingTextGenerator> PrepareForChatAsync(CancellationToken cancellationToken)
     {
         if (local is not null || !LocalChatToolTransport.SupportsProvider(Provider)) return this;
-        return new MeetingSummaryTextGenerator(settings, httpClient, await Guarded(() => LocalChatToolTransport.DetectAsync(settings, _http, cancellationToken), cancellationToken));
+        return new MeetingSummaryTextGenerator(settings, httpClient, await Guarded(token => LocalChatToolTransport.DetectAsync(settings, _http, token), cancellationToken)) { RequestTimeout = RequestTimeout };
     }
 
     public Task<string> GenerateAsync(MeetingTextGenerationRequest request, CancellationToken cancellationToken)
@@ -78,7 +82,7 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
         cancellationToken.ThrowIfCancellationRequested();
         if (!MeetingSummaryService.IsModelProvider(Provider)) throw new SummaryProviderException("no-model-provider");
         if (request.Images.Count > 0 && !ChatFileReader.SupportsImages(Provider)) throw ChatFileException.UnsupportedProvider();
-        return Guarded(() => GenerateCoreAsync(request, cancellationToken), cancellationToken);
+        return Guarded(token => GenerateCoreAsync(request, token), cancellationToken);
     }
 
     public async Task<string?> GenerateTitleAsync(MeetingTextGenerationRequest request, CancellationToken cancellationToken) =>
@@ -88,7 +92,7 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!SupportsNativeTools) throw new SummaryProviderException("unsupported-provider");
-        return Guarded(() => GenerateNativeCoreAsync(request, cancellationToken), cancellationToken);
+        return Guarded(token => GenerateNativeCoreAsync(request, token), cancellationToken);
     }
 
     private async Task<string> GenerateCoreAsync(MeetingTextGenerationRequest request, CancellationToken cancellationToken)
@@ -225,9 +229,11 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
     }
 
     /// <summary>Connection and sign-in failures surface as a safe reason, as every other provider call does.</summary>
-    private static async Task<T> Guarded<T>(Func<Task<T>> request, CancellationToken cancellationToken)
+    private async Task<T> Guarded<T>(Func<CancellationToken, Task<T>> request, CancellationToken cancellationToken)
     {
-        try { return await request(); }
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(RequestTimeout);
+        try { return await request(limit.Token); }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw new SummaryProviderException("timeout"); }
         catch (ChatGptAuthException) { throw new SummaryProviderException("not-signed-in"); }
         catch (HttpRequestException) { throw new SummaryProviderException("provider-error"); }
