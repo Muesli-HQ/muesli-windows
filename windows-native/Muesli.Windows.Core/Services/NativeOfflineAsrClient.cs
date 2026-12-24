@@ -16,6 +16,7 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 {
+    private const string DictationTitle = "Dictation";
     private static readonly SemaphoreSlim DownloadGate = new(1, 1);
     private readonly TranscriptionModelDefinition _model;
     private readonly SemaphoreSlim _recognizerGate = new(1, 1);
@@ -23,6 +24,10 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     private CohereTranscribe2Recognizer? _cohere2;
     private string _provider = "not initialized";
     private long _modelLoadMs;
+    private long _warmupMs;
+    // When Cohere Transcribe 2 last ran; null until its first inference after loading.
+    private long? _lastCohere2Run;
+    private readonly ShortSpeechCheck _shortSpeech = new();
     private bool _disposed;
 
     public NativeOfflineAsrClient(TranscriptionModelDefinition model)
@@ -135,6 +140,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 ThrowIfDisposed();
                 var reused = IsLoaded;
                 EnsureRecognizer();
+                WarmUpCohere2();
                 return new ModelOperationResult(
                     $"{_model.DisplayName} is ready on {_provider}.",
                     string.Join(
@@ -145,7 +151,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                         $"Provider: {_provider}",
                         $"Threads: {ThreadCount(_provider)}",
                         $"Model instance reused: {reused}",
-                        $"Initial model load ms: {_modelLoadMs}"));
+                        $"Initial model load ms: {_modelLoadMs}",
+                        $"Warm-up inference ms: {_warmupMs}"));
             });
         }
         finally
@@ -160,7 +167,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         {
             await using var stream = new MemoryStream(audioBytes);
             var samples = ReadMonoWavSamples(stream, out var durationMs);
-            return await TranscribeSamplesAsync("Dictation", samples, durationMs, "memory WAV");
+            return await TranscribeSamplesAsync(DictationTitle, samples, durationMs, "memory WAV");
         });
     }
 
@@ -213,6 +220,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 var segments = new List<TranscriptSegment>();
                 var timestampModes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var chunkCount = 0;
+                // Dictation is pasted as plain text, so only recordings and imports time their words.
+                var timeWords = title != DictationTitle;
                 var throttle = new ThrottledTranscriptionProgress(progress);
                 int length;
                 for (var offset = 0; offset < samples.Length; offset += length)
@@ -233,7 +242,9 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     }
 
                     var result = stream?.Result;
-                    var chunkText = (result is null ? _cohere2!.Transcribe(chunk) : result.Text)?.Trim() ?? "";
+                    var transcript = result is null ? TranscribeCohere2(chunk, timeWords) : null;
+                    var words = transcript?.Words;
+                    var chunkText = (transcript?.Text ?? result?.Text)?.Trim() ?? "";
                     if (!string.IsNullOrWhiteSpace(chunkText))
                     {
                         texts.Add(chunkText);
@@ -244,9 +255,9 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     var chunkSegmentation = ParakeetTimestampSegmenter.Build(
                         title,
                         chunkText,
-                        result?.Tokens,
-                        result?.Timestamps,
-                        result?.Durations,
+                        words?.Select(word => word.Text).ToArray() ?? result?.Tokens,
+                        words?.Select(word => word.Start).ToArray() ?? result?.Timestamps,
+                        words?.Select(word => word.Duration).ToArray() ?? result?.Durations,
                         chunkDurationMs);
                     timestampModes.Add(chunkSegmentation.Mode);
                     foreach (var segment in chunkSegmentation.Segments)
@@ -395,7 +406,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 FilePath("onnx/encoder_model_q4.onnx"),
                 FilePath("onnx/decoder_model_merged_q4.onnx"),
                 FilePath("tokenizer.json"),
-                TranscriptionLanguageSelection.Resolve(_model),
+                FilePath("alignment_tokenizer/tokenizer.json"),
                 ThreadCount(provider));
         }
         catch (Exception exception)
@@ -407,6 +418,38 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         _provider = provider;
         _modelLoadMs = started.ElapsedMilliseconds;
         ExecutionProviderService.RecordActive(role, provider, _model.Id, _modelLoadMs, null);
+        _shortSpeech.Prepare();
+    }
+
+    /// <summary>
+    /// The first inference after loading costs up to a second more than the next ones, and weights
+    /// Windows paged out while idle cost more again. Initialization runs when the model is selected
+    /// and when the dictation key goes down, so that cost is paid before the user is waiting.
+    /// </summary>
+    private void WarmUpCohere2()
+    {
+        if (_cohere2 is null ||
+            (_lastCohere2Run is { } last && Stopwatch.GetElapsedTime(last) < NativeParakeetClient.RefreshAfterIdle))
+        {
+            return;
+        }
+
+        var started = Stopwatch.StartNew();
+        _cohere2.Transcribe(WarmUpAudio(), ModelLanguageSupport.AutomaticCode);
+        _warmupMs = started.ElapsedMilliseconds;
+        _lastCohere2Run = Stopwatch.GetTimestamp();
+    }
+
+    private CohereTranscript TranscribeCohere2(float[] chunk, bool timeWords)
+    {
+        if (_shortSpeech.IsKnownToBeSilent(chunk))
+        {
+            return new CohereTranscript("", null);
+        }
+
+        var transcript = _cohere2!.Transcribe(chunk, TranscriptionLanguageSelection.Resolve(_model), timeWords);
+        _lastCohere2Run = Stopwatch.GetTimestamp();
+        return transcript;
     }
 
     /// <summary>
@@ -443,18 +486,22 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     /// </summary>
     private static void WarmUp(OfflineRecognizer recognizer)
     {
-        const int sampleRate = 16000;
-        var samples = new float[sampleRate / 2];
+        using var stream = recognizer.CreateStream();
+        stream.AcceptWaveform(16000, WarmUpAudio());
+        recognizer.Decode(stream);
+        _ = stream.Result.Text;
+    }
+
+    private static float[] WarmUpAudio()
+    {
+        var samples = new float[8000];
         var random = new Random(20260920);
         for (var i = 0; i < samples.Length; i++)
         {
             samples[i] = (float)((random.NextDouble() - 0.5) * 0.002);
         }
 
-        using var stream = recognizer.CreateStream();
-        stream.AcceptWaveform(sampleRate, samples);
-        recognizer.Decode(stream);
-        _ = stream.Result.Text;
+        return samples;
     }
 
     private OfflineRecognizerConfig BuildRecognizerConfig(string provider)
@@ -561,18 +608,27 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 }
                 catch (InvalidDataException)
                 {
-                    Directory.Delete(_model.ModelPath, recursive: true);
+                    // Replaced below.
                 }
-            }
-
-            if (Directory.Exists(_model.ModelPath))
-            {
-                Directory.Delete(_model.ModelPath, recursive: true);
             }
 
             // A stable folder so a paused or failed download resumes instead of starting over. It is
             // moved into place (pinned files) or deleted (archive) only after a verified install.
             var resumeRoot = _model.ResumePath;
+            if (Directory.Exists(_model.ModelPath))
+            {
+                if (_model.PinnedFileBaseUrl is not null && !Directory.Exists(resumeRoot))
+                {
+                    // The download checks what is already there, so only a missing or damaged file is
+                    // fetched again, not the whole model.
+                    await ModelFolderMove.MoveAsync(_model.ModelPath, resumeRoot, cancellationToken);
+                }
+                else
+                {
+                    Directory.Delete(_model.ModelPath, recursive: true);
+                }
+            }
+
             var stagingPath = Path.Combine(
                 TranscriptionModelCatalog.ModelCacheDirectory,
                 $".{_model.DirectoryName}.{Guid.NewGuid():N}.staging");
@@ -609,7 +665,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 }
 
                 PruneUnusedWhisperWeights(stagedModelPath);
-                Directory.Move(stagedModelPath, _model.ModelPath);
+                await ModelFolderMove.MoveAsync(stagedModelPath, _model.ModelPath, cancellationToken);
                 TryDeleteDirectory(resumeRoot);
                 await WriteVerificationStampAsync(verificationPath, cancellationToken);
                 progress?.Report(new ModelDownloadProgress($"{_model.DisplayName} verified", 1, 1));
@@ -880,6 +936,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         _recognizer = null;
         _cohere2?.Dispose();
         _cohere2 = null;
+        _lastCohere2Run = null;
     }
 
     private void ThrowIfDisposed()
@@ -896,6 +953,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 
         _disposed = true;
         ReleaseRecognizer();
+        _shortSpeech.Dispose();
         _recognizerGate.Dispose();
     }
 

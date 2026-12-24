@@ -79,10 +79,11 @@ public sealed class CpuCatalogInventoryTests
             }
         }
 
+        var preselected = Assert.Single(advertised, model => model.GetProperty("defaultForRoles").GetArrayLength() > 0);
         Assert.Equal(
             new[] { "dictation", "final-meeting-import" },
-            advertised[0].GetProperty("defaultForRoles").EnumerateArray().Select(item => item.GetString()).ToArray());
-        Assert.Equal(TranscriptionModelCatalog.DefaultModelId, advertised[0].GetProperty("id").GetString());
+            preselected.GetProperty("defaultForRoles").EnumerateArray().Select(item => item.GetString()).ToArray());
+        Assert.Equal(TranscriptionModelCatalog.RecommendedModelId, preselected.GetProperty("id").GetString());
     }
 
     [Fact]

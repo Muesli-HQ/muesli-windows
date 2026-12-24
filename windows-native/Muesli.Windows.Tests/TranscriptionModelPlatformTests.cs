@@ -62,6 +62,35 @@ public sealed class TranscriptionModelPlatformTests
     }
 
     [Fact]
+    public void ANewInstallStartsOnTheRecommendedModelForDictationAndMeetings()
+    {
+        using var directory = new TestDirectory();
+        var store = new SettingsStore(directory.File("settings.json"), new InMemorySecretStore());
+
+        store.Save(store.Load());
+        var settings = store.Load();
+
+        Assert.Equal(TranscriptionModelCatalog.RecommendedModelId, settings.DictationModelId);
+        Assert.Equal(TranscriptionModelCatalog.RecommendedModelId, settings.FinalMeetingModelId);
+    }
+
+    [Theory]
+    [InlineData("{\"SchemaVersion\":15,\"DictationModelId\":\"whisper-small-en\",\"FinalMeetingModelId\":\"parakeet-v3\"}", "whisper-small-en")]
+    [InlineData("{\"SchemaVersion\":15}", "parakeet-v3")]
+    [InlineData("{ damaged", "parakeet-v3")]
+    public void AnExistingProfileIsNeverMovedToTheRecommendedModel(string saved, string dictationModel)
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("settings.json");
+        File.WriteAllText(path, saved);
+
+        var settings = new SettingsStore(path, new InMemorySecretStore()).Load();
+
+        Assert.Equal(dictationModel, settings.DictationModelId);
+        Assert.Equal("parakeet-v3", settings.FinalMeetingModelId);
+    }
+
+    [Fact]
     public void EarlierWindowsProfilePreservesItsExplicitAsrEngineDuringRoleMigration()
     {
         using var directory = new TestDirectory();
@@ -284,6 +313,33 @@ public sealed class TranscriptionModelPlatformTests
         operations.DeleteFailure = null;
         await lifecycle.RetryAsync("qwen3-asr-0.6b-int8");
         Assert.Equal(TranscriptionModelStatus.Missing, lifecycle.Snapshot("qwen3-asr-0.6b-int8").Status);
+    }
+
+    [Theory]
+    // Whisper holds its language in the loaded recognizer; Cohere Transcribe 2 reads it every time.
+    [InlineData("whisper-tiny-multilingual", "whisper-tiny-multilingual", true)]
+    [InlineData("whisper-tiny-multilingual", "cohere-transcribe-2-nano-q4", false)]
+    [InlineData("cohere-transcribe-2-nano-q4", "cohere-transcribe-2-nano-q4", false)]
+    public async Task ALanguageChangeReloadsOnlyAModelThatWasLoadedWithTheOldOne(
+        string loaded, string changed, bool reloads)
+    {
+        TranscriptionLanguageSelection.Reset();
+        try
+        {
+            var factory = new FakeSessionFactory();
+            using var client = new NativeTranscriptionClient(TranscriptionModelCatalog.GetRequired(loaded), factory, _ => true);
+            await client.InitializeAsync();
+
+            TranscriptionLanguageSelection.Apply(new Dictionary<string, string> { [changed] = "de" });
+            await client.InitializeAsync();
+
+            Assert.Equal(reloads ? 2 : 1, factory.Sessions.Count);
+            Assert.Equal(reloads, factory.Sessions[0].Disposed);
+        }
+        finally
+        {
+            TranscriptionLanguageSelection.Reset();
+        }
     }
 
     private sealed class FakeSessionFactory : ITranscriptionModelSessionFactory

@@ -192,15 +192,11 @@ public sealed class DictationCoordinator : IDisposable
 
             var availableMemory = AvailablePhysicalMemory();
             _startAvailableMemory = availableMemory;
-            // An unreadable value never triggers the fallback, as before.
-            var freeMemory = availableMemory ?? ulong.MaxValue;
-            if (ShouldUseParakeetFallback(_transcriptionClient.SelectedModel.Kind,
-                TranscriptionLanguageSelection.Resolve(_transcriptionClient.SelectedModel), freeMemory,
-                TranscriptionModelReadiness.IsVerified(TranscriptionModelCatalog.GetRequired("parakeet-v3"))))
+            if (UsesParakeetFallback(availableMemory))
             {
                 await _transcriptionClient.SwitchModelAsync("parakeet-v3");
                 new AppLogService().Info(
-                    $"Dictation used Parakeet fallback for low memory. availableMiB={freeMemory / 1048576}; requested=cohere-transcribe-int8-en");
+                    $"Dictation used Parakeet fallback for low memory. availableMiB={DictationMemoryPolicy.Describe(availableMemory)}; requested=cohere-transcribe-int8-en");
             }
 
             // Held from capture start so the warm-up and any chunk decodes are boosted too.
@@ -548,6 +544,23 @@ public sealed class DictationCoordinator : IDisposable
     public Task SwitchModelAsync(string modelId, CancellationToken cancellationToken = default) =>
         _transcriptionClient.SwitchModelAsync(modelId, cancellationToken);
 
+    /// <summary>Switches to a model the user just selected, then loads and warms it.</summary>
+    public async Task PrepareModelAsync(string modelId)
+    {
+        await _transcriptionClient.SwitchModelAsync(modelId).ConfigureAwait(false);
+        // Dictation would use Parakeet instead, so loading this model now only takes memory it lacks.
+        if (UsesParakeetFallback(AvailablePhysicalMemory()))
+        {
+            return;
+        }
+
+        var timer = Stopwatch.StartNew();
+        // Windows may slow a window that lost focus, and the user is likely switching away to dictate.
+        using var boost = TranscriptionPerformance.Boost();
+        await _transcriptionClient.InitializeAsync().ConfigureAwait(false);
+        _log.Info($"Selected dictation model is warm. model={modelId}; elapsedMs={timer.ElapsedMilliseconds}");
+    }
+
     public async Task<ModelOperationResult> InitializeModelAsync()
     {
         var result = await _transcriptionClient.InitializeAsync();
@@ -654,6 +667,13 @@ public sealed class DictationCoordinator : IDisposable
     [System.Runtime.InteropServices.DllImport("kernel32.dll", ExactSpelling = true)]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx status);
+
+    // An unreadable value never triggers the fallback.
+    private bool UsesParakeetFallback(ulong? availableMemory) => ShouldUseParakeetFallback(
+        _transcriptionClient.SelectedModel.Kind,
+        TranscriptionLanguageSelection.Resolve(_transcriptionClient.SelectedModel),
+        availableMemory ?? ulong.MaxValue,
+        TranscriptionModelReadiness.IsVerified(TranscriptionModelCatalog.GetRequired("parakeet-v3")));
 
     // ponytail: English Cohere only; qualify other languages/models before extending this fallback.
     internal static bool ShouldUseParakeetFallback(

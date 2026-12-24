@@ -175,12 +175,21 @@ public sealed class NativeTranscriptionClient : IDisposable
         _sessionFactory = sessionFactory;
         _isReady = isReady ?? TranscriptionModelReadiness.IsVerified;
         // A language change must not leave a recognizer running with the old language; the next
-        // transcription rebuilds the session from the new selection.
-        _languageChanged = () => _reconfigurePending = true;
+        // transcription rebuilds the session from the new selection. Another model's language does
+        // not matter here, and Cohere Transcribe 2 reads its language on every transcription.
+        _languageChanged = () =>
+        {
+            if (_model.Kind != NativeAsrModelKind.CohereTranscribe2 &&
+                _sessionLanguage is { } loaded && loaded != TranscriptionLanguageSelection.Resolve(_model))
+            {
+                _reconfigurePending = true;
+            }
+        };
         TranscriptionLanguageSelection.Changed += _languageChanged;
     }
 
     private volatile bool _reconfigurePending;
+    private volatile string? _sessionLanguage;
 
     public string EngineId => $"native-sherpa-onnx/{_model.Kind.ToString().ToLowerInvariant()}";
     public string ModelId => _model.Id;
@@ -264,7 +273,12 @@ public sealed class NativeTranscriptionClient : IDisposable
                 _reconfigurePending = false;
             }
 
-            _session ??= _sessionFactory.Create(_model);
+            if (_session is null)
+            {
+                _sessionLanguage = TranscriptionLanguageSelection.Resolve(_model);
+                _session = _sessionFactory.Create(_model);
+            }
+
             return await operation(_session);
         }
         finally
@@ -277,6 +291,7 @@ public sealed class NativeTranscriptionClient : IDisposable
     {
         _session?.Dispose();
         _session = null;
+        _sessionLanguage = null;
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);

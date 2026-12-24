@@ -207,7 +207,11 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
 
         var ordered = new List<ModelFamilyCardItem>();
         var linger = TimeSpan.Zero;
-        foreach (var group in _models.Snapshots().GroupBy(snapshot => ModelFamilyCatalog.KeyFor(snapshot.Model)))
+        // The recommended model's family comes first; the rest keep the catalog's order.
+        var groups = _models.Snapshots()
+            .GroupBy(snapshot => ModelFamilyCatalog.KeyFor(snapshot.Model))
+            .OrderBy(group => group.Any(snapshot => snapshot.Model.Id == TranscriptionModelCatalog.RecommendedModelId) ? 0 : 1);
+        foreach (var group in groups)
         {
             if (!_families.TryGetValue(group.Key, out var family))
             {
@@ -220,6 +224,8 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
                 activeId,
                 settings.DictationModelId,
                 settings.FinalMeetingModelId,
+                // Meetings load their model when a recording starts.
+                RoleIndex == 0 ? _models.Preparation : null,
                 reset);
             if (familyLinger > linger) linger = familyLinger;
             ordered.Add(family);
@@ -306,7 +312,7 @@ internal static class ModelFamilyCatalog
             "NVIDIA",
             "",
             "The most responsive choices for everyday dictation, with multilingual and English-only options.",
-            "Recommended: Unified",
+            "Default: Unified",
             "parakeet-unified-en-int8",
             "nvidia-logo"),
         "whisper" => new ModelFamilyDescriptor(
@@ -326,8 +332,8 @@ internal static class ModelFamilyCatalog
             "Cohere",
             "",
             "Punctuated multilingual transcription. Nano is smaller, uses less memory and can detect the language.",
-            "",
-            first.Id,
+            "Recommended: Nano",
+            TranscriptionModelCatalog.RecommendedModelId,
             "cohere-logo"),
         _ => new ModelFamilyDescriptor(key, first.DisplayName, "Local model", "", "", "", first.Id, "")
     };
@@ -421,6 +427,7 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
         string? activeId,
         string? dictationModelId,
         string? meetingModelId,
+        ModelPreparation? preparation,
         bool resetSelection)
     {
         var linger = TimeSpan.Zero;
@@ -438,7 +445,8 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
                 isActive: Matches(snapshot.Model.Id, activeId) &&
                           snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected,
                 isSelectedForDictation: Matches(snapshot.Model.Id, dictationModelId),
-                isSelectedForMeetings: Matches(snapshot.Model.Id, meetingModelId));
+                isSelectedForMeetings: Matches(snapshot.Model.Id, meetingModelId),
+                Matches(snapshot.Model.Id, preparation?.ModelId) ? preparation : null);
             if (variantLinger > linger) linger = variantLinger;
             rebuilt.Add(variant);
         }
@@ -545,6 +553,7 @@ public sealed partial class ModelVariantItem : ObservableObject
 
     // A completed download keeps its full bar for a moment, as on macOS.
     internal static readonly TimeSpan CompletionLinger = TimeSpan.FromSeconds(1.5);
+    private ModelPreparation? _preparation;
     private ModelDownloadSnapshot? _completedDownload;
     private long _completedAt;
 
@@ -616,7 +625,9 @@ public sealed partial class ModelVariantItem : ObservableObject
 
     public bool HasActions => CanSetActive || CanPrepare || CanPause || CanDelete;
 
-    public bool ShowActiveChip => IsActive;
+    /// <summary>The active dictation model is loading and running once, so the first dictation is fast.</summary>
+    public bool ShowPreparingChip => IsActive && _preparation?.State == ModelPreparationState.Preparing;
+    public bool ShowActiveChip => IsActive && !ShowPreparingChip;
     public bool ShowDownloadedChip =>
         !IsActive && !IsBusy && Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
     public bool ShowUnavailableChip =>
@@ -624,11 +635,13 @@ public sealed partial class ModelVariantItem : ObservableObject
 
     public string StatusChipLabel => ShowUnavailableChip
         ? "Unavailable"
-        : ShowActiveChip
-            ? "Active"
-            : ShowDownloadedChip
-                ? "Downloaded"
-                : "";
+        : ShowPreparingChip
+            ? "Warming up…"
+            : ShowActiveChip
+                ? "Active"
+                : ShowDownloadedChip
+                    ? "Downloaded"
+                    : "";
 
     /// <summary>
     /// Why an action the card does not offer is missing. Every branch is derived from the real
@@ -640,6 +653,8 @@ public sealed partial class ModelVariantItem : ObservableObject
         TranscriptionModelStatus.RuntimeUnavailable =>
             "The on-device speech runtime is not available on this PC, so no model can be downloaded, verified, or deleted. " +
             StatusText,
+        _ when IsActive && _preparation?.State == ModelPreparationState.Failed =>
+            $"{DisplayName} could not be loaded. The next dictation tries again. If it still fails, choose another model, then delete this one and download it again.",
         _ when IsSelectedForAnyRole && HasFilesOnDisk && !CanDelete && !IsBusy =>
             $"In use for {SelectedRoleLabel}, so it can't be deleted. Choose another model for that first.",
         _ => ""
@@ -672,7 +687,8 @@ public sealed partial class ModelVariantItem : ObservableObject
         TranscriptionModelSnapshot snapshot,
         bool isActive,
         bool isSelectedForDictation,
-        bool isSelectedForMeetings)
+        bool isSelectedForMeetings,
+        ModelPreparation? preparation)
     {
         var finishedDownload = IsBusy && Download is not null &&
                                snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
@@ -694,6 +710,7 @@ public sealed partial class ModelVariantItem : ObservableObject
         IsSelectedForDictation = isSelectedForDictation;
         IsSelectedForMeetings = isSelectedForMeetings;
         IsBusy = snapshot.IsBusy;
+        _preparation = preparation;
         Download = snapshot.Download;
         IsPaused = !snapshot.IsBusy && snapshot.Download?.Phase == ModelDownloadPhase.Paused &&
                    snapshot.Status == TranscriptionModelStatus.Missing;

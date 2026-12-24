@@ -231,6 +231,11 @@
                                                         <TextBlock Text="Active" Style="{StaticResource MuesliSuccessBadgeTextStyle}" />
                                                     </Border>
                                                     <Border Style="{StaticResource ModelStatusChipStyle}"
+                                                            AutomationProperties.AutomationId="ModelPreparingChip"
+                                                            Visibility="{Binding SelectedVariant.ShowPreparingChip, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                        <TextBlock Text="Warming up…" Style="{StaticResource MuesliBadgeTextStyle}" />
+                                                    </Border>
+                                                    <Border Style="{StaticResource ModelStatusChipStyle}"
                                                             Visibility="{Binding SelectedVariant.ShowDownloadedChip, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                         <TextBlock Text="Downloaded" Style="{StaticResource MuesliBadgeTextStyle}" />
                                                     </Border>

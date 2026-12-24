@@ -7,6 +7,9 @@ using Microsoft.ML.OnnxRuntime;
 
 namespace Muesli.Windows.Services;
 
+/// <param name="Words">The text's words with their times; null when not asked for or not found.</param>
+internal sealed record CohereTranscript(string Text, IReadOnlyList<TimedWord>? Words);
+
 /// <summary>
 /// Runs Cohere Transcribe 2 Nano on the CPU through the ONNX Runtime library the app already ships.
 /// No released sherpa-onnx build can load this model (support was merged after 2.0.4), so the
@@ -37,14 +40,15 @@ internal sealed class CohereTranscribe2Recognizer : IDisposable
     private readonly InferenceSession _decoder;
     private readonly RunOptions _runOptions;
     private readonly string[] _tokens;
-    private readonly long[] _prompt;
     private readonly long _endOfText;
+    private readonly Lazy<CohereWordAligner> _aligner;
 
     public CohereTranscribe2Recognizer(
-        string encoderPath, string decoderPath, string tokenizerPath, string language, int threads)
+        string encoderPath, string decoderPath, string tokenizerPath, string alignmentTokenizerPath, int threads)
     {
         _tokens = ReadTokens(tokenizerPath);
-        _prompt = BuildPrompt(_tokens, language);
+        // Dictation never needs it, so it is read for the first recording that wants word times.
+        _aligner = new Lazy<CohereWordAligner>(() => new CohereWordAligner(alignmentTokenizerPath));
         _endOfText = TokenId(_tokens, "<|endoftext|>");
 
         // Before any ONNX Runtime object exists, including in a field initializer.
@@ -52,43 +56,64 @@ internal sealed class CohereTranscribe2Recognizer : IDisposable
         _runOptions = new RunOptions();
         // No execution provider is appended, so every node runs on ONNX Runtime's CPU provider.
         using var options = new SessionOptions { IntraOpNumThreads = threads, InterOpNumThreads = 1 };
-        _encoder = new InferenceSession(encoderPath, options);
+        // Loaded side by side: the encoder takes seconds, and the decoder fits inside that time.
+        var decoder = Task.Run(() => new InferenceSession(decoderPath, options));
         try
         {
-            _decoder = new InferenceSession(decoderPath, options);
+            _encoder = new InferenceSession(encoderPath, options);
+            _decoder = decoder.GetAwaiter().GetResult();
         }
         catch
         {
-            _encoder.Dispose();
+            _encoder?.Dispose();
+            // Never leave a load running: it still uses the options disposed on the way out.
+            ((IAsyncResult)decoder).AsyncWaitHandle.WaitOne();
+            if (decoder.IsCompletedSuccessfully)
+            {
+                decoder.Result.Dispose();
+            }
+
+            _runOptions.Dispose();
             throw;
         }
     }
 
     /// <summary>
     /// Transcribes one chunk of 16 kHz mono audio, at most the model's 35 seconds. Digital silence
-    /// returns an empty string.
+    /// returns an empty string. The language is part of the prompt, so changing it needs no reload.
     /// </summary>
-    public string Transcribe(ReadOnlySpan<float> samples)
+    public CohereTranscript Transcribe(ReadOnlySpan<float> samples, string language, bool timeWords = false)
     {
+        var prompt = BuildPrompt(_tokens, language);
         var features = NemoLogMelFeatures.Compute(samples, out var frames);
         // Like upstream: the decoder can invent a sentence for digital silence, whose normalized
         // features stay near zero while any real recording peaks above 3.
         if (frames < MinimumFrames || TensorPrimitives.MaxMagnitude<float>(features) is < 1f and > -1f)
         {
-            return "";
+            return new CohereTranscript("", null);
         }
 
         using var input = OrtValue.CreateTensorValueFromMemory(features, [1, frames, NemoLogMelFeatures.MelBins]);
-        // Only this output is requested, so the model's word-timing branches are not computed.
-        using var encoded = _encoder.Run(_runOptions, ["input_features"], [input], ["last_hidden_state"]);
-        return DecodeText(_tokens, Generate(encoded[0], frames));
+        // The model computes only the outputs asked for, so the word-timing branch costs dictation nothing.
+        string[] outputs = timeWords ? ["last_hidden_state", "word_timestamp_logits"] : ["last_hidden_state"];
+        using var encoded = _encoder.Run(_runOptions, ["input_features"], [input], outputs);
+        var ids = Generate(encoded[0], prompt, frames);
+        var text = DecodeText(_tokens, ids);
+        if (!timeWords || text.Length == 0)
+        {
+            return new CohereTranscript(text, null);
+        }
+
+        var words = SplitWords(_tokens, ids, wordPerToken: IsMostlyChineseOrJapanese(text));
+        var labelCount = (int)encoded[1].GetTensorTypeAndShape().Shape[^1];
+        return new CohereTranscript(text, _aligner.Value.Align(words, encoded[1].GetTensorDataAsSpan<float>(), labelCount));
     }
 
-    private List<int> Generate(OrtValue encoded, int frames)
+    private List<int> Generate(OrtValue encoded, long[] prompt, int frames)
     {
         var budget = Math.Max(MinimumTokenBudget, frames * MaximumTokensPerSecond / 100);
         var result = new List<int>();
-        var input = _prompt;
+        var input = prompt;
         using var emptyDecoder = OrtValue.CreateTensorValueFromMemory(Array.Empty<float>(), [1, 4, 0, 128]);
         using var emptyEncoder = OrtValue.CreateTensorValueFromMemory(Array.Empty<float>(), [1, 8, 0, 128]);
 
@@ -176,9 +201,18 @@ internal sealed class CohereTranscribe2Recognizer : IDisposable
     /// Joins pieces into text. A character outside the vocabulary arrives as several single-byte
     /// pieces such as &lt;0xE4&gt;, so the bytes are collected before they are read as UTF-8.
     /// </summary>
-    internal static string DecodeText(string[] tokens, IEnumerable<int> ids)
+    internal static string DecodeText(string[] tokens, IEnumerable<int> ids) =>
+        string.Concat(SplitWords(tokens, ids, wordPerToken: false)).Trim();
+
+    /// <summary>
+    /// The words of the text, each with the space before it. Chinese and Japanese have no spaces, so
+    /// there every piece is a word of its own.
+    /// </summary>
+    internal static List<string> SplitWords(string[] tokens, IEnumerable<int> ids, bool wordPerToken)
     {
+        var words = new List<string>();
         var bytes = new List<byte>();
+        var afterByte = false;
         foreach (var id in ids)
         {
             var piece = tokens[id];
@@ -187,18 +221,42 @@ internal sealed class CohereTranscribe2Recognizer : IDisposable
                 continue;
             }
 
-            if (piece.Length == 6 && piece.StartsWith("<0x", StringComparison.Ordinal) && piece[5] == '>' &&
-                byte.TryParse(piece.AsSpan(3, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value))
+            byte value = 0;
+            var isByte = piece.Length == 6 && piece.StartsWith("<0x", StringComparison.Ordinal) && piece[5] == '>' &&
+                byte.TryParse(piece.AsSpan(3, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
+            if (piece[0] == '\u2581' || (wordPerToken && !(isByte && afterByte)))
             {
-                bytes.Add(value);
+                EndWord();
             }
-            else
-            {
-                bytes.AddRange(Encoding.UTF8.GetBytes(piece));
-            }
+
+            afterByte = isByte;
+            bytes.AddRange(isByte ? [value] : Encoding.UTF8.GetBytes(piece));
         }
 
-        return Encoding.UTF8.GetString(bytes.ToArray()).Replace('\u2581', ' ').Trim();
+        EndWord();
+        return words;
+
+        void EndWord()
+        {
+            if (bytes.Count > 0)
+            {
+                words.Add(Encoding.UTF8.GetString(bytes.ToArray()).Replace('\u2581', ' '));
+                bytes.Clear();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether most letters are Chinese characters or kana. With automatic detection the model never
+    /// says which language it heard, so the text decides, as in Cohere's own processor.
+    /// </summary>
+    internal static bool IsMostlyChineseOrJapanese(string text)
+    {
+        var letters = text.EnumerateRunes().Where(Rune.IsLetter).ToArray();
+        return 2 * letters.Count(rune => rune.Value is
+            (>= 0x4E00 and <= 0x9FFF) or (>= 0x3400 and <= 0x4DBF) or (>= 0x20000 and <= 0x2CEAF) or
+            (>= 0xF900 and <= 0xFAFF) or (>= 0x2F800 and <= 0x2FA1F) or (>= 0x3040 and <= 0x30FF) or
+            (>= 0x31F0 and <= 0x31FF) or (>= 0xFF66 and <= 0xFF9F)) > letters.Length;
     }
 
     public void Dispose()

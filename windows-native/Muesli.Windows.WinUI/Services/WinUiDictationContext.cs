@@ -20,6 +20,9 @@ public sealed class WinUiDictationContext : IDisposable
     private readonly DictationHotkeyStateMachine _hotkeyState = new();
     private readonly DictationAudioQuieting _quieting;
     private readonly Func<bool> _meetingActive;
+    private readonly SelectedModelPreparer _modelPreparer;
+    // The local model and language the last settings asked for; null while a hosted provider dictates.
+    private string? _wantedModel;
     private CancellationTokenSource? _timerCancellation;
     private CancellationTokenSource? _operationCancellation;
     private IntPtr _pasteTarget;
@@ -66,6 +69,13 @@ public sealed class WinUiDictationContext : IDisposable
         // Off the stop path: transcription starts at once while media resumes beside it.
         _coordinator.CaptureEnded += () => _ = Task.Run(_quieting.RestoreAsync);
         _coordinator.LevelChanged += OnRecordingLevelChanged;
+        _modelPreparer = new SelectedModelPreparer(
+            _coordinator.PrepareModelAsync,
+            () => _delivering || _coordinator.IsRecording || _coordinator.IsBusy || _coordinator.IsTranscribing,
+            (modelId, exception) => _log.Error($"The selected dictation model could not be prepared. model={modelId}", exception));
+        _modelPreparer.Changed += preparation => ModelPreparationChanged?.Invoke(preparation);
+        // The model selected at launch is loaded by PrepareMicrophone, away from start-up.
+        _wantedModel = WantedModel(current);
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
         _paste = new ActiveAppPasteService(
@@ -76,6 +86,9 @@ public sealed class WinUiDictationContext : IDisposable
     }
 
     public event EventHandler? Changed;
+
+    /// <summary>The selected dictation model started loading, is warm, or failed. Raised on a background thread.</summary>
+    public event Action<ModelPreparation>? ModelPreparationChanged;
 
     /// <summary>A dictation is starting; anything still watching the previous one should stop.</summary>
     public event Action? DictationStarting;
@@ -291,7 +304,43 @@ public sealed class WinUiDictationContext : IDisposable
         RaiseChanged();
     }
 
-    private void OnSettingsChanged(object? sender, MuesliSettings settings) => ApplyGestureEnabled(settings);
+    private void OnSettingsChanged(object? sender, MuesliSettings settings)
+    {
+        ApplyGestureEnabled(settings);
+        // Every page that can change the model saves settings, so this covers all of them.
+        var wanted = WantedModel(settings);
+        if (Interlocked.Exchange(ref _wantedModel, wanted) != wanted && wanted is not null)
+        {
+            PrepareSelectedModel(settings);
+        }
+    }
+
+    /// <summary>The selected model may have finished downloading; warm it if nothing has yet.</summary>
+    public void OnModelFilesChanged(string modelId)
+    {
+        var settings = _settings.Load();
+        if (modelId.Equals(settings.DictationModelId, StringComparison.OrdinalIgnoreCase) &&
+            _modelPreparer.Current?.ModelId != settings.DictationModelId &&
+            WantedModel(settings) is not null)
+        {
+            PrepareSelectedModel(settings);
+        }
+    }
+
+    private void PrepareSelectedModel(MuesliSettings settings)
+    {
+        // A model that is not downloaded yet is warmed by OnModelFilesChanged once it is.
+        if (Volatile.Read(ref _disposed) == 0 &&
+            TranscriptionModelReadiness.IsVerified(TranscriptionModelCatalog.Get(settings.DictationModelId)))
+        {
+            _modelPreparer.Request(settings.DictationModelId);
+        }
+    }
+
+    private static string? WantedModel(MuesliSettings settings) =>
+        DictationProviders.Normalize(settings.DictationProvider) == DictationProviders.Local
+            ? $"{settings.DictationModelId}|{TranscriptionLanguageSelection.Resolve(TranscriptionModelCatalog.Get(settings.DictationModelId))}"
+            : null;
 
     /// <summary>
     /// Lets every key reach the app while a window records a new shortcut, so pressing the current
@@ -412,6 +461,7 @@ public sealed class WinUiDictationContext : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _settings.Changed -= OnSettingsChanged;
+        _modelPreparer.Dispose();
         StopTimers();
         // Quitting mid-dictation must not leave the user's speakers muted or their music paused.
         try { Task.Run(_quieting.RestoreAsync).Wait(TimeSpan.FromSeconds(2)); }
@@ -756,6 +806,7 @@ public sealed class WinUiDictationContext : IDisposable
             latency = stop.Latency;
             var result = stop.Transcription;
             audioDurationMs = result.DurationMs;
+            if (_hostedSession is null && !string.IsNullOrWhiteSpace(result.Text)) _modelPreparer.ReportWorking(_coordinator.ModelId);
             asrPath = result.Diagnostic?.Split('\n')[0].TrimEnd('\r') ?? "";
             if (!asrPath.StartsWith("ASR during capture:", StringComparison.Ordinal) &&
                 !asrPath.StartsWith("Rolling fallback:", StringComparison.Ordinal))
@@ -1010,7 +1061,12 @@ public sealed class WinUiDictationContext : IDisposable
         _timerCancellation = null;
     }
 
-    private void RaiseChanged() => _dispatcher.TryEnqueue(() => Changed?.Invoke(this, EventArgs.Empty));
+    private void RaiseChanged()
+    {
+        // A model selected during a dictation is prepared once that dictation is over.
+        _modelPreparer.Resume();
+        _dispatcher.TryEnqueue(() => Changed?.Invoke(this, EventArgs.Empty));
+    }
 
     // Raised on the audio thread, once per capture buffer. Subscribers must be thread-safe and cheap;
     // marshalling every buffer to the UI thread flooded the dispatcher during dictation.

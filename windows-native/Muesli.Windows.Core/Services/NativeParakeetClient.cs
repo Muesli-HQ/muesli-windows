@@ -53,7 +53,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
     // Windows trims an idle process's working set when other apps need memory, so a resident
     // model can still start cold. Past this idle time, InitializeAsync (run on hotkey-down) decodes
     // half a second of silence to fault the weights back in while the user is still speaking.
-    private static readonly TimeSpan RefreshAfterIdle = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan RefreshAfterIdle = TimeSpan.FromMinutes(5);
     private bool _disposed;
 
     public static string ModelCacheDirectory =>
@@ -837,7 +837,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
                 {
                     Directory.Delete(ModelPath, recursive: true);
                 }
-                Directory.Move(stagedModelPath, ModelPath);
+                await ModelFolderMove.MoveAsync(stagedModelPath, ModelPath, cancellationToken);
 
                 await VerifyModelFilesAsync(progress, cancellationToken, force: true);
                 _verificationSource = "full SHA-256 verification after download";

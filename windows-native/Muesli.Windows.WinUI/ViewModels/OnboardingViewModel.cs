@@ -161,9 +161,9 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
         DictationModels = TranscriptionModelCatalog.Models;
         MeetingModels = TranscriptionModelCatalog.Models;
-        RecommendedModelChoice = new OnboardingModelChoice(TranscriptionModelCatalog.GetRequired(TranscriptionModelCatalog.DefaultModelId), isRecommended: true);
+        RecommendedModelChoice = new OnboardingModelChoice(TranscriptionModelCatalog.GetRequired(TranscriptionModelCatalog.RecommendedModelId), isRecommended: true);
         OtherModelChoices = TranscriptionModelCatalog.Models
-            .Where(model => !model.Id.Equals(TranscriptionModelCatalog.DefaultModelId, StringComparison.OrdinalIgnoreCase))
+            .Where(model => !model.Id.Equals(TranscriptionModelCatalog.RecommendedModelId, StringComparison.OrdinalIgnoreCase))
             .Select(model => new OnboardingModelChoice(model, isRecommended: false))
             .ToList();
         LiveModels = [OnboardingLiveChoice.Off, .. StreamingModelCatalog.Models.Select(model => new OnboardingLiveChoice(model.Id, model.PickerLabel))];

@@ -53,6 +53,109 @@ public sealed class CohereTranscribe2Tests
     }
 
     [Fact]
+    public void Words_keep_their_spaces_and_split_into_pieces_only_without_spaces()
+    {
+        string[] tokens = ["▁Hello", ",", "▁", "<0xE4>", "<0xBD>", "<0xA0>", "<|en|>", "lo"];
+        int[] ids = [6, 0, 1, 2, 3, 4, 5, 7];
+
+        Assert.Equal([" Hello,", " 你lo"], CohereTranscribe2Recognizer.SplitWords(tokens, ids, wordPerToken: false));
+        Assert.Equal([" Hello", ",", " ", "你", "lo"], CohereTranscribe2Recognizer.SplitWords(tokens, ids, wordPerToken: true));
+    }
+
+    [Theory]
+    [InlineData("これはテストです。", true)]
+    [InlineData("我用 iPhone 打电话。", false)]
+    [InlineData("我用手机打电话给你 OK", true)]
+    [InlineData("안녕하세요", false)]
+    [InlineData("Hello", false)]
+    [InlineData("123.", false)]
+    public void Only_chinese_and_japanese_are_timed_piece_by_piece(string text, bool expected)
+    {
+        Assert.Equal(expected, CohereTranscribe2Recognizer.IsMostlyChineseOrJapanese(text));
+    }
+
+    [Theory]
+    [InlineData(" It’s,", "its")]
+    [InlineData(" 3.5%", "3.5")]
+    [InlineData(" U.S.", "us")]
+    [InlineData(" Straße", "strasse")]
+    [InlineData(" λόγος;", "λόγοσ")]
+    [InlineData(" ﬁne", "fine")]
+    [InlineData(" —", "")]
+    public void Words_are_normalized_like_the_alignment_tokenizer(string word, string expected)
+    {
+        Assert.Equal(expected, CohereWordAligner.Normalize(word));
+    }
+
+    [Fact]
+    public void Words_are_timed_where_their_labels_score_and_punctuation_joins_its_neighbour()
+    {
+        using var directory = new TestDirectory();
+        var tokenizer = directory.File("tokenizer.json");
+        File.WriteAllText(tokenizer, """
+            {"model":{"vocab":{"<0xC3>":0,"<0xA9>":1,"a":2,"b":3,"▁a":4,"never":5,"▁":6},"merges":[["▁","a"]]}}
+            """);
+        var aligner = new CohereWordAligner(tokenizer);
+        Assert.Equal([4, 3], aligner.Labels(" A-b"));
+        Assert.Equal([6, 0, 1], aligner.Labels("é"));
+
+        // Label 5 outscores everything in every frame, as unused tokens do in the real model.
+        var scores = Scores(10, 7, (2, 4), (3, 3), (7, 0), (8, 1));
+        var words = aligner.Align([" —", " a", "b", ",", " é"], scores, 7);
+
+        Assert.NotNull(words);
+        Assert.Equal([" — a", "b,", " é"], words.Select(word => word.Text));
+        Assert.Equal([0.16f, 0.24f, 0.56f], words.Select(word => word.Start), (a, b) => Math.Abs(a - b) < 0.001f);
+        Assert.Equal([0.08f, 0.08f, 0.16f], words.Select(word => word.Duration), (a, b) => Math.Abs(a - b) < 0.001f);
+
+        Assert.Null(aligner.Align([" —"], scores, 7));
+        Assert.Null(aligner.Align([.. Enumerable.Repeat(" a", 30)], scores, 7));
+    }
+
+    [Fact]
+    public void Labels_stay_in_order_and_a_repeated_label_needs_a_gap()
+    {
+        const int labels = 3;
+        var scores = Scores(6, labels, (1, 0), (2, 0), (4, 0), (5, 1));
+
+        Assert.Equal([(1, 2), (4, 4), (5, 5)], CohereWordAligner.PlaceLabels([0, 0, 1], scores, labels)!);
+        // Three equal labels need five frames; four hold them only when each frame is counted twice.
+        Assert.Null(CohereWordAligner.PlaceLabels([0, 0, 0], scores.AsSpan(0, 4 * labels), labels));
+        Assert.NotNull(CohereWordAligner.PlaceLabels([0, 0, 0], scores.AsSpan(0, 4 * labels), labels, split: 2));
+        Assert.Null(CohereWordAligner.PlaceLabels([], scores, labels));
+    }
+
+    [Fact]
+    public void A_label_stranded_in_the_silence_does_not_stretch_its_word()
+    {
+        Assert.Equal((96, 97), CohereWordAligner.WithoutStrayLabels([(70, 70), (96, 97)], 6));
+        Assert.Equal((10, 13), CohereWordAligner.WithoutStrayLabels([(10, 10), (12, 13), (40, 40)], 6));
+        Assert.Equal((10, 17), CohereWordAligner.WithoutStrayLabels([(10, 10), (17, 17)], 6));
+        Assert.Equal((5, 5), CohereWordAligner.WithoutStrayLabels([(5, 5)], 6));
+    }
+
+    /// <summary>Frames where the blank (the last label) wins except at the given places.</summary>
+    private static float[] Scores(int frames, int labels, params (int Frame, int Label)[] spoken)
+    {
+        var scores = Enumerable.Repeat(-20f, frames * labels).ToArray();
+        for (var frame = 0; frame < frames; frame++)
+        {
+            scores[frame * labels + labels - 1] = spoken.Any(item => item.Frame == frame) ? -10 : 0;
+            if (labels > 5)
+            {
+                scores[frame * labels + 5] = 50;
+            }
+        }
+
+        foreach (var (frame, label) in spoken)
+        {
+            scores[frame * labels + label] = 0;
+        }
+
+        return scores;
+    }
+
+    [Fact]
     public void Features_put_a_tone_in_the_matching_mel_bin()
     {
         // 1 kHz for the second half only, so per-bin normalization keeps the contrast over time.
@@ -104,13 +207,55 @@ public sealed class CohereTranscribe2Tests
             Environment.GetEnvironmentVariable("MUESLI_COHERE2_FIXTURES")!, "audio", "en_us-1671__row_000110.wav");
         using var client = new NativeOfflineAsrClient(Model);
 
+        // Selecting the model loads it and runs it once; a second call finds it warm already.
+        var warmed = await client.InitializeAsync();
+        Assert.Matches(@"Warm-up inference ms: [1-9]\d*", warmed.Diagnostic);
+        Assert.Contains("Model instance reused: True", (await client.InitializeAsync()).Diagnostic, StringComparison.Ordinal);
+
         var first = await client.TranscribeAsync(await File.ReadAllBytesAsync(clip));
         var second = await client.TranscribeFileAsync("Import", clip);
 
         Assert.Contains("FBI", first.Text, StringComparison.Ordinal);
         Assert.Contains("Backend: cpu", first.Diagnostic, StringComparison.Ordinal);
         Assert.Contains("Model instance reused: True", second.Diagnostic, StringComparison.Ordinal);
-        Assert.NotEmpty(second.Segments);
+
+        // A recording's sentence starts with its first word (0.47 s in Cohere's reference), not at zero.
+        Assert.Contains("token-aligned", second.Diagnostic, StringComparison.Ordinal);
+        Assert.InRange(second.Segments![0].StartMs, 370, 570);
+        Assert.Equal(first.Text, string.Join(" ", second.Segments!.Select(segment => segment.Text)));
+        Assert.DoesNotContain("token-aligned", first.Diagnostic, StringComparison.Ordinal);
+    }
+
+    /// <summary>Set MUESLI_SILERO_VAD to the folder holding silero_vad.onnx, as well as the clips above.</summary>
+    [QualificationFact("MUESLI_SILERO_VAD")]
+    public void Key_clicks_are_silent_and_a_quiet_word_is_not()
+    {
+        using var detector = ShortSpeechCheck.Load(
+            Path.Combine(Environment.GetEnvironmentVariable("MUESLI_SILERO_VAD")!, "silero_vad.onnx"));
+        var random = new Random(1);
+        var clicks = new float[8_000];
+        for (var i = 0; i < clicks.Length; i++)
+        {
+            clicks[i] = (float)((random.NextDouble() * 2 - 1) * (i % 3_200 < 160 ? 0.3 : 0.0003));
+        }
+
+        using var reader = new NAudio.Wave.WaveFileReader(Path.Combine(
+            Environment.GetEnvironmentVariable("MUESLI_COHERE2_FIXTURES")!, "audio", "en_us-1671__row_000110.wav"));
+        var speech = new float[reader.SampleCount];
+        _ = NAudio.Wave.WaveExtensionMethods.ToSampleProvider(reader).Read(speech, 0, speech.Length);
+        var word = speech.AsSpan(32_000, 16_000).ToArray().Select(sample => sample * 0.01f).ToArray();
+
+        Assert.False(ShortSpeechCheck.HasSpeech(detector, clicks));
+        Assert.True(ShortSpeechCheck.HasSpeech(detector, word));
+        Assert.False(ShortSpeechCheck.HasSpeech(detector, new float[8_000]));
+    }
+
+    [Fact]
+    public void Audio_is_transcribed_whenever_the_speech_check_is_not_ready()
+    {
+        using var check = new ShortSpeechCheck();
+
+        Assert.False(check.IsKnownToBeSilent(new float[8_000]));
     }
 
     private static byte[] SilentWav()

@@ -74,7 +74,14 @@ public sealed record TranscriptionModelDefinition(
 
 public static class TranscriptionModelCatalog
 {
+    /// <summary>
+    /// Stands in for a saved model id that is missing or no longer exists. New installs start on
+    /// <see cref="RecommendedModelId"/> instead; changing this would move existing users.
+    /// </summary>
     public const string DefaultModelId = "parakeet-v3";
+
+    /// <summary>The model offered first in setup and selected on a new install.</summary>
+    public const string RecommendedModelId = "cohere-transcribe-2-nano-q4";
 
     public static string ModelCacheDirectory =>
         Environment.GetEnvironmentVariable("MUESLI_NATIVE_ASR_CACHE") ??
@@ -85,7 +92,7 @@ public static class TranscriptionModelCatalog
         new(
             DefaultModelId,
             "Parakeet v3",
-            "Fast multilingual transcription with token timestamps. Recommended for everyday dictation and meetings.",
+            "Fast multilingual transcription in 25 European languages, with token timestamps.",
             "25 European languages · automatic",
             "~600 MB",
             NativeAsrModelKind.Parakeet,
@@ -103,7 +110,7 @@ public static class TranscriptionModelCatalog
         new(
             "parakeet-unified-en-int8",
             "Parakeet Unified English INT8",
-            "Newest Parakeet architecture for accurate English dictation, matching the current macOS recommendation.",
+            "Newest Parakeet architecture for accurate English dictation.",
             "English",
             "478 MB download · ~633 MB installed",
             NativeAsrModelKind.ParakeetTransducer,
@@ -293,11 +300,11 @@ public static class TranscriptionModelCatalog
             },
             "en"),
         new(
-            "cohere-transcribe-2-nano-q4",
+            RecommendedModelId,
             "Cohere Transcribe 2 Nano",
-            "Punctuated transcription in 14 languages, with automatic language detection and much lower memory use than Cohere Transcribe.",
+            "Fast, punctuated transcription in 14 languages, with automatic language detection and word timestamps. Recommended for everyday dictation and meetings.",
             "14 languages · automatic",
-            "~546 MB",
+            "547 MB download · ~547 MB installed",
             NativeAsrModelKind.CohereTranscribe2,
             "cohere-transcribe-2.0-nano-q4",
             // This export is published as separate files, not an archive, so its largest file stands
@@ -310,7 +317,8 @@ public static class TranscriptionModelCatalog
                 ["onnx/encoder_model_q4.onnx_data"] = "455BD3E0856F847048A851F46BDBD1AE1B4E270BA2B1F0E9268BFC94A5E4CFAA",
                 ["onnx/decoder_model_merged_q4.onnx"] = "4CFEFDA868DE8C21A6DC61F1B02866FA9A6A2A6ADC665F3FA2ED7D7D4AAE2A87",
                 ["onnx/decoder_model_merged_q4.onnx_data"] = "F16753BA8F7BE5743B85430768D2F956AEE6CF88BD16CA858E2234488A385A67",
-                ["tokenizer.json"] = "E1D0E811976D86979B8D4320D26B52C626B45588B1D9BB39846613BDB054FEE5"
+                ["tokenizer.json"] = "E1D0E811976D86979B8D4320D26B52C626B45588B1D9BB39846613BDB054FEE5",
+                ["alignment_tokenizer/tokenizer.json"] = "408E25243B93FE1E1BF62EB77BC2DECE0E969F2A9175D95B0B0BA98AAEA40801"
             },
             PinnedFileBaseUrl: "https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/resolve/772ddbc4c50b683b944afd58dc48e1bbc9040797")
     ];
