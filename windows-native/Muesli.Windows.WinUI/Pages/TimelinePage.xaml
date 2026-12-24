@@ -4,13 +4,16 @@
     x:Name="RootPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
     xmlns:core="using:Muesli.Windows.Services"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="using:Muesli.Windows.WinUI.Pages"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:svc="using:Muesli.Windows.WinUI.Services"
-    xmlns:vm="using:Muesli.Windows.WinUI.ViewModels"
     mc:Ignorable="d">
+    <Page.KeyboardAccelerators>
+        <KeyboardAccelerator Key="F5" Invoked="Refresh_Invoked" />
+    </Page.KeyboardAccelerators>
     <Page.Resources>
         <ResourceDictionary>
         <!--
@@ -28,6 +31,73 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="UseSystemFocusVisuals" Value="True" />
         </Style>
+        <DataTemplate x:Key="DictationRow" x:DataType="svc:WinUiTimelineEntry">
+            <controls:DictationRow Item="{x:Bind Dictation}" />
+        </DataTemplate>
+        <DataTemplate x:Key="AutoTypeRow" x:DataType="svc:WinUiTimelineEntry">
+            <controls:AutoTypeRow Entry="{x:Bind}" />
+        </DataTemplate>
+        <DataTemplate x:Key="MeetingRow" x:DataType="svc:WinUiTimelineEntry">
+            <!--
+                macOS TimelineMeetingRow: 80pt mono
+                time, 20pt gap, 20x16 padding, and a hairline divider
+                inset by the row padding. Titles sit in a star column
+                so trimming works (P2-03).
+            -->
+            <Grid>
+                <Grid ColumnDefinitions="80,*" ColumnSpacing="20" Padding="20,16">
+                    <TextBlock Text="{x:Bind TimeLabel}" Style="{StaticResource MuesliTimestampStyle}" FontWeight="Medium" VerticalAlignment="Top" Margin="0,2,0,0" />
+                    <StackPanel Grid.Column="1" Spacing="8" MinWidth="0">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" HorizontalAlignment="Left">
+                                <FontIcon Glyph="&#xE716;" FontSize="11"
+                                          Foreground="{ThemeResource MuesliAccentTextBrush}"
+                                          VerticalAlignment="Center"
+                                          AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{x:Bind TitleLabel}"
+                                           FontFamily="{StaticResource MuesliFontFamilySemiBold}"
+                                           FontWeight="SemiBold"
+                                           FontSize="14"
+                                           Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                                <Border Grid.Column="2" CornerRadius="9" Padding="6,2" VerticalAlignment="Center"
+                                        Background="{x:Bind local:TimelinePage.StatusTint(StatusLabel)}">
+                                    <TextBlock Text="{x:Bind StatusLabel}" FontSize="10" FontWeight="SemiBold"
+                                               FontFamily="{StaticResource MuesliFontFamilySemiBold}"
+                                               Foreground="{x:Bind local:TimelinePage.StatusBrush(StatusLabel)}" />
+                                </Border>
+                                <!-- The Windows equivalent of the macOS "Mac" origin badge. -->
+                                <Border Grid.Column="3" CornerRadius="4" Padding="5,2" VerticalAlignment="Center"
+                                        Background="{ThemeResource MuesliAccentMutedBrush}"
+                                        ToolTipService.ToolTip="Recorded on this PC">
+                                    <TextBlock Text="PC" FontFamily="{StaticResource MuesliMonoFontFamily}" FontSize="10" FontWeight="Bold"
+                                               Foreground="{ThemeResource MuesliAccentTextBrush}" />
+                                </Border>
+                            </Grid>
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind local:TimelinePage.MeetingDuration(DurationMs)}"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource MuesliTextTertiaryBrush}"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock Text="{x:Bind local:TimelinePage.MeetingPreview(Detail)}"
+                                   FontSize="13"
+                                   Foreground="{ThemeResource MuesliTextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxLines="2" />
+                    </StackPanel>
+                </Grid>
+                <Rectangle Height="1" Margin="20,0" VerticalAlignment="Bottom"
+                           Fill="{ThemeResource MuesliBorderSoftBrush}" />
+            </Grid>
+        </DataTemplate>
+        <local:TimelineRowTemplateSelector x:Key="TimelineRows"
+                                           Dictation="{StaticResource DictationRow}"
+                                           AutoType="{StaticResource AutoTypeRow}"
+                                           Meeting="{StaticResource MeetingRow}" />
         <CollectionViewSource x:Name="DayRows" IsSourceGrouped="True" Source="{x:Bind ViewModel.Groups, Mode=OneWay}" />
         <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
         <!--
@@ -63,6 +133,7 @@
                   ItemClick="TimelineRow_ItemClick"
                   ContainerContentChanging="TimelineRow_ContainerContentChanging"
                   ItemContainerStyle="{StaticResource TimelineRowContainerStyle}"
+                  ItemTemplateSelector="{StaticResource TimelineRows}"
                   Padding="{StaticResource MuesliPageContentPadding}"
                   Background="Transparent"
                   BorderThickness="0"
@@ -84,7 +155,7 @@
                 </GroupStyle>
             </ListView.GroupStyle>
             <ListView.Header>
-                <StackPanel Spacing="16" Margin="0,0,0,-4">
+                <StackPanel Spacing="16" Margin="0,0,0,-4" LosingFocus="Header_LosingFocus">
                     <Grid ColumnDefinitions="*,Auto">
                         <TextBlock Text="Timeline" Style="{StaticResource MuesliPageTitleStyle}" />
                         <!-- In the place of the macOS 34-pt circular iCloud sync button. -->
@@ -100,7 +171,7 @@
 
                     <!-- macOS StatsHeaderView: four cards, each a button that opens Insights. -->
                     <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="16">
-                        <Button Grid.Column="0" Style="{StaticResource MuesliStatButtonStyle}" Click="StatCard_Click"
+                        <Button Grid.Column="0" Style="{StaticResource MuesliStatButtonStyle}" Tag="streak" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open streak insights" AutomationProperties.Name="Current streak">
                             <StackPanel Spacing="8">
                                 <!-- A flame path: the icon font has none. -->
@@ -111,7 +182,7 @@
                                 <TextBlock Text="day streak" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="1" Style="{StaticResource MuesliStatButtonStyle}" Click="StatCard_Click" AutomationProperties.AutomationId="TimelineStatWords"
+                        <Button Grid.Column="1" Style="{StaticResource MuesliStatButtonStyle}" Tag="words" Click="StatCard_Click" AutomationProperties.AutomationId="TimelineStatWords"
                                 ToolTipService.ToolTip="Open word activity insights" AutomationProperties.Name="Words dictated">
                             <StackPanel Spacing="8">
                                 <FontIcon Glyph="&#xE8D2;" FontSize="20" Foreground="{ThemeResource MuesliAccentBrush}" />
@@ -119,7 +190,7 @@
                                 <TextBlock Text="words dictated" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="2" Style="{StaticResource MuesliStatButtonStyle}" Click="StatCard_Click"
+                        <Button Grid.Column="2" Style="{StaticResource MuesliStatButtonStyle}" Tag="pace" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open speaking pace insights" AutomationProperties.Name="Average pace">
                             <StackPanel Spacing="8">
                                 <FontIcon Glyph="&#xEC4A;" FontSize="20" Foreground="{ThemeResource MuesliSuccessBrush}" />
@@ -127,7 +198,7 @@
                                 <TextBlock Text="avg WPM" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="3" Style="{StaticResource MuesliStatButtonStyle}" Click="StatCard_Click"
+                        <Button Grid.Column="3" Style="{StaticResource MuesliStatButtonStyle}" Tag="meetings" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open meeting insights" AutomationProperties.Name="Meetings">
                             <StackPanel Spacing="8">
                                 <FontIcon Glyph="&#xE716;" FontSize="20" Foreground="{ThemeResource MuesliAccentBrush}" />
@@ -137,15 +208,29 @@
                         </Button>
                     </Grid>
 
-                    <!--
-                        No page-level search (the sidebar owns it). macOS ends the filter row with a
-                        borderless funnel menu that becomes an accent pill only when it is not the
-                        default; the filter Windows carries there is the sort order.
-                    -->
-                    <Grid x:Name="TimelineToolbar" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto" Margin="0,-4,0,-8">
+                    <controls:FormattingSetupCard SetUpRequested="FormattingSetup_Requested" />
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource MuesliTextBoxStyle}"
+                                 PlaceholderText="Search activity…"
+                                 AutomationProperties.Name="Search activity"
+                                 AutomationProperties.AutomationId="TimelineSearch" />
+                        <ComboBox Grid.Column="1" Width="180"
+                                  Style="{StaticResource MuesliComboBoxStyle}"
+                                  ItemsSource="{x:Bind ViewModel.ActivityOptions, Mode=OneWay}"
+                                  SelectedIndex="{x:Bind ViewModel.ActivityIndex, Mode=TwoWay}"
+                                  AutomationProperties.Name="Activity"
+                                  AutomationProperties.AutomationId="TimelineActivity" />
+                    </Grid>
+
+                    <Grid x:Name="TimelineToolbar" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4" RowDefinitions="Auto,Auto" Margin="0,-4,0,-8">
+                        <controls:AppFilterPill HorizontalAlignment="Left"
+                                                Apps="{x:Bind ViewModel.AppOptions, Mode=OneWay}"
+                                                SelectedApp="{x:Bind ViewModel.SelectedApp, Mode=TwoWay}" />
                         <!-- macOS Timeline privacyControl: "Privacy" with eye.slash, then the switch, before the filter. -->
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                    ToolTipService.ToolTip="New dictations are pasted but not saved to history, keep no audio and make no dictionary suggestions. Meetings are still saved, and cloud providers still process requests.">
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,8,0"
+                                    ToolTipService.ToolTip="New dictations are pasted but not saved to history, keep no audio and make no vocabulary suggestions. Meetings are still saved, and cloud providers still process requests.">
                             <FontIcon Glyph="&#xED1A;" FontSize="12" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock Text="Privacy" FontFamily="{StaticResource MuesliFontFamilyMedium}" FontSize="12" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="PrivacyToggle"
@@ -154,12 +239,12 @@
                                           AutomationProperties.Name="Privacy mode"
                                           AutomationProperties.AutomationId="PrivacyModeToggle" />
                         </StackPanel>
-                        <TextBlock x:Name="PrivacyNote" Grid.Row="1" Grid.ColumnSpan="3" Visibility="Collapsed" Margin="0,4,0,0"
+                        <TextBlock x:Name="PrivacyNote" Grid.Row="1" Grid.ColumnSpan="4" Visibility="Collapsed" Margin="0,4,0,0"
                                    Text="Of new activity on this PC, only meetings and their recordings are saved. Dictations are still pasted."
                                    FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                         <Button x:Name="SortButton" Grid.Column="2"
                                 Style="{StaticResource MuesliGhostButtonStyle}"
-                                Padding="8,3" MinHeight="0" MinWidth="0" CornerRadius="10"
+                                Padding="8,0" Height="24" MinHeight="0" MinWidth="0" CornerRadius="12"
                                 ToolTipService.ToolTip="Sort"
                                 AutomationProperties.Name="Sort timeline"
                                 AutomationProperties.AutomationId="TimelineSort">
@@ -174,92 +259,21 @@
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>
+                        <controls:DateFilterPill Grid.Column="3"
+                                                 Options="{x:Bind ViewModel.DateOptions}"
+                                                 SelectedIndex="{x:Bind ViewModel.DateIndex, Mode=TwoWay}" />
                     </Grid>
+
+                    <Border x:Name="EmptyState" MinHeight="200" Visibility="Collapsed"
+                            AutomationProperties.AutomationId="TimelineEmptyState">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                            <FontIcon Glyph="&#xE823;" FontSize="40" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Text="{x:Bind ViewModel.EmptyMessage, Mode=OneWay}" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ListView.Header>
-            <ListView.ItemTemplate>
-                <DataTemplate x:DataType="svc:WinUiTimelineEntry">
-                    <!--
-                        macOS DictationRowView / TimelineMeetingRow: 80pt mono
-                        time, 20pt gap, 20x16 padding, and a hairline divider
-                        inset by the row padding. Titles sit in a star column
-                        so trimming works (P2-03).
-                    -->
-                    <Grid>
-                        <Grid ColumnDefinitions="80,*,Auto" ColumnSpacing="20" Padding="20,16">
-                            <!-- macOS DictationRowView: the icon of the app the dictation was pasted into, on the right. -->
-                            <Image Grid.Column="2" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,0,0"
-                                   Source="{x:Bind svc:AppIcons.Source(AppId)}"
-                                   Visibility="{x:Bind svc:AppIcons.Visibility(AppId)}"
-                                   ToolTipService.ToolTip="{x:Bind svc:AppIcons.Description(AppName)}"
-                                   AutomationProperties.Name="{x:Bind svc:AppIcons.Description(AppName)}" />
-                            <TextBlock Text="{x:Bind TimeLabel}" Style="{StaticResource MuesliTimestampStyle}" FontWeight="Medium" VerticalAlignment="Top" Margin="0,2,0,0" />
-                            <!-- Dictation: the row is its own text, at reading size, up to three lines. -->
-                            <TextBlock Grid.Column="1"
-                                       Text="{x:Bind TitleLabel}"
-                                       FontSize="15"
-                                       LineHeight="23"
-                                       Foreground="{ThemeResource MuesliTextPrimaryBrush}"
-                                       TextWrapping="Wrap"
-                                       TextTrimming="CharacterEllipsis"
-                                       MaxLines="3"
-                                       Visibility="{x:Bind local:TimelinePage.InvertBoolToVisibility(IsMeeting)}" />
-                            <StackPanel Grid.Column="1" Spacing="8" MinWidth="0"
-                                        Visibility="{x:Bind local:TimelinePage.BoolToVisibility(IsMeeting)}">
-                                <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
-                                    <FontIcon Glyph="&#xE716;" FontSize="11"
-                                              Foreground="{ThemeResource MuesliAccentTextBrush}"
-                                              VerticalAlignment="Center"
-                                              AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Grid.Column="1"
-                                               Text="{x:Bind TitleLabel}"
-                                               FontFamily="{StaticResource MuesliFontFamilySemiBold}"
-                                               FontWeight="SemiBold"
-                                               FontSize="14"
-                                               Foreground="{ThemeResource MuesliTextPrimaryBrush}"
-                                               TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center" />
-                                    <Border Grid.Column="2" CornerRadius="9" Padding="6,2" VerticalAlignment="Center"
-                                            Background="{x:Bind local:TimelinePage.StatusTint(StatusLabel)}">
-                                        <TextBlock Text="{x:Bind StatusLabel}" FontSize="10" FontWeight="SemiBold"
-                                                   FontFamily="{StaticResource MuesliFontFamilySemiBold}"
-                                                   Foreground="{x:Bind local:TimelinePage.StatusBrush(StatusLabel)}" />
-                                    </Border>
-                                    <!-- The Windows equivalent of the macOS "Mac" origin badge. -->
-                                    <Border Grid.Column="3" CornerRadius="4" Padding="5,2" VerticalAlignment="Center"
-                                            Background="{ThemeResource MuesliAccentMutedBrush}"
-                                            ToolTipService.ToolTip="Recorded on this PC">
-                                        <TextBlock Text="PC" FontFamily="{StaticResource MuesliMonoFontFamily}" FontSize="10" FontWeight="Bold"
-                                                   Foreground="{ThemeResource MuesliAccentTextBrush}" />
-                                    </Border>
-                                    <TextBlock Grid.Column="5"
-                                               Text="{x:Bind local:TimelinePage.MeetingDuration(DurationMs)}"
-                                               FontSize="12"
-                                               Foreground="{ThemeResource MuesliTextTertiaryBrush}"
-                                               VerticalAlignment="Center" />
-                                </Grid>
-                                <TextBlock Text="{x:Bind local:TimelinePage.MeetingPreview(Detail)}"
-                                           FontSize="13"
-                                           Foreground="{ThemeResource MuesliTextSecondaryBrush}"
-                                           TextWrapping="Wrap"
-                                           TextTrimming="CharacterEllipsis"
-                                           MaxLines="2" />
-                            </StackPanel>
-                        </Grid>
-                        <Rectangle Height="1" Margin="20,0" VerticalAlignment="Bottom"
-                                   Fill="{ThemeResource MuesliBorderSoftBrush}" />
-                    </Grid>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-            <ListView.Footer>
-                <Border x:Name="EmptyState" MinHeight="200">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-                        <FontIcon Glyph="&#xE823;" FontSize="40" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Center" />
-                        <TextBlock x:Name="EmptyStateTitle" Text="No activity yet" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" HorizontalAlignment="Center" />
-                        <TextBlock x:Name="EmptyStateBody" Text="Saved dictations and completed meetings will appear here." Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" />
-                    </StackPanel>
-                </Border>
-            </ListView.Footer>
         </ListView>
     </Grid>
 </Page>

@@ -62,6 +62,7 @@ public sealed partial class MainPage
             _drawingFolders = false;
         }
 
+        RevealSelectedRow();
         if (_rename is { } rename) DispatcherQueue.TryEnqueue(() => FocusRename(rename));
     }
 
@@ -486,6 +487,7 @@ public sealed partial class MainPage
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = Themes.ThemeBrushes.CurrentTheme,
             Title = $"Delete “{folder.Name}”?",
             Content = new TextBlock
             {
@@ -515,6 +517,7 @@ public sealed partial class MainPage
     private async Task ShowFolderProblemAsync(string title, string message) => await new ContentDialog
     {
         XamlRoot = XamlRoot,
+        RequestedTheme = Themes.ThemeBrushes.CurrentTheme,
         Title = title,
         Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
         CloseButtonText = "OK",

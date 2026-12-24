@@ -4,12 +4,17 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Services;
+using Muesli.Windows.WinUI.Themes;
 
 namespace Muesli.Windows.WinUI.Pages;
 
 /// <summary>One preset row: the built-in default or one of the user's own.</summary>
-public sealed record CleanupPresetRow(string Id, string Name, string Prompt, bool IsBuiltIn, bool IsActive, Brush BorderBrush)
+public sealed record CleanupPresetRow(string Id, string Name, string Prompt, bool IsBuiltIn, bool IsActive, Brush BorderBrush, bool IsStacked)
 {
+    public int ActionsRow => IsStacked ? 1 : 0;
+    public int ActionsColumn => IsStacked ? 0 : 1;
+    public int TextColumnSpan => IsStacked ? 2 : 1;
+    public Thickness ActionsMargin => new(0, IsStacked ? 12 : 0, 0, 0);
     public bool IsCustom => !IsBuiltIn;
     public bool CanUse => !IsActive;
     public string Glyph => IsBuiltIn ? "" : "";
@@ -22,18 +27,34 @@ public sealed record CleanupPresetRow(string Id, string Name, string Prompt, boo
 /// </summary>
 public sealed partial class CleanupPresetsPage : Page
 {
+    private const double StackedRowWidth = 560;
     private string? _editingId;
     private bool _editing;
+    private bool _stacked;
 
     public CleanupPresetsPage()
     {
         InitializeComponent();
         Loaded += (_, _) =>
         {
-            ContentRoot.Padding = MuesliPageMetrics.ContentPadding(ActualWidth);
+            ApplyResponsiveLayout(ActualWidth);
             Reload();
         };
-        SizeChanged += (_, args) => ContentRoot.Padding = MuesliPageMetrics.ContentPadding(args.NewSize.Width);
+        SizeChanged += (_, args) =>
+        {
+            var wasStacked = _stacked;
+            ApplyResponsiveLayout(args.NewSize.Width);
+            if (IsLoaded && wasStacked != _stacked) Reload();
+        };
+        ActualThemeChanged += (_, _) => Reload();
+    }
+
+    private void ApplyResponsiveLayout(double width)
+    {
+        if (width <= 0) return;
+        ContentRoot.Padding = MuesliPageMetrics.ContentPadding(width);
+        ContentRoot.Width = Math.Min(width, ContentRoot.MaxWidth);
+        _stacked = ContentRoot.Width - ContentRoot.Padding.Left - ContentRoot.Padding.Right < StackedRowWidth;
     }
 
     public static Visibility BoolToVisibility(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
@@ -41,13 +62,14 @@ public sealed partial class CleanupPresetsPage : Page
     private void Reload()
     {
         var settings = App.Settings.Load();
-        var accent = (SolidColorBrush)Application.Current.Resources["MuesliAccentBrush"];
-        var activeBorder = new SolidColorBrush(accent.Color) { Opacity = 0.35 };
-        var border = (Brush)Application.Current.Resources["MuesliBorderSoftBrush"];
+        var border = ThemeBrushes.Get("MuesliBorderSoftBrush");
+        var activeBorder = ThemeBrushes.Get("MuesliAccentBrush") is SolidColorBrush accent
+            ? new SolidColorBrush(accent.Color) { Opacity = 0.35 }
+            : border;
         CleanupPresetRow Row(CleanupPromptPreset preset, bool builtIn)
         {
             var active = preset.Id == settings.ActiveCleanupPromptId;
-            return new(preset.Id, preset.Name, preset.Prompt, builtIn, active, active ? activeBorder : border);
+            return new(preset.Id, preset.Name, preset.Prompt, builtIn, active, active ? activeBorder : border, _stacked);
         }
         BuiltInList.ItemsSource = CleanupPrompts.BuiltIns.Select(preset => Row(preset, true)).ToList();
         CustomList.ItemsSource = settings.CustomCleanupPrompts.Select(preset => Row(preset, false)).ToList();
@@ -116,6 +138,11 @@ public sealed partial class CleanupPresetsPage : Page
         if (!string.IsNullOrWhiteSpace(NameBox.Text)) NameError.Visibility = Visibility.Collapsed;
     }
 
+    private void PromptBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(PromptBox.Text)) PromptError.Visibility = Visibility.Collapsed;
+    }
+
     private void OpenEditor(string? id, string name, string prompt)
     {
         _editingId = id;
@@ -129,6 +156,7 @@ public sealed partial class CleanupPresetsPage : Page
         EditorCard.Visibility = Visibility.Visible;
         NewPresetButton.Visibility = Visibility.Collapsed;
         CancelEditButton.Visibility = Visibility.Visible;
+        ShowBackAvailability();
         EditorCard.StartBringIntoView();
         NameBox.Focus(FocusState.Programmatic);
     }
@@ -140,6 +168,13 @@ public sealed partial class CleanupPresetsPage : Page
         EditorCard.Visibility = Visibility.Collapsed;
         NewPresetButton.Visibility = Visibility.Visible;
         CancelEditButton.Visibility = Visibility.Collapsed;
+        ShowBackAvailability();
+    }
+
+    private void ShowBackAvailability()
+    {
+        BackButton.IsEnabled = !_editing;
+        BackBlockedNote.Visibility = BoolToVisibility(_editing);
     }
 
     private void SaveEditor()
@@ -150,7 +185,11 @@ public sealed partial class CleanupPresetsPage : Page
         NameError.Text = nameError ?? "";
         NameError.Visibility = BoolToVisibility(nameError is not null);
         PromptError.Visibility = BoolToVisibility(prompt.Length == 0);
-        if (nameError is not null || prompt.Length == 0) return;
+        if (nameError is not null || prompt.Length == 0)
+        {
+            (nameError is not null ? NameBox : PromptBox).Focus(FocusState.Programmatic);
+            return;
+        }
 
         var id = _editingId;
         Save(settings => id is null ? CleanupPrompts.Create(settings, name, prompt) : CleanupPrompts.Update(settings, id, name, prompt));

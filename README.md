@@ -137,7 +137,7 @@ Dictation owns one warm recognizer. Recorded meetings and audio imports share an
 
 | Component | Technology |
 |---|---|
-| App | C#, .NET 10, WinUI 3, XAML, Inter |
+| App | C#, .NET 10, WinUI 3, XAML, Nunito Sans |
 | Packaging and activation | MSIX, Windows App SDK, WinApp CLI |
 | Audio | NAudio WASAPI microphone capture, process-tree loopback, disclosed endpoint-loopback fallback |
 | Offline ASR | Native sherpa-onnx with ONNX models; packaged CPU provider by default |
@@ -259,7 +259,7 @@ Before opening a PR, build and run the tests, launch the packaged dashboard, and
 - sherpa-onnx
 - NAudio
 - LLamaSharp / llama.cpp
-- Inter font family
+- Nunito Sans font family
 
 ---
 

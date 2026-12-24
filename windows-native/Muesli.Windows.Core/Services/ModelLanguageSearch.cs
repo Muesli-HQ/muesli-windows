@@ -41,6 +41,25 @@ public static class ModelInputLanguages
         codes.Select(code => new ModelLanguageOption(code, CultureInfo.GetCultureInfo(code).EnglishName)).ToList();
 }
 
+public sealed record ModelLanguageCoverage(string Inline, string ListTitle, string List, string DialectsTitle, string Dialects)
+{
+    private const int LongestInlineList = 5;
+
+    public static ModelLanguageCoverage For(TranscriptionModelDefinition model)
+    {
+        var languages = ModelInputLanguages.For(model).Select(language => language.Label).ToList();
+        var dialects = ModelInputLanguages.DialectsFor(model);
+        var names = string.Join(", ", languages);
+        var fitsOneLine = languages.Count <= LongestInlineList;
+        return new ModelLanguageCoverage(
+            fitsOneLine ? $"Languages: {names}" : "",
+            fitsOneLine ? "" : $"Languages ({languages.Count})",
+            fitsOneLine ? "" : names,
+            dialects.Count == 0 ? "" : $"Dialects and accents ({dialects.Count})",
+            string.Join(", ", dialects));
+    }
+}
+
 public sealed class ModelLanguageSearch
 {
     private static readonly HashSet<string> LanguageCodes = CultureInfo.GetCultures(CultureTypes.NeutralCultures)
@@ -56,6 +75,13 @@ public sealed class ModelLanguageSearch
             Fold(model.DisplayName),
             ModelInputLanguages.For(model).Select(Describe).ToList(),
             ModelInputLanguages.DialectsFor(model).Select(dialect => (dialect, Fold(dialect))).ToList())).ToList();
+
+    public static string CountLabel(int matches) => matches switch
+    {
+        0 => "No matching models on this PC.",
+        1 => "1 matching model",
+        _ => $"{matches} matching models"
+    };
 
     public IReadOnlyList<ModelSearchResult> Search(string? text)
     {

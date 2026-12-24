@@ -1,5 +1,8 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.ViewModels;
 
@@ -9,12 +12,19 @@ public sealed partial class ModelsPage : Page
 {
     public ModelsPageViewModel ViewModel { get; } = new(App.Models, App.Settings, App.UiDispatcher, App.Dialogs);
 
+    private static string? _nextTab;
+
+    public static void OpenCleanupTabNext() => _nextTab = $"{ModelsPageViewModel.CleanupCategory}";
+
     public ModelsPage()
     {
         InitializeComponent();
         InitializeCotypist();
+        CategoryBar.SelectedItem = CategoryBar.Items.FirstOrDefault(tab => tab.Tag as string == _nextTab) ?? CategoryBar.Items[0];
+        _nextTab = null;
         Unloaded += (_, _) => ViewModel.Dispose();
         ViewModel.PropertyChanged += (_, _) => UpdateCategoryState();
+        ViewModel.Announced += Announce;
         Loaded += (_, _) =>
         {
             ApplyResponsiveLayout(ActualWidth);
@@ -28,6 +38,21 @@ public sealed partial class ModelsPage : Page
 
     public static Visibility InvertBoolToVisibility(bool value) =>
         value ? Visibility.Collapsed : Visibility.Visible;
+
+    public static ImageSource LogoImage(string path) => new BitmapImage(new Uri($"ms-appx:///Assets/{path}"));
+
+    private void Announce(string message) =>
+        FrameworkElementAutomationPeer.CreatePeerForElement(CategoryBar)?.RaiseNotificationEvent(
+            AutomationNotificationKind.ActionCompleted,
+            AutomationNotificationProcessing.MostRecent,
+            message,
+            nameof(ModelsPage));
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.SearchText = "";
+        ModelSearchBox.Focus(FocusState.Programmatic);
+    }
 
     /// <summary>Persists a per-model language choice when the user changes the picker.</summary>
     private void ModelOutput_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -61,7 +86,7 @@ public sealed partial class ModelsPage : Page
 
     private void CategoryBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        _showCotypist = sender.SelectedItem is SelectorBarItem { Tag: "cotypist" };
+        _showCotypist = sender.SelectedItem is SelectorBarItem { Tag: CotypistTabTag };
         if (_showCotypist)
         {
             UpdateCategoryState();
@@ -102,12 +127,6 @@ public sealed partial class ModelsPage : Page
         }
         ModelsPanel.Visibility = ViewModel.IsCleanupCategory ? Visibility.Collapsed : Visibility.Visible;
         CleanupPanel.Visibility = ViewModel.IsCleanupCategory ? Visibility.Visible : Visibility.Collapsed;
-        EmptyState.Visibility = !ViewModel.IsCleanupCategory && !ViewModel.HasItems
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        ModelList.Visibility = !ViewModel.IsCleanupCategory && ViewModel.HasItems
-            ? Visibility.Visible
-            : Visibility.Collapsed;
 
         if (CategoryBar.Items.Count == 0)
         {

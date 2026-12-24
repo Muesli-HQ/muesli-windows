@@ -18,10 +18,7 @@ public sealed class WinUiShellQualificationTests
     private static readonly (string Page, string Navigation, string Evidence)[] Destinations =
     [
         ("timeline", "NavTimeline", "TimelineRefreshButton"),
-        // P7-06 moved the three unlabelled share-image glyph buttons onto the Share split
-        // button's menu, so InsightsPreviewShareButton now lives in a flyout popup and is only
-        // realized while that menu is open. The split button itself is the always-present,
-        // Insights-only control, so it is the page sentinel. Insights is not a sidebar
+        // Insights is not a sidebar
         // destination (macOS parity): it opens from a Timeline stat card, so it follows Timeline.
         ("insights", "TimelineStatWords", "InsightsShareButton"),
         ("dictations", "NavDictations", "DictationRecordButton"),
@@ -30,12 +27,7 @@ public sealed class WinUiShellQualificationTests
         ("models", "NavModels", "ModelsRolePicker"),
         ("shortcuts", "NavShortcuts", "ChangePushToTalkButton"),
         ("settings", "NavSettings", "SettingsSectionPicker"),
-        // Prompt 7 moved the raw diagnostics dump into a collapsed Expander ("keep technical
-        // diagnostics accessible but secondary"), and a collapsed Expander keeps its content out
-        // of the UIA tree, so RuntimeDiagnosticsText is not realized on arrival. The diagnostics
-        // card's Refresh button is the About-only control that is always published; the dump
-        // itself is asserted, expanded, by About_diagnostics_detail_is_reachable_behind_its_disclosure.
-        ("about", "NavAbout", "RefreshDiagnosticsButton")
+        ("about", "NavAbout", "ExportSupportBundleButton")
     ];
 
     [WinUiAutomationFact]
@@ -277,12 +269,7 @@ public sealed class WinUiShellQualificationTests
                 "InsightsSharePreviewImage",
                 "no share card has been generated yet.");
 
-            // P7-06: preview / copy / save are now items on the Share split button's menu. The
-            // menu is a separate popup window, so it has to be opened and then searched there -
-            // invoking the split button itself would fire its primary action (Windows sharing).
-            session.ExpandAutomationId("InsightsShareButton");
-            var menu = session.RequireSecondaryWindow("InsightsPreviewShareButton");
-            session.SelectAutomationIdIn(menu, "InsightsPreviewShareButton");
+            session.SelectAutomationId("InsightsShareButton");
 
             session.RequireAutomationId("InsightsSharePreviewImage", mustBeOnscreen: true);
             session.CaptureReference("winui-insights-share-preview", "insights-share-preview", "InsightsSharePreviewImage");

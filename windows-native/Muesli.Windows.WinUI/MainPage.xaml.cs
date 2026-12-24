@@ -52,6 +52,7 @@ public sealed partial class MainPage : Page
         ViewModel.RefreshRows();
         DrawMeetingFolders();
         ConfigureDestinations();
+        TrackFocusOwner();
         RefreshGreeting();
         RefreshNavigationVisuals();
 
@@ -65,6 +66,7 @@ public sealed partial class MainPage : Page
         {
             ApplyTourOverlayChrome();
             RefreshNavigationVisuals();
+            PaintDestinationFades();
             DrawBrandMark();
         };
     }
@@ -86,7 +88,10 @@ public sealed partial class MainPage : Page
         ApplyResponsiveLayout();
         Navigate(_selectedTag);
         RefreshNavigationVisuals();
+        PaintDestinationFades();
         DrawBrandMark();
+        OfferFeatureTour();
+        StartFocusOnPage();
         // Queued so it runs after App.OnLaunched has created the model services.
         DispatcherQueue.TryEnqueue(Downloads.Start);
         XamlRoot.Changed -= OnXamlRootChanged;
@@ -194,6 +199,7 @@ public sealed partial class MainPage : Page
     {
         // A cited passage belongs to one visit to its meeting.
         if (e.Content is not Pages.MeetingDetailPage) Pages.MeetingDetailPage.ChatTarget = null;
+        NameFrameAfterPage(e.Content);
         UpdateDockedChat(e.Parameter as string);
     }
 
@@ -211,7 +217,9 @@ public sealed partial class MainPage : Page
             ? _selectedTag["meetings:".Length..] : null;
         DockedChat.SuggestScope(_dockedChatMeetingId is { Length: > 0 } id ? new MeetingChatScope(MeetingChatSelection.Meetings([id]))
             : folderId is { Length: > 0 } ? new MeetingChatScope(MeetingChatSelection.Folder(folderId)) : MeetingChatScopePolicy.Empty);
-        DockedChat.SetActive(ContentFrame.Content is Pages.TimelinePage or Pages.DictationsPage or Pages.MeetingsPage or Pages.MeetingDetailPage);
+        var showsChat = ContentFrame.Content is Pages.TimelinePage or Pages.DictationsPage or Pages.MeetingsPage or Pages.MeetingDetailPage;
+        if (!showsChat && HasFocusWithin(DockedChat)) KeepFocusOnPages();
+        DockedChat.SetActive(showsChat);
     }
 
     /// <summary>Route for the meeting in progress; it lives under Meetings in the rail.</summary>
@@ -354,6 +362,12 @@ public sealed partial class MainPage : Page
 
         if (query.Length == 0)
         {
+            if (ContentFrame.Content is Pages.SearchPage { ViewModel.HasSelectedPerson: true } person)
+            {
+                person.SetQuery("");
+                return;
+            }
+
             if (ContentFrame.Content is Pages.SearchPage)
             {
                 var restore = _tagBeforeSearch.StartsWith("meetings:", StringComparison.OrdinalIgnoreCase)
@@ -406,15 +420,16 @@ public sealed partial class MainPage : Page
     /// </summary>
     private void DismissSearchQuery()
     {
-        if (SearchBox.Text.Length == 0)
-        {
-            return;
-        }
+        if (SearchBox.Text.Length > 0) ShowSearchText("");
+    }
 
+    public void ShowSearchText(string text)
+    {
         _suppressSearchRouting = true;
         try
         {
-            SearchBox.Text = string.Empty;
+            SearchBox.Text = text;
+            SearchBox.SelectionStart = text.Length;
         }
         finally
         {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -6,6 +7,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Chat;
+using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.WinUI.Themes;
 using Windows.System;
 using Windows.UI.Core;
@@ -46,7 +48,8 @@ public sealed partial class MeetingChatView : UserControl
         SizeChanged += (_, args) =>
         {
             var width = Math.Min(ReadingWidth, args.NewSize.Width);
-            IndexContent.Width = TurnsHost.Width = Composer.Width = width;
+            TurnsHost.Width = Composer.Width = width;
+            IndexContent.Padding = MuesliPageMetrics.ContentPadding(args.NewSize.Width);
         };
         ActualThemeChanged += (_, _) =>
         {
@@ -188,9 +191,17 @@ public sealed partial class MeetingChatView : UserControl
 
     // ── Header ──────────────────────────────────────────────────────────────────────────────────
 
-    private void Back_Click(object sender, RoutedEventArgs e) => Coordinator?.ShowIndex();
+    private void Back_Click(object sender, RoutedEventArgs e)
+    {
+        Coordinator?.ShowIndex();
+        FocusComposer();
+    }
 
     private void OpenFull_Click(object sender, RoutedEventArgs e) => Shell?.OpenChat();
+
+    private void AiSettings_Click(object sender, RoutedEventArgs e) => OpenAiSettings();
+
+    private static void OpenAiSettings() => Shell?.OpenSettings("meetings");
 
     private void Expand_Click(object sender, RoutedEventArgs e) => SetExpanded(!_expanded);
 
@@ -223,7 +234,10 @@ public sealed partial class MeetingChatView : UserControl
             var text = new StackPanel { Spacing = 4 };
             text.Children.Add(Text(session.Title, 12, selected ? Primary : Secondary, maxLines: 2));
             text.Children.Add(Text(PendingLabel(pending) ?? MeetingChatFormat.MonthDay(session.UpdatedAt), 10, Tertiary));
-            var button = PlainButton(text, stretch: true);
+            var row = Columns("*", "auto");
+            Place(row, 0, text);
+            if (pending is not null) Place(row, 1, WorkingRing());
+            var button = PlainButton(row, stretch: true);
             button.Padding = new Thickness(10, 9, 10, 9);
             button.IsEnabled = pending is null;
             if (selected) button.Background = Brush("MuesliBackgroundRaisedBrush");
@@ -259,14 +273,15 @@ public sealed partial class MeetingChatView : UserControl
         {
             var selected = _selectedChats.Contains(session.Id);
             var pending = chat.PendingMutation(session.Id);
-            var row = Columns("auto", "*", "auto");
+            var row = Columns("auto", "*", "auto", "auto");
             Place(row, 0, Icon(selected ? "\uE73E" : _selectingChats ? "\uE739" : "\uE81C", 13, selected ? Brush("MuesliAccentTextBrush") : Secondary));
             Place(row, 1, Text(session.Title, 14, Primary, maxLines: 1));
-            Place(row, 2, Text(PendingLabel(pending) ?? MeetingChatFormat.MonthDay(session.UpdatedAt), 12, Tertiary));
+            if (pending is not null) Place(row, 2, WorkingRing());
+            Place(row, 3, Text(PendingLabel(pending) ?? MeetingChatFormat.MonthDay(session.UpdatedAt), 12, Tertiary));
             var button = PlainButton(row, stretch: true);
             button.Padding = new Thickness(8, 9, 8, 9);
             button.IsEnabled = pending is null;
-            if (selected) button.Background = Brush("MuesliSelectedBrush");
+            if (selected) button.Background = Brush("MuesliAccentMutedBrush");
             SetName(button, session.Title + (selected ? ", selected" : ""));
             var id = session.Id;
             button.Click += (_, _) => ClickRecentChat(chat, id);
@@ -279,7 +294,12 @@ public sealed partial class MeetingChatView : UserControl
     private void ClickRecentChat(MeetingChatCoordinator chat, Guid id)
     {
         var (control, shift) = (IsDown(VirtualKey.Control), IsDown(VirtualKey.Shift));
-        if (!_selectingChats && !control && !shift) { chat.SelectChat(id); return; }
+        if (!_selectingChats && !control && !shift)
+        {
+            chat.SelectChat(id);
+            FocusComposer();
+            return;
+        }
         _selectingChats = true;
         var order = chat.Sessions.Select(item => item.Id).ToList();
         if (shift && _selectionAnchor is { } anchor && order.IndexOf(anchor) is >= 0 and var from)
@@ -395,6 +415,11 @@ public sealed partial class MeetingChatView : UserControl
         Text = text, FontSize = size, Foreground = brush, TextWrapping = maxLines == 1 ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxLines = maxLines,
         TextTrimming = maxLines == 0 ? TextTrimming.None : TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = selectable, VerticalAlignment = VerticalAlignment.Center
     };
+
+    private static string DateAndTime(DateTimeOffset date) => HistoryFormat.DateAndTime(date.UtcDateTime);
+
+    private static ProgressRing WorkingRing() =>
+        new() { IsActive = true, Width = 14, Height = 14, MinWidth = 14, MinHeight = 14, VerticalAlignment = VerticalAlignment.Center };
 
     private static FontIcon Icon(string glyph, double size, Brush brush) => new() { Glyph = glyph, FontSize = size, Foreground = brush };
 

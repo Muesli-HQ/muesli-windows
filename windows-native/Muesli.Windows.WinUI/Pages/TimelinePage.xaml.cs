@@ -2,7 +2,9 @@ using Muesli.Windows.WinUI.Themes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Muesli.Windows.WinUI.Controls;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.ViewModels;
@@ -11,7 +13,9 @@ namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class TimelinePage : Page
 {
-    public TimelinePageViewModel ViewModel { get; } = new(App.Library);
+    private const string InsightsOrigin = "timeline";
+
+    public TimelinePageViewModel ViewModel { get; } = new(App.Library, App.CotypistHistory is not null);
 
     public TimelinePage()
     {
@@ -35,9 +39,29 @@ public sealed partial class TimelinePage : Page
             // Anything recorded between this page being built and shown is picked up here.
             ViewModel.RefreshIfHistoryChanged();
             activity.Start();
+            App.Library.HistoryChanged += OnHistoryChanged;
         };
-        Unloaded += (_, _) => activity.Stop();
+        Unloaded += (_, _) =>
+        {
+            activity.Stop();
+            App.Library.HistoryChanged -= OnHistoryChanged;
+        };
     }
+
+    private void OnHistoryChanged() => App.UiDispatcher.TryEnqueue(ViewModel.RefreshIfHistoryChanged);
+
+    private void Refresh_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        ViewModel.RefreshCommand.Execute(null);
+    }
+
+    private void Header_LosingFocus(UIElement sender, LosingFocusEventArgs args)
+    {
+        if (ViewModel.IsReplacingRows) args.TryCancel();
+    }
+
+    private void FormattingSetup_Requested(object? sender, EventArgs e) => Frame.Navigate(typeof(DictationFormattingPage));
 
     private bool _showingPrivacy;
 
@@ -66,12 +90,6 @@ public sealed partial class TimelinePage : Page
             ShowPrivacy(current.PrivateMode);
         }
     }
-
-    public static Visibility BoolToVisibility(bool value) =>
-        value ? Visibility.Visible : Visibility.Collapsed;
-
-    public static Visibility InvertBoolToVisibility(bool value) =>
-        value ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>macOS StatsHeaderView prints large word counts as "20.8k".</summary>
     public static string CompactCount(int count) =>
@@ -130,8 +148,11 @@ public sealed partial class TimelinePage : Page
         _ => "other"
     };
 
-    private void StatCard_Click(object sender, RoutedEventArgs e) =>
-        (App.Window as MainWindow)?.ShellPage?.NavigateTo("insights");
+    private void StatCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string section })
+            (App.Window as MainWindow)?.ShellPage?.OpenInsights(section, InsightsOrigin);
+    }
 
     private void SortItem_Click(object sender, RoutedEventArgs e)
     {
@@ -163,9 +184,6 @@ public sealed partial class TimelinePage : Page
     private void UpdateEmptyState()
     {
         EmptyState.Visibility = ViewModel.HasEntries ? Visibility.Collapsed : Visibility.Visible;
-
-        EmptyStateTitle.Text = "No activity yet";
-        EmptyStateBody.Text = "Saved dictations and completed meetings will appear here.";
     }
 
     /// <summary>
@@ -180,32 +198,23 @@ public sealed partial class TimelinePage : Page
             return;
         }
 
-        var detail = entry.HasDetail ? ". " + entry.DetailLabel : "";
+        var detail = entry.IsMeeting ? ". " + MeetingPreview(entry.Detail) : entry.HasDetail ? ". " + entry.DetailLabel : "";
         AutomationProperties.SetName(
             args.ItemContainer,
             $"{entry.KindLabel} at {entry.TimeLabel}. {entry.TitleLabel}{detail}");
     }
 
-    /// <summary>
-    /// P2-04: the timeline was inert — <c>SelectionMode="None"</c> with
-    /// <c>IsItemClickEnabled="False"</c>, so a meeting could not be opened from the page macOS
-    /// opens it from. Meetings open their detail page by id; dictations open the Dictations page
-    /// scrolled to and selecting that same record, which is the closest Windows equivalent of the
-    /// macOS row expansion.
-    /// </summary>
     private void TimelineRow_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not WinUiTimelineEntry entry)
+        if (e.ClickedItem is not WinUiTimelineEntry entry) return;
+        if (entry.IsMeeting)
         {
-            return;
+            (App.Window as MainWindow)?.ShellPage?.SyncRailSelection("meetings");
+            Frame.Navigate(typeof(MeetingDetailPage), entry.Id);
         }
-
-        // The rail follows the content: opening a meeting from here lands on the meeting detail
-        // page, whose own back link says "Back to Meetings", so leaving "Timeline" highlighted
-        // would point at a route that is no longer on screen.
-        (App.Window as MainWindow)?.ShellPage?.SyncRailSelection(entry.IsMeeting ? "meetings" : "dictations");
-        Frame?.Navigate(
-            entry.IsMeeting ? typeof(MeetingDetailPage) : typeof(DictationsPage),
-            entry.Id);
+        else if ((TimelineList.ContainerFromItem(entry) as ListViewItem)?.ContentTemplateRoot is DictationRow row)
+        {
+            row.Activate();
+        }
     }
 }

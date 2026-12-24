@@ -449,7 +449,7 @@ public static class TranscriptionModelCatalog
         ExecutionProviderService.PreferredProviders(ExecutionProviderRole.OfflineTranscription, model.Kind).Any(request => request.IsGpu);
 
     public const string UnsupportedOnThisPcMessage =
-        "needs an NVIDIA GPU with the CUDA acceleration pack and GPU acceleration allowed in Settings. The Lite variant runs on any PC.";
+        "needs an NVIDIA GPU with the CUDA acceleration pack, and Transcription acceleration on the Models page must not be CPU only. The Lite variant runs on any PC.";
 
     public static TranscriptionModelDefinition GetRequired(string? modelId)
     {

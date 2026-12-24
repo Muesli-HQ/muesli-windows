@@ -38,7 +38,7 @@ static const GUID GUID_GhostAttribute = {0xa14de6d8, 0x2bf2, 0x40cd, {0xb2, 0x92
 
 static const GUID kInputScopeProperty = {0x1713dd5a, 0x68e7, 0x4a5b, {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
 
-static const wchar_t kDescription[] = L"Muesli Cotypist";
+static const wchar_t kDescription[] = L"Muesli AutoType";
 static const wchar_t kPackageName[] = L"Muesli.Windows";
 static const UINT kBoundaryDelayMs = 60;
 static const size_t kContextChars = 1500;
@@ -316,7 +316,7 @@ public:
     STDMETHODIMP_(ULONG) AddRef() override { return ++_refs; }
     STDMETHODIMP_(ULONG) Release() override { ULONG refs = --_refs; if (!refs) delete this; return refs; }
     STDMETHODIMP GetGUID(GUID *guid) override { *guid = GUID_GhostAttribute; return S_OK; }
-    STDMETHODIMP GetDescription(BSTR *description) override { *description = SysAllocString(L"Cotypist suggestion"); return S_OK; }
+    STDMETHODIMP GetDescription(BSTR *description) override { *description = SysAllocString(L"AutoType suggestion"); return S_OK; }
     // Grey, no underline: the ghost reads as ahead of the caret, not as text being composed.
     STDMETHODIMP GetAttributeInfo(TF_DISPLAYATTRIBUTE *attribute) override {
         *attribute = {};

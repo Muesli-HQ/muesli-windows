@@ -42,20 +42,21 @@
                     Background="{ThemeResource MuesliSurfaceBrush}"
                     BorderBrush="{x:Bind BorderBrush}" BorderThickness="1"
                     AutomationProperties.Name="{x:Bind Name}">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                    <StackPanel Spacing="4" MinWidth="0">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto">
+                    <StackPanel Spacing="4" MinWidth="0" Grid.ColumnSpan="{x:Bind TextColumnSpan}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="{x:Bind Glyph}" FontSize="10" Foreground="{ThemeResource MuesliAccentBrush}" />
                             <TextBlock Text="{x:Bind Name}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                             <Border Visibility="{x:Bind local:CleanupPresetsPage.BoolToVisibility(IsActive)}"
                                     Padding="6,2" CornerRadius="6" Background="{ThemeResource MuesliAccentMutedBrush}">
-                                <TextBlock Text="Active" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource MuesliAccentBrush}" />
+                                <TextBlock Text="Active" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource MuesliAccentTextBrush}" />
                             </Border>
                         </StackPanel>
                         <TextBlock Text="{x:Bind Prompt}" FontSize="12" Foreground="{ThemeResource MuesliTextSecondaryBrush}"
                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+                    <StackPanel Grid.Row="{x:Bind ActionsRow}" Grid.Column="{x:Bind ActionsColumn}" Margin="{x:Bind ActionsMargin}"
+                                Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                         <Button Style="{StaticResource PresetActionStyle}" Tag="{x:Bind}" Click="Use_Click"
                                 IsEnabled="{x:Bind CanUse}" AutomationProperties.Name="Use this preset">
                             <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE73E;" FontSize="11" /><TextBlock Text="Use" /></StackPanel>
@@ -84,18 +85,23 @@
 
     <Grid Background="{ThemeResource MuesliBackgroundBrush}">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="ContentRoot" Padding="{StaticResource MuesliPageContentPadding}" Spacing="20">
+            <StackPanel x:Name="ContentRoot" Padding="{StaticResource MuesliPageContentPadding}" Spacing="20"
+                        MaxWidth="{StaticResource MuesliPageContentMaxWidth}" HorizontalAlignment="Left">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                     <StackPanel Spacing="4" MinWidth="0">
-                        <Button Click="Back_Click" Style="{StaticResource MuesliGhostButtonStyle}"
-                                HorizontalAlignment="Left" Padding="8,4" Margin="-8,0,0,8"
-                                AutomationProperties.Name="Back to settings"
-                                AutomationProperties.AutomationId="CleanupPresetsBackButton">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <FontIcon Glyph="&#xE72B;" FontSize="12" />
-                                <TextBlock Text="Back to Settings" FontSize="13" FontWeight="SemiBold" />
-                            </StackPanel>
-                        </Button>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="-8,0,0,8">
+                            <Button x:Name="BackButton" Click="Back_Click" Style="{StaticResource MuesliGhostButtonStyle}"
+                                    HorizontalAlignment="Left" Padding="8,4"
+                                    AutomationProperties.Name="Back to settings"
+                                    AutomationProperties.AutomationId="CleanupPresetsBackButton">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                                    <TextBlock Text="Back to Settings" FontSize="13" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+                            <TextBlock x:Name="BackBlockedNote" Text="Finish or cancel editing to go back." Visibility="Collapsed"
+                                       Style="{StaticResource PresetFieldLabelStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
                         <TextBlock Text="Manage Cleanup Presets" Style="{StaticResource MuesliPageTitleStyle}" TextWrapping="Wrap" />
                         <TextBlock Text="Create reusable prompts for cloud dictation cleanup. The local cleanup model keeps its built-in instructions."
                                    FontSize="13" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" />
@@ -151,11 +157,11 @@
                         </StackPanel>
                         <StackPanel Spacing="6">
                             <TextBlock Text="Prompt" Style="{StaticResource PresetFieldLabelStyle}" />
-                            <TextBox x:Name="PromptBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="180" MaxHeight="420"
+                            <TextBox x:Name="PromptBox" TextChanged="PromptBox_TextChanged" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="180" MaxHeight="420"
                                      FontFamily="Consolas" FontSize="12" CornerRadius="6"
                                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                                      AutomationProperties.Name="Cleanup prompt" AutomationProperties.AutomationId="CleanupPresetPrompt" />
-                            <TextBlock x:Name="PromptError" Text="Enter a prompt." Visibility="Collapsed" Style="{StaticResource PresetErrorStyle}" />
+                            <TextBlock x:Name="PromptError" Text="Enter cleanup instructions for this preset." Visibility="Collapsed" Style="{StaticResource PresetErrorStyle}" />
                         </StackPanel>
                         <Button HorizontalAlignment="Right" Style="{StaticResource PresetActionStyle}" Click="Save_Click"
                                 AutomationProperties.AutomationId="SaveCleanupPresetButton" ToolTipService.ToolTip="Save (Ctrl+S)">

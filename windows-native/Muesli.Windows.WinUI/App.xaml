@@ -1030,12 +1030,88 @@
             <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
             </Style>
-            <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+            <Style TargetType="SelectorBarItem">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="SelectorBarItem">
+                            <Grid x:Name="PART_ContainerRoot" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CombinedStates">
+                                        <VisualState x:Name="UnselectedNormal" />
+                                        <VisualState x:Name="UnselectedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="PART_ContainerRoot.Background" Value="{ThemeResource SelectorBarItemBackgroundPointerOver}" />
+                                                <Setter Target="PART_TextVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundPointerOver}" />
+                                                <Setter Target="PART_IconVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundPointerOver}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="UnselectedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="PART_ContainerRoot.Background" Value="{ThemeResource SelectorBarItemBackgroundPressed}" />
+                                                <Setter Target="PART_TextVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundPressed}" />
+                                                <Setter Target="PART_IconVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundPressed}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="SelectedNormal">
+                                            <VisualState.Setters>
+                                                <Setter Target="PART_ContainerRoot.Background" Value="{ThemeResource SelectorBarItemBackgroundSelected}" />
+                                                <Setter Target="PART_TextVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundSelected}" />
+                                                <Setter Target="PART_IconVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundSelected}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="SelectedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="PART_ContainerRoot.Background" Value="{ThemeResource SelectorBarItemBackgroundSelected}" />
+                                                <Setter Target="PART_TextVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundSelected}" />
+                                                <Setter Target="PART_IconVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundSelected}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="SelectedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="PART_ContainerRoot.Background" Value="{ThemeResource SelectorBarItemBackgroundSelected}" />
+                                                <Setter Target="PART_TextVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundSelected}" />
+                                                <Setter Target="PART_IconVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundSelected}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="DisabledStates">
+                                        <VisualState x:Name="Enabled" />
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="PART_ContainerRoot.Background" Value="{ThemeResource SelectorBarItemBackgroundDisabled}" />
+                                                <Setter Target="PART_TextVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundDisabled}" />
+                                                <Setter Target="PART_IconVisual.Foreground" Value="{ThemeResource SelectorBarItemForegroundDisabled}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <StackPanel Orientation="Horizontal"
+                                            Margin="{TemplateBinding Padding}"
+                                            Spacing="{ThemeResource SelectorBarItemSpacing}"
+                                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                                    <ContentPresenter x:Name="PART_IconVisual" Content="{TemplateBinding Icon}" Foreground="{TemplateBinding Foreground}" />
+                                    <TextBlock x:Name="PART_TextVisual"
+                                               Text="{TemplateBinding Text}"
+                                               FontFamily="{TemplateBinding FontFamily}"
+                                               FontSize="{TemplateBinding FontSize}"
+                                               FontWeight="{TemplateBinding FontWeight}"
+                                               Foreground="{TemplateBinding Foreground}" />
+                                </StackPanel>
+                                <Rectangle x:Name="PART_SelectionVisual" IsHitTestVisible="False" Opacity="0" />
+                                <Rectangle x:Name="PART_CommonVisual" IsHitTestVisible="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="MuesliContentDialogStyle" TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
                 <Setter Property="PrimaryButtonStyle" Value="{StaticResource MuesliSecondaryButtonStyle}" />
                 <Setter Property="SecondaryButtonStyle" Value="{StaticResource MuesliSecondaryButtonStyle}" />
                 <Setter Property="CloseButtonStyle" Value="{StaticResource MuesliSecondaryButtonStyle}" />
                 <Setter Property="CornerRadius" Value="{StaticResource MuesliCardCornerRadius}" />
             </Style>
+            <Style TargetType="ContentDialog" BasedOn="{StaticResource MuesliContentDialogStyle}" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

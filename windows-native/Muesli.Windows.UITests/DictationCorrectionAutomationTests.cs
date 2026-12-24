@@ -158,11 +158,13 @@ public sealed class DictationCorrectionAutomationTests
             session.NavigateTo("dictations", "NavDictations", "DictationText");
             Assert.Equal("Guest, meet Vathsan! 👩🏽‍💻", Value(session.RequireAutomationId("DictationText")));
             session.NavigateTo("dictionary", "NavDictionary", "DictionaryEntryList");
-            SetValue(FindName(session, "Dictionary replacement"), "Vathsan P");
-            Invoke(FindName(session, "Save word"));
-            WaitUntil(() => Assert.Single(DictionaryEntries(session)).GetProperty("replacement").GetString() == "Vathsan P");
+            session.SelectAutomationId("DictionaryEditButton");
+            var preferredSpelling = Find(session, "DictionaryPhraseEditor");
+            Assert.Equal("Vathsan", Value(preferredSpelling));
+            SetValue(preferredSpelling, "Vathsan P");
+            Invoke(FindName(session, "Save"));
+            WaitUntil(() => Assert.Single(DictionaryEntries(session)).GetProperty("phrase").GetString() == "Vathsan P");
             session.SelectAutomationId("DictionaryDeleteButton");
-            Invoke(FindName(session, "Delete"));
             WaitUntil(() => DictionaryEntries(session).Length == 0);
             Assert.DoesNotContain("Unhandled UI exception", session.ReadLog());
             Assert.DoesNotContain("XamlParseException", session.ReadLog());

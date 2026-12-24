@@ -447,17 +447,12 @@
                             </Grid>
                         </StackPanel>
                     </StackPanel>
-                </StackPanel>
-            </ListView.Header>
 
-            <ListView.Footer>
-                <Grid>
                     <Border Visibility="{x:Bind local:MeetingsPage.EmptyVisibility(ViewModel.ShowsPeople, ViewModel.HasItems), Mode=OneWay}"
                             Background="{ThemeResource MuesliBackgroundRaisedBrush}"
                             BorderBrush="{ThemeResource MuesliBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="{StaticResource MuesliCornerXL}"
-                            Margin="0,8,0,0"
                             Padding="24">
                         <StackPanel HorizontalAlignment="Left" Spacing="12">
                             <FontIcon Glyph="{x:Bind ViewModel.EmptyStateGlyph, Mode=OneWay}" FontSize="30" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Left" />
@@ -469,10 +464,9 @@
                                Visibility="{x:Bind local:MeetingsPage.EmptyPeopleVisibility(ViewModel.ShowsPeople, ViewModel.People.HasRows), Mode=OneWay}"
                                Style="{StaticResource MuesliBodyStyle}"
                                Foreground="{ThemeResource MuesliTextSecondaryBrush}"
-                               Margin="0,8,0,0"
                                TextWrapping="Wrap" />
-                </Grid>
-            </ListView.Footer>
+                </StackPanel>
+            </ListView.Header>
         </ListView>
 
         <StackPanel x:Name="QuickNoteHost" Orientation="Horizontal" Spacing="12" Margin="0,0,32,20"

@@ -24,6 +24,7 @@ public sealed class WinUiComputerUseContext : IDisposable
     private CancellationTokenSource? _sessionCancellation;
     private bool _listening;
     private bool _running;
+    private bool _shortcutRegistered;
     private Stopwatch? _listenClock;
     private int _disposed;
 
@@ -35,6 +36,7 @@ public sealed class WinUiComputerUseContext : IDisposable
         _dictation = dictation;
         ChatGpt = new ChatGptAuth(settings.Secrets, _http);
         _dictation.Changed += OnDictationChanged;
+        _settings.Changed += OnSettingsChanged;
         Status = $"Press {Shortcut}, say what to do, then press it again.";
     }
 
@@ -59,16 +61,28 @@ public sealed class WinUiComputerUseContext : IDisposable
     /// <summary>Installs the saved Computer Use shortcut; returns why it failed, or null.</summary>
     public string? RegisterVoiceShortcut()
     {
+        _shortcutRegistered = false;
+        if (!_settings.Load().ComputerUseEnabled)
+        {
+            _voiceHotkey.Dispose();
+            return null;
+        }
         try
         {
             _voiceHotkey.Register(Shortcut, () => _dispatcher.TryEnqueue(() => _ = ToggleVoiceAsync()),
                 () => { }, () => StopEnabled, () => _dispatcher.TryEnqueue(() => _ = CancelAsync()));
+            _shortcutRegistered = true;
             return null;
         }
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             return exception.Message;
         }
+    }
+
+    private void OnSettingsChanged(object? sender, MuesliSettings settings)
+    {
+        if (settings.ComputerUseEnabled != _shortcutRegistered) RegisterVoiceShortcut();
     }
 
     public async Task SignInToChatGptAsync()
@@ -270,6 +284,7 @@ public sealed class WinUiComputerUseContext : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _dictation.Changed -= OnDictationChanged;
+        _settings.Changed -= OnSettingsChanged;
         _sessionCancellation?.Cancel();
         _sessionCancellation?.Dispose();
         _http.Dispose();

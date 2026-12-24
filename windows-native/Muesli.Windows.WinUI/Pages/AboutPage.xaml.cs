@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Muesli.Windows.Core.Insights;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.WinUI.ViewModels;
@@ -9,6 +8,8 @@ namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class AboutPage : Page
 {
+    private const double StatusGap = 20;
+
     public AboutPageViewModel ViewModel { get; } = new(
         App.Library,
         App.Settings,
@@ -23,7 +24,6 @@ public sealed partial class AboutPage : Page
         InitializeComponent();
         Loaded += async (_, _) =>
         {
-            AutoReportToggle.IsOn = App.Settings.Load().EnableAutomaticDiagnosticIssuePrompts;
             await ViewModel.LoadAsync();
             ApplyResponsiveLayout(ActualWidth);
         };
@@ -38,11 +38,7 @@ public sealed partial class AboutPage : Page
     public static InfoBarSeverity StatusSeverity(bool isError) =>
         isError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
 
-    private void Donate_Click(object sender, RoutedEventArgs e) =>
-        _ = global::Windows.System.Launcher.LaunchUriAsync(new Uri(ContributionShare.DonateUrl));
-
-    private void GitHub_Click(object sender, RoutedEventArgs e) =>
-        _ = global::Windows.System.Launcher.LaunchUriAsync(new Uri(ContributionShare.GitHubUrl));
+    public static string UpdateGlyph(bool checksInApp) => checksInApp ? "\uE895" : "\uE8A7";
 
     /// <summary>macOS openManualDiagnosticReport; the support bundle stays one click away.</summary>
     private void OpenReport_Click(object sender, RoutedEventArgs e) =>
@@ -51,26 +47,11 @@ public sealed partial class AboutPage : Page
             "Support Bundle…",
             () => ViewModel.ExportSupportBundleCommand.Execute(null));
 
-    /// <summary>macOS setAutomaticDiagnosticIssuePrompts.</summary>
-    private void AutoReportToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        var settings = App.Settings.Load();
-        if (settings.EnableAutomaticDiagnosticIssuePrompts != AutoReportToggle.IsOn)
-            App.Settings.Save(settings with { EnableAutomaticDiagnosticIssuePrompts = AutoReportToggle.IsOn });
-    }
-
     private void ApplyResponsiveLayout(double pageWidth)
     {
-        if (pageWidth > 0) ContentRoot.Padding = MuesliPageMetrics.ContentPadding(pageWidth);
-    }
-
-    // The share links moved here from the sidebar, as on macOS (AboutView "Spread the Word").
-    private void Share_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: string tag }) return;
-        var target = string.Equals(tag, "linkedin", StringComparison.OrdinalIgnoreCase)
-            ? "https://www.linkedin.com/sharing/share-offsite/?url=https://muesli.app"
-            : "https://twitter.com/intent/tweet?text=Meet%20Muesli%20%E2%80%94%20private%20on-device%20dictation&url=https://muesli.app";
-        _ = global::Windows.System.Launcher.LaunchUriAsync(new Uri(target));
+        if (pageWidth <= 0) return;
+        var padding = MuesliPageMetrics.ContentPadding(pageWidth);
+        ContentRoot.Padding = padding;
+        StatusBar.Margin = new Thickness(padding.Left, 0, padding.Right, StatusGap);
     }
 }

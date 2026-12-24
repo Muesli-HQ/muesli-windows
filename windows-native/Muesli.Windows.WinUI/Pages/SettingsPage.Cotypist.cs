@@ -62,7 +62,7 @@ public sealed partial class SettingsPage
                 CotypistSetup.ModelState.Downloading => $"Downloading… {(int)(status.Fraction * 100)}% of {size}",
                 CotypistSetup.ModelState.Failed => $"Download failed: {status.Error}",
                 CotypistSetup.ModelState.Unavailable => "Coming soon. Choose another model in Models.",
-                _ => $"{size}. Runs on this PC; downloaded when you turn Cotypist on."
+                _ => $"{size}. Runs on this PC; downloaded when you turn AutoType on."
             };
             CotypistModelAction.Content = status.State is CotypistSetup.ModelState.Missing or CotypistSetup.ModelState.Failed ? "Download" : "Models";
 
@@ -108,7 +108,7 @@ public sealed partial class SettingsPage
 
     private void CotypistModels_Click(object sender, RoutedEventArgs e)
     {
-        ModelsPage.OpenCotypistNext = true;
+        ModelsPage.OpenCotypistTabNext();
         (App.Window as MainWindow)?.ShellPage?.NavigateTo("models");
     }
 
@@ -167,7 +167,7 @@ public sealed partial class SettingsPage
                 CornerRadius = new CornerRadius(9),
                 VerticalAlignment = VerticalAlignment.Center
             };
-            ToolTipService.SetToolTip(remove, $"Turn Cotypist back on in {app.Name}");
+            ToolTipService.SetToolTip(remove, $"Turn AutoType back on in {app.Name}");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, $"Remove {app.Name}");
             remove.Click += (_, _) => SetQuiet(id, false);
             var chip = new Grid
@@ -178,8 +178,8 @@ public sealed partial class SettingsPage
                 Margin = new Thickness(0, 0, 8, 8),
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1),
-                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MuesliBorderBrush"],
-                Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MuesliSurfacePrimaryBrush"]
+                BorderBrush = Themes.ThemeBrushes.Get("MuesliBorderBrush"),
+                Background = Themes.ThemeBrushes.Get("MuesliSurfacePrimaryBrush")
             };
             chip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             chip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -200,7 +200,7 @@ public sealed partial class SettingsPage
             Text = "Suggested",
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MuesliTextTertiaryBrush"]
+            Foreground = Themes.ThemeBrushes.Get("MuesliTextTertiaryBrush")
         });
         foreach (var app in recommended)
         {
@@ -218,7 +218,7 @@ public sealed partial class SettingsPage
                 Padding = new Thickness(8, 0, 8, 0),
                 CornerRadius = new CornerRadius(6)
             };
-            ToolTipService.SetToolTip(add, $"Keep Cotypist quiet in {app.Name}");
+            ToolTipService.SetToolTip(add, $"Keep AutoType quiet in {app.Name}");
             add.Click += (_, _) => SetQuiet(app.Id, true);
             CotypistRecommended.Children.Add(add);
         }

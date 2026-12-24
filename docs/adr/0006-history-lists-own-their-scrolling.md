@@ -12,8 +12,8 @@ the library and rebuilt all the rows.
 
 ## Decision
 
-- Each page has one `ListView` that fills the page. The title, statistics and toolbar are its
-  `Header`, the empty message is its `Footer`, and days are groups. Nothing around the list may give
+- Each page has one `ListView` that fills the page. The title, statistics, toolbar and empty message
+  are its `Header`, and days are groups. Nothing around the list may give
   it unlimited height; `DayGroupsTests` checks this.
 - `DayGroups.Sync` changes only the rows that differ, so a new or deleted dictation keeps the
   reader's place. Changing the sort order rebuilds the list.
@@ -29,3 +29,6 @@ the library and rebuilt all the rows.
 ## Later
 
 Meetings follows the same rule since 0009.
+
+The empty message was first the list's `Footer`. A list with no rows draws its footer at the bottom
+of the window, so the message moved to the `Header` (0014). Vocabulary and Meetings do the same.

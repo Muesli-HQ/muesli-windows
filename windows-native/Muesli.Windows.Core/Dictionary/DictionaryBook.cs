@@ -27,6 +27,29 @@ public static class DictionaryBook
         return [.. DictionaryExchangeService.GroupSpellingPairs(stored.Where(entry => !reviews.Contains(entry))), .. reviews];
     }
 
+    public static DictionaryEntryRecord Draft(
+        DictionaryEntryRecord? original,
+        DictionaryEntryKind kind,
+        string phrase,
+        string replacement,
+        double matchingThreshold,
+        IEnumerable<string> aliases)
+    {
+        var isShortcut = kind == DictionaryEntryKind.Shortcut;
+        return (original ?? new DictionaryEntryRecord { Id = DictionaryExchangeService.NewId(), Kind = kind }) with
+        {
+            Phrase = !isShortcut && phrase == original?.TargetWord ? phrase : phrase.Trim(),
+            Replacement = isShortcut ? Typed(replacement, original?.Replacement) : "",
+            MatchingThreshold = matchingThreshold,
+            Aliases = [.. aliases]
+        };
+    }
+
+    private static string Typed(string text, string? original) =>
+        original is not null && WithLineFeeds(original) == WithLineFeeds(text) ? original : WithLineFeeds(text);
+
+    private static string WithLineFeeds(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');
+
     public static DictionarySaveResult Save(
         IReadOnlyList<DictionaryEntryRecord> stored, DictionaryEntryRecord draft, DictionaryEntryRecord? original = null)
     {

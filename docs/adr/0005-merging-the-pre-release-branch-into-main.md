@@ -24,7 +24,7 @@ indicator position, and export content. Both also numbered their database change
 - Meeting audio is compressed to M4A only after notes are written and the keep-audio question is
   answered. The WAV is removed after the meeting points at the M4A.
 - The Computer Use and Quill shortcuts pause while any shortcut is being recorded, and no two active
-  shortcuts may use the same keys. Computer Use is always checked because it is always registered.
+  shortcuts may use the same keys. Computer Use takes its keys, and is checked, only while it is on.
 
 - The macOS parity branch was merged on 2026-12-24 by the same rules, with these exceptions: its
   Meetings pages, sidebar and vocabulary matcher stay, because they follow macOS more closely.
@@ -34,6 +34,9 @@ indicator position, and export content. Both also numbered their database change
 - Database version 6 adds the vocabulary fields that matcher needs.
 - The settings schema is 17. Release 0.2.0 writes 16 and would silently drop the parity branch's
   fields on its next save.
+
+- Text shown to the user calls the typing suggestions AutoType, as macOS does. Code, settings keys,
+  database tables and log lines keep the original name, Cotypist.
 
 ## Consequences
 

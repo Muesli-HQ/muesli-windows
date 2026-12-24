@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Appearance;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Core.Services;
@@ -13,11 +14,13 @@ public sealed record SettingsPermissionItem(
     bool Granted,
     string Help,
     bool CanOpenSystemSettings,
-    bool IsLast)
+    bool IsLast,
+    bool IsChecking = false)
 {
-    public bool ShowGrantAction => !Granted && CanOpenSystemSettings;
+    public bool IsMissing => !Granted && CanOpenSystemSettings && !IsChecking;
+    public bool ShowGrantAction => IsMissing;
     public bool ShowGrantedLabel => Granted;
-    public bool ShowUnavailableLabel => !Granted && !CanOpenSystemSettings;
+    public bool ShowUnavailableLabel => !Granted && !IsMissing;
     public string DisplayStatus => Granted ? "Granted" : Status;
     public string GrantActionName => $"Grant {Name} access in Windows Settings";
 }
@@ -51,6 +54,10 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         _applyDetection = applyDetection;
         _computerUse.Changed += OnComputerUseChanged;
         _settingsContext.Changed += OnSettingsChanged;
+        foreach (var menu in ModelMenus)
+        {
+            menu.PropertyChanged += (_, e) => OnModelMenuChanged(menu, e.PropertyName);
+        }
     }
 
     private readonly Microsoft.UI.Dispatching.DispatcherQueue? _uiQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
@@ -99,7 +106,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string StartupAvailabilityNotice { get; private set; } = "";
     [ObservableProperty] public partial bool AutoMeetingDetectionEnabled { get; set; }
     [ObservableProperty] public partial bool DiarizeMicrophoneAudio { get; set; }
+    [NotifyPropertyChangedFor(nameof(ShowRecordingFormat))]
     [ObservableProperty] public partial SettingsChoice? SelectedMeetingRecordingSavePolicy { get; set; }
+    public bool ShowRecordingFormat => SelectedMeetingRecordingSavePolicy?.Id is not (null or MeetingRecordingSavePolicies.Never);
 
     /// <summary>macOS "Save meeting recordings" choices, in macOS order.</summary>
     public IReadOnlyList<SettingsChoice> MeetingRecordingSavePolicyChoices { get; } =
@@ -120,9 +129,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool RemoveFillerWords { get; set; }
     [ObservableProperty] public partial bool EnableDictionaryCorrectionPrompts { get; set; }
     [ObservableProperty] public partial int PasteShortcutIndex { get; set; }
-    [NotifyPropertyChangedFor(nameof(LocalCleanupHelp), nameof(ShowCleanupPreset))]
+    [NotifyPropertyChangedFor(nameof(ShowCleanupPreset), nameof(ShowDownloadCleanupModel), nameof(AppContextHelp))]
     [ObservableProperty] public partial bool EnableLocalCleanup { get; set; }
-    [NotifyPropertyChangedFor(nameof(CleanupSourceHelp), nameof(ShowCleanupPreset), nameof(LocalCleanupHelp))]
+    [NotifyPropertyChangedFor(nameof(CleanupSourceHelp), nameof(CleanupSourceId), nameof(ShowCleanupPreset), nameof(ShowDownloadCleanupModel), nameof(AppContextHelp))]
     [ObservableProperty] public partial int CleanupSourceIndex { get; set; }
     [NotifyPropertyChangedFor(nameof(CleanupPresetPreview))]
     [ObservableProperty] public partial int CleanupPresetIndex { get; set; }
@@ -131,25 +140,24 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     public string CleanupPresetPreview => _cleanupPresets[Math.Clamp(CleanupPresetIndex, 0, _cleanupPresets.Count - 1)].Prompt;
     /// <summary>Presets shape the prompt sent to a cloud source; the local model keeps its own.</summary>
     public bool ShowCleanupPreset => EnableLocalCleanup && CleanupSourceIndex > 0;
-    [NotifyPropertyChangedFor(nameof(OcrContextHelp))]
+    [NotifyPropertyChangedFor(nameof(OcrContextHelp), nameof(AppContextHelp))]
     [ObservableProperty] public partial bool EnableAppContext { get; set; }
     [ObservableProperty] public partial bool EnableDictationOcrContext { get; set; }
+    public string AppContextHelp => EnableLocalCleanup && CleanupSourceId != CleanupSources.ThisPc
+        ? "Sends the focused app's name and nearby text with each dictation to your cleanup source, so names and terms come out right."
+        : "Adds nearby app text to cloud cleanup. It does nothing until AI transcript cleanup is on with a source other than This PC.";
     /// <summary>macOS dictationOCRContextDescription.</summary>
     public string OcrContextHelp => EnableAppContext
-        ? "Also read the text visible in the window you're dictating into, on this PC, and add it to the app context."
+        ? "Also reads the text visible in the window you're dictating into and sends it with the app context."
         : "Turn on App context first.";
-    private static readonly string[] CleanupSources = ["local", "chatgpt", "openai", "openrouter", "ollama", "lmstudio", "custom", "anthropic", "claude_code"];
-    public IReadOnlyList<string> CleanupSourceNames { get; } =
-        ["This PC", "ChatGPT", "OpenAI API", "OpenRouter", "Ollama", "LM Studio", "Custom LLM", "Anthropic API", "Claude Code"];
+    public IReadOnlyList<string> CleanupSourceNames { get; } = CleanupSources.All.Select(source => source.Label).ToList();
+    public string CleanupSourceId => CleanupSources.All[Math.Clamp(CleanupSourceIndex, 0, CleanupSources.All.Count - 1)].Id;
 
     /// <summary>Says where the dictation goes, so a cloud choice is never a surprise.</summary>
-    public string CleanupSourceHelp => CleanupSourceIndex switch
-    {
-        <= 0 => "Runs the cleanup model from Models on this PC. Nothing leaves your computer.",
-        1 => "Sends each dictation to your signed-in ChatGPT account. Adds a moment before pasting.",
-        4 or 5 => "Sends each dictation to the local server set under Meeting notes.",
-        _ => "Sends each dictation to this provider, using the key and model set under Meeting notes."
-    };
+    public string CleanupSourceHelp => CleanupSourceId == CleanupSources.ThisPc && !NativeTextCleanupService.IsModelCached
+        ? "No cleanup model is downloaded, so transcripts are not polished yet. Download one in Models."
+        : CleanupSources.Disclosure(CleanupSourceId, OllamaEndpoint, LmStudioEndpoint, CustomLlmEndpoint);
+    public bool ShowDownloadCleanupModel => EnableLocalCleanup && CleanupSourceId == CleanupSources.ThisPc && !NativeTextCleanupService.IsModelCached;
     [ObservableProperty] public partial bool PauseMediaDuringDictation { get; set; }
     [ObservableProperty] public partial bool MuteSystemAudioDuringDictation { get; set; }
     [ObservableProperty] public partial bool ShowHotkeyOnFloatingIndicator { get; set; }
@@ -160,24 +168,25 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     /// <summary>The activation delay only applies to Hold to talk; Press to toggle starts at once.</summary>
     [ObservableProperty] public partial bool IsHoldToTalk { get; private set; } = true;
 
-    /// <summary>
-    /// Cleanup needs a downloaded cleanup model; without one the switch would do nothing, so the
-    /// row says so instead of staying silent.
-    /// </summary>
-    // A file lookup only: Status() would load the model's vocabulary on the UI thread.
-    public string LocalCleanupHelp => CleanupSourceIndex > 0
-        ? "Polish transcripts with the cleanup source chosen below."
-        : EnableLocalCleanup && !NativeTextCleanupService.IsModelCached
-            ? "No cleanup model is downloaded, so transcripts are not polished yet. Download one in Models."
-            : "Polish transcripts on this PC. Nothing is sent to the cloud.";
+    [ObservableProperty] public partial bool RetainLongDictationAudio { get; set; }
+    [ObservableProperty] public partial int DictationAudioThresholdMinutes { get; set; } = 1;
+    [ObservableProperty] public partial bool UseVocabularyInMeetings { get; set; }
     [ObservableProperty] public partial bool ComputerUseEnabled { get; set; }
     [ObservableProperty] public partial bool ShareUsageAnalytics { get; set; }
+    [NotifyPropertyChangedFor(nameof(HoverShortcutHelp))]
     [ObservableProperty] public partial bool ShowFloatingIndicator { get; set; }
+    public string HoverShortcutHelp => ShowFloatingIndicator
+        ? "Hovering the indicator shows how to start dictating."
+        : "Turn on Floating dictation indicator to use this.";
     [ObservableProperty] public partial bool SoundEnabled { get; set; }
     [ObservableProperty] public partial bool ShowLiveWaveformOnHover { get; set; }
     [ObservableProperty] public partial int HotkeyTriggerThresholdMs { get; set; }
     [ObservableProperty] public partial string Hotkey { get; set; } = "F8";
+    [NotifyPropertyChangedFor(nameof(AccentHelp))]
     [ObservableProperty] public partial int ThemeIndex { get; set; }
+    public string AccentHelp => ThemeIndex == AppThemes.IndexOf(AppThemes.UltraDark)
+        ? "Used for toggles in Ultra Dark."
+        : "Colors Muesli's highlights and the floating indicator while you dictate.";
     [ObservableProperty] public partial int RecordingColorIndex { get; set; }
     [ObservableProperty] public partial int IndicatorStyleIndex { get; set; }
     [ObservableProperty] public partial IReadOnlyList<string> IndicatorPositionChoices { get; private set; } = FloatingIndicatorLayout.PositionPresets;
@@ -222,17 +231,13 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string SelectedDictationModel { get; set; } = "";
     [ObservableProperty] public partial bool EnableBufferedLiveDictation { get; set; }
     /// <summary>macOS shows the toggle only for a local backend that supports buffered live transcription.</summary>
-    public bool ShowBufferedLiveDictation => TranscriptionModelCatalog.Models.FirstOrDefault(model =>
+    public bool ShowBufferedLiveDictation => !IsDictationHosted && TranscriptionModelCatalog.Models.FirstOrDefault(model =>
         model.DisplayName == SelectedDictationModel) is { } model && BufferedLiveDictationSupport.Supports(model.Kind);
     [ObservableProperty] public partial IReadOnlyList<string> MeetingModels { get; private set; } = [];
     [ObservableProperty] public partial string SelectedMeetingModel { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<string> LiveModels { get; private set; } = [];
     [ObservableProperty] public partial string SelectedLiveModel { get; set; } = "Off";
-    [NotifyPropertyChangedFor(nameof(ShowOllamaSettings))]
-    [NotifyPropertyChangedFor(nameof(ShowOpenAISettings))]
-    [NotifyPropertyChangedFor(nameof(ShowOpenRouterSettings))]
-    [NotifyPropertyChangedFor(nameof(ShowLmStudioSettings))]
-    [NotifyPropertyChangedFor(nameof(ShowCustomHttpSettings))]
+    [NotifyPropertyChangedFor(nameof(SummaryProviderId))]
     [NotifyPropertyChangedFor(nameof(SummaryDisclosure))]
     [NotifyPropertyChangedFor(nameof(ShowSummaryOutputLimit))]
     [ObservableProperty] public partial SummaryProviderInfo? SelectedSummaryProvider { get; set; } = SummaryProviderDisclosure.For("local");
@@ -246,9 +251,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string CustomLlmEndpoint { get; set; } = "http://localhost:8080/v1/chat/completions";
     [ObservableProperty] public partial string CustomLlmModel { get; set; } = "";
     [ObservableProperty] public partial string CustomLlmApiKey { get; set; } = "";
-    [ObservableProperty] public partial string OpenAIModel { get; set; } = "";
     [ObservableProperty] public partial string OpenRouterModel { get; set; } = "";
     [ObservableProperty] public partial string OpenAIApiKey { get; set; } = "";
+    [ObservableProperty] public partial string GeminiApiKey { get; set; } = "";
     [ObservableProperty] public partial string OpenRouterApiKey { get; set; } = "";
 
     /// <summary>True while the startup toggle is disabled, so the reason can be shown beside it.</summary>
@@ -259,11 +264,11 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     /// <summary>API backends only: ChatGPT manages its own output limit and local notes have none.</summary>
     public bool ShowSummaryOutputLimit => SelectedSummaryProvider?.Id is { } id &&
         id != SummaryProviderDisclosure.ChatGpt && MeetingSummaryService.IsHostedProvider(id);
-    public bool ShowOllamaSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.Ollama;
-    public bool ShowOpenAISettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.OpenAI;
-    public bool ShowOpenRouterSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.OpenRouter;
-    public bool ShowLmStudioSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.LmStudio;
-    public bool ShowCustomHttpSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.CustomLlm;
+    public string SummaryProviderId => SelectedSummaryProvider?.Id ?? SummaryProviderDisclosure.Local;
+    [ObservableProperty] public partial bool ShowSummaryThinking { get; private set; }
+    [ObservableProperty] public partial IReadOnlyList<string> SummaryEfforts { get; private set; } = [];
+    [ObservableProperty] public partial int SummaryEffortIndex { get; set; } = -1;
+    private IReadOnlyList<string> _summaryEffortIds = [];
     public string SummaryDisclosure =>
         SummaryProviderDisclosure.DisclosureFor(
             SelectedSummaryProvider?.Id,
@@ -303,11 +308,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     ];
 
     public string AutoExportFolderHelp =>
-        !AutoExportMarkdownEnabled
-            ? "Turn on Auto-export meetings to choose where copies are written."
-            : string.IsNullOrWhiteSpace(AutoExportMarkdownDirectory)
-                ? "Nothing is exported until you choose a folder on this PC."
-                : "A copy of each completed meeting is written here.";
+        string.IsNullOrWhiteSpace(AutoExportMarkdownDirectory)
+            ? "Nothing is exported until you choose a folder on this PC."
+            : "A copy of each completed meeting is written here.";
 
     public void ReportFolderPickerFailure(string message) =>
         ShowStatus($"The folder could not be chosen: {message}", isError: true);
@@ -466,9 +469,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         [nameof(ClaudeCodeExecutablePath)] = new("Claude Code path",
             vm => vm.ClaudeCodeExecutablePath, (vm, value) => vm.ClaudeCodeExecutablePath = value,
             settings => settings.ClaudeCodeExecutablePath, (settings, value) => settings with { ClaudeCodeExecutablePath = value }),
-        [nameof(OpenAIModel)] = new("OpenAI model",
-            vm => vm.OpenAIModel, (vm, value) => vm.OpenAIModel = value,
-            settings => settings.OpenAIModel, (settings, value) => settings with { OpenAIModel = value }),
         [nameof(OpenRouterModel)] = new("OpenRouter model",
             vm => vm.OpenRouterModel, (vm, value) => vm.OpenRouterModel = value,
             settings => settings.OpenRouterModel, (settings, value) => settings with { OpenRouterModel = value }),
@@ -484,6 +484,10 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             vm => vm.AnthropicApiKey, (vm, value) => vm.AnthropicApiKey = value,
             settings => settings.ResolvedAnthropicApiKey, (settings, _) => settings,
             SecretKey: SettingsStore.AnthropicSecretKey),
+        [nameof(GeminiApiKey)] = new("Gemini API key",
+            vm => vm.GeminiApiKey, (vm, value) => vm.GeminiApiKey = value,
+            settings => settings.ResolvedGeminiApiKey, (settings, _) => settings,
+            SecretKey: SettingsStore.GeminiSecretKey),
         [nameof(OpenRouterDictationModel)] = new("OpenRouter dictation model",
             vm => vm.OpenRouterDictationModel, (vm, value) => vm.OpenRouterDictationModel = value,
             settings => settings.OpenRouterDictationModel,
@@ -496,6 +500,12 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
 
     private void CommitText(string name, bool syncText)
     {
+        if (ModelMenus.FirstOrDefault(menu => menu.Key == name) is { } modelMenu)
+        {
+            CommitCustomModel(modelMenu, syncText);
+            return;
+        }
+
         var field = TextFields[name];
         var value = (field.Get(this) ?? "").Trim();
         if (field.Validate?.Invoke(value) is { } problem)
@@ -542,6 +552,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             if (ApplyChoice(name, current) is { } draft)
             {
                 Persist(name, current, draft);
+                if (name is nameof(SelectedSummaryProvider) or nameof(SelectedChatGptModel)) Untracked(ShowThinkingLevels);
             }
         }
         catch (Exception exception)
@@ -563,6 +574,11 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         nameof(StartAtLogin) => settings with { StartAtLogin = StartAtLogin },
         nameof(AutoMeetingDetectionEnabled) => settings with { AutoMeetingDetectionEnabled = AutoMeetingDetectionEnabled },
         nameof(DiarizeMicrophoneAudio) => settings with { DiarizeMicrophoneAudio = DiarizeMicrophoneAudio },
+        nameof(UseVocabularyInMeetings) => settings with { UseVocabularyInMeetings = UseVocabularyInMeetings },
+        nameof(RetainLongDictationAudio) => settings with { RetainLongDictationAudio = RetainLongDictationAudio },
+        nameof(DictationAudioThresholdMinutes) => settings with { DictationAudioThresholdMinutes = DictationAudioThresholdMinutes },
+        nameof(SummaryEffortIndex) when _summaryEffortIds.ElementAtOrDefault(SummaryEffortIndex) is { } effort =>
+            settings with { MeetingSummaryReasoningEffort = effort },
         nameof(EnableBufferedLiveDictation) => settings with { EnableBufferedLiveDictation = EnableBufferedLiveDictation },
         nameof(SummaryOutputLimitIndex) => settings with
         {
@@ -611,8 +627,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             settings with { PasteShortcut = PasteShortcuts.All[PasteShortcutIndex] },
         nameof(HotkeyTriggerThresholdMs) =>
             settings with { HotkeyTriggerThresholdMs = HotkeyTriggerTiming.ClampMilliseconds(HotkeyTriggerThresholdMs) },
-        nameof(ThemeIndex) when ThemeIndex >= 0 =>
-            settings with { Theme = ThemeIndex switch { 1 => "light", 2 => "dark", _ => "system" } },
+        nameof(ThemeIndex) when AppThemes.All.ElementAtOrDefault(ThemeIndex) is { } theme => settings with { Theme = theme },
         // A preset moves the pill; the dragged spot stays saved so Custom can return to it.
         nameof(IndicatorPosition) when IndicatorPositionChoices.Contains(IndicatorPosition) =>
             settings with { IndicatorAnchor = IndicatorPosition },
@@ -634,7 +649,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             settings with { LiveMeetingModelId = id },
         nameof(SelectedChatGptModel) when SelectedChatGptModel is { } model => settings with { ChatGptModel = model.Id },
         nameof(SelectedClaudeCodeModel) when SelectedClaudeCodeModel is { } model => settings with { ClaudeCodeModel = model.Id },
-        nameof(SelectedAnthropicModel) when SelectedAnthropicModel is { } model => settings with { AnthropicModel = model.Id },
         nameof(SelectedDictationProvider) when SelectedDictationProvider is { } provider =>
             settings with { DictationProvider = provider.Id },
         nameof(SelectedOpenAIDictationModel) when SelectedOpenAIDictationModel is { } model =>
@@ -643,7 +657,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             settings with { MeetingSummaryProvider = provider.Id },
         nameof(ComputerUseEnabled) => settings with { ComputerUseEnabled = ComputerUseEnabled },
         nameof(CleanupSourceIndex) when CleanupSourceIndex >= 0 =>
-            settings with { CleanupSource = CleanupSources[Math.Clamp(CleanupSourceIndex, 0, CleanupSources.Length - 1)] },
+            settings with { CleanupSource = CleanupSourceId },
         nameof(CleanupPresetIndex) when CleanupPresetIndex >= 0 =>
             settings with { ActiveCleanupPromptId = _cleanupPresets[Math.Clamp(CleanupPresetIndex, 0, _cleanupPresets.Count - 1)].Id },
         nameof(EnableAppContext) => settings with { EnableAppContext = EnableAppContext, EnableDictationOcrContext = EnableAppContext && EnableDictationOcrContext },
@@ -812,7 +826,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             StartupAvailabilityNotice = "Launch at login isn't available in this build.";
         }
 
-        await RefreshMicrophonePermissionAsync();
+        AssignPermissions(WindowsPermissionStatus.Build(true, false, "Checking…", ""), checkingMicrophone: true);
         NotifySections();
     }
 
@@ -823,6 +837,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         OpenDashboardOnLaunch = settings.OpenDashboardOnLaunch;
         AutoMeetingDetectionEnabled = settings.AutoMeetingDetectionEnabled;
         DiarizeMicrophoneAudio = settings.DiarizeMicrophoneAudio;
+        UseVocabularyInMeetings = settings.UseVocabularyInMeetings;
+        RetainLongDictationAudio = settings.RetainLongDictationAudio;
+        DictationAudioThresholdMinutes = settings.DictationAudioThresholdMinutes;
         EnableBufferedLiveDictation = settings.EnableBufferedLiveDictation;
         var savedLimit = MeetingSummaryOutputPolicy.NormalizedLimit(settings.MeetingSummaryMaxOutputTokens);
         _summaryOutputLimitValues = [0, .. MeetingSummaryOutputPolicy.Presets.Append(savedLimit ?? 0).Where(v => v > 0).Distinct().Order()];
@@ -848,7 +865,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         EnableLocalCleanup = settings.EnableLocalCleanup;
         _cleanupPresets = CleanupPrompts.All(settings.CustomCleanupPrompts);
         OnPropertyChanged(nameof(CleanupPresetNames));
-        CleanupSourceIndex = Math.Max(0, Array.IndexOf(CleanupSources, settings.CleanupSource));
+        CleanupSourceIndex = CleanupSources.IndexOf(settings.CleanupSource);
         CleanupPresetIndex = Math.Max(0, _cleanupPresets.ToList().FindIndex(preset => preset.Id == settings.ActiveCleanupPromptId));
         EnableAppContext = settings.EnableAppContext;
         EnableDictationOcrContext = settings.EnableDictationOcrContext;
@@ -874,7 +891,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         HotkeyTriggerThresholdMs = settings.HotkeyTriggerThresholdMs;
         PasteShortcutIndex = PasteShortcuts.All.ToList().IndexOf(PasteShortcuts.Normalize(settings.PasteShortcut));
         Hotkey = settings.Hotkey;
-        ThemeIndex = settings.Theme.Trim().ToLowerInvariant() switch { "light" => 1, "dark" => 2, _ => 0 };
+        ThemeIndex = AppThemes.IndexOf(settings.Theme);
         IndicatorStyleIndex = settings.IndicatorStyle == "minimal" ? 1 : 0;
         IndicatorPositionChoices = FloatingIndicatorLayout.PositionChoices(settings);
         IndicatorPosition = FloatingIndicatorLayout.PositionChoice(settings);
@@ -903,11 +920,11 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         CustomLlmEndpoint = settings.CustomLlmEndpoint;
         CustomLlmModel = settings.CustomLlmModel;
         CustomLlmApiKey = settings.ResolvedCustomLlmApiKey;
-        OpenAIModel = settings.OpenAIModel;
+        foreach (var menu in ModelMenus) menu.Show(settings);
+        ShowThinkingLevels();
         SelectedChatGptModel = ChatGptModels.FirstOrDefault(choice => choice.Id.Equals(ChatGptResponsesClient.NormalizeModel(settings.ChatGptModel), StringComparison.OrdinalIgnoreCase)) ?? ChatGptModels[0];
         SelectedClaudeCodeModel = ClaudeCodeModels.FirstOrDefault(choice => choice.Id.Equals(settings.ClaudeCodeModel, StringComparison.OrdinalIgnoreCase)) ?? ClaudeCodeModels[0];
         ClaudeCodeExecutablePath = settings.ClaudeCodeExecutablePath;
-        SelectedAnthropicModel = AnthropicModels.FirstOrDefault(choice => choice.Id.Equals(AnthropicMessagesClient.NormalizeModel(settings.AnthropicModel), StringComparison.OrdinalIgnoreCase)) ?? AnthropicModels[0];
         AnthropicApiKey = settings.ResolvedAnthropicApiKey;
         SelectedDictationProvider = DictationProviderChoices.First(choice => choice.Id == DictationProviders.Normalize(settings.DictationProvider));
         SelectedOpenAIDictationModel = OpenAIDictationModels.FirstOrDefault(choice => choice.Id.Equals(OpenAIRealtimeProtocol.NormalizeModel(settings.OpenAIDictationModel), StringComparison.OrdinalIgnoreCase)) ?? OpenAIDictationModels[0];
@@ -916,6 +933,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         OpenRouterModel = settings.OpenRouterModel;
         OpenAIApiKey = settings.ResolvedOpenAIApiKey;
         OpenRouterApiKey = settings.ResolvedOpenRouterApiKey;
+        GeminiApiKey = settings.ResolvedGeminiApiKey;
     }
 
     partial void OnSectionIndexChanged(int value) => NotifySections();
@@ -937,15 +955,32 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ClearDictationsAsync(CancellationToken cancellationToken)
     {
+        if (_dictation.IsRecording || _dictation.IsBusy || _dictation.IsTranscribing ||
+            _dictation.Recovery.RetryingId is not null || _dictation.RetranscribingId is not null)
+        {
+            await _dialogs.ShowWarningAsync(
+                "Finish or cancel the current dictation, recovery, or audio import before clearing history.",
+                "Dictation is in progress",
+                cancellationToken);
+            return;
+        }
         var choice = await _dialogs.ConfirmAsync(
-            "Permanently clear your dictation history?",
-            "Clear dictation history",
-            "Clear history",
+            "This will permanently remove all saved dictations and failed dictation recordings. This cannot be undone.",
+            "Clear dictation history?",
+            "Clear Dictations",
             "Cancel",
             cancellationToken);
         if (choice != AppDialogChoice.Primary) return;
-        var count = _library.ClearDictations();
-        ShowStatus(count == 0 ? "No dictations to clear." : $"Cleared {count} dictation(s).");
+        var count = _library.ClearDictations(out var recordingsRemain);
+        if (recordingsRemain)
+            await _dialogs.ShowWarningAsync("History could not be completely cleared.", "Couldn't Clear Dictation History", cancellationToken);
+        var cleared = count switch
+        {
+            0 => "No dictations to clear.",
+            1 => "Cleared 1 dictation.",
+            _ => $"Cleared {count} dictations."
+        };
+        ShowStatus(recordingsRemain ? $"{cleared} Some recordings could not be removed." : cleared, recordingsRemain);
     }
 
     [RelayCommand]
@@ -959,7 +994,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             cancellationToken);
         if (choice != AppDialogChoice.Primary) return;
         var count = _library.ClearMeetings();
-        ShowStatus(count == 0 ? "No meetings to clear." : $"Cleared {count} meeting(s).");
+        ShowStatus(count == 0 ? "No meetings to clear." : count == 1 ? "Cleared 1 meeting." : $"Cleared {count} meetings.");
     }
 
     /// <summary>
@@ -989,7 +1024,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             var summary = SelectedSummaryProvider ?? SummaryProviderDisclosure.For("local");
             var dictationProvider = SelectedDictationProvider;
             var openAIDictationModel = SelectedOpenAIDictationModel;
-            var anthropicModel = SelectedAnthropicModel;
             var indicatorPosition = IndicatorPosition;
             IndicatorPosition = "";
             IndicatorPosition = IndicatorPositionChoices.Contains(indicatorPosition) ? indicatorPosition : "Middle Right";
@@ -1002,7 +1036,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             SelectedSummaryProvider = null;
             SelectedDictationProvider = null;
             SelectedOpenAIDictationModel = null;
-            SelectedAnthropicModel = null;
             SelectedLiveModel = LiveModels.Contains(live) ? live : "Off";
             SelectedMicrophone = Microphones.Contains(microphone) ? microphone : MicrophoneChoices.Automatic;
             SelectedMeetingMicrophone = Microphones.Contains(meetingMicrophone) ? meetingMicrophone : MicrophoneChoices.Automatic;
@@ -1019,17 +1052,14 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
                 ?? DictationProviderChoices[0];
             SelectedOpenAIDictationModel = OpenAIDictationModels.FirstOrDefault(choice => choice.Id == openAIDictationModel?.Id)
                 ?? OpenAIDictationModels[0];
-            SelectedAnthropicModel = AnthropicModels.FirstOrDefault(choice => choice.Id == anthropicModel?.Id)
-                ?? AnthropicModels[0];
+            foreach (var menu in ModelMenus) menu.ShowChoices(_settingsContext.Load());
+            ShowThinkingLevels();
         }
         finally
         {
             _tracking = tracking;
         }
     }
-
-    partial void OnAutoExportMarkdownEnabledChanged(bool value) =>
-        OnPropertyChanged(nameof(AutoExportFolderHelp));
 
     partial void OnAutoExportMarkdownDirectoryChanged(string value) =>
         OnPropertyChanged(nameof(AutoExportFolderHelp));
@@ -1045,7 +1075,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         Permissions = current;
     }
 
-    private async Task RefreshMicrophonePermissionAsync()
+    public async Task CheckMicrophonePermissionAsync()
     {
         try
         {
@@ -1062,7 +1092,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void AssignPermissions(IReadOnlyList<WindowsPermissionRow> rows)
+    private void AssignPermissions(IReadOnlyList<WindowsPermissionRow> rows, bool checkingMicrophone = false)
     {
         Permissions = BoundLists.Same(Permissions, rows.Select((row, index) => new SettingsPermissionItem(
             row.Name,
@@ -1070,7 +1100,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             row.Granted,
             row.Help,
             CanOpenSystemSettings: string.Equals(row.Name, "Microphone", StringComparison.OrdinalIgnoreCase),
-            IsLast: index == rows.Count - 1)).ToList());
+            IsLast: index == rows.Count - 1,
+            IsChecking: checkingMicrophone && index == 0)).ToList());
     }
 
     private void NotifySections()
@@ -1092,9 +1123,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     }
 
     // ─── Account-backed notes providers (ChatGPT sign-in, Claude Code) ───────────────────────
-
-    public bool ShowChatGptSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.ChatGpt;
-    public bool ShowClaudeCodeSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.ClaudeCode;
 
     public IReadOnlyList<SettingsChoice> ChatGptModels { get; } =
         ChatGptResponsesClient.Models.Select(model => new SettingsChoice(model.Id, model.Label)).ToList();
@@ -1137,8 +1165,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         try
         {
             await auth.SignInAsync(uri => global::Windows.System.Launcher.LaunchUriAsync(uri).AsTask(), _chatGptSignIn.Token);
-            // As on macOS, a successful sign-in selects ChatGPT for notes; Save keeps the choice.
-            SelectedSummaryProvider = SummaryProviders.FirstOrDefault(info => info.Id == SummaryProviderDisclosure.ChatGpt) ?? SelectedSummaryProvider;
         }
         catch (OperationCanceledException) { }
         catch (ChatGptAuthException exception) { error = exception.Message; }
@@ -1180,39 +1206,122 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedSummaryProviderChanged(SummaryProviderInfo? value)
     {
-        OnPropertyChanged(nameof(ShowChatGptSettings));
-        OnPropertyChanged(nameof(ShowClaudeCodeSettings));
-        OnPropertyChanged(nameof(ShowAnthropicSettings));
-        if (value?.Id == SummaryProviderDisclosure.ClaudeCode) _ = CheckClaudeCodeAsync();
-        if (value?.Id == SummaryProviderDisclosure.ChatGpt) RefreshChatGptAccount();
+        RefreshProviderAccount(value?.Id);
     }
-    // ─── Anthropic API notes provider ────────────────────────────────────────────────────────
 
-    public bool ShowAnthropicSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.Anthropic;
+    partial void OnCleanupSourceIndexChanged(int value) => RefreshProviderAccount(CleanupSourceId);
 
-    public IReadOnlyList<SettingsChoice> AnthropicModels { get; } =
-        AnthropicMessagesClient.Models.Select(model => new SettingsChoice(model.Id, model.Label)).ToList();
+    private void RefreshProviderAccount(string? providerId)
+    {
+        if (providerId == SummaryProviderDisclosure.ClaudeCode) _ = CheckClaudeCodeAsync();
+        if (providerId == SummaryProviderDisclosure.ChatGpt) RefreshChatGptAccount();
+    }
 
-    [ObservableProperty] public partial SettingsChoice? SelectedAnthropicModel { get; set; }
     [ObservableProperty] public partial string AnthropicApiKey { get; set; } = "";
+
+    public ModelMenuViewModel OpenAIModel { get; } = new(nameof(OpenAIModel), "OpenAI model",
+        SummaryModelPreset.OpenAIModels, settings => settings.OpenAIModel, (settings, id) => settings with { OpenAIModel = id });
+
+    public ModelMenuViewModel AnthropicModel { get; } = new(nameof(AnthropicModel), "Anthropic model",
+        AnthropicMessagesClient.Models.Select(model => new SummaryModelPreset(model.Id, model.Label)).ToList(),
+        settings => settings.AnthropicModel, (settings, id) => settings with { AnthropicModel = id });
+
+    public ModelMenuViewModel GeminiModel { get; } = new(nameof(GeminiModel), "Gemini model",
+        SummaryModelPreset.GeminiModels, settings => settings.GeminiModel, (settings, id) => settings with { GeminiModel = id });
+
+    public ModelMenuViewModel GeminiDictationModel { get; } = new(nameof(GeminiDictationModel), "Gemini dictation model",
+        GeminiTranscriptionClient.ModelPresets.Select(model => new SummaryModelPreset(model, model)).ToList(),
+        settings => settings.GeminiDictationModel, (settings, id) => settings with { GeminiDictationModel = id });
+
+    private IReadOnlyList<ModelMenuViewModel> ModelMenus => [OpenAIModel, AnthropicModel, GeminiModel, GeminiDictationModel];
+
+    private void OnModelMenuChanged(ModelMenuViewModel menu, string? property)
+    {
+        if (!_tracking) return;
+        if (property == nameof(ModelMenuViewModel.CustomId))
+        {
+            _pendingText.Add(menu.Key);
+            ScheduleFlush();
+        }
+        else if (property == nameof(ModelMenuViewModel.Selected) && menu.Selected is not null)
+        {
+            CommitSelectedModel(menu);
+        }
+    }
+
+    private void CommitSelectedModel(ModelMenuViewModel menu)
+    {
+        try
+        {
+            var current = _settingsContext.Load();
+            _pendingText.Remove(menu.Key);
+            Persist(menu.Key, current, menu.WithSelected(current));
+            Untracked(() =>
+            {
+                menu.ShowCustomId(_settingsContext.Load());
+                ShowThinkingLevels();
+            });
+        }
+        catch (Exception exception)
+        {
+            RestoreSavedValues();
+            ShowFieldError(menu.Key, $"{menu.Label} could not be saved: {exception.Message}");
+        }
+    }
+
+    private void CommitCustomModel(ModelMenuViewModel menu, bool syncText)
+    {
+        try
+        {
+            var current = _settingsContext.Load();
+            Persist(menu.Key, current, menu.WithCustom(current));
+        }
+        catch (Exception exception)
+        {
+            _pendingText.Add(menu.Key);
+            ShowFieldError(menu.Key, $"{menu.Label} could not be saved: {exception.Message}");
+            return;
+        }
+
+        Untracked(() =>
+        {
+            var saved = _settingsContext.Load();
+            menu.ShowChoices(saved);
+            if (syncText) menu.ShowCustomId(saved);
+            ShowThinkingLevels();
+        });
+    }
+
+    private void ShowThinkingLevels()
+    {
+        var settings = _settingsContext.Load();
+        var provider = MeetingSummaryModels.Provider(settings);
+        _summaryEffortIds = provider is SummaryProviderDisclosure.ChatGpt or SummaryProviderDisclosure.OpenAI
+            ? ReasoningEffortPolicy.SelectableEfforts(MeetingSummaryModels.Model(settings))
+            : [];
+        SummaryEfforts = BoundLists.Same(SummaryEfforts, _summaryEffortIds.Select(ReasoningEffortPolicy.Label).ToList());
+        SummaryEffortIndex = -1;
+        SummaryEffortIndex = _summaryEffortIds.ToList().IndexOf(MeetingSummaryModels.Effort(settings) ?? "");
+        ShowSummaryThinking = _summaryEffortIds.Count > 0;
+    }
 
     // ─── Dictation provider (macOS Speech Recognition → Provider) ────────────────────────────
     // Local is the default. Choosing OpenAI or OpenRouter is what sends dictation audio off this
     // PC, so the disclosure under the picker changes with the choice.
 
     public IReadOnlyList<SettingsChoice> DictationProviderChoices { get; } =
-    [
-        new(DictationProviders.Local, "Local (on this PC)"),
-        new(DictationProviders.OpenAI, "OpenAI"),
-        new(DictationProviders.OpenRouter, "OpenRouter"),
-    ];
+        DictationProviders.All
+            .Select(id => new SettingsChoice(id, id == DictationProviders.Local ? "Local (on this PC)" : DictationProviders.Label(id)))
+            .ToList();
 
     public IReadOnlyList<SettingsChoice> OpenAIDictationModels { get; } =
         OpenAIRealtimeProtocol.ModelPresets.Select(model => new SettingsChoice(model, model)).ToList();
 
     [NotifyPropertyChangedFor(nameof(IsDictationHosted))]
+    [NotifyPropertyChangedFor(nameof(ShowBufferedLiveDictation))]
     [NotifyPropertyChangedFor(nameof(ShowOpenAIDictationSettings))]
     [NotifyPropertyChangedFor(nameof(ShowOpenRouterDictationSettings))]
+    [NotifyPropertyChangedFor(nameof(ShowGeminiDictationSettings))]
     [NotifyPropertyChangedFor(nameof(DictationDisclosure))]
     [NotifyPropertyChangedFor(nameof(DictationModelRowTitle))]
     [NotifyPropertyChangedFor(nameof(DictationModelHelp))]
@@ -1223,12 +1332,14 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     public bool IsDictationHosted => DictationProviders.IsHosted(SelectedDictationProvider?.Id);
     public bool ShowOpenAIDictationSettings => SelectedDictationProvider?.Id == DictationProviders.OpenAI;
     public bool ShowOpenRouterDictationSettings => SelectedDictationProvider?.Id == DictationProviders.OpenRouter;
+    public bool ShowGeminiDictationSettings => SelectedDictationProvider?.Id == DictationProviders.Gemini;
+    public string GeminiDictationPlaceholder => GeminiTranscriptionClient.DefaultModel;
     // Hosted text is delivered as it came (WinUiDictationContext.StopAsync), so the cleanup settings
     // below do not touch it; the row says so rather than letting them look broken.
     public string DictationDisclosure =>
         DictationProviders.Disclosure(SelectedDictationProvider?.Id, IsFallbackModelInstalled) +
         (IsDictationHosted
-            ? $" Text from {DictationProviders.Label(SelectedDictationProvider?.Id)} is pasted as it comes: filler removal, cleanup and your dictionary are not applied."
+            ? $" Text from {DictationProviders.Label(SelectedDictationProvider?.Id)} is pasted as it comes: filler removal, cleanup and your vocabulary are not applied."
             : "");
     public string DictationModelRowTitle => IsDictationHosted ? "Fallback model" : "Dictation model";
     public string DictationModelHelp => IsFallbackModelInstalled

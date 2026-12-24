@@ -1,4 +1,5 @@
 using Muesli.Windows.Core.Insights;
+using Muesli.Windows.Services;
 
 namespace Muesli.Windows.Tests;
 
@@ -16,6 +17,12 @@ public sealed class InsightsLibraryTests
         Assert.Equal((0, 1), (snapshot.DailyActivity[^2].Words, snapshot.DailyActivity[^2].Meetings));
         Assert.Equal((3, 3, 2), (snapshot.Selected.DictationWords, snapshot.Selected.MeetingWords, snapshot.ActiveDaysInRange));
     }
+
+    [Fact]
+    public void OnlyFinishedMeetingsAreCounted() =>
+        Assert.Equal(
+            [MeetingSessionState.Idle, MeetingSessionState.Completed, MeetingSessionState.NoteOnly],
+            Enum.GetValues<MeetingSessionState>().Where(InsightsLibrary.IsFinished).OrderBy(state => state == MeetingSessionState.Idle ? 0 : state == MeetingSessionState.Completed ? 1 : 2));
 
     [Fact]
     public void AllTimeStartsWithTheFirstActivityAndEndsToday()

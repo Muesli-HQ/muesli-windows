@@ -1,3 +1,5 @@
+using Muesli.Windows.Services;
+
 namespace Muesli.Windows.Core.Insights;
 
 public sealed class InsightsLibrary
@@ -21,6 +23,9 @@ public sealed class InsightsLibrary
             .Select(item => new Session(item.CreatedAt, item.Text, LibraryMetrics.CountWords(item.Text), 0))
             .ToList();
     }
+
+    public static bool IsFinished(MeetingSessionState state) =>
+        state is MeetingSessionState.Completed or MeetingSessionState.NoteOnly or MeetingSessionState.Idle;
 
     public InsightsSnapshot Snapshot(InsightsRange range, DateTime now)
     {

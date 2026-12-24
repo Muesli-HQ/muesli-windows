@@ -5,6 +5,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Muesli.Windows.WinUI.Pages"
+    xmlns:vm="using:Muesli.Windows.WinUI.ViewModels"
     IsTabStop="True"
     XYFocusKeyboardNavigation="Enabled"
     UseSystemFocusVisuals="True">
@@ -61,7 +62,15 @@
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
-        <Style x:Key="AboutPrimaryActionStyle" TargetType="Button" BasedOn="{StaticResource MuesliPrimaryButtonStyle}">
+        <Style x:Key="AboutToggleStyle" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
+            <Setter Property="OnContent" Value="" />
+            <Setter Property="OffContent" Value="" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Margin" Value="0,-4" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="AboutDonateStyle" TargetType="Button" BasedOn="{StaticResource MuesliSuccessButtonStyle}">
             <Setter Property="Width" Value="136" />
             <Setter Property="Height" Value="32" />
             <Setter Property="MinHeight" Value="0" />
@@ -75,18 +84,9 @@
         <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="Transparent" />
         <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
         <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="Transparent" />
-        <Style x:Key="AboutIconButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliGhostButtonStyle}">
-            <Setter Property="Width" Value="28" />
-            <Setter Property="Height" Value="28" />
-            <Setter Property="MinWidth" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
     </Page.Resources>
 
-    <Grid Background="{ThemeResource MuesliBackgroundBrush}">
+    <Grid Background="{ThemeResource MuesliBackgroundBrush}" RowDefinitions="*,Auto">
         <ScrollViewer VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       TabNavigation="Cycle">
@@ -94,24 +94,14 @@
                         Padding="{StaticResource MuesliPageContentPadding}"
                         Spacing="12">
 
-                <TextBlock Text="About" Style="{StaticResource MuesliPageTitleStyle}" />
+                <TextBlock Text="About" Style="{StaticResource MuesliPageTitleStyle}" AutomationProperties.HeadingLevel="Level1" />
 
-                <!-- App info -->
                 <TextBlock Text="APP INFO" Style="{StaticResource AboutSectionLabelStyle}" />
                 <Border Style="{StaticResource AboutCardStyle}"
                         AutomationProperties.Name="Application information">
                     <StackPanel>
                         <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
-                            <StackPanel VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="Version" Style="{StaticResource AboutRowTitleStyle}" />
-                                <TextBlock Style="{StaticResource AboutCaptionStyle}"
-                                           AutomationProperties.AutomationId="AboutRuntimeVersionValue">
-                                    <Run Text="Assembly" />
-                                    <Run Text="{x:Bind ViewModel.AssemblyVersion, Mode=OneWay}" />
-                                    <Run Text="·" />
-                                    <Run Text="{x:Bind ViewModel.RuntimeVersion, Mode=OneWay}" />
-                                </TextBlock>
-                            </StackPanel>
+                            <TextBlock Text="Version" Style="{StaticResource AboutRowTitleStyle}" />
                             <TextBlock Grid.Column="1"
                                        Text="{x:Bind ViewModel.Version, Mode=OneWay}"
                                        FontFamily="Consolas, Cascadia Mono, monospace"
@@ -124,63 +114,29 @@
                                        AutomationProperties.AutomationId="AboutVersionValue" />
                         </Grid>
                         <Border Style="{StaticResource AboutDividerStyle}" />
-                        <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="Auto,*,Auto">
-                            <TextBlock Text="Updates" Style="{StaticResource AboutRowTitleStyle}" />
-                            <TextBlock Grid.Column="1"
-                                       Text="{x:Bind ViewModel.UpdateStatus, Mode=OneWay}"
-                                       FontSize="13"
-                                       Foreground="{ThemeResource MuesliTextSecondaryBrush}"
-                                       TextWrapping="Wrap"
-                                       TextAlignment="Right"
-                                       VerticalAlignment="Center"
-                                       AutomationProperties.Name="Update status"
-                                       AutomationProperties.AutomationId="UpdateStatusText" />
-                            <Button Grid.Column="2"
+                        <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="Updates" Style="{StaticResource AboutRowTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.UpdateStatus, Mode=OneWay}"
+                                           Style="{StaticResource AboutCaptionStyle}"
+                                           Visibility="{x:Bind local:AboutPage.BoolToVisibility(ViewModel.HasUpdateStatus), Mode=OneWay}"
+                                           AutomationProperties.LiveSetting="Polite"
+                                           AutomationProperties.AutomationId="UpdateStatusText" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
                                     Style="{StaticResource AboutActionStyle}"
-                                    Command="{x:Bind ViewModel.CheckForUpdatesCommand}"
-                                    IsEnabled="{x:Bind local:AboutPage.Not(ViewModel.IsBusy), Mode=OneWay}"
-                                    AutomationProperties.Name="Check for updates"
+                                    Command="{x:Bind ViewModel.UpdateCommand}"
+                                    AutomationProperties.Name="{x:Bind ViewModel.Updates.ActionLabel, Mode=OneWay}"
                                     AutomationProperties.AutomationId="CheckForUpdatesButton">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE895;" FontSize="11" />
-                                    <TextBlock Text="Check now" />
+                                    <FontIcon Glyph="{x:Bind local:AboutPage.UpdateGlyph(ViewModel.Updates.ChecksInApp), Mode=OneWay}" FontSize="11" />
+                                    <TextBlock Text="{x:Bind ViewModel.Updates.ActionLabel, Mode=OneWay}" />
                                 </StackPanel>
                             </Button>
                         </Grid>
                     </StackPanel>
                 </Border>
 
-                <!--
-                    macOS AboutView "Spread the Word": the share links live on About rather than in
-                    the sidebar. Plain callout buttons in accent text.
-                -->
-                <TextBlock Text="SPREAD THE WORD" Style="{StaticResource AboutSectionLabelStyle}" />
-                <Border Style="{StaticResource AboutCardStyle}"
-                        AutomationProperties.Name="Spread the word">
-                    <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Text="Share muesli" Style="{StaticResource AboutRowTitleStyle}" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
-                            <HyperlinkButton Content="Post on X"
-                                             Tag="tweet"
-                                             Click="Share_Click"
-                                             FontSize="13"
-                                             Padding="0"
-                                             Foreground="{ThemeResource MuesliAccentTextBrush}"
-                                             AutomationProperties.Name="Post about muesli on X"
-                                             AutomationProperties.AutomationId="AboutShareX" />
-                            <HyperlinkButton Content="LinkedIn"
-                                             Tag="linkedin"
-                                             Click="Share_Click"
-                                             FontSize="13"
-                                             Padding="0"
-                                             Foreground="{ThemeResource MuesliAccentTextBrush}"
-                                             AutomationProperties.Name="Post about muesli on LinkedIn"
-                                             AutomationProperties.AutomationId="AboutShareLinkedIn" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <!-- Support: macOS AboutView "Support Development" -->
                 <TextBlock Text="SUPPORT" Style="{StaticResource AboutSectionLabelStyle}" />
                 <Border Style="{StaticResource AboutCardStyle}"
                         AutomationProperties.Name="Support">
@@ -188,8 +144,8 @@
                         <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
                             <TextBlock Text="Support Development" Style="{StaticResource AboutRowTitleStyle}" />
                             <Button Grid.Column="1"
-                                    Style="{StaticResource AboutPrimaryActionStyle}"
-                                    Click="Donate_Click"
+                                    Style="{StaticResource AboutDonateStyle}"
+                                    Command="{x:Bind ViewModel.DonateCommand}"
                                     AutomationProperties.Name="Donate"
                                     AutomationProperties.AutomationId="DonateButton">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -203,7 +159,7 @@
                             <TextBlock Text="Source Code" Style="{StaticResource AboutRowTitleStyle}" />
                             <Button Grid.Column="1"
                                     Style="{StaticResource AboutActionStyle}"
-                                    Click="GitHub_Click"
+                                    Command="{x:Bind ViewModel.OpenSourceCodeCommand}"
                                     AutomationProperties.Name="Open source code on GitHub"
                                     AutomationProperties.AutomationId="GitHubButton">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -212,10 +168,75 @@
                                 </StackPanel>
                             </Button>
                         </Grid>
+                        <Border Style="{StaticResource AboutDividerStyle}" />
+                        <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Report a Problem" Style="{StaticResource AboutRowTitleStyle}" />
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource AboutActionStyle}"
+                                    Click="OpenReport_Click"
+                                    AutomationProperties.Name="Open report"
+                                    AutomationProperties.AutomationId="ExportSupportBundleButton">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE8BD;" FontSize="11" />
+                                    <TextBlock Text="Open Report" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <Border Style="{StaticResource AboutDividerStyle}" />
+                        <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Automatic issue reporting prompts" Style="{StaticResource AboutRowTitleStyle}" />
+                            <ToggleSwitch Grid.Column="1"
+                                          Style="{StaticResource AboutToggleStyle}"
+                                          IsOn="{x:Bind ViewModel.PromptsForReports, Mode=TwoWay}"
+                                          ToolTipService.ToolTip="Suggest an anonymized GitHub issue after an app error"
+                                          AutomationProperties.Name="Automatic issue reporting prompts"
+                                          AutomationProperties.AutomationId="AutoReportToggle" />
+                        </Grid>
                     </StackPanel>
                 </Border>
 
-                <!-- Setup and tour (Windows only; macOS keeps these in the menu bar) -->
+                <TextBlock Text="SPREAD THE WORD" Style="{StaticResource AboutSectionLabelStyle}"
+                           Visibility="{x:Bind local:AboutPage.BoolToVisibility(ViewModel.CanShare), Mode=OneWay}" />
+                <Border Style="{StaticResource AboutCardStyle}"
+                        Visibility="{x:Bind local:AboutPage.BoolToVisibility(ViewModel.CanShare), Mode=OneWay}"
+                        AutomationProperties.Name="Spread the word">
+                    <StackPanel>
+                        <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Share muesli" Style="{StaticResource AboutRowTitleStyle}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <HyperlinkButton Content="Post on X"
+                                                 Command="{x:Bind ViewModel.PostOnXCommand}"
+                                                 FontSize="13" Padding="0"
+                                                 AutomationProperties.Name="Post about muesli on X"
+                                                 AutomationProperties.AutomationId="AboutShareX" />
+                                <HyperlinkButton Content="LinkedIn"
+                                                 Command="{x:Bind ViewModel.PostOnLinkedInCommand}"
+                                                 FontSize="13" Padding="0"
+                                                 AutomationProperties.Name="Post about muesli on LinkedIn"
+                                                 AutomationProperties.AutomationId="AboutShareLinkedIn" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Text="PRIVACY" Style="{StaticResource AboutSectionLabelStyle}" />
+                <Border Style="{StaticResource AboutCardStyle}"
+                        AutomationProperties.Name="Privacy">
+                    <StackPanel>
+                        <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="Share usage analytics" Style="{StaticResource AboutRowTitleStyle}" />
+                                <TextBlock Text="Sends anonymous usage events to TelemetryDeck, never audio or transcripts. Turning this off applies immediately on this PC. Requests already sent cannot be recalled." Style="{StaticResource AboutCaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch Grid.Column="1"
+                                          Style="{StaticResource AboutToggleStyle}"
+                                          IsOn="{x:Bind ViewModel.SharesUsageAnalytics, Mode=TwoWay}"
+                                          AutomationProperties.Name="Share usage analytics"
+                                          AutomationProperties.AutomationId="AboutUsageAnalyticsToggle" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
                 <TextBlock Text="SETUP" Style="{StaticResource AboutSectionLabelStyle}" />
                 <Border Style="{StaticResource AboutCardStyle}"
                         AutomationProperties.Name="Setup and feature tour">
@@ -223,51 +244,52 @@
                         <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
                             <StackPanel VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="Setup" Style="{StaticResource AboutRowTitleStyle}" />
-                                <TextBlock Text="Microphone, models and shortcuts."
-                                           Style="{StaticResource AboutCaptionStyle}" />
+                                <TextBlock Text="Microphone, models and shortcuts." Style="{StaticResource AboutCaptionStyle}" />
                             </StackPanel>
-                            <Button x:Name="ResumeSetupButton"
-                                    Grid.Column="1"
-                                    Style="{StaticResource AboutPrimaryActionStyle}"
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource AboutActionStyle}"
+                                    x:Name="ResumeSetupButton"
                                     Command="{x:Bind ViewModel.ResumeSetupCommand}"
-                                    Content="Resume setup"
-                                    AutomationProperties.Name="Resume Muesli setup"
-                                    AutomationProperties.AutomationId="ResumeSetupButton" />
+                                    AutomationProperties.Name="Resume muesli setup"
+                                    AutomationProperties.AutomationId="ResumeSetupButton">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE713;" FontSize="11" />
+                                    <TextBlock Text="Resume Setup" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
                         <Border Style="{StaticResource AboutDividerStyle}" />
                         <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
                             <StackPanel VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="Feature tour" Style="{StaticResource AboutRowTitleStyle}" />
-                                <TextBlock Text="Dashboard, dictation and meetings in a minute."
-                                           Style="{StaticResource AboutCaptionStyle}" />
+                                <TextBlock Text="Feature Tour" Style="{StaticResource AboutRowTitleStyle}" />
+                                <TextBlock Text="Dashboard, dictation and meetings in a minute." Style="{StaticResource AboutCaptionStyle}" />
                             </StackPanel>
-                            <Button x:Name="ReplayFeatureTourButton"
-                                    Grid.Column="1"
+                            <Button Grid.Column="1"
                                     Style="{StaticResource AboutActionStyle}"
+                                    x:Name="ReplayFeatureTourButton"
                                     Command="{x:Bind ViewModel.ReplayFeatureTourCommand}"
-                                    AutomationProperties.Name="Open feature tour"
+                                    AutomationProperties.Name="Replay feature tour"
                                     AutomationProperties.AutomationId="ReplayFeatureTourButton">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <FontIcon Glyph="&#xE768;" FontSize="11" />
-                                    <TextBlock Text="Replay tour" />
+                                    <TextBlock Text="Replay Tour" />
                                 </StackPanel>
                             </Button>
                         </Grid>
                     </StackPanel>
                 </Border>
 
-                <!-- Data: macOS "App Data Directory" row, plus the other folders this process uses -->
                 <TextBlock Text="DATA" Style="{StaticResource AboutSectionLabelStyle}" />
                 <Border Style="{StaticResource AboutCardStyle}"
-                        AutomationProperties.Name="Local profile paths">
+                        AutomationProperties.Name="Local folders">
                     <StackPanel>
                         <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
-                            <StackPanel VerticalAlignment="Center" Spacing="4" MinWidth="0">
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="App Data Directory" Style="{StaticResource AboutRowTitleStyle}" />
                                 <TextBlock Text="{x:Bind ViewModel.ProfilePath, Mode=OneWay}"
                                            Style="{StaticResource AboutPathStyle}"
                                            ToolTipService.ToolTip="{x:Bind ViewModel.ProfilePath, Mode=OneWay}"
-                                           AutomationProperties.Name="Local profile path"
+                                           AutomationProperties.Name="App data directory path"
                                            AutomationProperties.AutomationId="LocalProfilePath" />
                             </StackPanel>
                             <Button Grid.Column="1"
@@ -282,111 +304,54 @@
                             </Button>
                         </Grid>
                         <Border Style="{StaticResource AboutDividerStyle}" />
-                        <Grid Padding="0,10,0,4" ColumnSpacing="12" RowSpacing="2" ColumnDefinitions="96,*,Auto">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="28" />
-                                <RowDefinition Height="28" />
-                                <RowDefinition Height="28" />
-                                <RowDefinition Height="28" />
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Data" Style="{StaticResource AboutCaptionStyle}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1"
-                                       Text="{x:Bind ViewModel.DataDirectory, Mode=OneWay}"
-                                       Style="{StaticResource AboutPathStyle}"
-                                       ToolTipService.ToolTip="{x:Bind ViewModel.DataDirectory, Mode=OneWay}"
-                                       AutomationProperties.Name="Data directory path"
-                                       AutomationProperties.AutomationId="DataDirectoryPath" />
-
-                            <TextBlock Grid.Row="1" Text="Settings" Style="{StaticResource AboutCaptionStyle}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Row="1"
-                                       Grid.Column="1"
-                                       Text="{x:Bind ViewModel.SettingsFilePath, Mode=OneWay}"
-                                       Style="{StaticResource AboutPathStyle}"
-                                       ToolTipService.ToolTip="{x:Bind ViewModel.SettingsFilePath, Mode=OneWay}"
-                                       AutomationProperties.Name="Settings file path"
-                                       AutomationProperties.AutomationId="SettingsFilePath" />
-
-                            <TextBlock Grid.Row="2" Text="Logs" Style="{StaticResource AboutCaptionStyle}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Row="2"
-                                       Grid.Column="1"
-                                       Text="{x:Bind ViewModel.LogDirectory, Mode=OneWay}"
-                                       Style="{StaticResource AboutPathStyle}"
-                                       ToolTipService.ToolTip="{x:Bind ViewModel.LogDirectory, Mode=OneWay}"
-                                       AutomationProperties.Name="Log directory path"
-                                       AutomationProperties.AutomationId="LogDirectoryPath" />
-                            <Button Grid.Row="2"
-                                    Grid.Column="2"
-                                    Style="{StaticResource AboutIconButtonStyle}"
-                                    Command="{x:Bind ViewModel.OpenLogsCommand}"
-                                    ToolTipService.ToolTip="Open logs"
-                                    AutomationProperties.Name="Open Muesli logs"
-                                    AutomationProperties.AutomationId="OpenLogsButton">
-                                <FontIcon Glyph="&#xE838;" FontSize="12" />
-                            </Button>
-
-                            <!--
-                                Model weights resolve MUESLI_NATIVE_ASR_CACHE, then the user profile -
-                                never the profile-root command line argument the rows above come from.
-                            -->
-                            <TextBlock Grid.Row="3" Text="Model cache" Style="{StaticResource AboutCaptionStyle}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Row="3"
-                                       Grid.Column="1"
-                                       Text="{x:Bind ViewModel.ModelCachePath, Mode=OneWay}"
-                                       Style="{StaticResource AboutPathStyle}"
-                                       ToolTipService.ToolTip="Shared between profiles. Set MUESLI_NATIVE_ASR_CACHE to move downloaded model weights."
-                                       AutomationProperties.HelpText="Shared between profiles. Set MUESLI_NATIVE_ASR_CACHE to move downloaded model weights."
-                                       AutomationProperties.Name="Model cache path"
-                                       AutomationProperties.AutomationId="ModelCachePath" />
-                            <Button Grid.Row="3"
-                                    Grid.Column="2"
-                                    Style="{StaticResource AboutIconButtonStyle}"
-                                    Command="{x:Bind ViewModel.OpenModelCacheCommand}"
-                                    ToolTipService.ToolTip="Open model cache"
-                                    AutomationProperties.Name="Open model cache"
-                                    AutomationProperties.AutomationId="OpenModelCacheButton">
-                                <FontIcon Glyph="&#xE838;" FontSize="12" />
-                            </Button>
-                        </Grid>
-                    </StackPanel>
-                </Border>
-
-                <!-- Diagnostics: the Windows counterpart of macOS "Report a Problem" -->
-                <TextBlock Text="DIAGNOSTICS" Style="{StaticResource AboutSectionLabelStyle}" />
-                <Border Style="{StaticResource AboutCardStyle}"
-                        AutomationProperties.Name="Runtime diagnostics">
-                    <StackPanel>
                         <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
                             <StackPanel VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="Report a problem" Style="{StaticResource AboutRowTitleStyle}" />
-                                <TextBlock Text="Prepare an anonymized GitHub issue, or preview a support bundle. Transcripts and secrets are never included."
-                                           Style="{StaticResource AboutCaptionStyle}" />
+                                <TextBlock Text="Logs" Style="{StaticResource AboutRowTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.LogDirectory, Mode=OneWay}"
+                                           Style="{StaticResource AboutPathStyle}"
+                                           ToolTipService.ToolTip="{x:Bind ViewModel.LogDirectory, Mode=OneWay}"
+                                           AutomationProperties.Name="Log directory path"
+                                           AutomationProperties.AutomationId="LogDirectoryPath" />
                             </StackPanel>
-                            <Button x:Name="ExportSupportBundleButton"
-                                    Grid.Column="1"
+                            <Button Grid.Column="1"
                                     Style="{StaticResource AboutActionStyle}"
-                                    Click="OpenReport_Click"
-                                    IsEnabled="{x:Bind local:AboutPage.Not(ViewModel.IsBusy), Mode=OneWay}"
-                                    AutomationProperties.Name="Preview and export a support bundle"
-                                    AutomationProperties.AutomationId="ExportSupportBundleButton">
+                                    Command="{x:Bind ViewModel.OpenLogsCommand}"
+                                    AutomationProperties.Name="Open logs"
+                                    AutomationProperties.AutomationId="OpenLogsButton">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE8BD;" FontSize="11" />
-                                    <TextBlock Text="Open report" />
+                                    <FontIcon Glyph="&#xE838;" FontSize="11" />
+                                    <TextBlock Text="Open" />
                                 </StackPanel>
                             </Button>
                         </Grid>
                         <Border Style="{StaticResource AboutDividerStyle}" />
                         <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
-                            <TextBlock Text="Automatic issue reporting prompts" Style="{StaticResource AboutRowTitleStyle}" VerticalAlignment="Center" />
-                            <ToggleSwitch x:Name="AutoReportToggle"
-                                          Grid.Column="1"
-                                          OnContent="" OffContent="" MinWidth="0"
-                                          Toggled="AutoReportToggle_Toggled"
-                                          ToolTipService.ToolTip="Suggest an anonymized GitHub issue after an app error"
-                                          AutomationProperties.Name="Automatic issue reporting prompts"
-                                          AutomationProperties.AutomationId="AutoReportToggle" />
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="Downloaded Models" Style="{StaticResource AboutRowTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.ModelCachePath, Mode=OneWay}"
+                                           Style="{StaticResource AboutPathStyle}"
+                                           ToolTipService.ToolTip="{x:Bind ViewModel.ModelCachePath, Mode=OneWay}"
+                                           AutomationProperties.Name="Downloaded models path"
+                                           AutomationProperties.AutomationId="ModelCachePath" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource AboutActionStyle}"
+                                    Command="{x:Bind ViewModel.OpenModelCacheCommand}"
+                                    AutomationProperties.Name="Open downloaded models"
+                                    AutomationProperties.AutomationId="OpenModelCacheButton">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE838;" FontSize="11" />
+                                    <TextBlock Text="Open" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
-                        <Border Style="{StaticResource AboutDividerStyle}" />
-                        <!-- The raw environment dump stays one disclosure away. -->
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Text="DIAGNOSTICS" Style="{StaticResource AboutSectionLabelStyle}" />
+                <Border Style="{StaticResource AboutCardStyle}"
+                        AutomationProperties.Name="Runtime diagnostics">
+                    <StackPanel>
                         <Expander x:Name="DiagnosticsDetail"
                                   Margin="-16,4,-8,4"
                                   HorizontalAlignment="Stretch"
@@ -396,7 +361,7 @@
                             <Expander.Header>
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                     <StackPanel VerticalAlignment="Center" Spacing="2" Padding="0,6">
-                                        <TextBlock Text="Runtime diagnostics" Style="{StaticResource AboutRowTitleStyle}" />
+                                        <TextBlock Text="Runtime Diagnostics" Style="{StaticResource AboutRowTitleStyle}" />
                                         <TextBlock Text="Environment, package, model and service details."
                                                    Style="{StaticResource AboutCaptionStyle}" />
                                     </StackPanel>
@@ -453,12 +418,39 @@
                     </StackPanel>
                 </Border>
 
-                <InfoBar IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
-                         Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                         Severity="{x:Bind local:AboutPage.StatusSeverity(ViewModel.IsStatusError), Mode=OneWay}"
-                         IsClosable="True"
-                         AutomationProperties.AutomationId="AboutStatus" />
+                <TextBlock Text="ACKNOWLEDGEMENTS" Style="{StaticResource AboutSectionLabelStyle}" />
+                <Border Style="{StaticResource AboutCardStyle}"
+                        AutomationProperties.Name="Acknowledgements"
+                        AutomationProperties.AutomationId="AboutAcknowledgements">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.Acknowledgements}" IsTabStop="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:Acknowledgement">
+                                <StackPanel>
+                                    <Border Style="{StaticResource AboutDividerStyle}"
+                                            Visibility="{x:Bind local:AboutPage.BoolToVisibility(HasDivider)}" />
+                                    <StackPanel Spacing="4" Padding="0,8">
+                                        <TextBlock Text="{x:Bind Name}"
+                                                   FontFamily="{StaticResource MuesliFontFamilySemiBold}"
+                                                   FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="{x:Bind Description}" Style="{StaticResource MuesliCalloutStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
             </StackPanel>
         </ScrollViewer>
+
+        <InfoBar Grid.Row="1"
+                 x:Name="StatusBar"
+                 Visibility="{x:Bind local:AboutPage.BoolToVisibility(ViewModel.IsStatusOpen), Mode=OneWay}"
+                 IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
+                 Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                 Severity="{x:Bind local:AboutPage.StatusSeverity(ViewModel.IsStatusError), Mode=OneWay}"
+                 IsClosable="True"
+                 AutomationProperties.AutomationId="AboutStatus" />
     </Grid>
 </Page>

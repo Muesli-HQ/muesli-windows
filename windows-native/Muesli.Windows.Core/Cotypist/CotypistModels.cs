@@ -34,7 +34,7 @@ public static class CotypistModels
             Gguf("qwen3.5-2b-base", "mradermacher/Qwen3.5-2B-Base-GGUF", "85875686059c8887714b9cfbe4f091efc5484a2d",
                 "Qwen3.5-2B-Base.Q4_K_M.gguf", 1_274_396_800, "1c42c644e4018f02ddf736e08426aa4597ba76f9de2aa649ef4cd669231743d3")),
         new("gemma-4-e2b-base", "Gemma 4 E2B",
-            "Cotypist's first model. Accurate, but the largest and slowest of the three.", "google-logo", false, null)
+            "AutoType's first model. Accurate, but the largest and slowest of the three.", "google-logo", false, null)
     ];
 
     public static CotypistModel Default => All[0];

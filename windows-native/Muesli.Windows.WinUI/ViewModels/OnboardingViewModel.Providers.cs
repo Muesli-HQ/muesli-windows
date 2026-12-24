@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Shell;
 
 namespace Muesli.Windows.WinUI.ViewModels;
 
@@ -25,6 +26,17 @@ public partial class OnboardingViewModel
     [ObservableProperty] public partial string OpenRouterSetupStatus { get; private set; } = "";
 
     [ObservableProperty] public partial string ClaudeCodeSetupStatus { get; private set; } = "";
+    [ObservableProperty] public partial bool IsClaudeCodeSignedIn { get; private set; }
+
+    private bool SummariesReady => OnboardingPresentation.SummariesReady(
+        SetupProviderId,
+        !string.IsNullOrWhiteSpace(SetupApiKey),
+        IsChatGptSignedIn,
+        IsClaudeCodeSignedIn);
+
+    partial void OnIsChatGptSignedInChanged(bool value) => RefreshActions();
+
+    partial void OnIsClaudeCodeSignedInChanged(bool value) => RefreshActions();
 
     /// <summary>The API key of the selected provider (OpenAI, Anthropic or OpenRouter).</summary>
     [ObservableProperty] public partial string SetupApiKey { get; set; } = "";
@@ -47,6 +59,7 @@ public partial class OnboardingViewModel
     public string SetupApiKeyHeader => SetupProviderId switch
     {
         SummaryProviderDisclosure.Anthropic => "Anthropic API key",
+        SummaryProviderDisclosure.Gemini => "Gemini API key",
         SummaryProviderDisclosure.OpenRouter => "Or paste an OpenRouter API key",
         _ => "OpenAI API key"
     };
@@ -54,18 +67,25 @@ public partial class OnboardingViewModel
     public string SetupApiKeyPlaceholder => SetupProviderId switch
     {
         SummaryProviderDisclosure.Anthropic => "sk-ant-api...",
+        SummaryProviderDisclosure.Gemini => "AIza... or AQ...",
         SummaryProviderDisclosure.OpenRouter => "sk-or-...",
         _ => "sk-..."
     };
 
-    public string SetupApiKeyHelp => SetupProviderId == SummaryProviderDisclosure.Anthropic
-        ? "Use an API key from the Claude Console. This is separate from Claude Code sign-in. Stored in Windows Credential Manager."
-        : "Stored in Windows Credential Manager.";
+    public string SetupApiKeyHelp => SetupProviderId switch
+    {
+        SummaryProviderDisclosure.Anthropic =>
+            "Use an API key from the Claude Console. This is separate from Claude Code sign-in. Stored in Windows Credential Manager.",
+        SummaryProviderDisclosure.Gemini =>
+            "Use a Gemini API key from Google AI Studio for meeting summaries and optional Gemini dictation. Stored in Windows Credential Manager.",
+        _ => "Stored in Windows Credential Manager."
+    };
 
     private string? SetupKeySecret => SetupProviderId switch
     {
         SummaryProviderDisclosure.OpenAI => SettingsStore.OpenAISecretKey,
         SummaryProviderDisclosure.Anthropic => SettingsStore.AnthropicSecretKey,
+        SummaryProviderDisclosure.Gemini => SettingsStore.GeminiSecretKey,
         SummaryProviderDisclosure.OpenRouter => SettingsStore.OpenRouterSecretKey,
         _ => null
     };
@@ -74,6 +94,7 @@ public partial class OnboardingViewModel
     {
         SummaryProviderDisclosure.OpenAI => settings.ResolvedOpenAIApiKey,
         SummaryProviderDisclosure.Anthropic => settings.ResolvedAnthropicApiKey,
+        SummaryProviderDisclosure.Gemini => settings.ResolvedGeminiApiKey,
         SummaryProviderDisclosure.OpenRouter => settings.ResolvedOpenRouterApiKey,
         _ => ""
     };
@@ -118,11 +139,14 @@ public partial class OnboardingViewModel
             OnPropertyChanged(name);
         }
 
+        RefreshActions();
+
         if (ShowClaudeCodeSetup) _ = CheckClaudeCodeSetupAsync();
     }
 
     partial void OnSetupApiKeyChanged(string value)
     {
+        RefreshActions();
         if (_loadingSetupKey || SetupKeySecret is not { } secret) return;
         try
         {
@@ -220,6 +244,8 @@ public partial class OnboardingViewModel
         {
             status = ClaudeCodeStatus.Unknown;
         }
+
+        IsClaudeCodeSignedIn = status == ClaudeCodeStatus.SignedIn;
 
         ClaudeCodeSetupStatus = status switch
         {

@@ -4,13 +4,15 @@
     x:Name="RootPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
     xmlns:core="using:Muesli.Windows.Services"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="using:Muesli.Windows.WinUI.Pages"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:svc="using:Muesli.Windows.WinUI.Services"
-    xmlns:vm="using:Muesli.Windows.WinUI.ViewModels"
     mc:Ignorable="d">
+    <Page.KeyboardAccelerators>
+        <KeyboardAccelerator Key="F5" Invoked="Refresh_Invoked" />
+    </Page.KeyboardAccelerators>
     <Page.Resources>
         <ResourceDictionary>
         <Style x:Key="DictationRowContainerStyle" TargetType="ListViewItem">
@@ -21,24 +23,6 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="UseSystemFocusVisuals" Value="True" />
-        </Style>
-        <!--
-            P2-08: row actions are quiet. Both buttons are transparent until the row is hovered,
-            selected or holding keyboard focus (wired in DictationRow_ContainerContentChanging), so
-            the red delete glyph is no longer painted on every row at rest — it is drawn only on the
-            one row the user is actually pointing at, where the destructive colour is the correct
-            signal rather than the loudest thing in the list.
-        -->
-        <!-- macOS row actions: 28×28 quiet targets with 12-pt glyphs. -->
-        <Style x:Key="DictationRowActionStyle" TargetType="Button" BasedOn="{StaticResource MuesliGhostButtonStyle}">
-            <Setter Property="Width" Value="28" />
-            <Setter Property="Height" Value="28" />
-            <Setter Property="MinWidth" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Foreground" Value="{ThemeResource MuesliTextTertiaryBrush}" />
-            <Setter Property="VerticalAlignment" Value="Top" />
             <Setter Property="UseSystemFocusVisuals" Value="True" />
         </Style>
         <CollectionViewSource x:Name="DayRows" IsSourceGrouped="True" Source="{x:Bind ViewModel.Groups, Mode=OneWay}" />
@@ -69,7 +53,8 @@
                   ItemsSource="{x:Bind DayRows.View, Mode=OneWay}"
                   IsSynchronizedWithCurrentItem="False"
                   SelectionMode="Single"
-                  IsItemClickEnabled="False"
+                  IsItemClickEnabled="True"
+                  ItemClick="DictationRow_ItemClick"
                   ContainerContentChanging="DictationRow_ContainerContentChanging"
                   ItemContainerStyle="{StaticResource DictationRowContainerStyle}"
                   Padding="{StaticResource MuesliPageContentPadding}"
@@ -93,77 +78,40 @@
                 </GroupStyle>
             </ListView.GroupStyle>
             <ListView.Header>
-                <StackPanel Spacing="16" Margin="0,0,0,-4">
+                <StackPanel Spacing="16" Margin="0,0,0,-4" LosingFocus="Header_LosingFocus">
                     <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="Dictations" Style="{StaticResource MuesliPageTitleStyle}" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                            <!-- macOS voiceNoteButton: 30pt tall, 12pt semibold, accent, red while recording. -->
-                            <Button Style="{StaticResource MuesliPrimaryButtonStyle}"
-                                    Height="30" MinHeight="30" Padding="12,0" CornerRadius="6"
-                                    VerticalAlignment="Center"
-                                    Background="{x:Bind local:DictationsPage.RecordBackground(ViewModel.IsRecording), Mode=OneWay}"
-                                Foreground="{x:Bind local:DictationsPage.RecordForeground(ViewModel.IsRecording), Mode=OneWay}"
-                                    Command="{x:Bind ViewModel.ToggleDictationCommand}"
-                                    AutomationProperties.Name="Start or stop dashboard dictation"
-                                    AutomationProperties.AutomationId="DictationRecordButton">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="{x:Bind local:DictationsPage.RecordGlyph(ViewModel.IsRecording), Mode=OneWay}" FontSize="12" />
-                                    <TextBlock Text="{x:Bind ViewModel.RecordButtonLabel, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource MuesliGhostButtonStyle}"
-                                    Visibility="{x:Bind local:DictationsPage.BoolToVisibility(ViewModel.IsRecording), Mode=OneWay}"
-                                    Command="{x:Bind ViewModel.CancelDictationCommand}"
-                                    AutomationProperties.Name="Cancel active dictation"
-                                    AutomationProperties.AutomationId="DictationCancelButton"
-                                    ToolTipService.ToolTip="Cancel dictation">
-                                <FontIcon Glyph="&#xE711;" FontSize="14" />
-                            </Button>
-                            <Button Style="{StaticResource MuesliGhostButtonStyle}"
-                                    Command="{x:Bind ViewModel.RefreshCommand}"
-                                    AutomationProperties.AutomationId="DictationsRefreshButton"
-                                    AutomationProperties.Name="Refresh dictations"
-                                    ToolTipService.ToolTip="Refresh dictations">
-                                <FontIcon Glyph="&#xE72C;" FontSize="15" />
-                            </Button>
-                        </StackPanel>
+                        <TextBlock Text="Dictations" Style="{StaticResource MuesliPageTitleStyle}" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource MuesliHeaderCircleButtonStyle}"
+                                Command="{x:Bind ViewModel.RefreshCommand}"
+                                AutomationProperties.AutomationId="DictationsRefreshButton"
+                                AutomationProperties.Name="Refresh dictations"
+                                ToolTipService.ToolTip="Refresh dictations">
+                            <FontIcon Glyph="&#xE72C;" FontSize="16" />
+                        </Button>
                     </Grid>
-
-                    <!--
-                        Visibility is bound as well as IsOpen: a closed InfoBar collapses its own
-                        template root but stays Visible itself, so the parent StackPanel keeps
-                        allocating a 20-DIP gap for each one. Two of them put 40 DIP of dead space
-                        above the list on a page that shows no status at all most of the time.
-                    -->
-                    <InfoBar IsOpen="{x:Bind ViewModel.HasActiveRuntimeStatus, Mode=OneWay}"
-                             Visibility="{x:Bind local:DictationsPage.BoolToVisibility(ViewModel.HasActiveRuntimeStatus), Mode=OneWay}"
-                             IsClosable="False"
-                             Severity="Informational"
-                             Title="Dictation"
-                             Message="{x:Bind ViewModel.DictationStatus, Mode=OneWay}"
-                             AutomationProperties.AutomationId="DictationRuntimeStatus" />
 
                     <!-- macOS StatsHeaderView without the meeting card: each card opens Insights. -->
                     <Grid ColumnDefinitions="*,*,*" ColumnSpacing="16">
-                        <Button Grid.Column="0" Style="{StaticResource MuesliStatButtonStyle}" Click="StatCard_Click"
+                        <Button Grid.Column="0" Style="{StaticResource MuesliStatButtonStyle}" Tag="streak" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open streak insights" AutomationProperties.Name="Current dictation streak">
                             <StackPanel Spacing="8">
                                 <PathIcon Width="20" Height="20" HorizontalAlignment="Center"
                                           Data="M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z"
-                                          Foreground="{ThemeResource MuesliWarningBrush}" />
+                                          Foreground="#F5A623" />
                                 <TextBlock Text="{x:Bind ViewModel.CurrentStreakLabel, Mode=OneWay}" Style="{StaticResource MuesliStatValueStyle}" />
                                 <TextBlock Text="day streak" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="1" Style="{StaticResource MuesliStatButtonStyle}" Click="StatCard_Click"
+                        <Button Grid.Column="1" Style="{StaticResource MuesliStatButtonStyle}" Tag="words" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open word activity insights" AutomationProperties.Name="Words dictated">
                             <StackPanel Spacing="8">
                                 <FontIcon Glyph="&#xE8D2;" FontSize="20" Foreground="{ThemeResource MuesliAccentBrush}" />
-                                <TextBlock Text="{x:Bind local:DictationsPage.CompactCount(ViewModel.DictationWordsLabel), Mode=OneWay}" Style="{StaticResource MuesliStatValueStyle}" />
+                                <TextBlock Text="{x:Bind local:TimelinePage.CompactCount(ViewModel.DictationWords), Mode=OneWay}" Style="{StaticResource MuesliStatValueStyle}" />
                                 <TextBlock Text="words dictated" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="2" Style="{StaticResource MuesliStatButtonStyle}" Click="StatCard_Click"
+                        <Button Grid.Column="2" Style="{StaticResource MuesliStatButtonStyle}" Tag="pace" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open speaking pace insights" AutomationProperties.Name="Average dictation pace">
                             <StackPanel Spacing="8">
                                 <FontIcon Glyph="&#xEC4A;" FontSize="20" Foreground="{ThemeResource MuesliSuccessBrush}" />
@@ -173,19 +121,47 @@
                         </Button>
                     </Grid>
 
-                    <!--
-                        P2-05: no page-level search field — the sidebar field is the shell's one
-                        search entry point.
-                        P2-09: the "All / This PC" segmented control is gone. It had no
-                        SelectionChanged handler at all, and Windows has exactly one capture source
-                        (BACKEND-05), so a source filter here could only ever have one real option.
-                        macOS shows "This Mac / From iPhone" because a second source genuinely exists
-                        there; inventing the Windows equivalent would be fake data.
-                    -->
-                    <Grid ColumnDefinitions="*,Auto" Margin="0,-4,0,-8">
+                    <controls:FormattingSetupCard SetUpRequested="FormattingSetup_Requested" />
+
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,-4,0,-4">
+                        <TextBlock Text="{x:Bind ViewModel.RuntimeStatus, Mode=OneWay}"
+                                   Style="{StaticResource MuesliCaptionStyle}"
+                                   VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis" MaxLines="2"
+                                   AutomationProperties.LiveSetting="Polite"
+                                   AutomationProperties.AutomationId="DictationRuntimeStatus" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource MuesliGhostButtonStyle}"
+                                Width="30" Height="30" MinWidth="0" MinHeight="0" Padding="0"
+                                Visibility="{x:Bind ViewModel.IsRecording, Mode=OneWay}"
+                                Command="{x:Bind ViewModel.CancelDictationCommand}"
+                                AutomationProperties.Name="Cancel voice note"
+                                AutomationProperties.AutomationId="DictationCancelButton"
+                                ToolTipService.ToolTip="Cancel voice note">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                        <Button Grid.Column="2"
+                                Style="{StaticResource MuesliPrimaryButtonStyle}"
+                                Height="30" MinHeight="30" Padding="12,0" CornerRadius="6"
+                                Background="{x:Bind local:DictationsPage.RecordBackground(ViewModel.IsRecording), Mode=OneWay}"
+                                Foreground="{x:Bind local:DictationsPage.RecordForeground(ViewModel.IsRecording), Mode=OneWay}"
+                                Command="{x:Bind ViewModel.ToggleDictationCommand}"
+                                AutomationProperties.Name="{x:Bind ViewModel.RecordButtonLabel, Mode=OneWay}"
+                                AutomationProperties.AutomationId="DictationRecordButton">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="{x:Bind local:DictationsPage.RecordGlyph(ViewModel.IsRecording), Mode=OneWay}" FontSize="12" />
+                                <TextBlock Text="{x:Bind ViewModel.RecordButtonLabel, Mode=OneWay}"
+                                           FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="12" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Margin="0,-4,0,-8">
+                        <controls:AppFilterPill HorizontalAlignment="Left"
+                                                Apps="{x:Bind ViewModel.AppOptions, Mode=OneWay}"
+                                                SelectedApp="{x:Bind ViewModel.SelectedApp, Mode=TwoWay}" />
                         <Button x:Name="SortButton" Grid.Column="1"
                                 Style="{StaticResource MuesliGhostButtonStyle}"
-                                Padding="8,3" MinHeight="0" MinWidth="0" CornerRadius="10"
+                                Padding="8,0" Height="24" MinHeight="0" MinWidth="0" CornerRadius="12"
                                 ToolTipService.ToolTip="Sort"
                                 AutomationProperties.Name="Sort dictations"
                                 AutomationProperties.AutomationId="DictationsSort">
@@ -200,110 +176,28 @@
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>
+                        <controls:DateFilterPill Grid.Column="2"
+                                                 Options="{x:Bind ViewModel.DateOptions, Mode=OneWay}"
+                                                 SelectedIndex="{x:Bind ViewModel.DateIndex, Mode=TwoWay}" />
                     </Grid>
 
-                    <!--
-                        Action feedback (copy/delete/refresh) opens directly above the list it refers
-                        to. Anchoring it here keeps the confirmation inside the viewport; the previous
-                        placement below the list rendered it off-screen whenever history was long.
-                    -->
-                    <InfoBar x:Name="StatusBar"
-                             IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
-                             Visibility="{x:Bind local:DictationsPage.BoolToVisibility(ViewModel.IsStatusOpen), Mode=OneWay}"
-                             Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                             Severity="Informational"
-                             AutomationProperties.AutomationId="DictationsStatus" />
+                    <controls:FailedDictationsCard x:Name="FailedDictations" Margin="0,8,0,0" />
+
+                    <Border x:Name="EmptyState" MinHeight="200" Visibility="Collapsed"
+                            AutomationProperties.AutomationId="DictationsEmptyState">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                            <FontIcon Glyph="&#xE720;" FontSize="40" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="EmptyStateBody" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ListView.Header>
             <ListView.ItemTemplate>
-                <DataTemplate x:DataType="vm:DictationListItem">
-                    <!--
-                        macOS DictationRowView: 80pt monospaced time, a 20pt
-                        gap, fully selectable text at reading size, and
-                        copy/delete revealed on hover. No duration column:
-                        macOS never prints one on a dictation row.
-                    -->
-                    <Grid>
-                        <Grid ColumnDefinitions="80,*,Auto,Auto" ColumnSpacing="20" Padding="20,16">
-                            <!-- macOS DictationRowView: the icon of the app the dictation was pasted into, on the right. -->
-                            <Image Grid.Column="3" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,0,0"
-                                   Source="{x:Bind svc:AppIcons.Source(AppId)}"
-                                   Visibility="{x:Bind svc:AppIcons.Visibility(AppId)}"
-                                   ToolTipService.ToolTip="{x:Bind svc:AppIcons.Description(AppName)}"
-                                   AutomationProperties.Name="{x:Bind svc:AppIcons.Description(AppName)}" />
-                            <TextBlock Text="{x:Bind TimeLabel}" Style="{StaticResource MuesliTimestampStyle}" FontWeight="Medium" VerticalAlignment="Top" Margin="0,2,0,0" />
-                            <TextBox Grid.Column="1"
-                                       Text="{x:Bind Text}"
-                                       Tag="{x:Bind}"
-                                       IsReadOnly="True"
-                                       SelectionHighlightColorWhenNotFocused="{ThemeResource MuesliAccentMutedBrush}"
-                                       AcceptsReturn="True"
-                                       IsSpellCheckEnabled="False"
-                                       IsTextPredictionEnabled="False"
-                                       Loaded="DictationText_Loaded"
-                                       SelectionChanged="DictationText_SelectionChanged"
-                                       AutomationProperties.Name="Saved dictation text"
-                                       AutomationProperties.AutomationId="DictationText"
-                                       ToolTipService.ToolTip="Highlight a word or phrase to correct it."
-                                       Background="Transparent"
-                                       BorderThickness="0"
-                                       Padding="0"
-                                       MinHeight="0"
-                                       FontFamily="{StaticResource MuesliFontFamily}"
-                                       FontSize="15"
-                                       Foreground="{ThemeResource MuesliTextPrimaryBrush}"
-                                       TextWrapping="Wrap" />
-                            <StackPanel x:Name="RowActions"
-                                        Grid.Column="2"
-                                        Orientation="Horizontal"
-                                        Spacing="2"
-                                        Margin="-8,-4,-8,0"
-                                        Opacity="0"
-                                        IsHitTestVisible="False">
-                                <!--
-                                    Tag + Click, not
-                                    {Binding ElementName=RootPage}:
-                                    an ElementName binding inside a
-                                    nested DataTemplate resolves
-                                    against the template namescope,
-                                    which does not contain the page
-                                    root. The tagged item is the
-                                    record the action must operate
-                                    on, verified by the delete
-                                    confirmation naming it.
-                                -->
-                                <Button Style="{StaticResource DictationRowActionStyle}"
-                                        Tag="{x:Bind}"
-                                        Click="CopyDictation_Click"
-                                        ToolTipService.ToolTip="Copy dictation"
-                                        AutomationProperties.Name="Copy dictation"
-                                        AutomationProperties.AutomationId="DictationCopyButton">
-                                    <FontIcon Glyph="&#xE8C8;" FontSize="12" />
-                                </Button>
-                                <Button Style="{StaticResource DictationRowActionStyle}"
-                                        Tag="{x:Bind}"
-                                        Click="DeleteDictation_Click"
-                                        ToolTipService.ToolTip="Delete dictation"
-                                        AutomationProperties.Name="Delete dictation"
-                                        AutomationProperties.AutomationId="DictationDeleteButton">
-                                    <FontIcon Glyph="&#xE74D;" FontSize="12" Foreground="{ThemeResource MuesliDestructiveTextBrush}" />
-                                </Button>
-                            </StackPanel>
-                        </Grid>
-                        <Rectangle Height="1" Margin="20,0" VerticalAlignment="Bottom"
-                                   Fill="{ThemeResource MuesliBorderSoftBrush}" />
-                    </Grid>
+                <DataTemplate x:DataType="core:PersistedDictation">
+                    <controls:DictationRow Item="{x:Bind}" />
                 </DataTemplate>
             </ListView.ItemTemplate>
-            <ListView.Footer>
-                <Border x:Name="EmptyState" MinHeight="200">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-                        <FontIcon Glyph="&#xE720;" FontSize="40" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Center" />
-                        <TextBlock x:Name="EmptyStateTitle" Text="No dictations yet" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" HorizontalAlignment="Center" />
-                        <TextBlock x:Name="EmptyStateBody" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" />
-                    </StackPanel>
-                </Border>
-            </ListView.Footer>
         </ListView>
     </Grid>
 </Page>

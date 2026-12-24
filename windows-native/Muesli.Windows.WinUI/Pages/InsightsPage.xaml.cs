@@ -1,6 +1,7 @@
 using Muesli.Windows.WinUI.Themes;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Text;
@@ -13,34 +14,55 @@ namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class InsightsPage : Page
 {
-    public InsightsPageViewModel ViewModel { get; } = new(App.Library, App.Clipboard, App.FilePickers, App.Share);
+    private const double StackedWidth = 820;
+    private const double HeaderGap = 32;
+    private const int DaysPerWeek = 7;
+
+    private static readonly TimeSpan LoadingMessageTime = TimeSpan.FromMilliseconds(2_200);
+    private static readonly string[] LoadingMessages =
+    [
+        "Calculating your private activity history",
+        "Insights are computed on this PC and never uploaded",
+        "Your transcripts and statistics stay under your control",
+        "Hybrid AI works best when you choose what stays local"
+    ];
+
+    private readonly DispatcherTimer _loadingMessages = new() { Interval = LoadingMessageTime };
+    private int _loadingMessage;
+
+    public InsightsPageViewModel ViewModel { get; } = new(App.Library);
+
+    public IReadOnlyList<double> SkeletonHeights { get; } = [235, 190, 190, 190];
 
     public InsightsPage()
     {
         InitializeComponent();
-            ViewModel.PropertyChanged += (_, args) =>
+        LoadingMessage.Text = LoadingMessages[0];
+        HoverTip.PlacementTarget = HoverRing;
+        _loadingMessages.Tick += (_, _) =>
+            LoadingMessage.Text = LoadingMessages[_loadingMessage = (_loadingMessage + 1) % LoadingMessages.Length];
+        ViewModel.PropertyChanged += (_, args) =>
+        {
+            switch (args.PropertyName)
             {
-                StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
-                if (args.PropertyName is nameof(ViewModel.DictationShare) or nameof(ViewModel.MeetingShare))
-                {
+                case nameof(ViewModel.DictationShare):
                     UpdateUsageBar();
-                }
-
-                if (args.PropertyName is nameof(ViewModel.Days))
-                {
+                    break;
+                case nameof(ViewModel.Days):
+                    HideHover();
                     ScrollHeatmapToLatest();
-                }
-
-                if (args.PropertyName is nameof(ViewModel.HasPreview))
-                {
-                    BringSharePreviewIntoView();
-                }
-
-                if (args.PropertyName is nameof(ViewModel.HasData))
-                {
+                    break;
+                case nameof(ViewModel.Models):
+                    ArrangeHabits(ActualWidth);
+                    break;
+                case nameof(ViewModel.HasData):
                     ScrollToSection();
-                }
-            };
+                    break;
+                case nameof(ViewModel.IsLoading):
+                    RotateLoadingMessages(ViewModel.IsLoading);
+                    break;
+            }
+        };
         ActualThemeChanged += (_, _) => ApplyHeroTint();
         // Totals and the activity grid follow a dictation or meeting that finishes while this page
         // is open, without the user leaving and coming back.
@@ -50,16 +72,28 @@ public sealed partial class InsightsPage : Page
         {
             ApplyHeroTint();
             UpdateUsageBar();
+            ApplyResponsiveLayout(ActualWidth);
             ViewModel.Load();
             ScrollHeatmapToLatest();
             activity.Start();
         };
-        Unloaded += (_, _) => activity.Stop();
+        Unloaded += (_, _) =>
+        {
+            activity.Stop();
+            _loadingMessages.Stop();
+            HideHover();
+        };
         SizeChanged += (_, args) =>
         {
             ApplyResponsiveLayout(args.NewSize.Width);
             ScrollHeatmapToLatest();
         };
+    }
+
+    private void RotateLoadingMessages(bool loading)
+    {
+        if (loading && new UISettings().AnimationsEnabled) _loadingMessages.Start();
+        else _loadingMessages.Stop();
     }
 
     /// <summary>
@@ -83,52 +117,32 @@ public sealed partial class InsightsPage : Page
             }
         });
 
-    /// <summary>
-    /// Scrolls the generated share card into view.
-    /// </summary>
-    /// <remarks>
-    /// P9-01. "Preview" renders the card as the last item of a long scrolling stack — below the
-    /// breakdown and the most-used-words section Prompt 7 added — so on a 820 DIP window the only
-    /// feedback was the status InfoBar and the card itself stayed off-screen.
-    /// <c>Insights_share_preview_renders_the_generated_card</c> failed on exactly that
-    /// ("exists but is off-screen"). The enqueue is required because the card's
-    /// <see cref="Visibility"/> has only just changed and it has not been arranged yet.
-    /// </remarks>
-    private void BringSharePreviewIntoView() =>
-        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            if (ViewModel.HasPreview)
-            {
-                SharePreviewCard.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
-            }
-        });
-
-    /// <summary>
-    /// x:Bind function binding for the share preview. The view-model deliberately holds a
-    /// <see cref="Uri"/> rather than an <see cref="ImageSource"/> so it stays free of UI
-    /// framework types, and a null value must clear the image instead of failing conversion.
-    /// </summary>
-    public ImageSource? ToImageSource(Uri? source) =>
-        source is null ? null : new BitmapImage(source);
-
     public Visibility BoolToVisibility(bool value) =>
         value ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility InvertBoolToVisibility(bool value) =>
         value ? Visibility.Collapsed : Visibility.Visible;
 
-    public static FontWeight WordWeight(bool isTop) =>
-        isTop ? FontWeights.Bold : FontWeights.Medium;
+    public Visibility TextToVisibility(string text) =>
+        text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool Not(bool value) => !value;
+
+    public string RefreshLabel(bool updating) =>
+        updating ? "Refreshing local insights" : "Refresh local insights";
+
+    public static FontWeight WordWeight(bool isMostUsed) =>
+        isMostUsed ? FontWeights.Bold : FontWeights.Medium;
 
     /// <summary>macOS word cloud: the top word cyan, words at half its count accent, the rest secondary.</summary>
-    public static Brush WordBrush(bool isTop, bool isStrong) => isTop
+    public static Brush WordBrush(bool isFirst, bool isStrong) => isFirst
         ? new SolidColorBrush(Color.FromArgb(0xFF, 0x32, 0xD2, 0xE6))
         : ThemeBrushes.Get(isStrong ? "MuesliAccentBrush" : "MuesliTextSecondaryBrush");
 
-    // Heatmap palette (macOS InsightsPalette.intensity): empty = surface 62%, then accent at
+    // Heatmap palette (macOS InsightsPalette.intensity): empty = surface, then accent at
     // 24/48/72/100%. Two themed layers share the cell so Light/Dark/Contrast repaint through
     // ThemeResource without rebuilding the grid.
-    public static double HeatEmptyOpacity(int level) => level == 0 ? 0.62 : 0;
+    public static double HeatEmptyOpacity(int level) => level == 0 ? 1 : 0;
 
     public static double HeatAccentOpacity(int level) => level switch
     {
@@ -138,6 +152,12 @@ public sealed partial class InsightsPage : Page
         4 => 1,
         _ => 0
     };
+
+    public static double HeatDotOpacity(int level) => level > 0 ? 0.42 : 0;
+
+    public static Microsoft.UI.Xaml.Automation.Peers.AccessibilityView HeatAccessibility(bool isBlank) => isBlank
+        ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw
+        : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content;
 
     /// <summary>
     /// Width of the word-balance bar halves. The view-model reports fractions, so both columns
@@ -198,14 +218,14 @@ public sealed partial class InsightsPage : Page
             return;
         }
 
-        // macOS: accent ~13% at the top-left, a very faint cyan ~2.5%, transparent to the
+        // macOS: accent 13% at the top-left, 2.5% in the middle, transparent at the
         // bottom-right, over the raised card fill.
         var color = accent.Color;
         HeroGradient.GradientStops = new GradientStopCollection
         {
             new() { Color = Color.FromArgb(0x21, color.R, color.G, color.B), Offset = 0 },
-            new() { Color = Color.FromArgb(0x06, 0x00, 0xC8, 0xD7), Offset = 0.5 },
-            new() { Color = Color.FromArgb(0x00, 0x00, 0xC8, 0xD7), Offset = 1 }
+            new() { Color = Color.FromArgb(0x06, color.R, color.G, color.B), Offset = 0.5 },
+            new() { Color = Color.FromArgb(0x00, color.R, color.G, color.B), Offset = 1 }
         };
     }
 
@@ -216,23 +236,95 @@ public sealed partial class InsightsPage : Page
     private void ApplyResponsiveLayout(double width)
     {
         ContentStack.Padding = MuesliPageMetrics.ContentPadding(width);
-        var narrow = width < 1000;
-        Grid.SetRow(RangeControls, narrow ? 1 : 0);
-        Grid.SetColumn(RangeControls, narrow ? 0 : 2);
-        Grid.SetColumnSpan(RangeControls, narrow ? 3 : 1);
+        ArrangeHeader(width);
 
-        var stacked = width < 820;
+        var stacked = width < StackedWidth;
         UsageGrid.ColumnDefinitions[1].Width = stacked ? new GridLength(0) : new GridLength(300);
         UsageGrid.ColumnSpacing = stacked ? 0 : 20;
         UsageGrid.RowSpacing = stacked ? 20 : 0;
-        Grid.SetRow(OverviewBox, stacked ? 1 : 0);
-        Grid.SetColumn(OverviewBox, stacked ? 0 : 1);
+        Place(OverviewBox, besideFirst: !stacked);
 
-        // Models and Apps sit side by side while each keeps 260 wide, then stack.
-        HabitsGrid.ColumnDefinitions[1].Width = stacked ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-        HabitsGrid.ColumnSpacing = stacked ? 0 : 28;
-        Grid.SetRow(AppsRanking, stacked ? 1 : 0);
-        Grid.SetColumn(AppsRanking, stacked ? 0 : 1);
+        WordCloudGrid.ColumnDefinitions[1].Width = stacked ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        WordCloudGrid.ColumnSpacing = stacked ? 0 : 16;
+        Place(MeetingWordsPanel, besideFirst: !stacked);
+        ArrangeHabits(width);
+    }
+
+    private void ArrangeHeader(double width)
+    {
+        var available = Math.Min(width, ContentStack.MaxWidth) - ContentStack.Padding.Left - ContentStack.Padding.Right;
+        var fits = HeaderIdentity.DesiredSize.Width + RangeControls.DesiredSize.Width + HeaderGap <= available;
+        Grid.SetRow(RangeControls, fits ? 0 : 1);
+        Grid.SetColumn(RangeControls, fits ? 2 : 0);
+        Grid.SetColumnSpan(RangeControls, fits ? 1 : 3);
+    }
+
+    private void ArrangeHabits(double width)
+    {
+        var sideBySide = width >= StackedWidth && ViewModel.Models.HasRows;
+        HabitsGrid.ColumnDefinitions[1].Width = sideBySide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        HabitsGrid.ColumnSpacing = sideBySide ? 28 : 0;
+        HabitsGrid.RowSpacing = sideBySide || !ViewModel.Models.HasRows ? 0 : 24;
+        Place(AppsRanking, sideBySide);
+    }
+
+    private static void Place(FrameworkElement second, bool besideFirst)
+    {
+        Grid.SetRow(second, besideFirst ? 0 : 1);
+        Grid.SetColumn(second, besideFirst ? 1 : 0);
+    }
+
+    private void AppIcon_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Image { Source: BitmapImage { PixelWidth: > 0 } } icon) HidePlaceholder(icon);
+    }
+
+    private void AppIcon_Opened(object sender, RoutedEventArgs e) => HidePlaceholder((Image)sender);
+
+    private static void HidePlaceholder(Image icon)
+    {
+        if (icon.Parent is Panel slot) slot.Children[0].Visibility = Visibility.Collapsed;
+    }
+
+    private void Heatmap_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(Heatmap).Position;
+        var column = (int)Math.Floor(point.X / InsightsPageViewModel.HeatmapColumnPitch);
+        var row = (int)Math.Floor(point.Y / InsightsPageViewModel.HeatmapColumnPitch);
+        var index = (column * DaysPerWeek) + row;
+        if (row is < 0 or >= DaysPerWeek || index < 0 || index >= ViewModel.Days.Count || ViewModel.Days[index].IsBlank)
+        {
+            HideHover();
+            return;
+        }
+
+        var day = ViewModel.Days[index];
+        if (HoverTip.IsOpen && ReferenceEquals(HoverTip.Tag, day)) return;
+        HoverTip.IsOpen = false;
+        HoverTip.Tag = day;
+        HoverTipCount.Text = day.CountLabel;
+        HoverTipDate.Text = day.DateLabel;
+        HoverRing.Margin = new Thickness(
+            (column * InsightsPageViewModel.HeatmapColumnPitch) + 1,
+            (row * InsightsPageViewModel.HeatmapColumnPitch) + 1, 0, 0);
+        HoverRing.Visibility = Visibility.Visible;
+        HoverRing.UpdateLayout();
+        HoverTip.XamlRoot = XamlRoot;
+        HoverTip.IsOpen = true;
+    }
+
+    private void Heatmap_PointerExited(object sender, PointerRoutedEventArgs e) => HideHover();
+
+    private void HideHover()
+    {
+        HoverTip.IsOpen = false;
+        HoverRing.Visibility = Visibility.Collapsed;
+    }
+
+    private async void Share_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.ShareData is not { } card) return;
+        await new InsightsShareDialog(XamlRoot, card).ShowAsync();
     }
 
     private void UpdateActivitySubtitle() =>
@@ -284,11 +376,21 @@ public sealed partial class InsightsPage : Page
             _ => ActivityCard,
         };
         DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-            target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0, VerticalOffset = -24 }));
+            target.StartBringIntoView(new BringIntoViewOptions
+            {
+                AnimationDesired = new UISettings().AnimationsEnabled,
+                VerticalAlignmentRatio = 0,
+                VerticalOffset = ContentStack.Spacing
+            }));
     }
 
-    private void BackToTimeline_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void BackToTimeline_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) => GoBack();
+
+    private void Escape_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        (App.Window as MainWindow)?.ShellPage?.NavigateTo(_returnTag);
+        args.Handled = true;
+        GoBack();
     }
+
+    private void GoBack() => (App.Window as MainWindow)?.ShellPage?.NavigateTo(_returnTag);
 }

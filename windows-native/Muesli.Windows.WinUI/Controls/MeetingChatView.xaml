@@ -105,10 +105,11 @@
 
             <!-- Recent chats -->
             <ScrollViewer x:Name="IndexView" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                <StackPanel x:Name="IndexContent" HorizontalAlignment="Center" Padding="24,24" Spacing="12">
+                <StackPanel x:Name="IndexContent" Padding="{StaticResource MuesliPageContentPadding}" Spacing="12">
                     <Grid>
-                        <TextBlock Text="Chat" Style="{StaticResource MuesliPageTitleStyle}" VerticalAlignment="Center" />
+                        <TextBlock Text="Chat" Style="{StaticResource MuesliPageTitleStyle}" />
                         <DropDownButton x:Name="SuggestedPrompts" Content="Suggested prompts" HorizontalAlignment="Right"
+                                        VerticalAlignment="Center" FontSize="13" Margin="0,0,-11,0"
                                         Background="Transparent" BorderBrush="Transparent"
                                         AutomationProperties.AutomationId="ChatSuggestedPrompts">
                             <DropDownButton.Flyout>
@@ -118,7 +119,7 @@
                     </Grid>
                     <TextBlock x:Name="RecentEmpty" Text="Your conversations will appear here."
                                Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
-                    <Grid x:Name="RecentHeader" Margin="0,16,0,0" ColumnSpacing="8">
+                    <Grid x:Name="RecentHeader" Margin="0,16,-8,0" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -136,7 +137,7 @@
                                     AutomationProperties.AutomationId="ChatSelectButton" />
                         </StackPanel>
                     </Grid>
-                    <StackPanel x:Name="RecentList" Spacing="2" />
+                    <StackPanel x:Name="RecentList" Margin="-8,0" Spacing="2" />
                 </StackPanel>
             </ScrollViewer>
 
@@ -149,9 +150,18 @@
 
             <!-- Composer -->
             <StackPanel x:Name="Composer" Grid.Row="2" HorizontalAlignment="Center" Padding="24,8,24,12" Spacing="6">
-                <TextBlock x:Name="ErrorText" Foreground="{ThemeResource MuesliWarningTextBrush}" FontSize="13"
-                           TextWrapping="Wrap" IsTextSelectionEnabled="True" Visibility="Collapsed"
-                           AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ChatError" />
+                <Grid x:Name="ErrorRow" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ErrorText" Foreground="{ThemeResource MuesliWarningTextBrush}" FontSize="13"
+                               TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ChatError" />
+                    <Button x:Name="ErrorSettingsButton" Grid.Column="1" Content="AI Settings…" VerticalAlignment="Top"
+                            Style="{StaticResource ChatPlainButtonStyle}" Click="AiSettings_Click"
+                            AutomationProperties.AutomationId="ChatErrorSettings" />
+                </Grid>
                 <TextBlock x:Name="SavingText" FontSize="13" Margin="4,0,0,3" Visibility="Collapsed"
                            Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                 <Popup x:Name="SuggestionsPopup" PlacementTarget="{x:Bind Field}" DesiredPlacement="TopEdgeAlignedLeft">

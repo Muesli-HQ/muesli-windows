@@ -845,8 +845,8 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
                 scope.Selection.FolderId).FirstOrDefault() ?? "Folder") + " · This folder only",
             _ => scope.Selection.Ids.Count == 1 ? "1 selected meeting" : $"{scope.Selection.Ids.Count} selected meetings"
         };
-        if (scope.StartDate is { } start) label += " · From " + start.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture);
-        if (scope.EndDateExclusive is { } end) label += " through " + end.AddMilliseconds(-1).ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture);
+        if (scope.StartDate is { } start) label += " · From " + MeetingChatFormat.AbbreviatedDate(start);
+        if (scope.EndDateExclusive is { } end) label += " through " + MeetingChatFormat.AbbreviatedDate(end.AddMilliseconds(-1));
         return label;
     }
 

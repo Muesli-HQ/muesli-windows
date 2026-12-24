@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Shell;
 using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI.ViewModels;
@@ -41,6 +42,14 @@ public sealed partial class OnboardingUseCaseCard(string id, string glyph, strin
     public string Glyph { get; } = glyph;
     public string Title { get; } = title;
     public string Subtitle { get; } = subtitle;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+}
+
+public sealed partial class OnboardingShortcutKey(string gesture) : ObservableObject
+{
+    public string Gesture { get; } = gesture;
+    public string Legend { get; } = gesture.Split(' ')[^1];
+    public string AutomationId { get; } = "OnboardingKey" + gesture.Replace(" ", "", StringComparison.Ordinal);
     [ObservableProperty] public partial bool IsSelected { get; set; }
 }
 
@@ -83,12 +92,14 @@ public sealed partial class OnboardingModelRoleItem : ObservableObject
     [ObservableProperty] public partial bool CanVerify { get; set; }
     [ObservableProperty] public partial bool CanRetry { get; set; }
     [ObservableProperty] public partial bool CanCancel { get; set; }
+    [ObservableProperty] public partial bool IsPaused { get; set; }
     [ObservableProperty] public partial int? ProgressPercent { get; set; }
 
     public double ProgressValue => ProgressPercent ?? 0;
     public bool IsProgressIndeterminate => IsBusy && ProgressPercent is null;
     public string ProgressLabel => ProgressPercent is int value ? $"{value}%" : StatusText;
     public bool HasActions => CanPrepare || CanVerify || CanRetry || CanCancel;
+    public bool ShowState => IsBusy || CanRetry || IsPaused;
     public string AccessibleName => $"{Role} model {Id}. {StatusText}";
 
     public void NotifyProgressBindings()
@@ -97,6 +108,7 @@ public sealed partial class OnboardingModelRoleItem : ObservableObject
         OnPropertyChanged(nameof(IsProgressIndeterminate));
         OnPropertyChanged(nameof(ProgressLabel));
         OnPropertyChanged(nameof(HasActions));
+        OnPropertyChanged(nameof(ShowState));
         OnPropertyChanged(nameof(AccessibleName));
     }
 }
@@ -177,11 +189,12 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             SaveDraft();
         }
         ApplyDraftToFields();
+        ShowOtherModels = !recommended.Id.Equals(_draft.DictationModelId, StringComparison.OrdinalIgnoreCase);
         _progress = OnboardingProgressReconciler.Reconcile(
             _progress,
             ToSelection(_draft),
             id => OfflineReady(id, startupSnapshots),
-            id => LiveReady(id));
+            id => LiveReady(id)) with { LastStatus = "" };
         _ = RefreshStartupAvailabilityAsync();
         // macOS defers the hotkey monitor until setup ends, except for the dictation test: while
         // this window is open the shortcut never dictates or pastes, and only the test step records.
@@ -240,17 +253,33 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     public OnboardingModelChoice RecommendedModelChoice { get; }
     public IReadOnlyList<OnboardingModelChoice> RecommendedModelChoices => [RecommendedModelChoice];
 
-    /// <summary>macOS lists the supported keys under the key cap.</summary>
-    public string SupportedHotkeysLabel =>
-        "Supported: Right Ctrl, Right Alt, Right Shift, Right Win, F1–F24, or Ctrl, Alt, Shift or Win + a key";
+    public IReadOnlyList<OnboardingShortcutKey> ModifierKeys { get; } =
+        OnboardingPresentation.ModifierKeys.Select(key => new OnboardingShortcutKey(key)).ToList();
+
+    public IReadOnlyList<OnboardingShortcutKey> FunctionKeys { get; } =
+        OnboardingPresentation.FunctionKeys.Select(key => new OnboardingShortcutKey(key)).ToList();
+
+    public bool ShowOtherShortcut => !OnboardingPresentation.IsListedKey(SelectedHotkey);
+
+    private void RefreshShortcutKeys()
+    {
+        foreach (var key in ModifierKeys.Concat(FunctionKeys))
+        {
+            key.IsSelected = key.Gesture.Equals(SelectedHotkey, StringComparison.OrdinalIgnoreCase);
+        }
+
+        OnPropertyChanged(nameof(ShowOtherShortcut));
+        RefreshHeading();
+    }
 
     /// <summary>macOS "Change Shortcut" turns into a listening control until a key is pressed.</summary>
     [ObservableProperty] public partial bool IsRecordingHotkey { get; private set; }
-    public string ChangeShortcutLabel => IsRecordingHotkey ? "Press a key…" : "Change Shortcut";
+    public string ChangeShortcutLabel => IsRecordingHotkey ? "Cancel key capture" : "Press shortcut keys…";
 
     partial void OnIsRecordingHotkeyChanged(bool value)
     {
         OnPropertyChanged(nameof(ChangeShortcutLabel));
+        RefreshHeading();
         // Pressing the current shortcut must record it, not start a dictation.
         _dictation.PauseHotkey(value);
     }
@@ -326,6 +355,40 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(NextLabel));
     }
+
+    public bool CanContinue => OnboardingPresentation.CanContinue(Step, UserName, _progress.PipelineVerified, SummariesReady);
+
+    public bool EverythingReady =>
+        MicrophoneOk && _progress.ModelsVerified && (!UsesDictation || (_progress.HotkeyVerified && _progress.PipelineVerified));
+
+    private OnboardingSecondaryAction SecondaryAction =>
+        OnboardingPresentation.SecondaryAction(Step, _progress.PipelineVerified, EverythingReady);
+
+    public bool ShowSecondaryAction => SecondaryAction != OnboardingSecondaryAction.None;
+    public string SecondaryLabel => SecondaryAction == OnboardingSecondaryAction.Skip ? "Skip" : "Set up later";
+    public string SecondaryName => SecondaryAction == OnboardingSecondaryAction.Skip ? "Skip this step" : "Pause setup and resume later";
+
+    private void RefreshActions()
+    {
+        OnPropertyChanged(nameof(CanContinue));
+        OnPropertyChanged(nameof(EverythingReady));
+        OnPropertyChanged(nameof(ShowSecondaryAction));
+        OnPropertyChanged(nameof(SecondaryLabel));
+        OnPropertyChanged(nameof(SecondaryName));
+    }
+
+    private void RefreshHeading()
+    {
+        var definition = OnboardingStepCatalog.Get(Step);
+        (Title, Description) = Step switch
+        {
+            OnboardingSteps.Shortcut => (definition.Title, OnboardingPresentation.ShortcutPrompt(SelectedHotkey, IsRecordingHotkey)),
+            OnboardingSteps.Test => (definition.Title, OnboardingPresentation.TestPrompt(SelectedHotkey, PipelineModelLabel, _testModelReady, _modelRoles.Any(role => role.IsBusy))),
+            OnboardingSteps.Ready => OnboardingPresentation.ReadyHeading(EverythingReady),
+            _ => (definition.Title, definition.Description)
+        };
+    }
+
     public bool ShowName => Step == OnboardingSteps.Welcome;
     public bool ShowModels => Step == OnboardingSteps.Model;
     public bool ShowHotkey => Step == OnboardingSteps.Shortcut;
@@ -432,7 +495,37 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Next()
     {
-        if (_progress.Step >= OnboardingProgress.LastStep) return;
+        if (_progress.Step >= OnboardingProgress.LastStep || !CanContinue) return;
+        if (_progress.Step == OnboardingSteps.Shortcut && !ConfirmShortcut()) return;
+        Advance();
+    }
+
+    private bool ConfirmShortcut()
+    {
+        CancelHotkeyRecording();
+        if (!_progress.HotkeyVerified) CheckHotkey();
+        return _progress.HotkeyVerified;
+    }
+
+    [RelayCommand]
+    private void Secondary()
+    {
+        if (SecondaryAction == OnboardingSecondaryAction.SetUpLater) Skip();
+        else if (SecondaryAction == OnboardingSecondaryAction.Skip) SkipStep();
+    }
+
+    private void SkipStep()
+    {
+        if (Step == OnboardingSteps.Summaries && !SummariesReady)
+        {
+            SelectedSummaryProvider = SummaryProviderDisclosure.For(SummaryProviderDisclosure.Local);
+        }
+
+        Advance();
+    }
+
+    private void Advance()
+    {
         PersistDraft();
         if (_progress.Step == OnboardingSteps.Model && _activeModelOperation is null &&
             _modelRoles.FirstOrDefault(role => !role.IsLive && role.CanPrepare && !role.IsReady) is { } pending)
@@ -451,7 +544,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         Render();
     }
 
-    [RelayCommand]
     private void Skip()
     {
         PersistDraft();
@@ -465,8 +557,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private async Task FinishAsync()
     {
         PersistDraft();
-        var dictation = OnboardingUseCases.IncludesDictation(UseCase);
-        if (!(MicrophoneOk && _progress.ModelsVerified && (!dictation || (_progress.HotkeyVerified && _progress.PipelineVerified))))
+        if (!EverythingReady)
         {
             ApplyStatus("Complete each required check before finishing setup.", isError: true);
             return;
@@ -479,7 +570,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         var current = withMicrophone with
         {
             OnboardingCompleted = true,
-            LastCompletedFeatureTourVersion = 0,
             UserName = _draft.UserName,
             OnboardingUseCase = UseCase,
             DictationModelId = _draft.DictationModelId,
@@ -745,12 +835,14 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     /// <summary>macOS keeps the dictation test disabled until the model is downloaded and ready.</summary>
     public bool TestModelReady => _testModelReady;
 
+    public bool ShowTestDownload => !_testModelReady && !_modelRoles.Any(role => role.ShowState);
+
+    [RelayCommand]
+    private async Task DownloadTestModelAsync() =>
+        await PrepareModelAsync(_modelRoles.FirstOrDefault(role => !role.IsLive && !role.IsReady));
+
     private void RefreshPipelineHint() =>
-        PipelineHint = !_testModelReady
-            ? $"The test unlocks once {PipelineModelLabel} finishes downloading."
-            : IsPipelineRunning
-                ? $"Listening… release {SelectedHotkey} when done"
-                : $"Hold {SelectedHotkey} to start";
+        PipelineHint = IsPipelineRunning ? "Listening… release to finish" : "Hold to start";
 
     /// <summary>
     /// The meter opens the microphone only from a press (Allow or Check Microphone), never by
@@ -805,16 +897,10 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private void CancelModel(OnboardingModelRoleItem? item)
     {
         if (item is null) return;
-        if (_activeModelOperation is { } active &&
-            active.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase) &&
-            active.Live == item.IsLive)
-        {
-            if (item.IsLive) _liveLifecycle.Cancel(item.Id);
-            else _models.Cancel(item.Id);
-            item.StatusText = "Cancelling…";
-            item.NotifyProgressBindings();
-            ApplyStatus("Cancelling…");
-        }
+        if (item.IsLive) _liveLifecycle.Cancel(item.Id);
+        else _models.Cancel(item.Id);
+        item.StatusText = "Pausing…";
+        item.NotifyProgressBindings();
     }
 
     [RelayCommand]
@@ -855,6 +941,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         _dictation.RouteHotkeyToTest(null);
         if (IsRecordingHotkey) _dictation.PauseHotkey(false);
         StopMicrophoneMeter();
+        StopReadyNotice();
     }
 
     partial void OnSelectedMicrophoneChanged(string? value)
@@ -884,6 +971,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedHotkeyChanged(string value)
     {
+        RefreshShortcutKeys();
         if (_isRendering || string.IsNullOrWhiteSpace(value)) return;
         ApplySelectionChange(_draft with { Hotkey = value });
     }
@@ -913,6 +1001,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     partial void OnUserNameChanged(string value)
     {
+        RefreshActions();
         if (_isRendering) return;
         _draft = _draft with { UserName = value.Trim() };
         SaveDraft();
@@ -981,10 +1070,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         Step = _progress.Step;
         var steps = OnboardingUseCases.Steps(UseCase).ToList();
         var position = steps.IndexOf(Step);
-        var definition = OnboardingStepCatalog.Get(Step);
         StepLabel = $"SETUP · {position + 1} OF {steps.Count}";
-        Title = definition.Title;
-        Description = definition.Description;
+        RefreshHeading();
         Status = _progress.LastStatus;
         StatusIsError = LooksLikeError(Status);
         CanGoBack = position > 0;
@@ -1002,6 +1089,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(UsesMeetings));
         OnPropertyChanged(nameof(UsesEverything));
         RefreshUseCaseCards();
+        RefreshShortcutKeys();
         RefreshPermissionsFromProgress();
         RefreshModelRoles();
         RefreshCloudKeyStatus();
@@ -1037,6 +1125,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(PipelineGateLabel));
         OnPropertyChanged(nameof(PipelineMicrophoneLabel));
         OnPropertyChanged(nameof(PipelineModelLabel));
+        RefreshHeading();
+        RefreshActions();
     }
 
     private void ApplySelectionChange(MuesliSettings draft)
@@ -1046,10 +1136,10 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         if (before == after) return;
         _draft = draft;
         SaveDraft();
-        _progress = OnboardingProgressReconciler.InvalidateForSelectionChange(_progress, before, after);
+        _progress = OnboardingProgressReconciler.InvalidateForSelectionChange(_progress, before, after) with { LastStatus = "" };
         PersistProgress();
         RefreshModelRoles();
-        ApplyStatus(_progress.LastStatus);
+        ApplyStatus("");
         NotifyReadyBindings();
     }
 
@@ -1090,7 +1180,10 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         _testModelReady = offline.TryGetValue(dictationId, out var dictation) &&
             dictation.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
         OnPropertyChanged(nameof(TestModelReady));
+        OnPropertyChanged(nameof(ShowTestDownload));
         RefreshPipelineHint();
+        RefreshHeading();
+        RefreshModelBanner();
         OnPropertyChanged(nameof(NextLabel));
     }
 
@@ -1130,14 +1223,15 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         {
             var snapshot = offline[item.Id];
             item.Heading = $"{item.Role}: {snapshot.Model.PickerLabel}";
-            item.StatusText = snapshot.StatusText;
+            item.StatusText = (snapshot.IsBusy ? DownloadText(item, snapshot.Download) : null) ?? snapshot.StatusText;
             item.IsBusy = snapshot.IsBusy || (_activeModelOperation?.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase) == true && _activeModelOperation?.Live == false);
+            item.IsPaused = !item.IsBusy && snapshot.Download?.Phase == ModelDownloadPhase.Paused;
             item.IsReady = snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
             item.CanPrepare = snapshot.CanPrepare && _activeModelOperation is null;
             item.CanVerify = snapshot.CanVerify && _activeModelOperation is null;
             item.CanRetry = snapshot.CanRetry && _activeModelOperation is null;
             item.CanCancel = snapshot.CanCancel || (_activeModelOperation?.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase) == true && _activeModelOperation?.Live == false);
-            if (!item.IsBusy) item.ProgressPercent = null;
+            item.ProgressPercent = item.IsBusy && snapshot.Download?.Fraction is { } fraction ? (int)Math.Round(fraction * 100) : null;
         }
 
         item.NotifyProgressBindings();
@@ -1205,9 +1299,10 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
                 item.ProgressPercent = value.Snapshot?.Fraction is { } fraction ? (int)Math.Round(fraction * 100) : value.Percent;
                 item.IsBusy = true;
                 item.NotifyProgressBindings();
-                ApplyStatus($"{item.Role}: {text}");
+                RefreshModelBanner();
             });
         });
+        var failure = "";
         try
         {
             await operation(item, progress, CancellationToken.None);
@@ -1215,18 +1310,15 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             {
                 RefreshCurrentModelGate(announce: true);
                 ApplySnapshot(item);
-                ApplyStatus(item.StatusText, isError: !item.IsReady);
+                if (!item.IsReady) failure = item.StatusText;
             }
         }
         catch (OperationCanceledException)
         {
-            item.StatusText = "Paused. Prepare resumes from the downloaded bytes.";
-            if (!_disposed) ApplyStatus(item.StatusText);
         }
         catch (Exception exception)
         {
-            item.StatusText = exception.Message;
-            if (!_disposed) ApplyStatus(exception.Message, isError: true);
+            failure = exception.Message;
         }
         finally
         {
@@ -1237,6 +1329,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
                 IsBusy = false;
                 RefreshModelRoles();
                 PersistProgress();
+                if (failure.Length > 0 && !item.ShowState) ApplyStatus(failure, isError: true);
             }
         }
     }

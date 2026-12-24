@@ -144,8 +144,10 @@ public sealed class WinUiShellParityTests
     [Fact]
     public void PlannerEffortFallsBackToTheModelDefault()
     {
-        Assert.Equal("gpt-6.1-sol", ComputerUseConfiguration.Model("").Id);
-        Assert.Equal("gpt-6.1-sol", ComputerUseConfiguration.Model("custom-model").Id);
+        Assert.Equal("gpt-6.2-sol", ComputerUseConfiguration.Model("").Id);
+        Assert.Equal("gpt-6.2-sol", ComputerUseConfiguration.Model("custom-model").Id);
+        Assert.Equal("gpt-6.1-sol", ComputerUseConfiguration.Model("gpt-6.1-sol").Id);
+        Assert.Equal(ComputerUseConfiguration.PlannerModels[0].Id, Muesli.Windows.ComputerUse.ResponsesPlanner.DefaultModel);
         var astra = ComputerUseConfiguration.Model("gpt-6-astra");
         Assert.Equal("high", ComputerUseConfiguration.Effort(astra, ""));
         Assert.Equal("high", ComputerUseConfiguration.Effort(astra, "none"));

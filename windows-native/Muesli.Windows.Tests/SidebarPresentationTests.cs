@@ -22,6 +22,15 @@ public sealed class SidebarPresentationTests
     public void Saved_width_is_restored_within_limits(double saved, double expected) =>
         Assert.Equal(expected, Wide(saved).DisplayedWidth);
 
+    [Theory]
+    [InlineData(0, 0, false, false)]
+    [InlineData(0, 8, false, false)]
+    [InlineData(0, 40, false, true)]
+    [InlineData(20, 40, true, true)]
+    [InlineData(40, 40, true, false)]
+    public void The_list_fades_only_where_more_rows_are_hidden(double offset, double scrollable, bool above, bool below) =>
+        Assert.Equal(new ScrollEdges(above, below), ScrollEdges.At(offset, scrollable));
+
     [Fact]
     public void Dragging_the_edge_commits_the_new_width()
     {

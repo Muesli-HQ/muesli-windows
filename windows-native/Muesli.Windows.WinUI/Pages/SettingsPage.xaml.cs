@@ -1,7 +1,9 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Muesli.Windows.Services.Appearance;
 using Muesli.Windows.WinUI.ViewModels;
 
 namespace Muesli.Windows.WinUI.Pages;
@@ -11,55 +13,7 @@ public sealed partial class SettingsPage : Page
     /// <summary>Value controls that carry the responsive right-hand width, cached after first layout.</summary>
     private List<FrameworkElement>? _valueControls;
 
-    private bool _claudeCodeCheckHovered;
-    private bool _claudeCodeCheckFocused;
-
-    private void ClaudeCodeCheckButton_HoverChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        _claudeCodeCheckHovered = ClaudeCodeCheckButton.IsPointerOver;
-        UpdateClaudeCodeCheckButton();
-    }
-
-    private void ClaudeCodeCheckButton_FocusChanged(object sender, RoutedEventArgs e)
-    {
-        // Keyboard users get the same reveal as the pointer: focusing the button offers the check.
-        _claudeCodeCheckFocused = ClaudeCodeCheckButton.FocusState == FocusState.Keyboard;
-        UpdateClaudeCodeCheckButton();
-    }
-
-    /// <summary>
-    /// Green "Connected" while Claude Code is found and signed in; "Check again" when it is not,
-    /// or while the pointer or keyboard focus is on the button.
-    /// </summary>
-    private void UpdateClaudeCodeCheckButton()
-    {
-        if (ClaudeCodeCheckButton is null) return;
-        var showConnected = ViewModel.IsClaudeCodeConnected && !_claudeCodeCheckHovered && !_claudeCodeCheckFocused;
-        ClaudeCodeCheckLabel.Text = showConnected ? "Connected" : "Check again";
-        // Segoe Fluent CheckMark / Refresh.
-        ClaudeCodeCheckIcon.Glyph = showConnected ? "" : "";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
-            ClaudeCodeCheckButton,
-            ViewModel.IsClaudeCodeConnected ? "Claude Code connected. Check again" : "Check Claude Code again");
-        if (showConnected)
-        {
-            var success = Themes.ThemeBrushes.Get("MuesliSuccessTextBrush", ActualTheme);
-            ClaudeCodeCheckButton.Background = Themes.ThemeBrushes.Get("MuesliSuccessMutedBrush", ActualTheme);
-            ClaudeCodeCheckButton.BorderBrush = success;
-            ClaudeCodeCheckButton.Foreground = success;
-            ClaudeCodeCheckIcon.Foreground = success;
-            ClaudeCodeCheckLabel.Foreground = success;
-        }
-        else
-        {
-            ClaudeCodeCheckButton.ClearValue(Control.BackgroundProperty);
-            ClaudeCodeCheckButton.ClearValue(Control.BorderBrushProperty);
-            ClaudeCodeCheckButton.ClearValue(Control.ForegroundProperty);
-            ClaudeCodeCheckIcon.ClearValue(IconElement.ForegroundProperty);
-            ClaudeCodeCheckLabel.ClearValue(TextBlock.ForegroundProperty);
-        }
-    }
-
+    private static int _lastSection;
     private int? _linkedSection;
 
     public SettingsPageViewModel ViewModel { get; } = new(
@@ -74,6 +28,8 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        SummaryProviderRows.Attach(ViewModel);
+        CleanupProviderRows.Attach(ViewModel);
         InitializeCotypist();
         InitializeStorage();
         Unloaded += (_, _) => ViewModel.Dispose();
@@ -90,16 +46,12 @@ public sealed partial class SettingsPage : Page
                 UpdateSections();
             }
 
-            if (args.PropertyName is nameof(ViewModel.IsClaudeCodeConnected))
-            {
-                UpdateClaudeCodeCheckButton();
-            }
+            if (args.PropertyName is nameof(ViewModel.RecordingColorIndex)) CheckSelectedAccent();
         };
-        ActualThemeChanged += (_, _) => UpdateClaudeCodeCheckButton();
         Loaded += async (_, _) =>
         {
-            UpdateClaudeCodeCheckButton();
             await ViewModel.LoadAsync();
+            ShowAccentSwatches();
             ViewModel.ReapplyPickerSelections();
             ViewModel.BeginTracking();
             // Rebuild once the whole template is up, in case a SizeChanged fired against a
@@ -110,6 +62,7 @@ public sealed partial class SettingsPage : Page
             if (_linkedSection is { } section) SectionBar.SelectedItem = SectionBar.Items[section];
             _linkedSection = null;
             UpdateSections();
+            await ViewModel.CheckMicrophonePermissionAsync();
         };
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
         // LostFocus bubbles, so one handler covers every text and key field: leaving a field saves
@@ -121,8 +74,46 @@ public sealed partial class SettingsPage : Page
                 ViewModel.FlushPendingEdits(syncText: true);
             }
         };
-        ActualThemeChanged += (_, _) => ViewModel.RefreshPermissionPresentation();
+        ActualThemeChanged += (_, _) =>
+        {
+            ViewModel.RefreshPermissionPresentation();
+            ShowAccentSwatches();
+        };
     }
+
+    public static Brush PermissionDot(bool granted, bool missing) => Themes.ThemeBrushes.Get(
+        granted ? "MuesliSuccessBrush" : missing ? "MuesliErrorBrush" : "MuesliTextTertiaryBrush");
+
+    private void ShowAccentSwatches()
+    {
+        AccentSwatches.Children.Clear();
+        for (var index = 0; index < SettingsPageViewModel.RecordingColors.Length; index++)
+        {
+            var choice = index;
+            var (hex, name) = SettingsPageViewModel.RecordingColors[choice];
+            var roles = MuesliAccentRoles.For(hex, ActualTheme != ElementTheme.Light);
+            var swatch = new RadioButton
+            {
+                Style = (Style)Resources["AccentSwatchStyle"],
+                GroupName = "AccentColor",
+                Background = new SolidColorBrush(Opaque(roles.Fill)),
+                Foreground = new SolidColorBrush(Opaque(roles.OnFill)),
+                IsChecked = choice == ViewModel.RecordingColorIndex
+            };
+            AutomationProperties.SetName(swatch, name);
+            ToolTipService.SetToolTip(swatch, choice == 0 ? "Default (adaptive blue)" : name);
+            swatch.Checked += (_, _) => ViewModel.RecordingColorIndex = choice;
+            AccentSwatches.Children.Add(swatch);
+        }
+    }
+
+    private void CheckSelectedAccent()
+    {
+        if (AccentSwatches.Children.ElementAtOrDefault(ViewModel.RecordingColorIndex) is RadioButton swatch) swatch.IsChecked = true;
+    }
+
+    private static global::Windows.UI.Color Opaque(int rgb) =>
+        global::Windows.UI.Color.FromArgb(0xFF, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
 
     /// <summary>
     /// Lets another page deep-link a Settings section (for example the Shortcuts page's
@@ -130,11 +121,24 @@ public sealed partial class SettingsPage : Page
     /// </summary>
     private void ManageCleanupPresets_Click(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(CleanupPresetsPage));
 
+    private void ManageTemplates_Click(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(MeetingTemplatesPage));
+
+    private void ViewCleanupModels_Click(object sender, RoutedEventArgs e)
+    {
+        ModelsPage.OpenCleanupTabNext();
+        (App.Window as MainWindow)?.ShellPage?.NavigateTo("models");
+    }
+
     private void ManageAppFormatting_Click(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(DictationFormattingPage));
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        if (e.NavigationMode == NavigationMode.Back)
+        {
+            OpenSection(_lastSection);
+            return;
+        }
         if (e.Parameter is not string key) return;
         var index = key switch
         {
@@ -146,6 +150,11 @@ public sealed partial class SettingsPage : Page
             "experimental" => 5,
             _ => -1
         };
+        OpenSection(index);
+    }
+
+    private void OpenSection(int index)
+    {
         if (index < 0 || index >= SectionBar.Items.Count) return;
         _linkedSection = index;
         SectionBar.SelectedItem = SectionBar.Items[index];
@@ -160,6 +169,7 @@ public sealed partial class SettingsPage : Page
     {
         base.OnNavigatingFrom(e);
         ViewModel.FlushPendingEdits();
+        _lastSection = ViewModel.SectionIndex;
     }
 
     public static Visibility BoolToVisibility(bool value) =>
@@ -167,6 +177,8 @@ public sealed partial class SettingsPage : Page
 
     public static Visibility InvertBoolToVisibility(bool value) =>
         value ? Visibility.Collapsed : Visibility.Visible;
+
+    public static string Minutes(int count) => count == 1 ? "minute" : "minutes";
 
     private void SectionBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
@@ -250,9 +262,8 @@ public sealed partial class SettingsPage : Page
         SettingsContent.Padding = padding;
 
         var maxWidth = Token("MuesliPageContentMaxWidth", 1040d);
-        var columnWidth = Math.Max(0, Math.Min(contentWidth - padding.Left - padding.Right, maxWidth));
-        SettingsContent.MinWidth = columnWidth;
-        SettingsHeader.Width = columnWidth;
+        SettingsContent.Width = Math.Min(contentWidth, maxWidth);
+        SettingsHeader.Width = Math.Max(0, SettingsContent.Width - padding.Left - padding.Right);
         SettingsHeader.Margin = new Thickness(
             MuesliPageMetrics.Gutter(contentWidth),
             HeaderTopMargin,
@@ -266,6 +277,7 @@ public sealed partial class SettingsPage : Page
         {
             control.MinWidth = valueWidth;
             control.MaxWidth = Math.Max(valueWidth, 360);
+            PlaceControl(control, belowLabel: SettingsHeader.Width < StackedRowWidth);
         }
 
         DataActions.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
@@ -274,6 +286,23 @@ public sealed partial class SettingsPage : Page
         ExportFolderHost.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
     }
 
+    private static void PlaceControl(FrameworkElement control, bool belowLabel)
+    {
+        if (control.Parent is not Grid { ColumnDefinitions.Count: 2 } row || row.Children.Count != 2) return;
+        if (belowLabel && row.RowDefinitions.Count == 0)
+        {
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        Grid.SetRow(control, belowLabel ? 1 : 0);
+        Grid.SetColumn(control, belowLabel ? 0 : 1);
+        Grid.SetColumnSpan(control, belowLabel ? 2 : 1);
+        control.HorizontalAlignment = belowLabel ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        control.Margin = new Thickness(0, belowLabel ? 8 : 0, 0, 0);
+    }
+
+    private const double StackedRowWidth = 540;
     private const double HeaderTopMargin = 8;
     private const double HeaderBottomMargin = 14;
 
@@ -299,6 +328,9 @@ public sealed partial class SettingsPage : Page
                     break;
                 case TextBox { Tag: "value" } box:
                     _valueControls.Add(box);
+                    break;
+                case PasswordBox key:
+                    _valueControls.Add(key);
                     break;
             }
         }

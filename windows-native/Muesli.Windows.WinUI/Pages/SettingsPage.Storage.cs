@@ -27,6 +27,7 @@ public sealed partial class SettingsPage
     private void InitializeStorage()
     {
         Loaded += (_, _) => _ = ScanStorageAsync();
+        ActualThemeChanged += (_, _) => RenderStorage();
         Unloaded += (_, _) => _storageScan?.Cancel();
     }
 
@@ -61,7 +62,7 @@ public sealed partial class SettingsPage
         StorageTotal.Text = Bytes(usage.TotalBytes);
         StorageRows.Children.Clear();
 
-        var bar = new Grid { Height = 8, CornerRadius = new CornerRadius(4), Background = (Brush)Application.Current.Resources["MuesliBorderSoftBrush"] };
+        var bar = new Grid { Height = 8, CornerRadius = new CornerRadius(4), Background = Themes.ThemeBrushes.Get("MuesliBorderSoftBrush", ActualTheme) };
         AutomationProperties.SetAccessibilityView(bar, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         foreach (var (category, _, _, color) in StorageCategories)
         {
@@ -131,7 +132,7 @@ public sealed partial class SettingsPage
         FontSize = 12,
         TextTrimming = trimming,
         VerticalAlignment = VerticalAlignment.Center,
-        Foreground = (Brush)Application.Current.Resources["MuesliTextSecondaryBrush"],
+        Foreground = Themes.ThemeBrushes.Get("MuesliTextSecondaryBrush"),
     };
 
     /// <summary>Like macOS ByteCountFormatter's file style: decimal units.</summary>

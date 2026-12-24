@@ -53,7 +53,7 @@ public sealed class WinUiQuillContext : IDisposable
         QuillBackends.Normalize(settings.QuillBackend) == QuillBackends.ChatGpt
             ? chatGptSignedIn ? null : "Sign in to ChatGPT in Settings to use Quill with ChatGPT."
             : LocalModelPath() is null
-                ? "Quill's on-device model isn't downloaded. Download Qwen Basic Cleanup in Models → Cleanup, or choose ChatGPT for Quill in Shortcuts."
+                ? "Quill's on-device model isn't downloaded. Download Qwen Basic Cleanup in Models → Cleanup, or choose ChatGPT as the writing model."
                 : null;
 
     private static string? LocalModelPath() =>

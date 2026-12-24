@@ -1,7 +1,30 @@
 namespace Muesli.Windows.Services.Shell;
 
+public enum FeatureTourOffer
+{
+    None,
+    Introduction,
+    WhatsNew
+}
+
 public static class FeatureTourPresentation
 {
+    public static FeatureTourOffer Choose(MuesliSettings settings, string currentVersion, string tourVersion)
+    {
+        if (ShouldOffer(settings, currentVersion, tourVersion)) return FeatureTourOffer.WhatsNew;
+        if (!settings.OnboardingCompleted || Parse(settings.FeatureTourLastPresentedVersion) is not null) return FeatureTourOffer.None;
+        return Parse(currentVersion) >= Parse(tourVersion) ? FeatureTourOffer.Introduction : FeatureTourOffer.None;
+    }
+
+    public static MuesliSettings Record(MuesliSettings settings, FeatureTourOffer offer, string currentVersion, string tourVersion) =>
+        offer != FeatureTourOffer.None ? MarkOffered(settings, currentVersion, tourVersion)
+        : settings.OnboardingCompleted ? settings with
+        {
+            LastCompletedFeatureTourVersion = FeatureTourCatalog.CurrentVersion,
+            FeatureTourLastLaunchedVersion = currentVersion
+        }
+        : settings;
+
     public static bool ShouldOffer(MuesliSettings settings, string currentVersion, string tourVersion)
     {
         if (!settings.OnboardingCompleted) return false;

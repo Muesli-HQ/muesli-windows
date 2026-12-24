@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Shell;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.WinUI.ViewModels;
 using System.Runtime.InteropServices;
@@ -49,6 +50,7 @@ public sealed partial class OnboardingWindow : Window
     private uint _lastDpi;
     private bool _resizingForDpi;
     private readonly HotkeyRecorder _hotkeyRecorder = new();
+    private readonly HotkeyRecorder _listedKeyRecorder = new();
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
@@ -71,6 +73,7 @@ public sealed partial class OnboardingWindow : Window
             Title = Muesli.Windows.Core.Profiles.MuesliDevSlot.AppDisplayName;
         }
         RootGrid.DataContext = ViewModel;
+        MoreBelowFade.Fill = FadeToBackground();
         ViewModel.Completed += (_, finished) =>
         {
             Completed = finished;
@@ -83,6 +86,7 @@ public sealed partial class OnboardingWindow : Window
                 // A retained offset would open the next step mid-card with no cue that anything sits
                 // above, the same reason Prompt 5 reset the Settings scroller on tab change.
                 ContentScroller.ChangeView(null, 0, null, true);
+                AlignStep();
                 UpdateScrollAffordance();
                 ViewModel.CancelHotkeyRecording();
             }
@@ -122,7 +126,9 @@ public sealed partial class OnboardingWindow : Window
             ResizeForDpi(GetDpiForWindow(_hwnd), forceDefaultSize: false);
             ApplyCompactLayout(RootGrid.ActualWidth);
             UpdateScrollAffordance();
+            UserNameBox.SelectionStart = UserNameBox.Text.Length;
         };
+        AlignStep();
         // The ScrollViewer's own SizeChanged does not fire when the step swaps one card stack for a
         // taller one, so the content panel drives the same re-evaluation.
         ContentColumn.SizeChanged += ContentScroller_SizeChanged;
@@ -144,12 +150,53 @@ public sealed partial class OnboardingWindow : Window
     public static Microsoft.UI.Xaml.Media.Brush CheckBrush(bool done) =>
         ThemeBrushes.Get(done ? "MuesliSuccessBrush" : "MuesliTextTertiaryBrush", ElementTheme.Dark);
 
+    public static Microsoft.UI.Xaml.Media.Brush BannerBrush(bool failed, bool ready) => ThemeBrushes.Get(
+        failed ? "MuesliDestructiveTextBrush" : ready ? "MuesliSuccessTextBrush" : "MuesliTextSecondaryBrush", ElementTheme.Dark);
+
+    public static Visibility TestDownloadVisibility(bool testing, bool modelReady) => ToVisibility(testing && !modelReady);
+
+    public static Visibility TestVisibility(bool testing, bool modelReady) => ToVisibility(testing && modelReady);
+
     /// <summary>An unfinished row names its action with a chevron, in the accent, like a link.</summary>
     public static string ActionText(string gateLabel) => gateLabel + "  ›";
 
     private void UseCase_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string id }) ViewModel.ToggleUseCaseCommand.Execute(id);
+    }
+
+    private void ShortcutKey_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string gesture }) ViewModel.ApplyRecordedHotkey(gesture);
+    }
+
+    private void UserName_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter || !ViewModel.CanContinue) return;
+        e.Handled = true;
+        ViewModel.NextCommand.Execute(null);
+        NextButton.Focus(FocusState.Keyboard);
+    }
+
+    private static Microsoft.UI.Xaml.Media.LinearGradientBrush FadeToBackground()
+    {
+        var solid = ((Microsoft.UI.Xaml.Media.SolidColorBrush)ThemeBrushes.Get("MuesliBackgroundBrush", ElementTheme.Dark)).Color;
+        var clear = solid;
+        clear.A = 0;
+        var fade = new Microsoft.UI.Xaml.Media.LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
+        fade.GradientStops.Add(new() { Color = clear, Offset = 0 });
+        fade.GradientStops.Add(new() { Color = solid, Offset = 0.75 });
+        return fade;
+    }
+
+    private void AlignStep() =>
+        ContentColumn.VerticalAlignment = ViewModel.ShowModels ? VerticalAlignment.Top : VerticalAlignment.Center;
+
+    private bool PickListedKey(string? gesture)
+    {
+        if (!OnboardingPresentation.IsListedKey(gesture)) return false;
+        ViewModel.ApplyRecordedHotkey(gesture!);
+        return true;
     }
 
     private void ModelChoice_Click(object sender, RoutedEventArgs e)
@@ -166,7 +213,11 @@ public sealed partial class OnboardingWindow : Window
     /// </summary>
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (!ViewModel.IsRecordingHotkey) return;
+        if (!ViewModel.IsRecordingHotkey)
+        {
+            if (ViewModel.ShowHotkey) e.Handled = PickListedKey(_listedKeyRecorder.KeyDown(e));
+            return;
+        }
         e.Handled = true;
         if (e.Key == VirtualKey.Escape)
         {
@@ -178,7 +229,11 @@ public sealed partial class OnboardingWindow : Window
 
     private void RootGrid_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
     {
-        if (!ViewModel.IsRecordingHotkey) return;
+        if (!ViewModel.IsRecordingHotkey)
+        {
+            if (ViewModel.ShowHotkey) PickListedKey(_listedKeyRecorder.KeyUp(e));
+            return;
+        }
         e.Handled = true;
         if (_hotkeyRecorder.KeyUp(e) is { } gesture) ViewModel.ApplyRecordedHotkey(gesture);
     }
@@ -222,8 +277,8 @@ public sealed partial class OnboardingWindow : Window
         // choice, not a padding one. The old bottom padding of 8 (0 when compact) is what let the
         // permissions list sit flush against the footer bar and read as clipped (P8-02).
         var contentWidth = Math.Max(0, width - (compact ? 0 : RailWidthDip + 1));
-        var padding = MuesliPageMetrics.ContentPadding(contentWidth);
-        ContentColumn.Padding = padding;
+        var gutter = MuesliPageMetrics.ContentPadding(contentWidth).Left;
+        ContentColumn.Padding = new Thickness(gutter, 8, gutter, 24);
         FooterBar.Padding = new Thickness(32, 16, 32, 16);
         TitleText.FontSize = 26;
 

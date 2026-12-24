@@ -1,8 +1,10 @@
+using System.Globalization;
+
 namespace Muesli.Windows.Services;
 
 public sealed record SharedPeopleMeeting(string Id, string Title, DateTime CreatedAt, IReadOnlyList<string> Names)
 {
-    public string Detail => $"{string.Join(", ", Names)} · {CreatedAt.ToLocalTime():MMM d, h:mm tt}";
+    public string Detail => $"{string.Join(", ", Names)} · {MeetingBrowser.Timestamp(CreatedAt.ToLocalTime(), CultureInfo.CurrentCulture)}";
 }
 
 public static class SharedPeopleMeetings

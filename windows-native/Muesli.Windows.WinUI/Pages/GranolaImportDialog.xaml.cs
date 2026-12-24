@@ -21,6 +21,7 @@ public sealed partial class GranolaImportDialog : ContentDialog
     public GranolaImportDialog(XamlRoot root)
     {
         XamlRoot = root;
+        RequestedTheme = Themes.ThemeBrushes.CurrentTheme;
         InitializeComponent();
     }
 

@@ -50,7 +50,8 @@ public sealed class WinUiSettingsContext
                 ResolvedOpenAIApiKey = current.ResolvedOpenAIApiKey,
                 ResolvedOpenRouterApiKey = current.ResolvedOpenRouterApiKey,
                 ResolvedCustomLlmApiKey = current.ResolvedCustomLlmApiKey,
-                ResolvedAnthropicApiKey = current.ResolvedAnthropicApiKey
+                ResolvedAnthropicApiKey = current.ResolvedAnthropicApiKey,
+                ResolvedGeminiApiKey = current.ResolvedGeminiApiKey
             };
             Publish(snapshot);
         }
@@ -115,6 +116,7 @@ public sealed class WinUiSettingsContext
                 SettingsStore.OpenRouterSecretKey => current with { ResolvedOpenRouterApiKey = resolved },
                 SettingsStore.CustomLlmSecretKey => current with { ResolvedCustomLlmApiKey = resolved },
                 SettingsStore.AnthropicSecretKey => current with { ResolvedAnthropicApiKey = resolved },
+                SettingsStore.GeminiSecretKey => current with { ResolvedGeminiApiKey = resolved },
                 _ => throw new ArgumentOutOfRangeException(nameof(secretKey), secretKey, "Unknown provider key.")
             };
             if (resolved.Length == 0)

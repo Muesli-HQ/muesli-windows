@@ -13,9 +13,10 @@ namespace Muesli.Windows.Tests;
 public sealed class McpToolSessionTests : IDisposable
 {
     internal static readonly string Host = Path.Combine(AppContext.BaseDirectory, "AutomationTestHost", "Muesli.Automation.TestHost.exe");
-    private readonly string _folder = Directory.CreateTempSubdirectory("muesli mcp & tests-").FullName;
+    private readonly TestDirectory _directory = new("muesli mcp & tests-");
+    private string Folder => _directory.Path;
 
-    public void Dispose() => Directory.Delete(_folder, recursive: true);
+    public void Dispose() => _directory.Dispose();
 
     private static McpToolInfo Tool(string name) => new(name, "", """{"type":"object"}""");
 
@@ -104,7 +105,7 @@ public sealed class McpToolSessionTests : IDisposable
     [Fact]
     public async Task StoppingEndsTheServerAndEverythingItStarted()
     {
-        var marker = Path.Combine(_folder, "child.txt");
+        var marker = Path.Combine(Folder, "child.txt");
         await using var session = Session(Local());
         using var child = Process.GetProcessById(int.Parse(await Call(session, "spawn", new JsonObject { ["marker"] = marker }.ToJsonString())));
         using var stop = new CancellationTokenSource();
@@ -120,11 +121,11 @@ public sealed class McpToolSessionTests : IDisposable
     public async Task ALocalServerGetsOnlyBasicAndDeclaredVariables()
     {
         var environment = new Dictionary<string, string>(McpToolSession.CurrentEnvironment(), StringComparer.OrdinalIgnoreCase) { ["OPENAI_API_KEY"] = "private", ["PASSED_ON"] = "yes" };
-        await using var session = Session(Local(transport: new JsonObject { ["env_vars"] = new JsonArray("PASSED_ON"), ["env"] = new JsonObject { ["LITERAL"] = "é=1" }, ["cwd"] = _folder }), environment: environment);
+        await using var session = Session(Local(transport: new JsonObject { ["env_vars"] = new JsonArray("PASSED_ON"), ["env"] = new JsonObject { ["LITERAL"] = "é=1" }, ["cwd"] = Folder }), environment: environment);
         async Task<string> Variable(string name) => await Call(session, "environment", new JsonObject { ["name"] = name }.ToJsonString());
         Assert.Equal(["unset", "yes", "é=1"], [await Variable("OPENAI_API_KEY"), await Variable("PASSED_ON"), await Variable("LITERAL")]);
         Assert.Equal(environment["SystemRoot"], await Variable("SystemRoot"));
-        Assert.Equal(_folder, await Call(session, "folder"));
+        Assert.Equal(Folder, await Call(session, "folder"));
 
         await using var missing = Session(Local(transport: new JsonObject { ["env_vars"] = new JsonArray("NOT_SET") }), environment: new Dictionary<string, string>());
         Assert.Contains("NOT_SET", await Failure(Call(missing, "echo")));
@@ -141,7 +142,7 @@ public sealed class McpToolSessionTests : IDisposable
         var command = Host;
         if (batch)
         {
-            command = Path.Combine(_folder, "launch it.cmd");
+            command = Path.Combine(Folder, "launch it.cmd");
             File.WriteAllText(command, $"@echo off\r\n\"{Host}\" %*\r\n");
         }
         await using var session = Session(Local(arguments: arguments, command: command));
@@ -151,8 +152,8 @@ public sealed class McpToolSessionTests : IDisposable
     [Fact]
     public async Task ABatchLauncherIsFoundByNameAndEndsWithTheSession()
     {
-        File.WriteAllText(Path.Combine(_folder, "tool.cmd"), $"@\"{Host}\" %*\r\n");
-        var environment = new Dictionary<string, string>(McpToolSession.CurrentEnvironment(), StringComparer.OrdinalIgnoreCase) { ["PATH"] = _folder };
+        File.WriteAllText(Path.Combine(Folder, "tool.cmd"), $"@\"{Host}\" %*\r\n");
+        var environment = new Dictionary<string, string>(McpToolSession.CurrentEnvironment(), StringComparer.OrdinalIgnoreCase) { ["PATH"] = Folder };
         await using (var session = Session(Local(command: "tool"), environment: environment)) Assert.Equal("{}", await Call(session, "echo"));
         await using var unsafeArgument = Session(Local(command: "tool", arguments: ["\"&calc"]), environment: environment);
         Assert.Contains(".cmd launcher", await Failure(Call(unsafeArgument, "echo")));

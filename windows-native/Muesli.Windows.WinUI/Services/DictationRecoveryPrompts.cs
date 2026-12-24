@@ -78,6 +78,7 @@ public static class DictationRecoveryPrompts
         var dialog = new ContentDialog
         {
             XamlRoot = owner.XamlRoot,
+            RequestedTheme = Themes.ThemeBrushes.CurrentTheme,
             Title = title,
             Content = new ScrollViewer
             {

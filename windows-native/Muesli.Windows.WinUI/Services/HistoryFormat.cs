@@ -53,6 +53,21 @@ public sealed record HistoryScope(int DateIndex = 0, DictationApp? App = null)
     public string EmptyTitle(string noun) => App is null ? $"No {noun} yet" : $"No {noun} for {App.Name}";
 }
 
+public static class TimelineSearch
+{
+    public static IReadOnlySet<string> MatchingIds(
+        WinUiLibrarySnapshot library, IEnumerable<WinUiTimelineEntry> autoType, string query)
+    {
+        bool Matches(string? text) => text?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true;
+        return library.Dictations.Where(dictation => Matches(dictation.Text)).Select(dictation => dictation.Id)
+            .Concat(library.Meetings
+                .Where(meeting => Matches(meeting.Title) || Matches(meeting.Transcript) || Matches(meeting.Summary) || Matches(meeting.ManualNotes))
+                .Select(meeting => meeting.Id))
+            .Concat(autoType.Where(entry => Matches(entry.Title)).Select(entry => entry.Id))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+}
+
 /// <summary>
 /// macOS history rules shared by Timeline, Dictations and Meetings: <c>HistoryDateFilter</c>, the
 /// day headings, and <c>DictationRowView</c>'s "Show more" text.
@@ -85,11 +100,11 @@ public static class HistoryFormat
         _ => null,
     };
 
-    /// <summary>"TODAY", "YESTERDAY", else "MON, 12 OCT" (macOS "EEE, d MMM", uppercased).</summary>
     public static string DayHeading(DateTime day, DateTime today) =>
         day.Date == today.Date ? "TODAY"
         : day.Date == today.Date.AddDays(-1) ? "YESTERDAY"
-        : day.ToString("ddd, d MMM", CultureInfo.CurrentCulture).ToUpper(CultureInfo.CurrentCulture);
+        : $"{day.ToString("ddd", CultureInfo.CurrentCulture)}, {MeetingBrowser.MonthDay(day, CultureInfo.CurrentCulture)}"
+            .ToUpper(CultureInfo.CurrentCulture);
 
     public static string Time(DateTime timestamp) => timestamp.ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
 

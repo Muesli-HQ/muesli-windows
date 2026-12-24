@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.FailedDictationsCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
+    xmlns:vm="using:Muesli.Windows.WinUI.ViewModels"
+    IsTabStop="False"
+    AutomationProperties.AutomationId="FailedDictations">
+    <Border Background="{ThemeResource MuesliBackgroundRaisedBrush}" CornerRadius="10" Padding="12">
+        <StackPanel Spacing="8">
+            <TextBlock Text="Recordings to recover" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                       AutomationProperties.HeadingLevel="Level2" />
+            <TextBlock Text="Failed recordings stay on this PC until recovered or discarded. Retry uses your selected local model and saves text to history."
+                       Style="{StaticResource MuesliCaptionStyle}" />
+            <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{x:Bind ViewModel.Items}" IsTabStop="False">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:FailedDictationRow">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                    <Button Style="{StaticResource MuesliGhostButtonStyle}"
+                                            Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                            HorizontalAlignment="Left" Margin="-8,0,0,0"
+                                            Click="Toggle_Click"
+                                            AutomationProperties.Name="{x:Bind ExpandName, Mode=OneWay}"
+                                            AutomationProperties.AutomationId="FailedDictationExpand">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="{x:Bind ExpandGlyph, Mode=OneWay}" FontSize="9" VerticalAlignment="Center" />
+                                            <TextBlock Text="{x:Bind Title}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                                                Visibility="{x:Bind ShowsActions, Mode=OneWay}">
+                                        <Button Content="Retry locally" Style="{StaticResource MuesliCompactSecondaryButtonStyle}"
+                                                IsEnabled="{x:Bind CanRetry, Mode=OneWay}" Click="Retry_Click"
+                                                AutomationProperties.AutomationId="FailedDictationRetry" />
+                                        <Button Content="Discard" Style="{StaticResource MuesliDestructiveOutlineButtonStyle}"
+                                                FontSize="12" Padding="10,5" MinHeight="0"
+                                                IsEnabled="{x:Bind CanDiscard, Mode=OneWay}" Click="Discard_Click"
+                                                AutomationProperties.AutomationId="FailedDictationDiscard" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                                                Visibility="{x:Bind IsRetrying, Mode=OneWay}">
+                                        <ProgressRing Width="14" Height="14" MinWidth="14" MinHeight="14" AutomationProperties.Name="Retrying" />
+                                        <Button Content="Cancel" Style="{StaticResource MuesliCompactSecondaryButtonStyle}" Click="CancelRetry_Click"
+                                                AutomationProperties.AutomationId="FailedDictationCancel" />
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel x:Name="Details" x:Load="{x:Bind IsExpanded, Mode=OneWay}" Spacing="8" Margin="17,0,0,4">
+                                    <TextBlock Text="{x:Bind FailureMessage}" Style="{StaticResource MuesliCaptionStyle}" />
+                                    <StackPanel Spacing="4" Visibility="{x:Bind HasPartialTranscript}">
+                                        <TextBlock Text="Available transcript (may be incomplete)" Style="{StaticResource MuesliCaptionStyle}"
+                                                   Foreground="{ThemeResource MuesliTextPrimaryBrush}" />
+                                        <TextBlock Text="{x:Bind PartialTranscript}" Style="{StaticResource MuesliBodyStyle}"
+                                                   Foreground="{ThemeResource MuesliTextPrimaryBrush}" IsTextSelectionEnabled="True" />
+                                    </StackPanel>
+                                    <controls:RecordingPlayer RecordingPath="{x:Bind AudioPath}" DurationMs="{x:Bind DurationMs}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="Show recording in File Explorer" Style="{StaticResource MuesliCompactSecondaryButtonStyle}"
+                                                Click="ShowInFolder_Click" AutomationProperties.AutomationId="FailedDictationReveal" />
+                                        <Button Content="Copy transcript" Style="{StaticResource MuesliCompactSecondaryButtonStyle}"
+                                                Visibility="{x:Bind HasPartialTranscript}"
+                                                Click="CopyTranscript_Click" AutomationProperties.AutomationId="FailedDictationCopy" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </StackPanel>
+    </Border>
+</UserControl>

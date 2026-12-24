@@ -46,7 +46,8 @@ public sealed partial class MeetingChatView
     private void RenderComposer(MeetingChatCoordinator chat)
     {
         ErrorText.Text = chat.ErrorMessage ?? "";
-        ErrorText.Visibility = Show(chat.ErrorMessage is not null);
+        ErrorRow.Visibility = Show(chat.ErrorMessage is not null);
+        ErrorSettingsButton.Visibility = Show(chat.ErrorMessage == ProviderPrompt);
         SavingText.Text = chat.Phase.Length == 0 ? "Saving question" : chat.Phase;
         SavingText.Visibility = Show(chat.IsSelectionActive && chat.ActiveTurnId is null);
 
@@ -80,9 +81,11 @@ public sealed partial class MeetingChatView
         var provider = MeetingSummaryModels.Provider(settings);
         var model = MeetingSummaryModels.Model(settings);
         var effort = MeetingSummaryModels.Effort(settings);
+        var chosen = settings.ClaudeCodeModel.Trim();
+        if (provider == SummaryProviderDisclosure.ClaudeCode)
+            model = chosen.Length == 0 ? "" : ClaudeCodeSummarizer.Models.FirstOrDefault(item => item.Id == chosen).Label ?? chosen;
         ModelText.Text = !MeetingSummaryService.IsModelProvider(provider) ? "Choose an AI provider"
-            : (model.Length > 0 && provider != SummaryProviderDisclosure.ClaudeCode ? model
-                : MeetingChatCoordinator.ProviderLabel(provider) + (provider == SummaryProviderDisclosure.ClaudeCode ? " · " + model : ""))
+            : (model.Length > 0 ? model : MeetingChatCoordinator.ProviderLabel(provider))
               + (effort is null ? "" : " · " + ReasoningEffortPolicy.Label(effort));
         SetName(ModelButton, "AI model and thinking level: " + ModelText.Text);
     }
@@ -172,7 +175,7 @@ public sealed partial class MeetingChatView
 
     // ── "/" and "@" menus ───────────────────────────────────────────────────────────────────────
 
-    private sealed record Suggestion(string Key, FrameworkElement Row, string Name, string? Tip, Action Choose, MenuFlyout? Menu = null);
+    private sealed record Suggestion(string Key, FrameworkElement Row, string Name, string? Tip, Action Choose, MenuFlyout? Menu = null, FrameworkElement? ChosenMark = null);
 
     private List<Suggestion> _suggestions = [];
     private string _suggestionsSignature = "";
@@ -228,7 +231,9 @@ public sealed partial class MeetingChatView
             foreach (var suggestion in _suggestions)
             {
                 var button = PlainButton(suggestion.Row, stretch: true);
-                button.Padding = new Thickness(8, 6, 8, 6);
+                button.Padding = new Thickness(8, 0, 8, 0);
+                button.MinHeight = 0;
+                button.Height = skillQuery is not null ? SkillRowHeight : MentionRowHeight;
                 button.IsTabStop = button.AllowFocusOnInteraction = false;
                 button.ContextFlyout = suggestion.Menu;
                 SetName(button, suggestion.Name);
@@ -237,13 +242,15 @@ public sealed partial class MeetingChatView
                 SuggestionsList.Children.Add(button);
             }
         }
+        for (var index = 0; index < _suggestions.Count; index++)
+            if (_suggestions[index].ChosenMark is { } mark) mark.Visibility = Show(index == _suggestionIndex);
         for (var index = 0; index < SuggestionsList.Children.Count; index++)
             ((Button)SuggestionsList.Children[index]).Background = index == _suggestionIndex ? Brush("MuesliSelectedBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         if (_suggestionIndex < SuggestionsList.Children.Count) SuggestionsList.Children[_suggestionIndex].StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
 
         MentionHeader.Visibility = Show(mention is not null);
         SkillActions.Visibility = Show(skillQuery is not null);
-        SuggestionsScroll.MaxHeight = skillQuery is not null ? 170 : 165;
+        SuggestionsScroll.MaxHeight = skillQuery is not null ? VisibleRows(5, SkillRowHeight) : VisibleRows(3, MentionRowHeight);
         SuggestionsScroll.Visibility = Show(_suggestions.Count > 0);
         SuggestionsEmpty.Visibility = Show(_suggestions.Count == 0);
         SuggestionsEmpty.Text = mention is null ? "No matching skills" : $"No meetings or connections match “{mention.Query}”.";
@@ -252,10 +259,17 @@ public sealed partial class MeetingChatView
         SuggestionsPopup.IsOpen = true;
     }
 
+    private const double SkillRowHeight = 28;
+    private const double MentionRowHeight = 52;
+
+    private double VisibleRows(int rows, double height) => rows * (height + SuggestionsList.Spacing) - SuggestionsList.Spacing;
+
     private List<Suggestion> SkillSuggestions(MeetingChatCoordinator chat, ChatSkillQuery query) => query.Matches(chat.Skills).Select(skill =>
     {
-        var row = Columns("auto", "*", "auto");
+        var row = Columns("auto", "*", "auto", "auto");
+        var chosenMark = Icon("\uE751", 11, Secondary);
         Place(row, 0, Icon("\uE945", 12, Brush("MuesliAccentTextBrush")));
+        Place(row, 3, chosenMark);
         Place(row, 1, Text(skill.Title, 13, Primary, maxLines: 1));
         if (skill.IsPersonal) Place(row, 2, Text("Personal", 11, Tertiary));
         var menu = new MenuFlyout();
@@ -268,7 +282,7 @@ public sealed partial class MeetingChatView
             edit.Click += async (_, _) => await EditSkillAsync(new ChatSkillDraft(templateId, skill.Title, skill.Instructions));
             menu.Items.Add(edit);
         }
-        return new Suggestion(skill.Id, row, "Use skill: " + skill.Title, skill.Summary, () => ChooseSkill(chat, skill), menu);
+        return new Suggestion(skill.Id, row, "Use skill: " + skill.Title, skill.Summary, () => ChooseSkill(chat, skill), menu, chosenMark);
     }).ToList();
 
     /// <summary>Puts the skill in front of the message. It never sends anything.</summary>
@@ -296,7 +310,7 @@ public sealed partial class MeetingChatView
         return connections.Concat(chat.SourceChoices.Where(item => mention.Query.Length == 0 || item.Title.Contains(mention.Query, StringComparison.CurrentCultureIgnoreCase)).Take(50).Select(meeting =>
         {
             var row = Columns("auto", "*", "auto");
-            var date = MeetingChatFormat.AbbreviatedDate(meeting.StartDate);
+            var date = DateAndTime(meeting.StartDate);
             Place(row, 0, Icon("\uE8A5", 14, Secondary));
             var text = new StackPanel { Spacing = 2 };
             text.Children.Add(Text(meeting.Title, 13, Primary, maxLines: 1));

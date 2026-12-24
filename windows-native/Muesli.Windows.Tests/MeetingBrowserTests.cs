@@ -19,6 +19,17 @@ public sealed class MeetingBrowserTests
         Assert.Equal(expected, MeetingBrowser.Timestamp(new DateTime(2026, 12, 5, 15, 7, 42), culture));
     }
 
+    [Theory]
+    [InlineData("MMMM d", "Dec 5")]
+    [InlineData("d MMMM", "5 Dec")]
+    public void A_short_day_follows_the_locale_order(string monthDay, string expected)
+    {
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.DateTimeFormat.MonthDayPattern = monthDay;
+
+        Assert.Equal(expected, MeetingBrowser.MonthDay(new DateTime(2026, 12, 5), culture));
+    }
+
     [Fact]
     public void Every_culture_gives_a_date_without_a_weekday()
     {

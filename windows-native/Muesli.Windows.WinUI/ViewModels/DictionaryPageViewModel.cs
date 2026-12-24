@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Muesli.Windows.Core.Contracts;
@@ -15,15 +16,15 @@ public partial class DictionaryPageViewModel(
 {
     /// <summary>macOS DictionaryRowMetrics.suggestionPageSize.</summary>
     private const int SuggestionPageSize = 10;
+    private const string DialogTitle = "Vocabulary";
+    private const string SaveFailed = "Couldn’t save your vocabulary.";
     private IReadOnlyList<DictionarySuggestion> _allSuggestions = [];
     private IReadOnlyList<DictionaryEntryRecord> _entries = [];
     private DictionaryEntryRecord? _original;
     private bool _loading;
 
-    [ObservableProperty] public partial IReadOnlyList<DictionaryListItem> Items { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<DictionarySuggestion> Suggestions { get; private set; } = [];
     [ObservableProperty] public partial bool SuggestionsEnabled { get; set; }
-    [ObservableProperty] public partial string EditingId { get; private set; } = "";
     [ObservableProperty] public partial string Phrase { get; set; } = "";
     [ObservableProperty] public partial string Replacement { get; set; } = "";
     [ObservableProperty] public partial double MatchingThreshold { get; set; } = DictionaryEntryRecord.DefaultMatchingThreshold;
@@ -31,7 +32,7 @@ public partial class DictionaryPageViewModel(
     [ObservableProperty] public partial bool IsAddingAlias { get; private set; }
     [ObservableProperty] public partial string PendingAlias { get; set; } = "";
     [ObservableProperty] public partial int SectionIndex { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<DictionaryListItem> SectionItems { get; private set; } = [];
+    [ObservableProperty] public partial bool HasSectionItems { get; private set; }
     [ObservableProperty] public partial DictionaryReviewItem? Review { get; private set; }
     [ObservableProperty] public partial string ReviewCountText { get; private set; } = "";
     [ObservableProperty] public partial bool IsImporting { get; private set; }
@@ -44,19 +45,24 @@ public partial class DictionaryPageViewModel(
     [ObservableProperty] public partial bool HasPreviousPage { get; private set; }
     [ObservableProperty] public partial bool HasNextPage { get; private set; }
 
-    public ObservableCollection<string> EditingAliases { get; } = [];
+    public ObservableCollection<DictionaryAliasItem> EditingAliases { get; } = [];
+    public ObservableCollection<object> SectionItems { get; } = [];
 
     public DictionaryEntryKind Section => SectionIndex == 1 ? DictionaryEntryKind.Shortcut : DictionaryEntryKind.Vocabulary;
     public bool ShowsShortcuts => Section == DictionaryEntryKind.Shortcut;
-    public bool HasSectionItems => SectionItems.Count > 0;
+    public bool ShowsWords => !ShowsShortcuts;
+    public bool ShowsSuggestionList => HasSuggestions && ShowsWords;
+    public bool IsTransferring => IsImporting || IsExporting;
     public string AddLabel => ShowsShortcuts ? "Add shortcut" : "Add word";
     public string EmptyTitle => ShowsShortcuts ? "No shortcuts yet" : "No words yet";
     public string EmptyMessage => ShowsShortcuts
         ? "Add a spoken phrase and the text it should insert."
         : "Add a preferred spelling and any common mishearings.";
-    public bool HasReview => Review is not null && !ShowsShortcuts;
+    public bool HasReview => Review is not null && ShowsWords;
+    public bool HasReviewCount => ReviewCountText.Length > 0;
 
     public bool IsEditingShortcut => EditingKind == DictionaryEntryKind.Shortcut;
+    public bool IsEditingWord => !IsEditingShortcut;
     public bool IsNewEntry => _original is null;
     public string EditorTitle => (IsNewEntry, IsEditingShortcut) switch
     {
@@ -68,17 +74,12 @@ public partial class DictionaryPageViewModel(
     public string PhraseLabel => IsEditingShortcut ? "Spoken phrase" : "Preferred spelling";
     public string AliasesLabel => IsEditingShortcut ? "Alternate spoken phrases" : "Common mishearings";
     public string AliasPlaceholder => IsEditingShortcut ? "Alternate spoken phrase" : "Misheard word or phrase";
-    public bool IsDuplicateAlias => EditingAliases.Contains(PendingAlias.Trim(), StringComparer.OrdinalIgnoreCase);
-    public string AliasMessage => IsDuplicateAlias ? "This alias is already listed." : "";
+    public bool IsDuplicateAlias => EditingAliases.Any(alias => alias.Text.Equals(PendingAlias.Trim(), StringComparison.OrdinalIgnoreCase));
+    public bool CanConfirmAlias => PendingAlias.Trim().Length > 0 && !IsDuplicateAlias;
+    public bool HasEditingAliases => EditingAliases.Count > 0;
     public bool CanSaveEntry => !IsAddingAlias && Phrase.Trim().Length > 0 &&
         (!IsEditingShortcut || Replacement.Length > 0 || _original is { Replacement: "" });
 
-    public bool HasItems => Items.Count > 0;
-    /// <summary>
-    /// Whether the editor should show its inline validation line. The page-level InfoBar still
-    /// announces the same text, but at 720 DIP the editor sits below the list and off-screen from
-    /// that bar, so a rejected Save had no visible cause next to the field that caused it.
-    /// </summary>
     public bool HasValidationMessage => ValidationMessage.Length > 0;
     /// <summary>
     /// Corrections the monitor noticed and the user has not yet answered. Shown even with the
@@ -91,28 +92,50 @@ public partial class DictionaryPageViewModel(
     // DictionaryCorrectionService.ClampThreshold pins every stored value into this range.
     public double ThresholdMinimum => DictionaryCorrectionService.MinimumThreshold;
     public double ThresholdMaximum => DictionaryCorrectionService.MaximumThreshold;
+    public double ThresholdMinimumPercent => Percent(ThresholdMinimum);
+    public double ThresholdMaximumPercent => Percent(ThresholdMaximum);
+    public double ThresholdPercent
+    {
+        get => Percent(MatchingThreshold);
+        set
+        {
+            if (double.IsNaN(value) || Percent(value / 100) == ThresholdPercent) return;
+            MatchingThreshold = Math.Clamp(Percent(value / 100) / 100, ThresholdMinimum, ThresholdMaximum);
+        }
+    }
+    public string ThresholdText => $"{ThresholdPercent:0}";
+    public string ThresholdLabel => $"{ThresholdPercent:0}%";
     public string ThresholdHelp =>
         $"How close a spoken word must be to this spelling before Muesli replaces it, from {ThresholdMinimum:P0} " +
         $"to {ThresholdMaximum:P0}. Mishearings you list are always replaced, and shortcuts must match exactly.";
 
     public void Load() => Reload();
 
-    public void Select(DictionaryListItem item)
+    public void EditItem(DictionaryListItem item) => Edit(item.Entry, item.Entry.Kind);
+
+    public void EditNew() => Edit(null, Section);
+
+    public void CommitThreshold(string typed)
     {
-        Edit(_entries.FirstOrDefault(entry => entry.Id == item.Id));
-        ValidationMessage = "";
-        EditingId = item.Id;
-        Phrase = item.Phrase;
-        Replacement = item.Replacement;
-        MatchingThreshold = item.MatchingThreshold;
+        if (double.TryParse(typed.Replace("%", "").Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var percent))
+        {
+            ThresholdPercent = percent;
+        }
+        OnPropertyChanged(nameof(ThresholdText));
     }
 
-    private void Edit(DictionaryEntryRecord? original, DictionaryEntryKind kind = DictionaryEntryKind.Vocabulary)
+    private static double Percent(double threshold) => Math.Round(threshold * 100);
+
+    private void Edit(DictionaryEntryRecord? original, DictionaryEntryKind kind)
     {
         _original = original;
-        EditingKind = original?.Kind ?? kind;
+        EditingKind = kind;
+        Phrase = original is null ? "" : original.IsShortcut ? original.Phrase : original.TargetWord;
+        Replacement = original is { IsShortcut: true } ? original.Replacement : "";
+        MatchingThreshold = original?.MatchingThreshold ?? DictionaryEntryRecord.DefaultMatchingThreshold;
+        ValidationMessage = "";
         EditingAliases.Clear();
-        foreach (var alias in original?.Aliases ?? []) EditingAliases.Add(alias);
+        foreach (var alias in original?.Aliases ?? []) EditingAliases.Add(new DictionaryAliasItem(alias));
         DiscardAlias();
         OnPropertyChanged(nameof(IsNewEntry));
         OnPropertyChanged(nameof(EditorTitle));
@@ -133,13 +156,29 @@ public partial class DictionaryPageViewModel(
         }
         catch (Exception exception)
         {
-            Reject($"Could not save dictionary suggestions: {exception.Message}");
+            Announce($"Could not save vocabulary suggestions: {exception.Message}");
             _loading = true;
             SuggestionsEnabled = current.EnableDictionaryCorrectionPrompts;
             _loading = false;
         }
     }
-    partial void OnItemsChanged(IReadOnlyList<DictionaryListItem> value) => OnPropertyChanged(nameof(HasItems));
+    partial void OnMatchingThresholdChanged(double value)
+    {
+        OnPropertyChanged(nameof(ThresholdPercent));
+        OnPropertyChanged(nameof(ThresholdText));
+        OnPropertyChanged(nameof(ThresholdLabel));
+    }
+    partial void OnIsImportingChanged(bool value) => NotifyTransferState();
+    partial void OnIsExportingChanged(bool value) => NotifyTransferState();
+
+    private bool CanTransfer() => !IsTransferring;
+
+    private void NotifyTransferState()
+    {
+        OnPropertyChanged(nameof(IsTransferring));
+        ImportCommand.NotifyCanExecuteChanged();
+        ExportCommand.NotifyCanExecuteChanged();
+    }
     partial void OnValidationMessageChanged(string value) => OnPropertyChanged(nameof(HasValidationMessage));
     partial void OnPhraseChanged(string value)
     {
@@ -148,15 +187,18 @@ public partial class DictionaryPageViewModel(
     }
     partial void OnReplacementChanged(string value) => NotifySaveState();
     partial void OnIsAddingAliasChanged(bool value) => NotifySaveState();
-    partial void OnPendingAliasChanged(string value)
+    partial void OnPendingAliasChanged(string value) => NotifyAliases();
+
+    private void NotifyAliases()
     {
         OnPropertyChanged(nameof(IsDuplicateAlias));
-        OnPropertyChanged(nameof(AliasMessage));
-        ConfirmAliasCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanConfirmAlias));
+        OnPropertyChanged(nameof(HasEditingAliases));
     }
     partial void OnEditingKindChanged(DictionaryEntryKind value)
     {
         OnPropertyChanged(nameof(IsEditingShortcut));
+        OnPropertyChanged(nameof(IsEditingWord));
         OnPropertyChanged(nameof(EditorTitle));
         OnPropertyChanged(nameof(PhraseLabel));
         OnPropertyChanged(nameof(AliasesLabel));
@@ -167,74 +209,54 @@ public partial class DictionaryPageViewModel(
     {
         OnPropertyChanged(nameof(Section));
         OnPropertyChanged(nameof(ShowsShortcuts));
+        OnPropertyChanged(nameof(ShowsWords));
+        OnPropertyChanged(nameof(ShowsSuggestionList));
         OnPropertyChanged(nameof(AddLabel));
         OnPropertyChanged(nameof(EmptyTitle));
         OnPropertyChanged(nameof(EmptyMessage));
         OnPropertyChanged(nameof(HasReview));
         ApplySection();
     }
-    partial void OnSectionItemsChanged(IReadOnlyList<DictionaryListItem> value) => OnPropertyChanged(nameof(HasSectionItems));
     partial void OnReviewChanged(DictionaryReviewItem? value) => OnPropertyChanged(nameof(HasReview));
-    partial void OnEditingIdChanged(string value) => DeleteEntryCommand.NotifyCanExecuteChanged();
-
-    [RelayCommand]
-    private void NewEntry() => StartNew(DictionaryEntryKind.Vocabulary);
-
-    [RelayCommand]
-    private void NewSectionEntry() => StartNew(Section);
-
-    private void StartNew(DictionaryEntryKind kind)
-    {
-        Edit(null, kind);
-        ValidationMessage = "";
-        EditingId = "";
-        Phrase = "";
-        Replacement = "";
-        MatchingThreshold = DictionaryEntryRecord.DefaultMatchingThreshold;
-    }
+    partial void OnReviewCountTextChanged(string value) => OnPropertyChanged(nameof(HasReviewCount));
 
     [RelayCommand]
     private void AddAlias() => IsAddingAlias = true;
 
-    [RelayCommand(CanExecute = nameof(CanConfirmAlias))]
+    [RelayCommand]
     private void ConfirmAlias()
     {
-        if (!CanConfirmAlias()) return;
-        EditingAliases.Add(PendingAlias.Trim());
+        if (!CanConfirmAlias) return;
+        EditingAliases.Add(new DictionaryAliasItem(PendingAlias.Trim()));
         DiscardAlias();
     }
-
-    private bool CanConfirmAlias() => PendingAlias.Trim().Length > 0 && !IsDuplicateAlias;
 
     [RelayCommand]
     private void DiscardAlias()
     {
         PendingAlias = "";
         IsAddingAlias = false;
+        NotifyAliases();
     }
 
     [RelayCommand]
-    private void RemoveAlias(string? alias)
+    private void RemoveAlias(DictionaryAliasItem? alias)
     {
         if (alias is null) return;
         EditingAliases.Remove(alias);
-        OnPendingAliasChanged(PendingAlias);
+        NotifyAliases();
     }
 
     [RelayCommand]
     private void MoveToWords(DictionaryListItem? item)
     {
-        if (item is null) return;
-        library.SaveDictionary(DictionaryBook.MoveToWords(library.LoadDictionary(), item.Id));
-        Reload();
+        if (item is not null) Change(entries => DictionaryBook.MoveToWords(entries, item.Id), SaveFailed);
     }
 
     [RelayCommand]
     private void DeleteItem(DictionaryListItem? item)
     {
-        if (item is null) return;
-        library.SaveDictionary(DictionaryBook.Remove(library.LoadDictionary(), item.Id));
-        Reload();
+        if (item is not null) Change(entries => DictionaryBook.Remove(entries, item.Id), SaveFailed);
     }
 
     [RelayCommand]
@@ -246,7 +268,25 @@ public partial class DictionaryPageViewModel(
     private void ResolveReview(bool addShortcut)
     {
         if (Review is not { } review) return;
-        library.SaveDictionary(DictionaryBook.ResolveReview(library.LoadDictionary(), review.Id, addShortcut));
+        Change(
+            entries => DictionaryBook.ResolveReview(entries, review.Id, addShortcut),
+            "Couldn’t save your shortcut decision. Please try again.");
+    }
+
+    private void Change(Func<IReadOnlyList<DictionaryEntryRecord>, IReadOnlyList<DictionaryEntryRecord>> change, string failure) =>
+        Attempt(() => library.SaveDictionary(change(library.LoadDictionary())), failure);
+
+    private void Attempt(Action save, string failure)
+    {
+        try
+        {
+            save();
+            IsStatusOpen = false;
+        }
+        catch (Exception exception)
+        {
+            Announce($"{failure} {exception.Message}");
+        }
         Reload();
     }
 
@@ -271,10 +311,12 @@ public partial class DictionaryPageViewModel(
     {
         if (suggestion is null) return;
         // Same rules as the "Add correction?" card (macOS acceptDictionarySuggestion).
-        var (updated, dictionary) = DictionarySuggestionLedger.Accept(settings.Load(), suggestion, library.LoadDictionary());
-        if (dictionary is not null) library.SaveDictionary(dictionary);
-        settings.Save(updated);
-        Reload();
+        Attempt(() =>
+        {
+            var (updated, dictionary) = DictionarySuggestionLedger.Accept(settings.Load(), suggestion, library.LoadDictionary());
+            if (dictionary is not null) library.SaveDictionary(dictionary);
+            settings.Save(updated);
+        }, SaveFailed);
     }
 
     [RelayCommand]
@@ -282,67 +324,42 @@ public partial class DictionaryPageViewModel(
     {
         if (suggestion is null) return;
         // Dismissing here is the card's Ignore: the correction is not offered again.
-        settings.Save(DictionarySuggestionLedger.Ignore(settings.Load(), suggestion));
-        Reload();
+        Attempt(() => settings.Save(DictionarySuggestionLedger.Ignore(settings.Load(), suggestion)), SaveFailed);
     }
 
-    [RelayCommand]
-    private void SaveEntry()
+    public bool SaveEntry()
     {
-        var phrase = Phrase.Trim();
-        if (phrase.Length == 0)
+        if (!CanSaveEntry) return false;
+        var draft = DictionaryBook.Draft(_original, EditingKind, Phrase, Replacement, MatchingThreshold, EditingAliases.Select(alias => alias.Text));
+        try
         {
-            Reject("Enter the word or phrase Muesli should recognize.");
-            return;
+            var result = DictionaryBook.Save(library.LoadDictionary(), draft, _original);
+            if (result.Saved is null)
+            {
+                ValidationMessage = result.Error ?? DictionaryBook.ChangedElsewhere;
+                return false;
+            }
+            library.SaveDictionary(result.Entries);
         }
-        if (!IsNewEntry && !IsEditingShortcut && Phrase == _original!.TargetWord) phrase = Phrase;
-
-        var draft = new DictionaryEntryRecord
+        catch (Exception exception)
         {
-            Id = _original?.Id ?? DictionaryExchangeService.NewId(),
-            Phrase = phrase,
-            Replacement = IsEditingShortcut ? ShortcutText() : Replacement.Trim(),
-            MatchingThreshold = Math.Clamp(MatchingThreshold, ThresholdMinimum, ThresholdMaximum),
-            Kind = EditingKind,
-            Aliases = EditingAliases.ToList(),
-            ImportSource = _original?.ImportSource,
-            IsEnabled = _original?.IsEnabled ?? true
-        };
-        var result = DictionaryBook.Save(library.LoadDictionary(), draft, _original);
-        if (result.Saved is not { } saved)
-        {
-            Reject(result.Error ?? DictionaryBook.ChangedElsewhere);
-            return;
+            ValidationMessage = $"{SaveFailed} {exception.Message}";
+            return false;
         }
 
-        ValidationMessage = "";
         IsStatusOpen = false;
-        library.SaveDictionary(result.Entries);
         Reload();
-        Select(DictionaryListItem.From(_entries.FirstOrDefault(entry => entry.Id == saved.Id) ?? saved));
+        return true;
     }
 
-    private string ShortcutText() =>
-        _original is { } original && original.Replacement.Trim() == Replacement ? original.Replacement : Replacement;
-
-    /// <summary>macOS removes the word straight away, without a confirmation.</summary>
-    [RelayCommand(CanExecute = nameof(CanDeleteEntry))]
-    private void DeleteEntry()
-    {
-        if (!CanDeleteEntry()) return;
-        library.SaveDictionary(DictionaryBook.Remove(library.LoadDictionary(), EditingId));
-        NewEntry();
-        Reload();
-    }
-
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanTransfer))]
     private async Task ExportAsync(CancellationToken cancellationToken)
     {
         string message;
         try
         {
             var picked = await filePickers.PickSaveFileAsync(
-                new FilePickerRequest("Export Muesli Dictionary", [".json"], "muesli-dictionary.json"),
+                new FilePickerRequest("Export vocabulary and shortcuts", [".json"], "muesli-dictionary.json"),
                 cancellationToken);
             if (picked is null) return;
             IsExporting = true;
@@ -362,18 +379,18 @@ public partial class DictionaryPageViewModel(
         {
             IsExporting = false;
         }
-        await dialogs.ShowInfoAsync(message, "Dictionary", CancellationToken.None);
+        await dialogs.ShowInfoAsync(message, DialogTitle, CancellationToken.None);
     }
 
     /// <summary>macOS merges the file straight in (new words added, matching words updated) and reports the counts.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanTransfer))]
     private async Task ImportAsync(CancellationToken cancellationToken)
     {
         string message;
         try
         {
             var picked = await filePickers.PickOpenFileAsync(
-                new FilePickerRequest("Import Muesli Dictionary", [".json"]),
+                new FilePickerRequest("Import vocabulary and shortcuts", [".json"]),
                 cancellationToken);
             if (picked is null) return;
             IsImporting = true;
@@ -388,7 +405,6 @@ public partial class DictionaryPageViewModel(
             else
             {
                 library.SaveDictionary(merge.Entries);
-                NewEntry();
                 Reload();
                 message = $"Imported {merge.Added} new, updated {merge.Updated}" +
                           (merge.Skipped > 0 ? $", skipped {merge.Skipped}" : "") + " dictionary entries.";
@@ -406,7 +422,7 @@ public partial class DictionaryPageViewModel(
         {
             IsImporting = false;
         }
-        await dialogs.ShowInfoAsync(message, "Dictionary", CancellationToken.None);
+        await dialogs.ShowInfoAsync(message, DialogTitle, CancellationToken.None);
     }
 
     /// <summary>Re-reads entries and suggestions, for example after a prompt added one elsewhere.</summary>
@@ -415,7 +431,6 @@ public partial class DictionaryPageViewModel(
         // macOS lists every word, in the order they were added.
         var stored = library.LoadDictionary();
         _entries = DictionaryExchangeService.GroupSpellingPairs(stored);
-        Items = _entries.Select(DictionaryListItem.From).ToList();
         ApplySection();
         var reviews = DictionaryBook.Reviews(stored);
         Review = reviews.Count == 0 ? null : new DictionaryReviewItem(reviews[0].Id, reviews[0].Phrase.Trim(), reviews[0].Replacement);
@@ -425,7 +440,7 @@ public partial class DictionaryPageViewModel(
 
     /// <summary>
     /// Picks up suggestions the correction monitor saved while this page stayed loaded, and the
-    /// switch if Settings changed it. The dictionary entries and any half-typed edit are left alone.
+    /// switch if Settings changed it.
     /// </summary>
     public void RefreshSuggestions(MuesliSettings current)
     {
@@ -436,12 +451,19 @@ public partial class DictionaryPageViewModel(
         if (suggestions.SequenceEqual(_allSuggestions)) return;
         _allSuggestions = suggestions;
         OnPropertyChanged(nameof(HasSuggestions));
+        OnPropertyChanged(nameof(ShowsSuggestionList));
         OnPropertyChanged(nameof(HasSuggestionPages));
         ApplySuggestionPage();
     }
 
-    private void ApplySection() =>
-        SectionItems = Items.Where(item => item.IsShortcut == ShowsShortcuts).ToList();
+    private void ApplySection()
+    {
+        var entries = _entries.Where(entry => entry.Kind == Section).ToList();
+        MeetingBrowser.Sync(SectionItems, entries
+            .Select((entry, index) => new DictionaryListItem(entry, index == 0, index == entries.Count - 1))
+            .ToList());
+        HasSectionItems = entries.Count > 0;
+    }
 
     private void ApplySuggestionPage()
     {
@@ -457,53 +479,40 @@ public partial class DictionaryPageViewModel(
         NextPageCommand.NotifyCanExecuteChanged();
     }
 
-    private bool CanDeleteEntry() => !string.IsNullOrWhiteSpace(EditingId);
-
-    /// <summary>
-    /// Refuses a save: the same text is shown inline beside the field and announced on the page's
-    /// status bar, so the reason is visible whether or not the bar is on screen.
-    /// </summary>
-    private void Reject(string message)
+    private void Announce(string message)
     {
-        ValidationMessage = message;
         StatusMessage = message;
         IsStatusOpen = true;
     }
 }
 
-public sealed record DictionaryListItem(
-    string Id,
-    string Phrase,
-    string Replacement,
-    double MatchingThreshold)
+public sealed record DictionaryListItem(DictionaryEntryRecord Entry, bool IsFirst, bool IsLast)
 {
-    public DictionaryEntryKind Kind { get; init; }
-    public IReadOnlyList<string> Aliases { get; init; } = [];
-    public string? ImportSource { get; init; }
-
-    public bool IsShortcut => Kind == DictionaryEntryKind.Shortcut;
-    public bool CanMoveToWords => IsShortcut && !string.IsNullOrWhiteSpace(Replacement);
-    public bool HasAliases => Aliases.Count > 0;
-    public bool IsImported => !string.IsNullOrWhiteSpace(ImportSource);
-    public string ImportLabel => IsImported ? $"Imported from {ImportSource}" : "";
-    public string InsertsLabel => !IsShortcut ? "" : Replacement.Length == 0 ? "Removes the spoken phrase" : $"Inserts  ·  {Replacement}";
+    public string Id => Entry.Id;
+    public string Phrase => IsShortcut ? Entry.Phrase : Entry.TargetWord;
+    public bool IsShortcut => Entry.IsShortcut;
+    public bool IsOff => !Entry.IsEnabled;
+    public bool CanMoveToWords => IsShortcut && !string.IsNullOrWhiteSpace(Entry.Replacement);
+    public bool HasAliases => Entry.Aliases.Count > 0;
+    public bool IsImported => !string.IsNullOrWhiteSpace(Entry.ImportSource);
+    public string ImportLabel => IsImported ? $"Imported from {Entry.ImportSource}" : "";
+    public string InsertsLabel => !IsShortcut ? "" : Entry.Replacement.Length == 0 ? "Removes the spoken phrase" : $"Inserts  ·  {Entry.Replacement}";
     public string AliasesLabel => HasAliases
-        ? $"{(IsShortcut ? "Also triggered by" : "Also heard as")}  ·  {string.Join(", ", Aliases)}"
+        ? $"{(IsShortcut ? "Also triggered by" : "Also heard as")}  ·  {string.Join(", ", Entry.Aliases)}"
         : "";
+    public string DeleteLabel => $"Delete {Phrase}";
+    public string MoveLabel => $"Move {Phrase} to Words";
+    public string EditLabel => $"Edit {Phrase}";
 
     public string ReplacementLabel => IsShortcut ? InsertsLabel : HasAliases ? AliasesLabel : "Recognize as spoken";
-    public string ThresholdLabel => $"{MatchingThreshold:P0} match";
+    public string ThresholdLabel => $"{Entry.MatchingThreshold:P0} match";
+}
 
-    public static DictionaryListItem From(DictionaryEntryRecord entry) => new(
-        entry.Id,
-        entry.IsShortcut ? entry.Phrase : entry.TargetWord,
-        entry.IsShortcut ? entry.Replacement : "",
-        entry.MatchingThreshold)
-    {
-        Kind = entry.Kind,
-        Aliases = entry.Aliases,
-        ImportSource = entry.ImportSource
-    };
+public sealed record DictionaryAliasItem(string Text)
+{
+    public string RemoveLabel => $"Remove {Text}";
+
+    public override string ToString() => Text;
 }
 
 public sealed record DictionaryReviewItem(string Id, string Trigger, string Expansion)

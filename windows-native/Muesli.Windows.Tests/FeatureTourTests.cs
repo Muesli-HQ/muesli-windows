@@ -43,17 +43,78 @@ public sealed class FeatureTourTests
         Assert.Equal("9999.0.0", FeatureTourPresentation.MarkOffered(Settings(presented: "9999.0.0"), "0.3.0", "0.3.0").FeatureTourLastPresentedVersion);
     }
 
+    [Theory]
+    [InlineData(null, null, FeatureTourOffer.WhatsNew)]
+    [InlineData("0.2.9", null, FeatureTourOffer.WhatsNew)]
+    [InlineData("0.3.0", "0.2.0", FeatureTourOffer.WhatsNew)]
+    [InlineData("0.3.0", null, FeatureTourOffer.Introduction)]
+    [InlineData("0.3.1", null, FeatureTourOffer.Introduction)]
+    [InlineData("0.3.0", "0.3.0", FeatureTourOffer.None)]
+    [InlineData("0.3.1", "0.3.0", FeatureTourOffer.None)]
+    public void The_offer_says_whether_muesli_or_the_release_is_new(string? launched, string? presented, FeatureTourOffer expected) =>
+        Assert.Equal(expected, FeatureTourPresentation.Choose(Settings(true, launched, presented), "0.3.1", "0.3.0"));
+
     [Fact]
-    public void Every_step_points_at_a_control_that_exists()
+    public void A_new_install_is_offered_the_tour_once_after_setup()
+    {
+        var settings = Settings(onboarded: false, launched: "0.3.0");
+        Assert.Equal(FeatureTourOffer.None, Launch(ref settings, "0.3.0", "0.3.0"));
+
+        settings = settings with { OnboardingCompleted = true };
+        Assert.Equal(FeatureTourOffer.Introduction, Launch(ref settings, "0.3.0", "0.3.0"));
+        Assert.Equal(FeatureTourOffer.None, Launch(ref settings, "0.3.0", "0.3.0"));
+        Assert.Equal(FeatureTourOffer.None, Launch(ref settings, "0.3.1", "0.3.0"));
+        Assert.Equal(FeatureTourOffer.WhatsNew, Launch(ref settings, "0.4.0", "0.4.0"));
+        Assert.Equal(FeatureTourOffer.None, Launch(ref settings, "0.4.0", "0.4.0"));
+    }
+
+    [Fact]
+    public void A_build_older_than_the_tour_leaves_the_offer_for_the_update()
+    {
+        var settings = Settings();
+        Assert.Equal(FeatureTourOffer.None, Launch(ref settings, "0.2.0", "0.3.0"));
+        Assert.Equal(FeatureTourOffer.None, Launch(ref settings, "0.2.0", "0.3.0"));
+        Assert.Equal(FeatureTourOffer.WhatsNew, Launch(ref settings, "0.3.0", "0.3.0"));
+        Assert.Equal(FeatureTourOffer.None, Launch(ref settings, "0.3.0", "0.3.0"));
+    }
+
+    private static FeatureTourOffer Launch(ref MuesliSettings settings, string appVersion, string tourVersion)
+    {
+        var offer = FeatureTourPresentation.Choose(settings, appVersion, tourVersion);
+        settings = FeatureTourPresentation.Record(settings, offer, appVersion, tourVersion);
+        return offer;
+    }
+
+    [Fact]
+    public void Every_step_points_at_a_control_on_its_page_or_in_the_sidebar()
     {
         var winUi = Path.Combine(TestRepositoryLayout.Root, "windows-native", "Muesli.Windows.WinUI");
-        var markup = Directory.EnumerateFiles(winUi, "*.xaml", SearchOption.TopDirectoryOnly)
-            .Concat(Directory.EnumerateFiles(Path.Combine(winUi, "Pages"), "*.xaml"))
-            .Select(File.ReadAllText)
-            .ToArray();
-        Assert.All(FeatureTourCatalog.Steps, step =>
-            Assert.Contains(markup, text => text.Contains($"AutomationId=\"{step.Target}\"", System.StringComparison.Ordinal)));
-        Assert.Equal(FeatureTourCatalog.Steps.Count, FeatureTourCatalog.Steps.Select(step => step.Id).Distinct().Count());
+        var shell = File.ReadAllText(Path.Combine(winUi, "MainPage.xaml"));
+        Assert.All(FeatureTourCatalog.AllSteps, step =>
+        {
+            var page = File.ReadAllText(Path.Combine(winUi, "Pages", $"{step.Route.Split(':')[0]}Page.xaml"));
+            Assert.Contains($"AutomationProperties.AutomationId=\"{step.Target}\"", shell + page, System.StringComparison.Ordinal);
+        });
+        Assert.Equal(FeatureTourCatalog.AllSteps.Count, FeatureTourCatalog.AllSteps.Select(step => step.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void Following_a_control_never_resizes_the_tour_card()
+    {
+        var tour = File.ReadAllText(Path.Combine(
+            TestRepositoryLayout.Root, "windows-native", "Muesli.Windows.WinUI", "MainPage.Tour.cs"));
+        Assert.Contains("TourCard.RenderTransform", tour, System.StringComparison.Ordinal);
+        Assert.DoesNotContain("TourCard.Margin", tour, System.StringComparison.Ordinal);
+        Assert.DoesNotContain("TourCard.Measure", tour, System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AutoType_is_in_the_tour_only_when_this_build_has_it()
+    {
+        Assert.Contains(FeatureTourCatalog.StepsFor(autoTypeAvailable: true), step => step.Id == FeatureTourCatalog.AutoTypeStepId);
+        var shipping = FeatureTourCatalog.StepsFor(autoTypeAvailable: false);
+        Assert.DoesNotContain(shipping, step => step.Id == FeatureTourCatalog.AutoTypeStepId);
+        Assert.Equal(FeatureTourCatalog.AllSteps.Count - 1, shipping.Count);
     }
 
     [Fact]

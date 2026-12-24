@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Muesli.Windows.Core.Contracts;
@@ -24,6 +25,9 @@ public enum ModelStatusTone
 /// </summary>
 public partial class ModelsPageViewModel : ObservableObject, IDisposable
 {
+    private const int MeetingCategory = 1;
+    public const int CleanupCategory = 2;
+
     private bool _disposed;
     private int _reloadQueued;
     private int _lingerReloadScheduled;
@@ -31,7 +35,11 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     private readonly WinUiSettingsContext _settings;
     private readonly IUiDispatcher _dispatcher;
     private readonly IAppDialogService _dialogs;
+    private readonly ModelLanguageSearch _languageSearch = new(TranscriptionModelCatalog.Models);
+    private readonly Dictionary<string, ModelVariantItem> _variants = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ModelFamilyCardItem> _families = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ModelFamilyCardItem> _matches = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<ModelFamilyCardItem> _familyOrder = [];
     private bool _resetVariantSelection = true;
 
     public ModelsPageViewModel(
@@ -45,8 +53,11 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         _dispatcher = dispatcher;
         _dialogs = dialogs;
         _models.ModelChanged += OnModelChanged;
+        CleanupModelOperations.Shared.Changed += OnCleanupActivityChanged;
         Reload();
     }
+
+    public event Action<string>? Announced;
 
     /// <summary>
     /// Persists a per-model language choice and updates the live selection. Pooled native clients
@@ -67,14 +78,9 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
             : [model.Id];
         var map = new Dictionary<string, string>(settings.ModelLanguages, StringComparer.OrdinalIgnoreCase);
         foreach (var id in ids) map[id] = normalized;
-        _settings.Save(settings with { ModelLanguages = map });
-        foreach (var variant in Items.SelectMany(card => card.Variants).Where(variant => ids.Contains(variant.Id)))
-        {
-            variant.ApplyLanguage(normalized);
-        }
-
-        item.ApplyLanguage(normalized);
-        ShowStatus($"{model.DisplayName} language set to {ModelLanguageSupport.LabelFor(model, normalized)}.");
+        if (!TrySave(() => _settings.Save(settings with { ModelLanguages = map }))) return;
+        foreach (var id in ids) _variants[id].ApplyLanguage(normalized);
+        Announced?.Invoke($"{model.DisplayName} language set to {ModelLanguageSupport.LabelFor(model, normalized)}.");
     }
 
     /// <summary>macOS bodhan_output_mode: one saved preference shared by both Bodhan Flex variants.</summary>
@@ -83,14 +89,15 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         if (item is null) return;
         var normalized = BodhanModels.NormalizeOutputMode(code);
         var settings = _settings.Load();
-        _settings.Save(settings with { BodhanOutputMode = normalized });
-        foreach (var variant in Items.SelectMany(card => card.Variants)) variant.ApplyOutput(normalized);
-        ShowStatus($"Bodhan Flex output set to {item.SelectedOutputLabel}.");
+        if (!TrySave(() => _settings.Save(settings with { BodhanOutputMode = normalized }))) return;
+        foreach (var variant in _variants.Values) variant.ApplyOutput(normalized);
+        Announced?.Invoke($"Bodhan Flex output set to {item.SelectedOutputLabel}.");
     }
 
-    [ObservableProperty] public partial IReadOnlyList<ModelFamilyCardItem> Items { get; private set; } = [];
-    [ObservableProperty] public partial int RoleIndex { get; set; }
+    public ObservableCollection<object> Items { get; } = [];
     [ObservableProperty] public partial int CategoryIndex { get; set; }
+    [ObservableProperty] public partial string SearchText { get; set; } = "";
+    [ObservableProperty] public partial string MatchCountLabel { get; private set; } = "";
     [ObservableProperty] public partial string StatusMessage { get; private set; } = "";
     [ObservableProperty] public partial bool IsStatusOpen { get; set; }
     /// <summary>
@@ -100,60 +107,37 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     /// </summary>
     [ObservableProperty] public partial ModelStatusTone StatusTone { get; private set; } = ModelStatusTone.Informational;
 
-    public bool IsCleanupCategory => CategoryIndex == 2;
-    public bool HasItems => Items.Count > 0;
-
-    public string RoleDescription => RoleIndex == 0
-        ? "Choose the model used for push-to-talk dictation."
-        : "Choose the final model used for recordings and imported meetings. Live captions during a meeting use the live preview model in Settings.";
-
-    public string RoleSectionTitle => RoleIndex == 0 ? "DICTATION" : "LIVE MEETINGS";
-
-    private string RoleLabel => RoleIndex == 1 ? "meetings" : "dictation";
-
-    partial void OnRoleIndexChanged(int value)
-    {
-        if (value is 0 or 1 && CategoryIndex != value)
-        {
-            CategoryIndex = value;
-        }
-        OnPropertyChanged(nameof(RoleDescription));
-        OnPropertyChanged(nameof(RoleSectionTitle));
-        _resetVariantSelection = true;
-        Reload();
-    }
+    public bool IsCleanupCategory => CategoryIndex == CleanupCategory;
+    public bool IsMeetingCategory => CategoryIndex == MeetingCategory;
+    public bool HasSearchText => SearchText.Length > 0;
+    public bool IsSearching => !string.IsNullOrWhiteSpace(SearchText);
+    public string SearchAccessibleName => IsMeetingCategory
+        ? "Search meeting models by name or input language"
+        : "Search dictation models by name or input language";
 
     partial void OnCategoryIndexChanged(int value)
     {
-        if (value is 0 or 1 && RoleIndex != value)
-        {
-            RoleIndex = value;
-        }
         OnPropertyChanged(nameof(IsCleanupCategory));
-        OnPropertyChanged(nameof(RoleDescription));
-        OnPropertyChanged(nameof(RoleSectionTitle));
+        OnPropertyChanged(nameof(IsMeetingCategory));
+        OnPropertyChanged(nameof(SearchAccessibleName));
         _resetVariantSelection = true;
         Reload();
     }
 
-    partial void OnItemsChanged(IReadOnlyList<ModelFamilyCardItem> value) =>
-        OnPropertyChanged(nameof(HasItems));
+    partial void OnSearchTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasSearchText));
+        OnPropertyChanged(nameof(IsSearching));
+        ShowCards();
+    }
 
     [RelayCommand]
     private void SetActive(ModelVariantItem? item)
     {
         if (item is null || !item.IsReady) return;
-        try
-        {
-            _models.SetActive(item.Id, forMeetings: RoleIndex == 1);
-        }
-        catch (InvalidOperationException exception)
-        {
-            ShowStatus(exception.Message, ModelStatusTone.Error);
-            return;
-        }
+        if (!TrySave(() => _models.SetActive(item.Id, forMeetings: IsMeetingCategory))) return;
         Reload();
-        ShowStatus($"{item.DisplayName} is now active for {RoleLabel}.");
+        Announced?.Invoke($"{item.DisplayName} is now active for {(IsMeetingCategory ? "meetings" : "dictation")}.");
     }
 
     /// <summary>
@@ -200,17 +184,19 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
             $"Delete \"{item.DisplayName}\"?",
             cancellationToken);
         if (choice != AppDialogChoice.Primary) return;
+        item.IsDeleting = true;
         try
         {
-            await _models.DeleteAsync(item.Id, cancellationToken);
-            ShowStatus($"{item.DisplayName} was deleted.");
-        }
-        catch (OperationCanceledException)
-        {
+            await _models.DeleteAsync(item.Id, CancellationToken.None);
+            Announced?.Invoke($"{item.DisplayName} was deleted.");
         }
         catch (Exception exception)
         {
-            ShowStatus($"Could not delete {item.DisplayName}: {exception.Message}", ModelStatusTone.Error);
+            Announced?.Invoke($"Couldn’t delete {item.DisplayName}: {exception.Message}");
+        }
+        finally
+        {
+            item.IsDeleting = false;
         }
         Reload();
     }
@@ -224,42 +210,72 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         RefreshAcceleration();
-        if (CategoryIndex == 2)
+        if (IsCleanupCategory)
         {
             ReloadCleanup();
-            if (Items.Count > 0) Items = [];
             return;
         }
 
         var settings = _models.Settings;
-        var activeId = RoleIndex == 1 ? settings.FinalMeetingModelId : settings.DictationModelId;
-        var reset = _resetVariantSelection;
-        _resetVariantSelection = false;
-
-        var ordered = new List<ModelFamilyCardItem>();
+        var activeId = IsMeetingCategory ? settings.FinalMeetingModelId : settings.DictationModelId;
+        var snapshots = _models.Snapshots();
         var linger = TimeSpan.Zero;
+        foreach (var snapshot in snapshots)
+        {
+            if (!_variants.TryGetValue(snapshot.Model.Id, out var variant))
+            {
+                _variants[snapshot.Model.Id] = variant = new ModelVariantItem(snapshot.Model);
+            }
+
+            var variantLinger = variant.Update(snapshot, activeId, settings.DictationModelId, settings.FinalMeetingModelId, IsMeetingCategory);
+            if (variantLinger > linger) linger = variantLinger;
+        }
+
         var recommendedKey = ModelFamilyCatalog.KeyFor(TranscriptionModelCatalog.RecommendedOnThisPc);
-        foreach (var group in _models.Snapshots().GroupBy(snapshot => ModelFamilyCatalog.KeyFor(snapshot.Model))
+        var ordered = new List<ModelFamilyCardItem>();
+        foreach (var group in snapshots.GroupBy(snapshot => ModelFamilyCatalog.KeyFor(snapshot.Model))
             .OrderByDescending(group => group.Key == recommendedKey))
         {
             if (!_families.TryGetValue(group.Key, out var family))
             {
-                family = new ModelFamilyCardItem(ModelFamilyCatalog.Describe(group.Key, group.First().Model));
-                _families[group.Key] = family;
+                _families[group.Key] = family = new ModelFamilyCardItem(ModelFamilyCatalog.Describe(group.Key, group.First().Model));
             }
 
-            var familyLinger = family.Update(
-                group.ToList(),
-                activeId,
-                settings.DictationModelId,
-                settings.FinalMeetingModelId,
-                reset);
-            if (familyLinger > linger) linger = familyLinger;
+            family.Show(group.Select(snapshot => _variants[snapshot.Model.Id]).ToList(), activeId, _resetVariantSelection);
             ordered.Add(family);
         }
 
-        if (!Items.SequenceEqual(ordered)) Items = ordered;
+        _resetVariantSelection = false;
+        _familyOrder = ordered;
+        ShowCards();
         if (linger > TimeSpan.Zero) ScheduleReload(linger);
+    }
+
+    private void ShowCards()
+    {
+        if (_disposed || IsCleanupCategory) return;
+        var cards = IsSearching ? MatchingCards() : _familyOrder;
+        MatchCountLabel = IsSearching ? ModelLanguageSearch.CountLabel(cards.Count) : "";
+        MeetingBrowser.Sync(Items, cards);
+    }
+
+    private IReadOnlyList<ModelFamilyCardItem> MatchingCards()
+    {
+        var cards = new List<ModelFamilyCardItem>();
+        foreach (var result in _languageSearch.Search(SearchText))
+        {
+            var id = result.Model.Id;
+            if (!_matches.TryGetValue(id, out var card))
+            {
+                _matches[id] = card = new ModelFamilyCardItem(ModelFamilyCatalog.DescribeModel(result.Model));
+            }
+
+            card.Show([_variants[id]], id, resetSelection: false);
+            card.MatchingLanguages = string.Join(", ", result.MatchingLanguages);
+            cards.Add(card);
+        }
+
+        return cards;
     }
 
     // A finished download keeps its full bar on screen briefly (macOS keeps it for 1.5 s); one
@@ -282,6 +298,20 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         StatusMessage = message;
         StatusTone = tone;
         IsStatusOpen = true;
+    }
+
+    private bool TrySave(Action save)
+    {
+        try
+        {
+            save();
+            return true;
+        }
+        catch (InvalidOperationException exception)
+        {
+            ShowStatus(exception.Message, ModelStatusTone.Error);
+            return false;
+        }
     }
 
     // Lifecycle events arrive once per download/verification progress tick. Keep at most one
@@ -309,6 +339,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         _models.ModelChanged -= OnModelChanged;
+        CleanupModelOperations.Shared.Changed -= OnCleanupActivityChanged;
     }
 }
 
@@ -332,6 +363,14 @@ internal static class ModelFamilyCatalog
         NativeAsrModelKind.Bodhan => BodhanModels.IsFlex(model) ? "bodhan-flex" : "bodhan-core",
         _ => model.Id.ToLowerInvariant()
     };
+
+    public static ModelFamilyDescriptor DescribeModel(TranscriptionModelDefinition model) =>
+        Describe(KeyFor(model), model) with
+        {
+            Key = model.Id,
+            Label = model.DisplayName,
+            BadgeLabel = model.Id == TranscriptionModelCatalog.RecommendedOnThisPc.Id ? "Recommended" : ""
+        };
 
     public static ModelFamilyDescriptor Describe(string key, TranscriptionModelDefinition first) => key switch
     {
@@ -405,8 +444,7 @@ internal sealed record ModelFamilyDescriptor(
 public sealed partial class ModelFamilyCardItem : ObservableObject
 {
     private readonly ModelFamilyDescriptor _descriptor;
-    private readonly Dictionary<string, ModelVariantItem> _byId = new(StringComparer.OrdinalIgnoreCase);
-    private List<ModelVariantItem> _variants = [];
+    private IReadOnlyList<ModelVariantItem> _variants = [];
 
     internal ModelFamilyCardItem(ModelFamilyDescriptor descriptor) => _descriptor = descriptor;
 
@@ -428,6 +466,15 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
     public bool HasVariantPicker => _variants.Count > 1;
 
     [ObservableProperty] public partial ModelVariantItem? SelectedVariant { get; set; }
+    [ObservableProperty] public partial string MatchingLanguages { get; set; } = "";
+    public bool HasMatchingLanguages => MatchingLanguages.Length > 0;
+    public string MatchingLanguagesAccessibleName => $"Matching languages: {MatchingLanguages}";
+
+    partial void OnMatchingLanguagesChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasMatchingLanguages));
+        OnPropertyChanged(nameof(MatchingLanguagesAccessibleName));
+    }
 
     /// <summary>
     /// A single-variant family has nothing to choose between, so the card shows that model's own
@@ -470,38 +517,11 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
         OnPropertyChanged(nameof(AccessibleName));
     }
 
-    /// <returns>How long until a finished download's progress should be hidden, or zero.</returns>
-    internal TimeSpan Update(
-        IReadOnlyList<TranscriptionModelSnapshot> snapshots,
-        string? activeId,
-        string? dictationModelId,
-        string? meetingModelId,
-        bool resetSelection)
+    internal void Show(IReadOnlyList<ModelVariantItem> variants, string? activeId, bool resetSelection)
     {
-        var linger = TimeSpan.Zero;
-        var rebuilt = new List<ModelVariantItem>(snapshots.Count);
-        foreach (var snapshot in snapshots)
+        if (!_variants.SequenceEqual(variants))
         {
-            if (!_byId.TryGetValue(snapshot.Model.Id, out var variant))
-            {
-                variant = new ModelVariantItem(snapshot.Model);
-                _byId[snapshot.Model.Id] = variant;
-            }
-
-            var variantLinger = variant.Update(
-                snapshot,
-                isActive: Matches(snapshot.Model.Id, activeId) &&
-                          snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected,
-                isSelectedForDictation: Matches(snapshot.Model.Id, dictationModelId),
-                isSelectedForMeetings: Matches(snapshot.Model.Id, meetingModelId));
-            if (variantLinger > linger) linger = variantLinger;
-            rebuilt.Add(variant);
-        }
-
-        var membershipChanged = !_variants.SequenceEqual(rebuilt);
-        _variants = rebuilt;
-        if (membershipChanged)
-        {
+            _variants = variants;
             OnPropertyChanged(nameof(Variants));
             OnPropertyChanged(nameof(HasVariantPicker));
         }
@@ -510,17 +530,8 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
         {
             SelectedVariant = ChooseVariant(activeId);
         }
-        else
-        {
-            // The selected variant's own state may have changed under it (progress, a failure,
-            // a new active model) without the identity changing.
-            OnPropertyChanged(nameof(FamilySummary));
-            OnPropertyChanged(nameof(VariantDescription));
-            OnPropertyChanged(nameof(HasVariantDescription));
-            OnPropertyChanged(nameof(AccessibleName));
-        }
 
-        return linger;
+        OnPropertyChanged(nameof(AccessibleName));
     }
 
     private ModelVariantItem? ChooseVariant(string? activeId)
@@ -532,8 +543,21 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
                ?? _variants[0];
     }
 
-    private static bool Matches(string id, string? other) =>
+    internal static bool Matches(string id, string? other) =>
         !string.IsNullOrWhiteSpace(other) && string.Equals(id, other, StringComparison.OrdinalIgnoreCase);
+}
+
+internal static class ModelTransferText
+{
+    public static string FileLine(ModelDownloadSnapshot transfer)
+    {
+        var phase = ModelDownloadFormatting.PhaseLabel(transfer.Phase);
+        var file = transfer.CurrentFile?.Split('/', '\\')[^1];
+        return string.IsNullOrEmpty(file) ? phase : $"{phase}: {file}";
+    }
+
+    public static string Detail(ModelDownloadSnapshot transfer) => ModelDownloadFormatting.DetailLine(
+        transfer.Phase == ModelDownloadPhase.Downloading ? transfer : transfer with { Message = "" });
 }
 
 /// <summary>
@@ -550,19 +574,24 @@ public sealed partial class ModelVariantItem : ObservableObject
         Id = model.Id;
         DisplayName = model.DisplayName;
         Summary = model.Summary;
-        Languages = model.Languages;
         SizeLabel = model.SizeLabel;
         SelectedLanguageCode = ModelLanguageSupport.Normalize(model, TranscriptionLanguageSelection.Resolve(model));
+        Coverage = ModelLanguageCoverage.For(model);
+        LanguageOptions = ModelLanguageSupport.OptionsFor(model);
     }
+
+    public ModelLanguageCoverage Coverage { get; }
+    public bool HasInlineLanguages => Coverage.Inline.Length > 0;
+    public bool HasLanguageList => Coverage.List.Length > 0;
+    public bool HasDialects => Coverage.Dialects.Length > 0;
 
     public string Id { get; }
     public string DisplayName { get; }
     public string Summary { get; }
-    public string Languages { get; }
     public string SizeLabel { get; }
 
     /// <summary>The languages this model's runtime genuinely accepts (English-only, automatic, or a list).</summary>
-    public IReadOnlyList<ModelLanguageOption> LanguageOptions => ModelLanguageSupport.OptionsFor(_model);
+    public IReadOnlyList<ModelLanguageOption> LanguageOptions { get; }
     public bool IsLanguageSelectable => ModelLanguageSupport.IsSelectable(_model);
     public string LanguageAccessibleName => $"{DisplayName} language";
 
@@ -615,6 +644,14 @@ public sealed partial class ModelVariantItem : ObservableObject
     /// <summary>The latest transfer state from the app-scoped lifecycle; null before any download.</summary>
     public ModelDownloadSnapshot? Download { get; private set; }
 
+    [ObservableProperty] public partial bool IsDeleting { get; set; }
+
+    partial void OnIsDeletingChanged(bool value) => OnPropertyChanged(string.Empty);
+
+    public string DeleteLabel => $"Delete {DisplayName}";
+    public string ActivateLabel { get; private set; } = "";
+    public bool IsCompatible { get; private set; } = true;
+
     /// <summary>Set by Pause until the operation ends, so the button reads "Pausing…" meanwhile.</summary>
     public bool IsPausing { get; private set; }
 
@@ -638,7 +675,6 @@ public sealed partial class ModelVariantItem : ObservableObject
     public bool HasInstalledSize => !string.IsNullOrWhiteSpace(InstalledLabel);
     /// <summary>Download size, plus what is on disk once installed, as one caption.</summary>
     public string SizeCaption => HasInstalledSize ? $"{DownloadLabel} · {DiskSize} on disk" : DownloadLabel;
-    public bool HasLanguages => !string.IsNullOrWhiteSpace(Languages);
 
     private bool IsLingering => _completedDownload is not null &&
                                 System.Diagnostics.Stopwatch.GetElapsedTime(_completedAt) < CompletionLinger;
@@ -647,7 +683,7 @@ public sealed partial class ModelVariantItem : ObservableObject
     private ModelDownloadSnapshot? ShownDownload => IsLingering ? _completedDownload : Download;
 
     /// <summary>macOS shows the phase and file while working, the pause hint when paused.</summary>
-    public bool ShowStatusBlock => IsBusy || IsPaused || IsLingering;
+    public bool ShowStatusBlock => !IsDeleting && (IsBusy || IsPaused || IsLingering);
 
     public string StatusPrimary
     {
@@ -658,22 +694,17 @@ public sealed partial class ModelVariantItem : ObservableObject
             if (IsPaused || Download is null || Download.Phase is ModelDownloadPhase.Ready or ModelDownloadPhase.Failed) return StatusText;
             if (Status == TranscriptionModelStatus.Verifying)
             {
-                return Download.Phase == ModelDownloadPhase.Verifying && Download.CurrentFile is { } verifying
-                    ? $"Verifying: {verifying}"
+                return Download.Phase == ModelDownloadPhase.Verifying && Download.CurrentFile is not null
+                    ? ModelTransferText.FileLine(Download)
                     : StatusText;
             }
 
-            return Download.CurrentFile is { } file
-                ? $"{ModelDownloadFormatting.PhaseLabel(Download.Phase)}: {file}"
-                : ModelDownloadFormatting.PhaseLabel(Download.Phase);
+            return ModelTransferText.FileLine(Download);
         }
     }
 
     /// <summary>"3 of 12 files · 312.0 MB / 640.0 MB · 328.0 MB left · 12.4 MB/s · 26s left".</summary>
-    public string StatusDetail => ShownDownload is { } download && ShowStatusBlock
-        // The paused and finished states already say so in the primary line.
-        ? ModelDownloadFormatting.DetailLine(download.Phase == ModelDownloadPhase.Downloading ? download : download with { Message = "" })
-        : "";
+    public string StatusDetail => ShownDownload is { } download && ShowStatusBlock ? ModelTransferText.Detail(download) : "";
 
     public bool HasStatusDetail => !string.IsNullOrWhiteSpace(StatusDetail);
 
@@ -690,38 +721,42 @@ public sealed partial class ModelVariantItem : ObservableObject
     public string PauseLabel => IsPausing ? "Pausing…" : "Pause";
     public bool IsPauseEnabled => CanPause && !IsPausing;
 
-    public string FailureMessage => IsFailed ? StatusText : "";
+    public string FailureMessage => Status switch
+    {
+        _ when !IsFailed => "",
+        TranscriptionModelStatus.DeletionFailed => $"Couldn’t delete {DisplayName}: {StatusText}",
+        _ => StatusText
+    };
 
-    public bool HasActions => CanSetActive || CanPrepare || CanPause || CanDelete;
+    public bool HasActions => !IsDeleting && (CanSetActive || CanPrepare || CanPause || CanDelete);
 
-    public bool ShowActiveChip => IsActive;
+    public bool ShowActiveChip => IsCompatible && IsActive;
     public bool ShowDownloadedChip =>
-        !IsActive && !IsBusy && Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
-    public bool ShowUnavailableChip =>
-        !IsActive && !IsBusy && Status is TranscriptionModelStatus.RuntimeUnavailable;
+        IsCompatible && !IsActive && !IsBusy && Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
+    public bool ShowIncompatibleChip => !IsCompatible;
 
-    public string StatusChipLabel => ShowUnavailableChip
-        ? "Unavailable"
+    public string StatusChipLabel => ShowIncompatibleChip
+        ? "Incompatible"
         : ShowActiveChip
             ? "Active"
             : ShowDownloadedChip
                 ? "Downloaded"
                 : "";
 
+    public string IncompatibilityReason => IsCompatible
+        ? ""
+        : Status == TranscriptionModelStatus.RuntimeUnavailable
+            ? $"The on-device speech runtime is not available on this PC. {StatusText}"
+            : $"This variant {TranscriptionModelCatalog.UnsupportedOnThisPcMessage}";
+
     /// <summary>
     /// Why an action the card does not offer is missing. Every branch is derived from the real
     /// snapshot, so the card never claims an operation is possible when the service refuses it,
     /// and never leaves a disabled-looking card unexplained. Failures have their own red line.
     /// </summary>
-    public string StateNote => Status switch
-    {
-        TranscriptionModelStatus.RuntimeUnavailable =>
-            "The on-device speech runtime is not available on this PC, so no model can be downloaded, verified, or deleted. " +
-            StatusText,
-        _ when IsSelectedForAnyRole && HasFilesOnDisk && !CanDelete && !IsBusy =>
-            $"In use for {SelectedRoleLabel}, so it can't be deleted. Choose another model for that first.",
-        _ => ""
-    };
+    public string StateNote => IsSelectedForAnyRole && HasFilesOnDisk && !IsBusy
+        ? $"In use for {SelectedRoleLabel}, so it can’t be deleted. Choose another model for that first."
+        : "";
 
     public bool HasStateNote => !string.IsNullOrWhiteSpace(StateNote);
 
@@ -748,9 +783,10 @@ public sealed partial class ModelVariantItem : ObservableObject
     /// <returns>How long the finished-download bar has left on screen, or zero.</returns>
     internal TimeSpan Update(
         TranscriptionModelSnapshot snapshot,
-        bool isActive,
-        bool isSelectedForDictation,
-        bool isSelectedForMeetings)
+        string? activeId,
+        string? dictationModelId,
+        string? meetingModelId,
+        bool forMeetings)
     {
         var finishedDownload = IsBusy && Download is not null &&
                                snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
@@ -768,9 +804,11 @@ public sealed partial class ModelVariantItem : ObservableObject
         StatusText = snapshot.StatusText;
         DiskSize = snapshot.DiskSize;
         HasFilesOnDisk = snapshot.DiskSizeBytes > 0;
-        IsActive = isActive;
-        IsSelectedForDictation = isSelectedForDictation;
-        IsSelectedForMeetings = isSelectedForMeetings;
+        IsReady = snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
+        IsActive = IsReady && ModelFamilyCardItem.Matches(Id, activeId);
+        IsSelectedForDictation = ModelFamilyCardItem.Matches(Id, dictationModelId);
+        IsSelectedForMeetings = ModelFamilyCardItem.Matches(Id, meetingModelId);
+        ActivateLabel = forMeetings ? "Use for meetings" : "Set Active";
         IsBusy = snapshot.IsBusy;
         Download = snapshot.Download;
         IsPaused = !snapshot.IsBusy && snapshot.Download?.Phase == ModelDownloadPhase.Paused &&
@@ -778,12 +816,12 @@ public sealed partial class ModelVariantItem : ObservableObject
         IsFailed = !snapshot.IsBusy && snapshot.Status is TranscriptionModelStatus.Failed or TranscriptionModelStatus.DeletionFailed;
         if (!snapshot.IsBusy) IsPausing = false;
         // Download also resumes a paused or failed transfer.
+        IsCompatible = snapshot.Status != TranscriptionModelStatus.RuntimeUnavailable && TranscriptionModelCatalog.IsSupportedOnThisPc(_model);
         CanPrepare = snapshot.CanPrepare && snapshot.Status is TranscriptionModelStatus.Missing or TranscriptionModelStatus.Failed;
         // Only a transfer can pause; deletion and verification run to completion.
         CanPause = snapshot.CanCancel && snapshot.Status == TranscriptionModelStatus.Downloading;
-        CanDelete = snapshot.CanDelete && !(isSelectedForDictation || isSelectedForMeetings);
-        IsReady = snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
-        CanSetActive = !isActive && IsReady && TranscriptionModelCatalog.IsSupportedOnThisPc(snapshot.Model);
+        CanDelete = snapshot.CanDelete && !IsSelectedForAnyRole;
+        CanSetActive = IsReady && !IsActive;
         OnPropertyChanged(string.Empty);
 
         return IsLingering

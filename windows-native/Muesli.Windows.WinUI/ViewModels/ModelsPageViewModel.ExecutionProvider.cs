@@ -12,73 +12,96 @@ public sealed record ProviderOption(
     string Description,
     bool IsEnabled);
 
-/// <summary>
-/// One cleanup model as the Cleanup category renders it. Every field is read from the real
-/// installer/snapshot; nothing is inferred from a file name alone.
-/// </summary>
 public sealed partial class CleanupModelItem : ObservableObject
 {
-    private readonly CleanupModelSnapshot _snapshot;
+    private const string EnglishOnly = "Languages: English";
 
-    public CleanupModelItem(CleanupModelSnapshot snapshot)
+    private readonly CleanupModelDefinition _model;
+    private CleanupModelSnapshot _files;
+    private CleanupModelActivity _activity = CleanupModelActivity.Idle;
+    private bool _cleansUpOnThisPc;
+
+    public CleanupModelItem(CleanupModelSnapshot files)
     {
-        _snapshot = snapshot;
-        Id = snapshot.Model.Id;
-        DisplayName = snapshot.Model.DisplayName;
-        Summary = snapshot.Model.Summary;
-        License = snapshot.Model.License;
-        LanguageSupport = snapshot.Model.LanguageSupport;
-        DownloadLabel = FormatBytes(snapshot.Model.SizeBytes);
+        _files = files;
+        _model = files.Model;
+        IsLegacy = _model.Id is CleanupModelCatalog.S1MiniId or CleanupModelCatalog.QwenBasicId;
+        SizeLabel = ModelDownloadFormatting.Bytes(_model.SizeBytes);
+        LanguageLine = IsLegacy ? $"{_model.LanguageSupport} · {_model.License}" : EnglishOnly;
+        LogoPath = _model.Id switch
+        {
+            CleanupModelCatalog.QwenBasicId => "vendor/qwen-logo.png",
+            CleanupModelCatalog.S1MiniId => "vendor/superwhisper-logo.png",
+            _ => "Square44x44Logo.targetsize-256.png"
+        };
     }
 
-    public string Id { get; }
-    public string DisplayName { get; }
-    public string Summary { get; }
-    public string License { get; }
-    public string LanguageSupport { get; }
-    public string DownloadLabel { get; }
+    public string Id => _model.Id;
+    public string DisplayName => _model.DisplayName;
+    public string Summary => _model.Summary;
+    public string LanguageLine { get; }
+    public string SizeLabel { get; }
+    public string LogoPath { get; }
+    public bool IsLegacy { get; }
 
-    public bool IsInstalled => _snapshot.IsInstalled;
-    public bool IsVerified => _snapshot.IsVerified;
-    public bool IsSelected => _snapshot.IsSelected;
-    public string StatusText => _snapshot.StatusText;
-    public string InstalledLabel => string.IsNullOrWhiteSpace(_snapshot.DiskSize)
-        ? ""
-        : $"Installed · {_snapshot.DiskSize}";
-    public bool HasInstalledSize => !string.IsNullOrWhiteSpace(InstalledLabel);
-    public string SizeCaption => HasInstalledSize ? $"{DownloadLabel} · {_snapshot.DiskSize} on disk" : DownloadLabel;
-    public bool CanPrepare => !_snapshot.IsInstalled || !_snapshot.IsVerified;
-    public bool CanCancel => IsBusy;
-    public bool CanVerify => _snapshot.IsInstalled;
-    public bool CanDelete => _snapshot.IsInstalled && !_snapshot.IsSelected;
-    public bool CanSelect => _snapshot.IsVerified && !_snapshot.IsSelected;
-    public bool IsActive => _snapshot.IsSelected;
+    public bool IsActive => _files is { IsInstalled: true, IsSelected: true } && _cleansUpOnThisPc;
+    public bool ShowDownloadedChip => _files.IsVerified && !IsActive;
+    public bool IsDeleting => _activity.Running == CleanupOperationKind.Delete;
+    public bool CanPause => _activity.Running == CleanupOperationKind.Download;
+    public bool IsPauseEnabled => CanPause && !_activity.IsPausing;
+    public string PauseLabel => _activity.IsPausing ? "Pausing…" : "Pause";
+    public bool CanPrepare => !_activity.IsBusy && !_files.IsVerified;
+    public string PrepareLabel => _files.IsInstalled ? "Repair" : "Download";
+    public bool CanSelect => !_activity.IsBusy && _files.IsVerified && !IsActive;
+    public bool CanDelete => !_activity.IsBusy && _files.IsInstalled && !IsActive;
+    public string DeleteLabel => $"Delete {DisplayName}";
+    public bool HasActions => CanPrepare || CanPause || CanSelect || CanDelete;
 
-    public bool HasActions => CanPrepare || CanVerify || CanDelete || CanSelect || CanCancel;
-    public string AccessibleName => IsActive ? $"{DisplayName}. Active." : DisplayName;
+    public bool ShowStatusBlock => CanPause || _activity.IsPaused;
+    public bool ShowProgressBar => _activity.Transfer is not null;
+    public double ProgressValue => (_activity.Transfer?.Fraction ?? 0) * 100;
+    public bool ShowProgressPaused => _activity.IsPaused;
 
-    public string InstallButtonLabel => _snapshot.IsInstalled ? "Repair" : "Download";
+    public string StatusPrimary => _activity switch
+    {
+        { IsPaused: true } => TranscriptionModelLifecycleService.PausedDetail,
+        { Transfer: null } => "Preparing download…",
+        { Transfer.Phase: ModelDownloadPhase.Downloading } => ModelTransferText.FileLine(_activity.Transfer),
+        _ => "Verifying…"
+    };
 
-    [ObservableProperty] public partial bool IsBusy { get; set; }
-    [ObservableProperty] public partial int? ProgressPercent { get; set; }
-    public string ProgressLabel => ProgressPercent is int value ? $"{value}%" : StatusText;
-    public double ProgressValue => ProgressPercent ?? 0;
-    public bool IsProgressIndeterminate => IsBusy && ProgressPercent is null;
+    public string StatusDetail => _activity.Transfer is { } transfer ? ModelTransferText.Detail(transfer) : "";
+    public bool HasStatusDetail => StatusDetail.Length > 0;
 
-    public string StateNote => IsSelected
-        ? "Selected for cleanup. These files stay on disk while the model is in use."
-        : IsInstalled && !IsVerified
-            ? "Installed but not verified. Verify to confirm it matches the published SHA-256 before selecting it."
+    public string FailureMessage => _activity.Failure;
+    public bool HasFailure => FailureMessage.Length > 0;
+
+    public string StateNote => IsActive
+        ? "In use for cleanup, so it can’t be deleted. Choose another model for that first."
+        : _files is { IsInstalled: true, IsVerified: false } && !_activity.IsBusy
+            ? "These files haven’t been checked. Repair checks them, and downloads the model again if something is wrong."
             : "";
 
-    public bool HasStateNote => !string.IsNullOrWhiteSpace(StateNote);
+    public bool HasStateNote => StateNote.Length > 0;
 
-    private static string FormatBytes(long bytes) => bytes switch
+    public string AccessibleName => IsActive
+        ? $"{DisplayName}. Cleanup active."
+        : ShowDownloadedChip
+            ? $"{DisplayName}. Downloaded."
+            : DisplayName;
+
+    internal void ShowFiles(CleanupModelSnapshot files, bool cleansUpOnThisPc)
     {
-        >= 1_073_741_824 => $"{bytes / 1_073_741_824.0:0.0} GB",
-        >= 1_048_576 => $"{bytes / 1_048_576.0:0} MB",
-        _ => $"{bytes} B"
-    };
+        _files = files;
+        _cleansUpOnThisPc = cleansUpOnThisPc;
+        ShowActivity(CleanupModelOperations.Shared.ActivityOf(Id));
+    }
+
+    internal void ShowActivity(CleanupModelActivity activity)
+    {
+        _activity = activity;
+        OnPropertyChanged(string.Empty);
+    }
 }
 
 /// <summary>
@@ -111,10 +134,8 @@ public partial class ModelsPageViewModel
     [ObservableProperty] public partial string CudaPackStatusLine { get; private set; } = "";
     [ObservableProperty] public partial bool IsAccelerationDetailsOpen { get; set; }
     [ObservableProperty] public partial IReadOnlyList<CleanupModelItem> CleanupItems { get; private set; } = [];
-    public bool HasCleanupItems => CleanupItems.Count > 0;
-
-    partial void OnCleanupItemsChanged(IReadOnlyList<CleanupModelItem> value) =>
-        OnPropertyChanged(nameof(HasCleanupItems));
+    [ObservableProperty] public partial IReadOnlyList<CleanupModelItem> LegacyCleanupItems { get; private set; } = [];
+    [ObservableProperty] public partial bool IsLegacyCleanupOpen { get; set; }
 
     public bool CanInstallCudaPack => true;
     public bool CanDeleteCudaPack => IsCudaPackInstalled;
@@ -342,29 +363,29 @@ public partial class ModelsPageViewModel
     private void SelectCleanupModel(CleanupModelItem? item)
     {
         if (item is null || !item.CanSelect) return;
-        _models.SetCleanupModel(item.Id);
+        var saved = TrySave(() =>
+        {
+            var settings = _settings.Load();
+            if (!CleansUpOnThisPc(settings)) _settings.Save(settings with { CleanupSource = SummaryProviderDisclosure.Local });
+            _models.SetCleanupModel(item.Id);
+        });
+        if (!saved) return;
         ReloadCleanup();
-        ShowStatus($"{item.DisplayName} is now used for local cleanup.");
+        Announced?.Invoke($"{item.DisplayName} is now used for cleanup.");
     }
 
-    [RelayCommand]
-    private async Task PrepareCleanupAsync(CleanupModelItem? item, CancellationToken cancellationToken)
-    {
-        if (item is null || item.IsBusy) return;
-        await RunCleanupOperationAsync(
-            item,
-            (progress, token) => _models.PrepareCleanupAsync(item.Id, progress, token),
-            cancellationToken);
-    }
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task PrepareCleanupAsync(CleanupModelItem? item) => item is null
+        ? Task.CompletedTask
+        : CleanupModelOperations.Shared.RunAsync(
+            item.Id,
+            CleanupOperationKind.Download,
+            (progress, token) => _models.PrepareCleanupAsync(item.Id, progress, token));
 
     [RelayCommand]
-    private async Task VerifyCleanupAsync(CleanupModelItem? item, CancellationToken cancellationToken)
+    private void PauseCleanup(CleanupModelItem? item)
     {
-        if (item is null || item.IsBusy) return;
-        await RunCleanupOperationAsync(
-            item,
-            (_, token) => _models.VerifyCleanupAsync(item.Id, token),
-            cancellationToken);
+        if (item is not null) CleanupModelOperations.Shared.Pause(item.Id);
     }
 
     [RelayCommand]
@@ -372,70 +393,45 @@ public partial class ModelsPageViewModel
     {
         if (item is null || !item.CanDelete) return;
         var choice = await _dialogs.ConfirmAsync(
-            $"Delete the local files for {item.DisplayName}? You can download them again later.",
-            "Delete cleanup model",
+            "The downloaded model files will be removed from this PC. You can download the model again later.",
+            $"Delete \"{item.DisplayName}\"?",
             cancellationToken);
         if (choice != AppDialogChoice.Primary) return;
-        await RunCleanupOperationAsync(
-            item,
-            (_, token) => _models.DeleteCleanupAsync(item.Id, token),
-            cancellationToken);
+        var deleted = await CleanupModelOperations.Shared.RunAsync(
+            item.Id,
+            CleanupOperationKind.Delete,
+            (_, token) => _models.DeleteCleanupAsync(item.Id, token));
+        if (deleted) Announced?.Invoke($"{item.DisplayName} was deleted.");
     }
 
-    private async Task RunCleanupOperationAsync(
-        CleanupModelItem item,
-        Func<IProgress<ModelDownloadProgress>, CancellationToken, Task> operation,
-        CancellationToken cancellationToken)
-    {
-        item.IsBusy = true;
-        try
+    private static bool CleansUpOnThisPc(MuesliSettings settings) => settings.CleanupSource == SummaryProviderDisclosure.Local;
+
+    private void OnCleanupActivityChanged(object? sender, CleanupModelActivityChange change) =>
+        _dispatcher.TryEnqueue(() =>
         {
-            var meter = new ModelTransferMeter();
-            var progress = new Progress<ModelDownloadProgress>(value =>
-            {
-                item.ProgressPercent = value.Percent;
-                ShowStatus($"{item.DisplayName}: {meter.Describe(value)}", ModelStatusTone.Informational);
-                ReloadCleanup();
-            });
-            await operation(progress, cancellationToken);
-            ShowStatus($"{item.DisplayName} is ready.");
-        }
-        catch (OperationCanceledException)
-        {
-            ShowStatus($"{item.DisplayName} operation cancelled.", ModelStatusTone.Informational);
-        }
-        catch (Exception exception)
-        {
-            ShowStatus($"{item.DisplayName} failed: {exception.Message}", ModelStatusTone.Error);
-        }
-        finally
-        {
-            item.IsBusy = false;
-            item.ProgressPercent = null;
-            ReloadCleanup();
-        }
-    }
+            if (_disposed) return;
+            if (change.FilesChanged) ReloadCleanup();
+            else if (_cleanupById.TryGetValue(change.ModelId, out var item)) item.ShowActivity(CleanupModelOperations.Shared.ActivityOf(change.ModelId));
+        });
 
     private void ReloadCleanup()
     {
         if (_disposed) return;
-        var snapshots = _models.CleanupSnapshots();
-        var ordered = new List<CleanupModelItem>(snapshots.Count);
-        foreach (var snapshot in snapshots)
+        var cleansUpOnThisPc = CleansUpOnThisPc(_models.Settings);
+        foreach (var files in _models.CleanupSnapshots())
         {
-            if (!_cleanupById.TryGetValue(snapshot.Model.Id, out var item))
-            {
-                item = new CleanupModelItem(snapshot);
-                _cleanupById[snapshot.Model.Id] = item;
-            }
-
-            // Rebuild the immutable snapshot state in place while keeping the observable instance,
-            // so progress and busy state survive a reload.
-            var replacement = new CleanupModelItem(snapshot) { IsBusy = item.IsBusy, ProgressPercent = item.ProgressPercent };
-            _cleanupById[snapshot.Model.Id] = replacement;
-            ordered.Add(replacement);
+            if (!_cleanupById.TryGetValue(files.Model.Id, out var item)) _cleanupById[files.Model.Id] = item = new CleanupModelItem(files);
+            item.ShowFiles(files, cleansUpOnThisPc);
         }
 
-        CleanupItems = ordered;
+        if (CleanupItems.Count > 0) return;
+        CleanupItems = InCatalogOrder(isLegacy: false);
+        LegacyCleanupItems = InCatalogOrder(isLegacy: true);
+        IsLegacyCleanupOpen = LegacyCleanupItems.Any(item => item.IsActive);
     }
+
+    private IReadOnlyList<CleanupModelItem> InCatalogOrder(bool isLegacy) => CleanupModelCatalog.Models
+        .Select(model => _cleanupById[model.Id])
+        .Where(item => item.IsLegacy == isLegacy)
+        .ToList();
 }

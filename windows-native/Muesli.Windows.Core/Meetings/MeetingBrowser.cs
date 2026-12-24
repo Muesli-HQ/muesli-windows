@@ -28,12 +28,17 @@ public static partial class MeetingBrowser
         _ => recovered ? new("Recovered", MeetingBadgeTone.Neutral) : null
     };
 
-    public static string Timestamp(DateTime time, CultureInfo culture)
-    {
-        var datePattern = WeekdayInPattern().Replace(culture.DateTimeFormat.LongDatePattern, "").Trim(' ', ',')
-            .Replace("MMMM", "MMM", StringComparison.Ordinal);
-        return $"{time.ToString(datePattern, culture)} at {time.ToString("t", culture)}";
-    }
+    public static string Timestamp(DateTime time, CultureInfo culture) =>
+        $"{Day(time, culture)} at {time.ToString("t", culture)}";
+
+    public static string Day(DateTime time, CultureInfo culture) =>
+        time.ToString(
+            ShortMonth(WeekdayInPattern().Replace(culture.DateTimeFormat.LongDatePattern, "").Trim(' ', ',')), culture);
+
+    public static string MonthDay(DateTime time, CultureInfo culture) =>
+        time.ToString(ShortMonth(culture.DateTimeFormat.MonthDayPattern), culture);
+
+    private static string ShortMonth(string pattern) => pattern.Replace("MMMM", "MMM", StringComparison.Ordinal);
 
     public static string Duration(long durationMs)
     {

@@ -3,10 +3,13 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Muesli.Windows.Services.Shell;
 using Muesli.Windows.WinUI.Themes;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.System;
+using Windows.UI.ViewManagement;
 
 namespace Muesli.Windows.WinUI;
 
@@ -17,6 +20,10 @@ public sealed partial class MainPage
     private const double RowIconColumnWidth = 20;
     private const double RowIconGap = 12;
     private const double ReorderMarkerThickness = 3;
+    private const double SelectedRowClearance = 14;
+    private const double MeetingChevronWidth = 36;
+    private const double CreateFolderWidth = 40;
+    private const double ChildSelectionStrength = 0.5;
     private const string DestinationDragFormat = "Muesli.SidebarDestination";
     private const string OpenPaneGlyph = "\uE89F";
     private const string ClosePaneGlyph = "\uE8A0";
@@ -115,6 +122,62 @@ public sealed partial class MainPage
         _drawnOrder = encoded;
         DestinationsHost.Children.Clear();
         foreach (var id in order) DestinationsHost.Children.Add(Destinations[id].Section);
+        RevealSelectedRow();
+    }
+
+    private void DestinationsScroller_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RefreshDestinationFades();
+        if (e.NewSize.Height < e.PreviousSize.Height) RevealSelectedRow();
+    }
+
+    private void DestinationsScroller_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => RefreshDestinationFades();
+
+    private void DestinationsContent_SizeChanged(object sender, SizeChangedEventArgs e) => RefreshDestinationFades();
+
+    private void RefreshDestinationFades()
+    {
+        var edges = ScrollEdges.At(DestinationsScroller.VerticalOffset, DestinationsScroller.ScrollableHeight);
+        DestinationsTopFade.Opacity = edges.HasContentAbove ? 1 : 0;
+        DestinationsBottomFade.Opacity = DestinationsBottomEdge.Opacity = edges.HasContentBelow ? 1 : 0;
+    }
+
+    private void PaintDestinationFades()
+    {
+        if (new AccessibilitySettings().HighContrast)
+        {
+            DestinationsTopFade.Fill = DestinationsBottomFade.Fill = null;
+            return;
+        }
+        var rail = Brush("MuesliSidebarBrush").Color;
+        var clear = rail with { A = 0 };
+        DestinationsTopFade.Fill = VerticalGradient(rail, clear);
+        DestinationsBottomFade.Fill = VerticalGradient(clear, rail);
+    }
+
+    private static LinearGradientBrush VerticalGradient(global::Windows.UI.Color top, global::Windows.UI.Color bottom) => new()
+    {
+        StartPoint = new Point(0, 0),
+        EndPoint = new Point(0, 1),
+        GradientStops = { new GradientStop { Color = top, Offset = 0 }, new GradientStop { Color = bottom, Offset = 1 } }
+    };
+
+    private void RevealSelectedRow() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+    {
+        if (VisibleNavItems().LastOrDefault(IsRowSelected) is not { IsLoaded: true } row) return;
+        row.StartBringIntoView(new BringIntoViewOptions
+        {
+            AnimationDesired = false,
+            TargetRect = new Rect(0, -SelectedRowClearance, row.ActualWidth, row.ActualHeight + 2 * SelectedRowClearance)
+        });
+    });
+
+    private SolidColorBrush SelectionFill(bool isChild)
+    {
+        var fill = Brush("MuesliSelectedBrush");
+        return isChild && !new AccessibilitySettings().HighContrast
+            ? new SolidColorBrush(fill.Color) { Opacity = ChildSelectionStrength }
+            : fill;
     }
 
     private static void AcceptReorder(DragEventArgs args)
@@ -184,6 +247,8 @@ public sealed partial class MainPage
         AppearanceToggle.Visibility = labels;
         NavigationFooter.Padding = compact ? new Thickness(0, 4, 0, 16) : new Thickness(0, 4, 0, 0);
 
+        MeetingChevronColumn.Width = new GridLength(compact ? 0 : MeetingChevronWidth);
+        CreateMeetingFolderColumn.Width = new GridLength(compact ? 0 : CreateFolderWidth);
         MeetingChevronButton.Visibility = labels;
         CreateMeetingFolderButton.Visibility = labels;
         CompactFoldersButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
@@ -344,7 +409,7 @@ public sealed partial class MainPage
             button.Foreground = Brush(selected ? "MuesliTextPrimaryBrush" : "MuesliTextSecondaryBrush");
             if (selected)
             {
-                button.Background = Brush("MuesliSelectedBrush");
+                button.Background = SelectionFill(isFolder);
                 ButtonChrome.SetHoverOverlay(button, Brush("ControlFillColorTransparentBrush"));
                 ButtonChrome.SetPressedOverlay(button, Brush("MuesliStatePressedOverlayBrush"));
             }
@@ -376,6 +441,7 @@ public sealed partial class MainPage
     private void Select(string tag)
     {
         _selectedTag = tag;
+        RevealSelectedRow();
         if (!tag.StartsWith("meetings", StringComparison.OrdinalIgnoreCase) || _meetingFoldersExpanded) return;
         _meetingFoldersExpanded = true;
         ApplyMeetingFoldersVisibility();

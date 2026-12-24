@@ -305,6 +305,7 @@ public sealed class SettingsStore
             MeetingSummaryMaxOutputTokens = MeetingSummaryOutputPolicy.NormalizedLimit(settings.MeetingSummaryMaxOutputTokens),
             DictationAppFormattingRules = DictationAppFormattingRule.Normalize(settings.DictationAppFormattingRules),
             DictationFormattingTemplates = DictationFormattingTemplate.Normalize(settings.DictationFormattingTemplates),
+            DismissedFormattingSuggestions = DictationFormattingDismissals.Normalize(settings.DismissedFormattingSuggestions),
             OpenRouterModel = DefaultIfBlank(settings.OpenRouterModel, "stepfun/step-3.5-flash:free").Trim(),
             OllamaEndpoint = NormalizeOllamaEndpoint(settings.OllamaEndpoint),
             OllamaModel = DefaultIfBlank(settings.OllamaModel, "llama3.1:8b").Trim(),
@@ -315,7 +316,7 @@ public sealed class SettingsStore
             UpdateManifestUrl = NormalizeOptionalHttpUrl(settings.UpdateManifestUrl),
             UpdateSignatureUrl = NormalizeOptionalHttpUrl(settings.UpdateSignatureUrl),
             UpdatePublisherPublicKeySha256 = NormalizeOptionalSha256(settings.UpdatePublisherPublicKeySha256),
-            Theme = DefaultIfBlank(settings.Theme, "dark").Trim(),
+            Theme = Appearance.AppThemes.Normalize(settings.Theme),
             SidebarOrder = settings.SidebarOrder ?? "",
             MeetingFolderOrder = settings.MeetingFolderOrder ?? [],
             SeenNewFeatures = settings.SeenNewFeatures ?? [],
@@ -705,6 +706,7 @@ public sealed record MuesliSettings
     public IReadOnlyList<DictationAppFormattingRule> DictationAppFormattingRules { get; init; } = [];
     public IReadOnlyList<DictationFormattingTemplate> DictationFormattingTemplates { get; init; } = [];
     public bool DictationFormattingSetupDismissed { get; init; }
+    public IReadOnlyList<string> DismissedFormattingSuggestions { get; init; } = [];
     public string MeetingSummaryPromptOverride { get; init; } = "";
     public bool OpenDashboardOnLaunch { get; init; } = true;
     /// <summary>macOS diarize_microphone_audio: opt-in split of the mic track into "Local speaker N".</summary>

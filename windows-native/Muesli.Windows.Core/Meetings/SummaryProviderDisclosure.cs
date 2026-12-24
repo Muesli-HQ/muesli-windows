@@ -29,10 +29,10 @@ public static class SummaryProviderDisclosure
 
     private static readonly SummaryProviderInfo LocalInfo = new(
         Local,
-        "Local (deterministic)",
+        "On this PC (no AI)",
         SendsTranscriptOffMachine: false,
         RequiresApiKey: false,
-        "Runs entirely on this machine. Nothing is uploaded.");
+        "Builds notes from the transcript on this PC, without an AI model. Nothing is uploaded.");
 
     private static readonly SummaryProviderInfo OllamaInfo = new(
         Ollama,

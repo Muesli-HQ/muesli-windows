@@ -52,7 +52,40 @@ public sealed class LibrarySearchTests : IDisposable
         Assert.Equal("Speaker", One("priya").MatchedIn);
         Assert.Equal("Follow-up", One("contract").MatchedIn);
         Assert.Equal("Folder", One("northwind").MatchedIn);
-        Assert.Equal("Decisions Move the launch to June", One("launch").Excerpt.Text);
+        Assert.Equal("Move the launch to June", One("launch").Excerpt.Text);
+        Assert.Equal("Priya Raman: hello there", One("hello").Excerpt.Text);
+    }
+
+    [Fact]
+    public void AHeadingIsShownOnlyWhenItIsWhatMatched()
+    {
+        Meeting("m", "Weekly", 0, summary: "## Summary\nThe team reviewed the plan.\n\n## Open questions\nWho signs?");
+
+        Assert.Equal("The team reviewed the plan. Who signs?", One("reviewed").Excerpt.Text);
+        Assert.Equal("questions", One("questions").Excerpt.FirstMatch);
+        Assert.Equal("The team reviewed the plan. Who signs?", One("weekly").Excerpt.Text);
+    }
+
+    [Fact]
+    public void ATranscriptPreviewKeepsTheTimeOrSpeakerLabelThatWasSearchedFor()
+    {
+        Meeting("m", "Weekly", 0, transcript: "[00:01:05] Speaker 1: hello there");
+        _history.Store.Meetings.ReplaceSpeakerAliases("m", new Dictionary<string, string> { ["Speaker 1"] = "Priya Raman" });
+
+        Assert.Equal("01:05", One("01:05").Excerpt.FirstMatch);
+        Assert.Equal("Speaker 1", One("speaker 1").Excerpt.FirstMatch);
+    }
+
+    [Fact]
+    public void ATitleMatchIsHighlightedOnlyWhereTheTitleIsShown()
+    {
+        Meeting("m", "Budget review", 0);
+        Dictation("d", "the budget is late", 1);
+
+        var hits = _search.Search(new LibrarySearchRequest { Text = "budget" }).Hits;
+
+        Assert.Equal(new TextHighlight(0, 6), Assert.Single(hits.Single(hit => hit.Id == "m").TitleHighlights));
+        Assert.Empty(hits.Single(hit => hit.Id == "d").TitleHighlights);
     }
 
     [Fact]

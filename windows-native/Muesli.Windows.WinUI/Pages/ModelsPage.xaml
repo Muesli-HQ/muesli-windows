@@ -26,17 +26,13 @@
             <Setter Property="CornerRadius" Value="4" />
             <Setter Property="VerticalAlignment" Value="Top" />
         </Style>
-        <!-- macOS status block: 12pt medium phase line over an 11pt tertiary detail line. -->
-        <Style x:Key="ModelStatusPrimaryStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="MaxLines" Value="1" />
+        <!-- macOS status block: 12pt medium phase line over an 11pt detail line. -->
+        <Style x:Key="ModelStatusPrimaryStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliCaptionMediumStyle}">
+            <Setter Property="TextWrapping" Value="NoWrap" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
-        <Style x:Key="ModelStatusDetailStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{ThemeResource MuesliTextTertiaryBrush}" />
-            <Setter Property="FontSize" Value="11" />
+        <Style x:Key="ModelStatusDetailStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliMetadataStyle}">
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
         <!-- The family's recommended chip beside the title (macOS: radius 4, 6×2 padding). -->
@@ -46,19 +42,78 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <!-- macOS: 15pt semibold name, 12pt secondary description, 12pt tertiary size. -->
-        <Style x:Key="ModelTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliRowTitleStyle}">
-            <Setter Property="FontSize" Value="15" />
-            <Setter Property="FontWeight" Value="SemiBold" />
+        <Style x:Key="ModelTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliHeadlineStyle}">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style x:Key="ModelCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliCaptionStyle}" />
+        <Style x:Key="ModelMetaLabelStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliCaptionStyle}">
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextTertiaryBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="TextWrapping" Value="NoWrap" />
         </Style>
-        <Style x:Key="ModelCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliBodyStyle}">
-            <Setter Property="FontSize" Value="12" />
+        <Style x:Key="ModelFailureStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliCaptionStyle}">
+            <Setter Property="Foreground" Value="{ThemeResource MuesliDestructiveTextBrush}" />
+            <Setter Property="IsTextSelectionEnabled" Value="True" />
         </Style>
-        <Style x:Key="ModelMetaLabelStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{ThemeResource MuesliTextTertiaryBrush}" />
-            <Setter Property="VerticalAlignment" Value="Center" />
+        <Style x:Key="ModelDisclosureStyle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
             <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-4,0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid Background="Transparent" ColumnDefinitions="14,Auto" CornerRadius="{TemplateBinding CornerRadius}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Label.Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed" />
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="Chevron.Glyph" Value="&#xE70D;" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Chevron.Glyph" Value="&#xE70D;" />
+                                            <Setter Target="Label.Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Chevron.Glyph" Value="&#xE70D;" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <FontIcon x:Name="Chevron"
+                                      Glyph="&#xE76C;"
+                                      FontSize="8"
+                                      HorizontalAlignment="Left"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+                            <ContentPresenter x:Name="Label"
+                                              Grid.Column="1"
+                                              Content="{TemplateBinding Content}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              FontFamily="{TemplateBinding FontFamily}"
+                                              FontSize="{TemplateBinding FontSize}"
+                                              FontWeight="{TemplateBinding FontWeight}"
+                                              VerticalAlignment="Center" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <!--
             P6-02. The variant is a popup button (macOS ModelsView picker, menu style, 220 wide);
@@ -74,9 +129,8 @@
         <!-- macOS action buttons are small tinted pills: accent for the next step, neutral otherwise. -->
         <Style x:Key="ModelAccentPillStyle" TargetType="Button" BasedOn="{StaticResource MuesliGhostButtonStyle}">
             <Setter Property="Background" Value="{ThemeResource MuesliAccentMutedBrush}" />
-            <Setter Property="Foreground" Value="{ThemeResource MuesliAccentBrush}" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliAccentTextBrush}" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Padding" Value="12,4" />
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="MinWidth" Value="0" />
@@ -84,7 +138,6 @@
         <Style x:Key="ModelNeutralPillStyle" TargetType="Button" BasedOn="{StaticResource MuesliGhostButtonStyle}">
             <Setter Property="Background" Value="{ThemeResource MuesliSurfaceRaisedBrush}" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Padding" Value="12,4" />
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="MinWidth" Value="0" />
@@ -95,16 +148,128 @@
             <Setter Property="MinWidth" Value="28" />
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="Padding" Value="0" />
-            <Setter Property="Foreground" Value="{ThemeResource MuesliErrorBrush}" />
-            <Setter Property="Opacity" Value="0.75" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliDestructiveTextBrush}" />
         </Style>
+        <ItemsPanelTemplate x:Key="CardColumnTemplate">
+            <StackPanel Spacing="12" />
+        </ItemsPanelTemplate>
+        <DataTemplate x:Key="CleanupCardTemplate" x:DataType="viewModels:CleanupModelItem">
+            <Grid AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+                <Border Style="{StaticResource ModelCardStyle}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <Border Width="32" Height="32"
+                                    CornerRadius="8"
+                                    VerticalAlignment="Top"
+                                    Background="White">
+                                <Image Width="24" Height="24"
+                                       Stretch="Uniform"
+                                       Source="{x:Bind local:ModelsPage.LogoImage(LogoPath)}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="4" MinWidth="0">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Text="{x:Bind DisplayName}" Style="{StaticResource ModelTitleStyle}" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind SizeLabel}" Style="{StaticResource ModelMetaLabelStyle}" />
+                                </Grid>
+                                <TextBlock Text="{x:Bind Summary}" Style="{StaticResource ModelCaptionStyle}" />
+                                <TextBlock Text="{x:Bind LanguageLine}" Style="{StaticResource ModelCaptionStyle}" />
+                            </StackPanel>
+                            <Grid Grid.Column="2" VerticalAlignment="Top">
+                                <Border Style="{StaticResource ModelActiveChipStyle}"
+                                        Visibility="{x:Bind IsActive, Mode=OneWay}">
+                                    <TextBlock Text="Cleanup Active" Style="{StaticResource MuesliSuccessBadgeTextStyle}" />
+                                </Border>
+                                <Border Style="{StaticResource ModelStatusChipStyle}"
+                                        Visibility="{x:Bind ShowDownloadedChip, Mode=OneWay}">
+                                    <TextBlock Text="Downloaded" Style="{StaticResource MuesliBadgeTextStyle}" />
+                                </Border>
+                            </Grid>
+                        </Grid>
+
+                        <StackPanel Spacing="4" Visibility="{x:Bind ShowStatusBlock, Mode=OneWay}">
+                            <ProgressBar Value="{x:Bind ProgressValue, Mode=OneWay}"
+                                         Maximum="100"
+                                         ShowPaused="{x:Bind ShowProgressPaused, Mode=OneWay}"
+                                         Visibility="{x:Bind ShowProgressBar, Mode=OneWay}"
+                                         AutomationProperties.Name="{x:Bind StatusPrimary, Mode=OneWay}"
+                                         AutomationProperties.AutomationId="CleanupProgressBar" />
+                            <TextBlock Text="{x:Bind StatusPrimary, Mode=OneWay}" Style="{StaticResource ModelStatusPrimaryStyle}" />
+                            <TextBlock Text="{x:Bind StatusDetail, Mode=OneWay}"
+                                       Style="{StaticResource ModelStatusDetailStyle}"
+                                       Visibility="{x:Bind HasStatusDetail, Mode=OneWay}" />
+                        </StackPanel>
+
+                        <TextBlock Text="{x:Bind StateNote, Mode=OneWay}"
+                                   Style="{StaticResource ModelMetaLabelStyle}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{x:Bind HasStateNote, Mode=OneWay}" />
+
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="8"
+                                    MinHeight="28"
+                                    Visibility="{x:Bind IsDeleting, Mode=OneWay}">
+                            <ProgressRing Width="16" Height="16" MinWidth="16" MinHeight="16" IsActive="{x:Bind IsDeleting, Mode=OneWay}" />
+                            <TextBlock Text="Deleting…" Style="{StaticResource MuesliCaptionMediumStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind HasActions, Mode=OneWay}">
+                            <Button Content="{x:Bind PrepareLabel, Mode=OneWay}"
+                                    Command="{Binding ViewModel.PrepareCleanupCommand, ElementName=RootPage}"
+                                    CommandParameter="{Binding}"
+                                    Style="{StaticResource ModelAccentPillStyle}"
+                                    Visibility="{x:Bind CanPrepare, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="CleanupDownloadButton" />
+                            <Button Content="{x:Bind PauseLabel, Mode=OneWay}"
+                                    Command="{Binding ViewModel.PauseCleanupCommand, ElementName=RootPage}"
+                                    CommandParameter="{Binding}"
+                                    Style="{StaticResource ModelNeutralPillStyle}"
+                                    IsEnabled="{x:Bind IsPauseEnabled, Mode=OneWay}"
+                                    Visibility="{x:Bind CanPause, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="CleanupPauseButton" />
+                            <Button Content="Use for Cleanup"
+                                    Command="{Binding ViewModel.SelectCleanupModelCommand, ElementName=RootPage}"
+                                    CommandParameter="{Binding}"
+                                    Style="{StaticResource ModelAccentPillStyle}"
+                                    Visibility="{x:Bind CanSelect, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="CleanupUseButton" />
+                            <Button Command="{Binding ViewModel.DeleteCleanupCommand, ElementName=RootPage}"
+                                    CommandParameter="{Binding}"
+                                    Style="{StaticResource ModelDeleteButtonStyle}"
+                                    Visibility="{x:Bind CanDelete, Mode=OneWay}"
+                                    ToolTipService.ToolTip="{x:Bind DeleteLabel}"
+                                    AutomationProperties.Name="{x:Bind DeleteLabel}"
+                                    AutomationProperties.AutomationId="CleanupDeleteButton">
+                                <FontIcon Glyph="&#xE74D;" FontSize="13" />
+                            </Button>
+                        </StackPanel>
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" Visibility="{x:Bind HasFailure, Mode=OneWay}">
+                            <FontIcon Glyph="&#xE7BA;"
+                                      FontSize="12"
+                                      VerticalAlignment="Top"
+                                      Margin="0,2,0,0"
+                                      Foreground="{ThemeResource MuesliDestructiveTextBrush}" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind FailureMessage, Mode=OneWay}"
+                                       Style="{StaticResource ModelFailureStyle}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+                <Border BorderBrush="{ThemeResource MuesliAccentBrush}"
+                        BorderThickness="1.5"
+                        Opacity="0.6"
+                        CornerRadius="10"
+                        IsHitTestVisible="False"
+                        Visibility="{x:Bind IsActive, Mode=OneWay}" />
+            </Grid>
+        </DataTemplate>
     </Page.Resources>
 
     <Grid Background="{ThemeResource MuesliBackgroundBrush}">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
             <StackPanel x:Name="ContentStack"
                         Padding="{StaticResource MuesliPageContentPadding}"
-                        Spacing="20"
+                        Spacing="24"
                         HorizontalAlignment="Left"
                         MaxWidth="{StaticResource MuesliPageContentMaxWidth}">
                 <!-- macOS hierarchy: title, one subtitle, a centred segmented control, then cards. -->
@@ -119,62 +284,88 @@
                                  SelectionChanged="CategoryBar_SelectionChanged"
                                  AutomationProperties.Name="Model category"
                                  AutomationProperties.AutomationId="ModelsRolePicker">
-                        <SelectorBarItem Text="Dictation" Tag="0" IsSelected="True" AutomationProperties.Name="Show dictation models" />
-                        <SelectorBarItem Text="Live Meetings" Tag="1" AutomationProperties.Name="Show live meeting models" />
-                        <SelectorBarItem Text="Cleanup" Tag="2" AutomationProperties.Name="Show cleanup models" />
+                        <SelectorBarItem Text="Dictation" Tag="0" AutomationProperties.Name="Show dictation models" AutomationProperties.AutomationId="ModelsDictationTab" />
+                        <SelectorBarItem Text="Live Meetings" Tag="1" AutomationProperties.Name="Show live meeting models" AutomationProperties.AutomationId="ModelsMeetingsTab" />
+                        <SelectorBarItem Text="Cleanup" Tag="2" AutomationProperties.Name="Show cleanup models" AutomationProperties.AutomationId="ModelsCleanupTab" />
                     </SelectorBar>
                 </Border>
 
                 <InfoBar x:Name="StatusBar"
                          IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
+                         Visibility="{x:Bind ViewModel.IsStatusOpen, Mode=OneWay}"
                          Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
                          AutomationProperties.AutomationId="ModelsStatus" />
 
                 <StackPanel x:Name="ModelsPanel" Spacing="12">
-                    <!-- macOS labels each role's list; the text says what the role actually drives on Windows. -->
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="{x:Bind ViewModel.RoleSectionTitle, Mode=OneWay}"
-                                   Style="{StaticResource MuesliSectionLabelStyle}" />
-                        <TextBlock Text="{x:Bind ViewModel.RoleDescription, Mode=OneWay}"
-                                   Style="{StaticResource MuesliBodyStyle}"
-                                   TextWrapping="WrapWholeWords"
-                                   AutomationProperties.AutomationId="ModelsRoleDescription" />
-                    </StackPanel>
-                    <Border x:Name="EmptyState"
-                            Style="{StaticResource ModelCardStyle}"
-                            Padding="24"
-                            MinHeight="140"
-                            Visibility="Collapsed"
-                            AutomationProperties.Name="No transcription models">
-                        <StackPanel Spacing="8" VerticalAlignment="Center">
-                            <TextBlock Text="No transcription models to show"
-                                       Style="{StaticResource MuesliRowTitleStyle}" />
-                            <!-- No card is on screen here, so this must not promise per-card actions. -->
-                            <TextBlock Text="The local model catalog could not be loaded."
-                                       Style="{StaticResource MuesliBodyStyle}" />
-                        </StackPanel>
+                    <Border Style="{StaticResource ModelCardStyle}" Padding="12,5">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                            <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+                            <TextBox x:Name="ModelSearchBox"
+                                     Grid.Column="1"
+                                     Style="{StaticResource MuesliSearchTextBoxStyle}"
+                                     FontSize="14"
+                                     Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="Search models or languages"
+                                     AutomationProperties.Name="{x:Bind ViewModel.SearchAccessibleName, Mode=OneWay}"
+                                     AutomationProperties.AutomationId="ModelSearch" />
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource MuesliIconButtonStyle}"
+                                    Click="ClearSearch_Click"
+                                    Visibility="{x:Bind ViewModel.HasSearchText, Mode=OneWay}"
+                                    ToolTipService.ToolTip="Clear model search"
+                                    AutomationProperties.Name="Clear model search"
+                                    AutomationProperties.AutomationId="ModelSearchClear">
+                                <FontIcon Glyph="&#xEB90;" FontSize="14" />
+                            </Button>
+                        </Grid>
                     </Border>
 
+                    <StackPanel Spacing="4"
+                                Margin="0,8,0,0"
+                                Visibility="{x:Bind ViewModel.IsMeetingCategory, Mode=OneWay}">
+                        <TextBlock Text="FINAL MEETING TRANSCRIPTS" Style="{StaticResource MuesliSectionLabelStyle}" />
+                        <TextBlock Text="The model that writes the saved transcript of recordings and imported meetings. Words shown during a meeting come from the live transcript model in Settings."
+                                   Style="{StaticResource ModelCaptionStyle}"
+                                   Margin="2,0,0,0"
+                                   AutomationProperties.AutomationId="ModelsRoleDescription" />
+                    </StackPanel>
+
+                    <TextBlock Text="{x:Bind ViewModel.MatchCountLabel, Mode=OneWay}"
+                               Style="{StaticResource MuesliBodyStyle}"
+                               AutomationProperties.AutomationId="ModelSearchCount"
+                               Visibility="{x:Bind ViewModel.IsSearching, Mode=OneWay}" />
                     <!--
                         P6-04 / TEST-03. ItemsRepeater has no automation peer, so the list is an
                         ItemsControl, addressable as ModelFamilyList.
                     -->
                     <ItemsControl x:Name="ModelList"
                                   ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
+                                  ItemsPanel="{StaticResource CardColumnTemplate}"
                                   HorizontalContentAlignment="Stretch"
                                   AutomationProperties.AutomationId="ModelFamilyList"
                                   AutomationProperties.Name="Transcription model families">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Spacing="12" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="viewModels:ModelFamilyCardItem">
                                 <Grid AutomationProperties.Name="{Binding AccessibleName}"
                                       AutomationProperties.AutomationId="{Binding CardAutomationId}">
                                     <Border Style="{StaticResource ModelCardStyle}">
                                         <StackPanel Spacing="12">
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6"
+                                                  Visibility="{Binding HasMatchingLanguages, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <FontIcon Glyph="&#xE774;"
+                                                          FontSize="13"
+                                                          Margin="0,2,0,0"
+                                                          VerticalAlignment="Top"
+                                                          Foreground="{ThemeResource MuesliAccentTextBrush}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding MatchingLanguages}"
+                                                           Style="{StaticResource MuesliCalloutStyle}"
+                                                           Foreground="{ThemeResource MuesliAccentTextBrush}"
+                                                           TextWrapping="Wrap"
+                                                           AutomationProperties.Name="{Binding MatchingLanguagesAccessibleName}"
+                                                           AutomationProperties.AutomationId="ModelMatchingLanguages" />
+                                            </Grid>
+
                                             <!-- Header: vendor mark, family name + badge, summary, status. -->
                                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                                                 <!-- macOS brandLogo: a 32pt white tile for raster marks. -->
@@ -230,8 +421,8 @@
                                                         <TextBlock Text="Downloaded" Style="{StaticResource MuesliBadgeTextStyle}" />
                                                     </Border>
                                                     <Border Style="{StaticResource ModelStatusChipStyle}"
-                                                            Visibility="{Binding SelectedVariant.ShowUnavailableChip, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                        <TextBlock Text="Unavailable" Style="{StaticResource MuesliBadgeTextStyle}" />
+                                                            Visibility="{Binding SelectedVariant.ShowIncompatibleChip, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                        <TextBlock Text="Incompatible" Style="{StaticResource MuesliBadgeTextStyle}" />
                                                     </Border>
                                                 </Grid>
                                             </Grid>
@@ -260,6 +451,43 @@
                                                            Text="{Binding SelectedVariant.SizeCaption}"
                                                            Style="{StaticResource ModelMetaLabelStyle}" />
                                             </Grid>
+
+                                            <TextBlock Text="{Binding VariantDescription}"
+                                                       Style="{StaticResource ModelCaptionStyle}"
+                                                       Visibility="{Binding HasVariantDescription, Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{Binding SelectedVariant.Coverage.Inline}"
+                                                           Style="{StaticResource ModelCaptionStyle}"
+                                                           Visibility="{Binding SelectedVariant.HasInlineLanguages, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                                <StackPanel Visibility="{Binding SelectedVariant.HasLanguageList, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                    <ToggleButton x:Name="LanguagesToggle"
+                                                                  Content="{Binding SelectedVariant.Coverage.ListTitle}"
+                                                                  Style="{StaticResource ModelDisclosureStyle}"
+                                                                  AutomationProperties.AutomationId="ModelLanguagesToggle" />
+                                                    <TextBlock Text="{Binding SelectedVariant.Coverage.List}"
+                                                               Style="{StaticResource ModelCaptionStyle}"
+                                                               Margin="14,2,0,2"
+                                                               IsTextSelectionEnabled="True"
+                                                               Visibility="{Binding IsChecked, ElementName=LanguagesToggle, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                                </StackPanel>
+                                                <StackPanel Visibility="{Binding SelectedVariant.HasDialects, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                    <ToggleButton x:Name="DialectsToggle"
+                                                                  Content="{Binding SelectedVariant.Coverage.DialectsTitle}"
+                                                                  Style="{StaticResource ModelDisclosureStyle}"
+                                                                  AutomationProperties.AutomationId="ModelDialectsToggle" />
+                                                    <TextBlock Text="{Binding SelectedVariant.Coverage.Dialects}"
+                                                               Style="{StaticResource ModelCaptionStyle}"
+                                                               Margin="14,2,0,2"
+                                                               IsTextSelectionEnabled="True"
+                                                               Visibility="{Binding IsChecked, ElementName=DialectsToggle, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                            <TextBlock Text="{Binding SelectedVariant.AttributionNotice}"
+                                                       Style="{StaticResource ModelCaptionStyle}"
+                                                       AutomationProperties.AutomationId="ModelAttributionNotice"
+                                                       Visibility="{Binding SelectedVariant.HasAttributionNotice, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
                                             <!--
                                                 Like macOS, the language row appears only when the runtime
@@ -294,15 +522,6 @@
                                                           SelectionChanged="ModelOutput_SelectionChanged" />
                                             </Grid>
 
-                                            <TextBlock Text="{Binding VariantDescription}"
-                                                       Style="{StaticResource ModelCaptionStyle}"
-                                                       Visibility="{Binding HasVariantDescription, Converter={StaticResource BooleanToVisibilityConverter}}" />
-
-                                            <TextBlock Text="{Binding SelectedVariant.AttributionNotice}"
-                                                       Style="{StaticResource ModelCaptionStyle}"
-                                                       AutomationProperties.AutomationId="ModelAttributionNotice"
-                                                       Visibility="{Binding SelectedVariant.HasAttributionNotice, Converter={StaticResource BooleanToVisibilityConverter}}" />
-
                                             <!--
                                                 macOS status block: "{Phase}: {file}", the bar (hidden while
                                                 preparing), and the detail line with bytes, speed, time left
@@ -311,8 +530,6 @@
                                             <StackPanel Spacing="4"
                                                         AutomationProperties.AutomationId="ModelDownloadStatus"
                                                         Visibility="{Binding SelectedVariant.ShowStatusBlock, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                <TextBlock Text="{Binding SelectedVariant.StatusPrimary}"
-                                                           Style="{StaticResource ModelStatusPrimaryStyle}" />
                                                 <ProgressBar Value="{Binding SelectedVariant.ProgressValue}"
                                                              Maximum="100"
                                                              IsIndeterminate="{Binding SelectedVariant.IsProgressIndeterminate}"
@@ -320,19 +537,42 @@
                                                              Visibility="{Binding SelectedVariant.ShowProgressBar, Converter={StaticResource BooleanToVisibilityConverter}}"
                                                              AutomationProperties.Name="{Binding SelectedVariant.StatusPrimary}"
                                                              AutomationProperties.AutomationId="ModelProgressBar" />
+                                                <TextBlock Text="{Binding SelectedVariant.StatusPrimary}"
+                                                           Style="{StaticResource ModelStatusPrimaryStyle}" />
                                                 <TextBlock Text="{Binding SelectedVariant.StatusDetail}"
                                                            Style="{StaticResource ModelStatusDetailStyle}"
                                                            AutomationProperties.AutomationId="ModelDownloadDetail"
                                                            Visibility="{Binding SelectedVariant.HasStatusDetail, Converter={StaticResource BooleanToVisibilityConverter}}" />
                                             </StackPanel>
 
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6"
+                                                  Visibility="{Binding SelectedVariant.ShowIncompatibleChip, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <FontIcon Glyph="&#xE7BA;"
+                                                          FontSize="12"
+                                                          VerticalAlignment="Top"
+                                                          Margin="0,2,0,0"
+                                                          Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding SelectedVariant.IncompatibilityReason}"
+                                                           Style="{StaticResource ModelMetaLabelStyle}"
+                                                           TextWrapping="Wrap"
+                                                           AutomationProperties.AutomationId="ModelIncompatibilityReason" />
+                                            </Grid>
+
                                             <!-- Why an operation is unavailable, derived from the live snapshot. -->
                                             <TextBlock Text="{Binding SelectedVariant.StateNote}"
                                                        Style="{StaticResource ModelMetaLabelStyle}"
-                                                       FontSize="12"
                                                        TextWrapping="Wrap"
                                                        AutomationProperties.AutomationId="ModelStateNote"
                                                        Visibility="{Binding SelectedVariant.HasStateNote, Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+                                            <StackPanel Orientation="Horizontal"
+                                                        Spacing="8"
+                                                        MinHeight="28"
+                                                        Visibility="{Binding SelectedVariant.IsDeleting, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <ProgressRing Width="16" Height="16" MinWidth="16" MinHeight="16" IsActive="{Binding SelectedVariant.IsDeleting}" />
+                                                <TextBlock Text="Deleting…" Style="{StaticResource MuesliCaptionMediumStyle}" VerticalAlignment="Center" />
+                                            </StackPanel>
 
                                             <StackPanel Orientation="Horizontal"
                                                         Spacing="8"
@@ -340,6 +580,7 @@
                                                 <Button Command="{Binding ViewModel.PrepareCommand, ElementName=RootPage}"
                                                         CommandParameter="{Binding SelectedVariant}"
                                                         Style="{StaticResource ModelAccentPillStyle}"
+                                                        IsEnabled="{Binding SelectedVariant.IsCompatible}"
                                                         Visibility="{Binding SelectedVariant.CanPrepare, Converter={StaticResource BooleanToVisibilityConverter}}"
                                                         AutomationProperties.Name="Download model"
                                                         AutomationProperties.AutomationId="ModelDownloadButton"
@@ -347,10 +588,10 @@
                                                 <Button Command="{Binding ViewModel.SetActiveCommand, ElementName=RootPage}"
                                                         CommandParameter="{Binding SelectedVariant}"
                                                         Style="{StaticResource ModelAccentPillStyle}"
+                                                        IsEnabled="{Binding SelectedVariant.IsCompatible}"
                                                         Visibility="{Binding SelectedVariant.CanSetActive, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                        AutomationProperties.Name="Set model active"
                                                         AutomationProperties.AutomationId="ModelSetActiveButton"
-                                                        Content="Set Active" />
+                                                        Content="{Binding SelectedVariant.ActivateLabel}" />
                                                 <!-- Pause keeps the bytes; Download resumes from them. -->
                                                 <Button Command="{Binding ViewModel.PauseCommand, ElementName=RootPage}"
                                                         CommandParameter="{Binding SelectedVariant}"
@@ -364,8 +605,8 @@
                                                         CommandParameter="{Binding SelectedVariant}"
                                                         Style="{StaticResource ModelDeleteButtonStyle}"
                                                         Visibility="{Binding SelectedVariant.CanDelete, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                        ToolTipService.ToolTip="Delete model"
-                                                        AutomationProperties.Name="Delete model"
+                                                        ToolTipService.ToolTip="{Binding SelectedVariant.DeleteLabel}"
+                                                        AutomationProperties.Name="{Binding SelectedVariant.DeleteLabel}"
                                                         AutomationProperties.AutomationId="ModelDeleteButton">
                                                     <FontIcon Glyph="&#xE74D;" FontSize="13" />
                                                 </Button>
@@ -379,13 +620,10 @@
                                                           FontSize="12"
                                                           VerticalAlignment="Top"
                                                           Margin="0,2,0,0"
-                                                          Foreground="{ThemeResource MuesliErrorBrush}" />
+                                                          Foreground="{ThemeResource MuesliDestructiveTextBrush}" />
                                                 <TextBlock Grid.Column="1"
                                                            Text="{Binding SelectedVariant.FailureMessage}"
-                                                           Foreground="{ThemeResource MuesliErrorBrush}"
-                                                           FontSize="12"
-                                                           TextWrapping="Wrap"
-                                                           IsTextSelectionEnabled="True" />
+                                                           Style="{StaticResource ModelFailureStyle}" />
                                             </Grid>
                                         </StackPanel>
                                     </Border>
@@ -401,6 +639,10 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
+                    <TextBlock Text="Matches use documented input languages and dialects."
+                               Style="{StaticResource ModelCaptionStyle}"
+                               Visibility="{x:Bind ViewModel.IsSearching, Mode=OneWay}" />
+
                     <!--
                         Windows-only: the ONNX execution provider. macOS has no equivalent (Core ML
                         picks the Neural Engine itself), so it sits after the models as one compact
@@ -409,6 +651,7 @@
                     <Border x:Name="AccelerationCard"
                             Style="{StaticResource ModelCardStyle}"
                             Margin="0,8,0,0"
+                            Visibility="{x:Bind local:ModelsPage.InvertBoolToVisibility(ViewModel.IsSearching), Mode=OneWay}"
                             AutomationProperties.Name="Transcription acceleration"
                             AutomationProperties.AutomationId="ModelsAccelerationCard">
                         <StackPanel Spacing="12">
@@ -498,7 +741,7 @@
                                                 Command="{x:Bind ViewModel.DeleteCudaPackCommand}"
                                                 IsEnabled="{x:Bind ViewModel.CanDeleteCudaPack, Mode=OneWay}"
                                                 Style="{StaticResource ModelNeutralPillStyle}"
-                                                Foreground="{ThemeResource MuesliErrorBrush}"
+                                                Foreground="{ThemeResource MuesliDestructiveTextBrush}"
                                                 AutomationProperties.Name="Delete CUDA acceleration pack"
                                                 AutomationProperties.AutomationId="ModelsCudaPackDelete" />
                                     </StackPanel>
@@ -513,108 +756,40 @@
                             Spacing="12"
                             Visibility="Collapsed"
                             AutomationProperties.Name="Cleanup models">
-                    <StackPanel Spacing="4" Margin="2,0,0,0">
-                        <TextBlock Text="CLEANUP" Style="{StaticResource MuesliSectionLabelStyle}" FontSize="11" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
-                        <TextBlock Text="Optional local cleanup after transcription: punctuation, casing, filler words, and repeated fragments. Turn it on in Settings; if a model is unavailable, Muesli keeps the original transcript."
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="CLEANUP" Style="{StaticResource MuesliSectionLabelStyle}" />
+                        <TextBlock Text="Optional pass after transcription that removes filler words, follows spoken corrections, formats lists, and fixes obvious dictation errors. The Muesli cleanup models are trained on English. Turn cleanup on in Settings."
+                                   Margin="2,0,0,0"
                                    Style="{StaticResource ModelCaptionStyle}" />
                     </StackPanel>
 
                     <ItemsControl ItemsSource="{x:Bind ViewModel.CleanupItems, Mode=OneWay}"
+                                  ItemTemplate="{StaticResource CleanupCardTemplate}"
+                                  ItemsPanel="{StaticResource CardColumnTemplate}"
                                   HorizontalContentAlignment="Stretch"
                                   AutomationProperties.Name="Cleanup model list"
-                                  AutomationProperties.AutomationId="CleanupModelList">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Spacing="12" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="viewModels:CleanupModelItem">
-                                <Grid AutomationProperties.Name="{x:Bind AccessibleName}">
-                                    <Border Style="{StaticResource ModelCardStyle}">
-                                        <StackPanel Spacing="12">
-                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                                <Border Width="32" Height="32" CornerRadius="8"
-                                                        VerticalAlignment="Top"
-                                                        Background="{ThemeResource MuesliAccentMutedBrush}">
-                                                    <FontIcon Glyph="&#xE8F1;"
-                                                              FontFamily="{ThemeResource SymbolThemeFontFamily}"
-                                                              FontSize="16"
-                                                              Foreground="{ThemeResource MuesliAccentBrush}" />
-                                                </Border>
-                                                <StackPanel Grid.Column="1" Spacing="4" MinWidth="0">
-                                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                                        <TextBlock Text="{x:Bind DisplayName}" Style="{StaticResource ModelTitleStyle}" />
-                                                        <TextBlock Text="{x:Bind SizeCaption}" Style="{StaticResource ModelMetaLabelStyle}" />
-                                                    </StackPanel>
-                                                    <TextBlock Text="{x:Bind Summary}" Style="{StaticResource ModelCaptionStyle}" />
-                                                    <TextBlock Text="{x:Bind License}"
-                                                               Style="{StaticResource ModelMetaLabelStyle}"
-                                                               FontSize="11"
-                                                               TextWrapping="Wrap" />
-                                                </StackPanel>
-                                                <Border Grid.Column="2"
-                                                        Style="{StaticResource ModelActiveChipStyle}"
-                                                        Visibility="{x:Bind IsActive, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                    <TextBlock Text="Selected" Style="{StaticResource MuesliSuccessBadgeTextStyle}" />
-                                                </Border>
-                                            </Grid>
+                                  AutomationProperties.AutomationId="CleanupModelList" />
 
-                                            <TextBlock Text="{x:Bind StateNote}"
-                                                       Style="{StaticResource ModelMetaLabelStyle}"
-                                                       FontSize="12"
-                                                       TextWrapping="Wrap"
-                                                       Visibility="{x:Bind HasStateNote, Converter={StaticResource BooleanToVisibilityConverter}}" />
-
-                                            <StackPanel Spacing="4"
-                                                        Visibility="{x:Bind IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                <ProgressBar Value="{x:Bind ProgressValue}"
-                                                             Maximum="100"
-                                                             IsIndeterminate="{x:Bind IsProgressIndeterminate}" />
-                                                <TextBlock Text="{x:Bind ProgressLabel}" Style="{StaticResource ModelMetaLabelStyle}" />
-                                            </StackPanel>
-
-                                            <StackPanel Orientation="Horizontal" Spacing="8"
-                                                        Visibility="{x:Bind HasActions, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                <Button Content="{x:Bind InstallButtonLabel}"
-                                                        Command="{Binding ViewModel.PrepareCleanupCommand, ElementName=RootPage}"
-                                                        CommandParameter="{Binding}"
-                                                        Style="{StaticResource ModelAccentPillStyle}"
-                                                        Visibility="{x:Bind CanPrepare, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                        AutomationProperties.Name="Download cleanup model" />
-                                                <Button Content="Use for cleanup"
-                                                        Command="{Binding ViewModel.SelectCleanupModelCommand, ElementName=RootPage}"
-                                                        CommandParameter="{Binding}"
-                                                        Style="{StaticResource ModelAccentPillStyle}"
-                                                        Visibility="{x:Bind CanSelect, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                        AutomationProperties.Name="Use cleanup model" />
-                                                <Button Content="Verify files"
-                                                        Command="{Binding ViewModel.VerifyCleanupCommand, ElementName=RootPage}"
-                                                        CommandParameter="{Binding}"
-                                                        Style="{StaticResource ModelNeutralPillStyle}"
-                                                        Visibility="{x:Bind CanVerify, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                        AutomationProperties.Name="Verify cleanup model" />
-                                                <Button Command="{Binding ViewModel.DeleteCleanupCommand, ElementName=RootPage}"
-                                                        CommandParameter="{Binding}"
-                                                        Style="{StaticResource ModelDeleteButtonStyle}"
-                                                        Visibility="{x:Bind CanDelete, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                        ToolTipService.ToolTip="Delete local cleanup model files"
-                                                        AutomationProperties.Name="Delete cleanup model">
-                                                    <FontIcon Glyph="&#xE74D;" FontSize="13" />
-                                                </Button>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border BorderBrush="{ThemeResource MuesliAccentBrush}"
-                                            BorderThickness="1.5"
-                                            Opacity="0.6"
-                                            CornerRadius="10"
-                                            IsHitTestVisible="False"
-                                            Visibility="{x:Bind IsActive, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <Border Style="{StaticResource ModelCardStyle}">
+                        <StackPanel Spacing="12">
+                            <ToggleButton x:Name="LegacyToggle"
+                                          Content="Legacy and other models"
+                                          IsChecked="{x:Bind ViewModel.IsLegacyCleanupOpen, Mode=TwoWay}"
+                                          Style="{StaticResource ModelDisclosureStyle}"
+                                          FontFamily="{StaticResource MuesliFontFamilySemiBold}"
+                                          FontWeight="SemiBold"
+                                          FontSize="15"
+                                          Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                          AutomationProperties.AutomationId="LegacyCleanupToggle" />
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.LegacyCleanupItems, Mode=OneWay}"
+                                          ItemTemplate="{StaticResource CleanupCardTemplate}"
+                                          ItemsPanel="{StaticResource CardColumnTemplate}"
+                                          HorizontalContentAlignment="Stretch"
+                                          Visibility="{x:Bind ViewModel.IsLegacyCleanupOpen, Mode=OneWay}"
+                                          AutomationProperties.Name="Legacy cleanup model list"
+                                          AutomationProperties.AutomationId="LegacyCleanupModelList" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- macOS cotypistSection (ModelsView.swift:716); its tab and cards come from
@@ -622,10 +797,11 @@
                 <StackPanel x:Name="CotypistPanel"
                             Spacing="12"
                             Visibility="Collapsed"
-                            AutomationProperties.Name="Cotypist models">
-                    <StackPanel Spacing="4" Margin="2,0,0,0">
-                        <TextBlock Text="COTYPIST" Style="{StaticResource MuesliSectionLabelStyle}" FontSize="11" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+                            AutomationProperties.Name="AutoType models">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="COTYPIST" Style="{StaticResource MuesliSectionLabelStyle}" />
                         <TextBlock Text="The model that suggests your next words as you type. All run on this PC; smaller ones answer faster."
+                                   Margin="2,0,0,0"
                                    Style="{StaticResource ModelCaptionStyle}" />
                     </StackPanel>
                     <StackPanel x:Name="CotypistCards" Spacing="12" AutomationProperties.AutomationId="CotypistModelList" />

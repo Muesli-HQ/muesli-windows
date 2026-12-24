@@ -1184,5 +1184,5 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 public sealed record MeetingThreadLink(string Id, string Text)
 {
     public static MeetingThreadLink From(PersistedMeeting meeting, string prefix) =>
-        new(meeting.Id, $"{prefix}{meeting.Title} · {meeting.CreatedAt.ToLocalTime():MMM d, h:mm tt}");
+        new(meeting.Id, $"{prefix}{meeting.Title} · {HistoryFormat.DateAndTime(meeting.CreatedAt)}");
 }

@@ -17,6 +17,7 @@ public sealed partial class MainPage
     private const string SettingsRoutePrefix = "settings:";
 
     private int _tourIndex = -1;
+    private bool _tourOfferSettled;
     private FrameworkElement? _tourTarget;
     private TourRect? _drawnSpotlight;
     private Size _drawnTourSize;
@@ -28,16 +29,19 @@ public sealed partial class MainPage
 
     public void StartFeatureTour()
     {
-        var settings = App.Settings.Load();
-        if (settings.LastCompletedFeatureTourVersion >= FeatureTourCatalog.CurrentVersion)
-        {
-            BeginTour();
-            return;
-        }
+        if (_tourOfferSettled) BeginTour();
+        else OfferFeatureTour();
+    }
 
-        var offer = FeatureTourPresentation.ShouldOffer(settings, AppVersion, FeatureTourCatalog.ReleaseVersion);
-        App.Settings.Save(FeatureTourPresentation.MarkOffered(settings, AppVersion, FeatureTourCatalog.ReleaseVersion));
-        if (offer) ShowTourInvitation();
+    private void OfferFeatureTour()
+    {
+        if (_tourOfferSettled) return;
+        _tourOfferSettled = true;
+        var settings = App.Settings.Load();
+        var offer = FeatureTourPresentation.Choose(settings, AppVersion, FeatureTourCatalog.ReleaseVersion);
+        var recorded = FeatureTourPresentation.Record(settings, offer, AppVersion, FeatureTourCatalog.ReleaseVersion);
+        if (recorded != settings) App.Settings.Save(recorded);
+        if (offer != FeatureTourOffer.None) ShowTourInvitation(offer);
     }
 
     private static void RecordFirstLaunchVersion()
@@ -47,14 +51,17 @@ public sealed partial class MainPage
         App.Settings.Save(settings with { FeatureTourLastLaunchedVersion = AppVersion });
     }
 
-    private void ShowTourInvitation()
+    private void ShowTourInvitation(FeatureTourOffer offer)
     {
-        TourInvitationEyebrow.Text = $"MUESLI {FeatureTourCatalog.DisplayVersion}";
-        TourInvitationBody.Text =
-            $"See {FeatureTourCatalog.Steps.Count} additions in the places where you’ll actually use them. You can replay this later from About.";
+        var introduction = offer == FeatureTourOffer.Introduction;
+        TourInvitationEyebrow.Text = introduction ? "WELCOME TO MUESLI" : $"MUESLI {FeatureTourCatalog.DisplayVersion}";
+        TourInvitationTitle.Text = introduction ? "Want a quick tour of muesli?" : "Want a quick tour of what’s new?";
+        TourInvitationBody.Text = introduction
+            ? $"See {FeatureTourCatalog.Steps.Count} things muesli can do, in the places where you’ll actually use them. You can replay this later from About."
+            : $"See {FeatureTourCatalog.Steps.Count} additions in the places where you’ll actually use them. You can replay this later from About.";
         TourInvitationOverlay.Visibility = Visibility.Visible;
         ApplyTourOverlayChrome();
-        TourInvitationAccept.Focus(FocusState.Programmatic);
+        DispatcherQueue.TryEnqueue(() => TourInvitationAccept.Focus(FocusState.Programmatic));
     }
 
     private void TourInvitationAccept_Click(object sender, RoutedEventArgs e)
@@ -181,11 +188,10 @@ public sealed partial class MainPage
     private void DrawTour(TourRect? spotlight)
     {
         var size = new Size(TourOverlay.ActualWidth, TourOverlay.ActualHeight);
-        TourCard.Measure(new Size(TourCard.MaxWidth, double.PositiveInfinity));
-        var callout = TourCard.DesiredSize;
+        var callout = new Size(TourCard.ActualWidth, TourCard.ActualHeight);
         var unchanged = size == _drawnTourSize && callout == _drawnCalloutSize &&
             (spotlight is { } next && _drawnSpotlight is { } drawn ? next.IsCloseTo(drawn) : spotlight is null && _drawnSpotlight is null);
-        if (size.Width <= 0 || (unchanged && TourScrim.Data is not null)) return;
+        if (size.Width <= 0 || callout.Height <= 0 || (unchanged && TourScrim.Data is not null)) return;
         _drawnTourSize = size;
         _drawnCalloutSize = callout;
         _drawnSpotlight = spotlight;
@@ -198,13 +204,13 @@ public sealed partial class MainPage
             scrim.Children.Add(RoundedRectangle(hole, SpotlightCornerRadius));
             TourSpotlight.Width = hole.Width;
             TourSpotlight.Height = hole.Height;
-            TourSpotlight.Margin = new Thickness(hole.X, hole.Y, 0, 0);
+            TourSpotlight.RenderTransform = new TranslateTransform { X = hole.X, Y = hole.Y };
         }
         TourScrim.Data = scrim;
 
         var place = TourCalloutLayout.Place(
             spotlight, size.Width, size.Height, callout.Width, callout.Height, CurrentTourStep(_tourIndex).PreferredEdges);
-        TourCard.Margin = new Thickness(Math.Max(0, place.X), Math.Max(0, place.Y), 0, 0);
+        TourCard.RenderTransform = new TranslateTransform { X = Math.Max(0, place.X), Y = Math.Max(0, place.Y) };
     }
 
     private static PathGeometry RoundedRectangle(TourRect rect, double radius)

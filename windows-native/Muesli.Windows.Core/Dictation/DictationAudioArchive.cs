@@ -18,6 +18,10 @@ public sealed class DictationAudioArchive(string directory)
         ? System.IO.Directory.EnumerateFiles(Directory, DictationRecordings).Select(path => Path.GetFileNameWithoutExtension(path)).ToHashSet(StringComparer.Ordinal)
         : new HashSet<string>();
 
+    public IReadOnlyList<string> Files() => System.IO.Directory.Exists(Directory)
+        ? System.IO.Directory.GetFiles(Directory, "*" + Extension)
+        : [];
+
     public string Keep(string dictationId, string wavPath)
     {
         var path = PathFor(dictationId) ?? throw new ArgumentException("The dictation id cannot name a recording.", nameof(dictationId));

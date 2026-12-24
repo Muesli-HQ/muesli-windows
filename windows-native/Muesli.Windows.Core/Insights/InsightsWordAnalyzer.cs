@@ -23,7 +23,10 @@ public sealed record InsightsTotals(
 }
 
 /// <summary>One row of the macOS "Your dictation habits" ranking; <c>Id</c> "unknown" collects sessions with nothing recorded.</summary>
-public sealed record InsightsUsage(string Id, string Name, int Sessions, int Words);
+public sealed record InsightsUsage(string Id, string Name, int Sessions, int Words)
+{
+    public const string UnknownId = "unknown";
+}
 
 public sealed record InsightsDailyActivity(DateTime Date, int Words, int Meetings, double Intensity);
 
@@ -88,7 +91,7 @@ public static partial class InsightsWordAnalyzer
         var start = StartDate(range, now.Date);
         return dictations
             .Where(item => start is null || item.Timestamp.Date >= start)
-            .GroupBy(item => string.IsNullOrWhiteSpace(item.Key) ? "unknown" : item.Key!, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(item => string.IsNullOrWhiteSpace(item.Key) ? InsightsUsage.UnknownId : item.Key!, StringComparer.OrdinalIgnoreCase)
             .Select(group => new InsightsUsage(
                 group.Key,
                 group.Select(item => item.Name).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? group.Key,

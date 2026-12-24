@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace Muesli.Windows.Services.Persistence;
@@ -44,6 +45,7 @@ public sealed record LibrarySearchHit
     public DateTimeOffset CreatedAt { get; init; }
     public string Title { get; init; } = "";
     public string FullText { get; init; } = "";
+    public IReadOnlyList<TextHighlight> TitleHighlights { get; init; } = [];
     public SearchExcerpt Excerpt { get; init; } = SearchExcerpt.Empty;
     public string MatchedIn { get; init; } = "";
     public int DurationMs { get; init; }
@@ -61,7 +63,7 @@ public sealed record LibrarySearchResult(
     public int Count(LibrarySearchKind kind) => Counts.GetValueOrDefault(kind);
 }
 
-public sealed class LibrarySearch(SqliteLibraryHistoryAdapter history)
+public sealed partial class LibrarySearch(SqliteLibraryHistoryAdapter history)
 {
     public const int MaximumResults = 100;
     private const int ExcerptLength = 220;
@@ -251,15 +253,18 @@ public sealed class LibrarySearch(SqliteLibraryHistoryAdapter history)
         meeting.Title ?? "",
         HasTitle: true,
         [
-            new Field("Notes", meeting.Summary ?? "", IsMarkdown: true),
+            new Field("Notes", meeting.Summary ?? "", FieldFormat.Markdown),
             new Field("Written notes", meeting.ManualNotes ?? ""),
-            new Field("Transcript", meeting.Transcript ?? ""),
+            new Field("Transcript", meeting.Transcript ?? "", FieldFormat.Transcript),
             new Field("Speaker", string.Join(", ", meeting.SpeakerAliases.Values)),
             new Field("Follow-up", string.Join("\n", followUps)),
             new Field("Folder", folder)
         ],
         meeting.DurationMs,
-        meeting.ModelProfile ?? "");
+        meeting.ModelProfile ?? "")
+    {
+        SpeakerNames = meeting.SpeakerAliases
+    };
 
     private static LibrarySearchKind KindOf(string recordKind, string? modelProfile) =>
         recordKind == PersistenceSchema.MeetingKind ? LibrarySearchKind.Meeting
@@ -317,13 +322,14 @@ public sealed class LibrarySearch(SqliteLibraryHistoryAdapter history)
         var field = best >= 0
             ? document.Fields[best]
             : document.Fields.FirstOrDefault(item => item.Text.Length > 0) ?? new Field("", "");
-        var shown = field.IsMarkdown ? MeetingPreviewText.PlainText(field.Text) : field.Text;
+        var shown = Readable(document, field, best >= 0 ? text : null);
         return new LibrarySearchHit
         {
             Kind = document.Kind,
             Id = document.Id,
             CreatedAt = document.CreatedAt,
             Title = document.Title,
+            TitleHighlights = document.HasTitle ? text?.Highlights(document.Title) ?? [] : [],
             FullText = document.Kind is LibrarySearchKind.Meeting ? "" : document.Fields[0].Text,
             Excerpt = text?.Excerpt(shown, ExcerptLength) ?? new SearchExcerpt(Shorten(SingleLine(shown)), []),
             MatchedIn = best >= 0 ? field.Label : "",
@@ -333,6 +339,28 @@ public sealed class LibrarySearch(SqliteLibraryHistoryAdapter history)
             MeetingId = document.Kind == LibrarySearchKind.Meeting ? document.Id : document.MeetingId
         };
     }
+
+    private static string Readable(Document document, Field field, LibrarySearchText? text)
+    {
+        var clean = field.Format switch
+        {
+            FieldFormat.Markdown => MeetingPreviewText.PlainText(field.Text, includeHeadings: false),
+            FieldFormat.Transcript => SpokenText(field.Text, document.SpeakerNames),
+            _ => field.Text
+        };
+        if (clean.Length > 0 && (text is null || text.BestField([clean]) >= 0)) return clean;
+        return field.Format == FieldFormat.Markdown ? MeetingPreviewText.PlainText(field.Text) : field.Text;
+    }
+
+    private static string SpokenText(string transcript, IReadOnlyDictionary<string, string> speakerNames) =>
+        SpeakerAtLineStart().Replace(LineTime().Replace(transcript, ""), match =>
+            speakerNames.TryGetValue(match.Groups["speaker"].Value, out var name) ? $"{name}:" : match.Value);
+
+    [GeneratedRegex(@"^[ \t]*\[\d{1,2}(?::\d{2}){1,2}(?:\.\d+)?\][ \t]*", RegexOptions.Multiline)]
+    private static partial Regex LineTime();
+
+    [GeneratedRegex(@"^(?<speaker>[^:\r\n]{1,80}):", RegexOptions.Multiline)]
+    private static partial Regex SpeakerAtLineStart();
 
     private static string SingleLine(string? value) =>
         string.Join(' ', (value ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -348,7 +376,14 @@ public sealed class LibrarySearch(SqliteLibraryHistoryAdapter history)
 
     private sealed record Candidate(LibrarySearchKind Kind, string Id, DateTimeOffset CreatedAt, Tier Tier, string? AppId, Document? Document);
 
-    private sealed record Field(string Label, string Text, bool IsMarkdown = false);
+    private enum FieldFormat
+    {
+        Plain,
+        Markdown,
+        Transcript
+    }
+
+    private sealed record Field(string Label, string Text, FieldFormat Format = FieldFormat.Plain);
 
     private sealed record Document(
         LibrarySearchKind Kind,
@@ -362,5 +397,6 @@ public sealed class LibrarySearch(SqliteLibraryHistoryAdapter history)
     {
         public DictationApp? App { get; init; }
         public string? MeetingId { get; init; }
+        public IReadOnlyDictionary<string, string> SpeakerNames { get; init; } = new Dictionary<string, string>();
     }
 }

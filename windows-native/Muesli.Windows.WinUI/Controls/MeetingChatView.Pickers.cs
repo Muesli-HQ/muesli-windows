@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Muesli.Windows.Services;
@@ -19,7 +20,7 @@ public sealed partial class MeetingChatView
         var folders = App.Library.History.LoadMeetingFolders().OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         var selected = scope.Selection.Kind == MeetingChatSelectionKind.Meetings ? scope.Selection.Ids.ToHashSet(StringComparer.Ordinal) : [];
 
-        var mode = new RadioButtons { MaxColumns = 3, ItemsSource = new[] { "All saved meetings", "Folder", "Specific meetings" }, SelectedIndex = (int)scope.Selection.Kind };
+        var mode = new RadioButtons { ItemsSource = new[] { "All saved meetings", "Folder", "Specific meetings" }, SelectedIndex = (int)scope.Selection.Kind };
         SetName(mode, "Meetings this chat can search");
         var folder = new ComboBox
         {
@@ -84,7 +85,7 @@ public sealed partial class MeetingChatView
             {
                 var label = new StackPanel();
                 label.Children.Add(Text(meeting.Title, 14, Primary, maxLines: 1));
-                label.Children.Add(Text(MeetingChatFormat.AbbreviatedDateTime(meeting.StartDate), 12, Secondary));
+                label.Children.Add(Text(DateAndTime(meeting.StartDate), 12, Secondary));
                 var box = new CheckBox { Content = label, IsChecked = selected.Contains(meeting.Id) };
                 SetName(box, meeting.Title);
                 box.Checked += (_, _) => { selected.Add(meeting.Id); changed(); };
@@ -168,14 +169,71 @@ public sealed partial class MeetingChatView
     /// <summary>macOS MeetingChatModelPicker: the provider, model and thinking level shared with meeting summaries.</summary>
     private void Model_Click(object sender, RoutedEventArgs e)
     {
-        var settings = App.Settings.Load();
-        var providers = ChatProviders.Choices(settings);
-        var current = providers.FirstOrDefault(item => item.IsCurrent);
         var flyout = new Flyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
         flyout.Opened += Overlay_Opened;
         flyout.Closed += Overlay_Closed;
-        var panel = new StackPanel { Width = 300, Spacing = 12 };
+        var panel = new StackPanel { Width = 280, Spacing = 12 };
+        FillModelPicker(panel, flyout);
+        flyout.Content = panel;
+        flyout.ShowAt(ModelButton);
+    }
 
+    private void FillModelPicker(StackPanel panel, Flyout flyout)
+    {
+        var settings = App.Settings.Load();
+        var providers = ChatProviders.Choices(settings);
+        var current = providers.FirstOrDefault(item => item.IsCurrent);
+        panel.Children.Clear();
+
+        void Apply(Func<MuesliSettings, MuesliSettings> change)
+        {
+            App.Settings.Save(change(App.Settings.Load()));
+            FillModelPicker(panel, flyout);
+        }
+
+        void OpenSettings()
+        {
+            flyout.Hide();
+            OpenAiSettings();
+        }
+
+        var heading = Columns("*", "auto");
+        var title = Text("Model", 13, Primary);
+        title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        Place(heading, 0, title);
+        Place(heading, 1, ProviderPicker(providers, current, Apply, OpenSettings));
+        panel.Children.Add(heading);
+
+        if (current is { Models.Count: > 0 }) panel.Children.Add(ModelList(current, Apply));
+        else if (current is { CurrentModelId.Length: > 0 }) panel.Children.Add(Text(current.CurrentModelId, 13, Primary));
+        else panel.Children.Add(Text(current is null ? "Connect a provider to choose a model." : "Choose this provider’s model in AI Settings.", 13, Secondary));
+
+        if (ThinkingSlider(settings) is { } thinking)
+        {
+            panel.Children.Add(Line());
+            panel.Children.Add(thinking);
+        }
+
+        panel.Children.Add(Line());
+        if (current is not null)
+        {
+            panel.Children.Add(Text(current.Disclosure, 11, Secondary));
+            panel.Children.Add(Text("Chat also sends your questions, attached files, and the dictations and earlier chats it looks up.", 11, Secondary));
+        }
+        var footer = new Grid();
+        footer.Children.Add(Text("Shared with meeting summaries", 11, Secondary));
+        var open = PlainButton(Text("AI Settings…", 12, Secondary));
+        open.HorizontalAlignment = HorizontalAlignment.Right;
+        open.Click += (_, _) => OpenSettings();
+        footer.Children.Add(open);
+        panel.Children.Add(footer);
+    }
+
+    private Border Line() => new() { Height = 1, Background = Brush("MuesliBorderBrush") };
+
+    private DropDownButton ProviderPicker(
+        IReadOnlyList<ChatProviderChoice> providers, ChatProviderChoice? current, Action<Func<MuesliSettings, MuesliSettings>> apply, Action openSettings)
+    {
         var menu = new MenuFlyout();
         foreach (var provider in providers.Where(item => item.IsUsable || item.IsCurrent))
         {
@@ -183,73 +241,67 @@ public sealed partial class MeetingChatView
             ToolTipService.SetToolTip(item, provider.Disclosure);
             item.Click += (_, _) =>
             {
-                flyout.Hide();
-                if (!provider.IsCurrent) App.Settings.Save(App.Settings.Load() with { MeetingSummaryProvider = provider.Id });
+                if (!provider.IsCurrent) apply(settings => settings with { MeetingSummaryProvider = provider.Id });
             };
             menu.Items.Add(item);
         }
         if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
         var connect = new MenuFlyoutItem { Text = "Connect a provider…" };
-        connect.Click += (_, _) => { flyout.Hide(); Shell?.NavigateTo("settings"); };
+        connect.Click += (_, _) => openSettings();
         menu.Items.Add(connect);
-        var picker = new DropDownButton { Content = current?.Name ?? "Choose a provider", Flyout = menu, HorizontalAlignment = HorizontalAlignment.Stretch };
-        SetName(picker, "AI provider: " + picker.Content);
-        panel.Children.Add(picker);
-        if (current is not null)
+        var transparent = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var picker = new DropDownButton
         {
-            panel.Children.Add(Text(current.Disclosure, 11, Secondary));
-            // The disclosure above is written for meeting notes.
-            panel.Children.Add(Text("Chat also sends your questions, attached files, and the dictations and earlier chats it looks up.", 11, Secondary));
-        }
+            Content = Text(current?.Name ?? "Choose a provider", 12, Primary, maxLines: 1), Flyout = menu, MaxWidth = 210,
+            Padding = new Thickness(8, 4, 8, 4), Background = transparent, BorderBrush = transparent
+        };
+        AutomationProperties.SetAutomationId(picker, "ChatProviderPicker");
+        SetName(picker, "AI provider: " + (current?.Name ?? "Choose a provider"));
+        return picker;
+    }
 
-        if (current is { Models.Count: > 0 })
+    private ScrollViewer ModelList(ChatProviderChoice provider, Action<Func<MuesliSettings, MuesliSettings>> apply)
+    {
+        var list = new StackPanel { Spacing = 2 };
+        foreach (var (id, label) in provider.Models)
         {
-            var models = new ComboBox
-            {
-                Header = "Model", HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = current.Models.Select(item => item.Label).ToList(),
-                SelectedIndex = current.Models.ToList().FindIndex(item => string.Equals(item.Id, current.CurrentModelId, StringComparison.OrdinalIgnoreCase))
-            };
-            models.SelectionChanged += (_, _) =>
-            {
-                if (models.SelectedIndex < 0) return;
-                flyout.Hide();
-                App.Settings.Save(ChatProviders.WithModel(App.Settings.Load(), current.Id, current.Models[models.SelectedIndex].Id));
-            };
-            panel.Children.Add(models);
+            var selected = string.Equals(id, provider.CurrentModelId, StringComparison.OrdinalIgnoreCase);
+            var row = Columns("*", "auto");
+            Place(row, 0, Text(label, 13, Primary, maxLines: 1));
+            if (selected) Place(row, 1, Icon("\uE73E", 12, Brush("MuesliAccentTextBrush")));
+            var button = PlainButton(row, stretch: true);
+            button.Padding = new Thickness(8, 6, 8, 6);
+            if (selected) button.Background = Brush("MuesliSelectedBrush");
+            SetName(button, label + (selected ? ", selected" : ""));
+            button.Click += (_, _) => apply(settings => ChatProviders.WithModel(settings, provider.Id, id));
+            list.Children.Add(button);
         }
-        else if (current is { CurrentModelId.Length: > 0 }) panel.Children.Add(Text("Model: " + current.CurrentModelId, 13, Primary));
+        return new ScrollViewer { MaxHeight = 220, Margin = new Thickness(-8, 0, -8, 0), Content = list };
+    }
 
-        var efforts = MeetingSummaryModels.Effort(settings) is null ? [] : ReasoningEffortPolicy.SelectableEfforts(MeetingSummaryModels.PolicyModel(settings)).ToList();
-        if (efforts.Count > 1)
+    private StackPanel? ThinkingSlider(MuesliSettings settings)
+    {
+        if (MeetingSummaryModels.Effort(settings) is not { } effort) return null;
+        var efforts = ReasoningEffortPolicy.SelectableEfforts(MeetingSummaryModels.PolicyModel(settings)).ToList();
+        if (efforts.Count < 2) return null;
+        var label = Text("", 12, Secondary);
+        var slider = new Slider
         {
-            var label = Text("", 12, Secondary);
-            var slider = new Slider
-            {
-                Minimum = 0, Maximum = efforts.Count - 1, StepFrequency = 1, TickFrequency = 1, TickPlacement = TickPlacement.Outside, SnapsTo = SliderSnapsTo.StepValues,
-                IsThumbToolTipEnabled = false, Value = Math.Max(0, efforts.IndexOf(MeetingSummaryModels.Effort(settings)!))
-            };
-            void ShowEffort() { label.Text = "Thinking · " + ReasoningEffortPolicy.Label(efforts[(int)slider.Value]); SetName(slider, label.Text); }
+            Minimum = 0, Maximum = efforts.Count - 1, StepFrequency = 1, TickFrequency = 1, TickPlacement = TickPlacement.Outside, SnapsTo = SliderSnapsTo.StepValues,
+            IsThumbToolTipEnabled = false, Value = Math.Max(0, efforts.IndexOf(effort))
+        };
+        void ShowEffort()
+        {
+            label.Text = "Thinking · " + ReasoningEffortPolicy.Label(efforts[(int)slider.Value]);
+            SetName(slider, label.Text);
+        }
+        ShowEffort();
+        slider.ValueChanged += (_, _) =>
+        {
             ShowEffort();
-            slider.ValueChanged += (_, _) =>
-            {
-                ShowEffort();
-                var latest = App.Settings.Load();
-                if (latest.MeetingSummaryReasoningEffort != efforts[(int)slider.Value]) App.Settings.Save(latest with { MeetingSummaryReasoningEffort = efforts[(int)slider.Value] });
-            };
-            var thinking = new StackPanel { Spacing = 2 };
-            thinking.Children.Add(label);
-            thinking.Children.Add(slider);
-            panel.Children.Add(thinking);
-        }
-
-        var footer = new Grid();
-        footer.Children.Add(Text("Shared with meeting summaries", 11, Secondary));
-        var open = PlainButton(Text("AI Settings…", 12, Secondary));
-        open.HorizontalAlignment = HorizontalAlignment.Right;
-        open.Click += (_, _) => { flyout.Hide(); Shell?.NavigateTo("settings"); };
-        footer.Children.Add(open);
-        panel.Children.Add(footer);
-        flyout.Content = panel;
-        flyout.ShowAt(ModelButton);
+            var latest = App.Settings.Load();
+            if (latest.MeetingSummaryReasoningEffort != efforts[(int)slider.Value]) App.Settings.Save(latest with { MeetingSummaryReasoningEffort = efforts[(int)slider.Value] });
+        };
+        return new StackPanel { Spacing = 2, Children = { label, slider } };
     }
 }

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.TargetAppIcon"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False"
+    Visibility="Collapsed">
+    <Grid>
+        <Border x:Name="Placeholder" Background="{ThemeResource MuesliSurfacePrimaryBrush}">
+            <FontIcon x:Name="PlaceholderGlyph"
+                      Glyph="&#xECAA;"
+                      Foreground="{ThemeResource MuesliTextTertiaryBrush}"
+                      AutomationProperties.AccessibilityView="Raw" />
+        </Border>
+        <Image x:Name="Icon" Stretch="Uniform" ImageOpened="Icon_ImageOpened" AutomationProperties.AccessibilityView="Raw" />
+    </Grid>
+</UserControl>

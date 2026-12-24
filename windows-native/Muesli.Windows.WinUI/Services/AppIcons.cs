@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Muesli.Windows.Services;
@@ -15,6 +14,8 @@ namespace Muesli.Windows.WinUI.Services;
 /// </summary>
 public static class AppIcons
 {
+    private const int LargestShownSize = 28;
+
     private static readonly Dictionary<string, BitmapImage> Images = new(StringComparer.Ordinal);
     private static AppIconCache? _cache;
     private static DispatcherQueue? _dispatcher;
@@ -51,8 +52,7 @@ public static class AppIcons
         if (string.IsNullOrEmpty(appId) || _cache?.PathFor(appId) is not { } path) return null;
         if (!Images.TryGetValue(appId, out var image))
         {
-            // Decoded at the 20px row size in logical pixels, so it stays sharp at any display scale.
-            image = new BitmapImage { DecodePixelWidth = 20, DecodePixelType = DecodePixelType.Logical };
+            image = new BitmapImage { DecodePixelWidth = LargestShownSize, DecodePixelType = DecodePixelType.Logical };
             if (File.Exists(path)) Load(image, path);
             Images[appId] = image;
         }
@@ -79,10 +79,4 @@ public static class AppIcons
             // Deleted or unreadable: the row shows no icon, as for an app without one.
         }
     }
-
-    public static Visibility Visibility(string? appId) =>
-        string.IsNullOrEmpty(appId) ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
-
-    public static string Description(string? appName) =>
-        string.IsNullOrWhiteSpace(appName) ? "" : $"Pasted into {appName}";
 }

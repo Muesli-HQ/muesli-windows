@@ -829,7 +829,7 @@ public partial class App : Application
         theme?.Trim().ToLowerInvariant() switch
         {
             "light" => ElementTheme.Light,
-            "dark" => ElementTheme.Dark,
+            "dark" or Muesli.Windows.Services.Appearance.AppThemes.UltraDark => ElementTheme.Dark,
             _ => ElementTheme.Default
         };
 
@@ -987,12 +987,6 @@ public partial class App : Application
             {
                 ShowOnboardingCore(explicitResume: false);
             }
-            return;
-        }
-
-        if (settings.LastCompletedFeatureTourVersion < FeatureTourCatalog.CurrentVersion)
-        {
-            ShowFeatureTour();
         }
     }
 

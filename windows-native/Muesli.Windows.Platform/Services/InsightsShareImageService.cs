@@ -1,18 +1,18 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Drawing.Text;
 
 namespace Muesli.Windows.Services;
 
 public sealed record InsightsShareCardData(
     string RangeLabel,
-    int TotalWords,
+    int DictationWords,
+    int MeetingWords,
     int Meetings,
     int AverageWpm,
     int CurrentStreakDays,
-    int ActiveDays,
-    int DictationWords,
-    int MeetingWords);
+    int LongestStreakDays);
 
 /// <summary>Creates a transcript-free, deterministic 1200×630 activity card.</summary>
 public static class InsightsShareImageService
@@ -20,69 +20,157 @@ public static class InsightsShareImageService
     public const int Width = 1200;
     public const int Height = 630;
 
-    public static void SavePng(string path, InsightsShareCardData data)
+    private const int Margin = 54;
+    private const int ContentWidth = Width - (2 * Margin);
+    private const int PanelRadius = 14;
+    private const int StatsTop = 407;
+    private const int StatsHeight = 112;
+    private const int FooterTop = 556;
+    private const int LogoSize = 54;
+
+    private static readonly Color Night = Color.FromArgb(9, 13, 17);
+    private static readonly Color Pale = Color.FromArgb(232, 242, 250);
+    private static readonly Color Muted = Color.FromArgb(156, 173, 189);
+    private static readonly Color Cyan = Color.FromArgb(51, 199, 232);
+
+    public static string DefaultAssetsDirectory { get; } = Path.Combine(AppContext.BaseDirectory, "Assets");
+
+    public static void SavePng(string path, InsightsShareCardData data, string? assetsDirectory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(data);
         var fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         var temporary = fullPath + $".{Guid.NewGuid():N}.tmp";
-        using var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-        using var graphics = Graphics.FromImage(bitmap);
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        using var background = new LinearGradientBrush(
-            new Rectangle(0, 0, Width, Height),
-            Color.FromArgb(17, 20, 28), Color.FromArgb(22, 31, 47), 20f);
-        graphics.FillRectangle(background, 0, 0, Width, Height);
-
-        using var accent = new SolidBrush(Color.FromArgb(39, 128, 255));
-        using var cyan = new SolidBrush(Color.FromArgb(57, 210, 224));
-        using var primary = new SolidBrush(Color.FromArgb(245, 247, 250));
-        using var secondary = new SolidBrush(Color.FromArgb(164, 174, 190));
-        using var card = new SolidBrush(Color.FromArgb(40, 255, 255, 255));
-        using var titleFont = new Font("Segoe UI", 23, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var heroFont = new Font("Segoe UI", 82, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var metricFont = new Font("Segoe UI", 31, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var bodyFont = new Font("Segoe UI", 20, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var labelFont = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
-
-        graphics.FillEllipse(accent, 58, 48, 30, 30);
-        graphics.DrawString("muesli", titleFont, primary, 100, 46);
-        graphics.DrawString($"ACTIVITY · {data.RangeLabel.ToUpperInvariant()}", labelFont, secondary, 58, 108);
-        graphics.DrawString(data.TotalWords.ToString("N0"), heroFont, primary, 52, 142);
-        graphics.DrawString("words transcribed", bodyFont, secondary, 62, 242);
-
-        DrawMetric(graphics, card, primary, secondary, metricFont, labelFont, 58, 312, 245, "MEETINGS", data.Meetings.ToString("N0"));
-        DrawMetric(graphics, card, primary, secondary, metricFont, labelFont, 319, 312, 245, "AVERAGE PACE", data.AverageWpm <= 0 ? "—" : $"{data.AverageWpm:N0} WPM");
-        DrawMetric(graphics, card, primary, secondary, metricFont, labelFont, 580, 312, 245, "CURRENT STREAK", $"{data.CurrentStreakDays:N0} days");
-        DrawMetric(graphics, card, primary, secondary, metricFont, labelFont, 841, 312, 301, "ACTIVE DAYS", data.ActiveDays.ToString("N0"));
-
-        var total = Math.Max(1, data.DictationWords + data.MeetingWords);
-        var barX = 58;
-        var barY = 492;
-        var barWidth = 1084;
-        using var barBackground = ColorBrush(Color.FromArgb(35, 42, 56));
-        graphics.FillRectangle(barBackground, barX, barY, barWidth, 18);
-        graphics.FillRectangle(accent, barX, barY, (int)Math.Round(barWidth * data.DictationWords / (double)total), 18);
-        graphics.FillRectangle(cyan, barX + (int)Math.Round(barWidth * data.DictationWords / (double)total), barY,
-            (int)Math.Round(barWidth * data.MeetingWords / (double)total), 18);
-        graphics.DrawString($"Dictation  {data.DictationWords:N0}", bodyFont, accent, 58, 527);
-        graphics.DrawString($"Meetings  {data.MeetingWords:N0}", bodyFont, cyan, 355, 527);
-        graphics.DrawString("Private, local activity · no transcript text included", bodyFont, secondary, 58, 578);
-
+        using var bitmap = Render(data, assetsDirectory ?? DefaultAssetsDirectory);
         bitmap.Save(temporary, ImageFormat.Png);
         File.Move(temporary, fullPath, true);
     }
 
-    private static void DrawMetric(Graphics graphics, Brush card, Brush primary, Brush secondary,
-        Font valueFont, Font labelFont, int x, int y, int width, string label, string value)
+    private static Bitmap Render(InsightsShareCardData data, string assets)
     {
-        using var path = RoundedRectangle(new Rectangle(x, y, width, 128), 18);
-        graphics.FillPath(card, path);
-        graphics.DrawString(value, valueFont, primary, x + 20, y + 22);
-        graphics.DrawString(label, labelFont, secondary, x + 20, y + 82);
+        var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+        using var canvas = Graphics.FromImage(bitmap);
+        canvas.SmoothingMode = SmoothingMode.AntiAlias;
+        canvas.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        canvas.TextRenderingHint = TextRenderingHint.AntiAlias;
+        using var fonts = new CardFonts(Path.Combine(assets, "fonts"));
+
+        DrawBackground(canvas, Path.Combine(assets, "insights-share-background.png"));
+        DrawBrand(canvas, fonts, Path.Combine(assets, "Square44x44Logo.targetsize-256.png"));
+        Draw(canvas, data.RangeLabel.ToUpperInvariant(), fonts.SemiBold(14), WithOpacity(Pale, 0.82), Margin, Margin, 1.9f);
+        Draw(canvas, data.DictationWords.ToString("N0"), fonts.Bold(108), Pale, Margin - 4, 167, -5);
+        Draw(canvas, "WORDS DICTATED", fonts.Bold(18), Muted, Margin, 314, 2.8f);
+        Draw(canvas, $"{data.MeetingWords:N0} words transcribed in meetings", fonts.Medium(18), Muted, Margin, 341);
+        DrawStats(canvas, fonts,
+        [
+            (data.Meetings.ToString("N0"), "MEETINGS"),
+            (data.AverageWpm.ToString("N0"), "DICTATION WPM"),
+            (Days(data.CurrentStreakDays), "CURRENT STREAK"),
+            (Days(data.LongestStreakDays), "LONGEST STREAK")
+        ]);
+        DrawFooter(canvas, fonts);
+        return bitmap;
     }
+
+    private static string Days(int count) => $"{count:N0} {(count == 1 ? "DAY" : "DAYS")}";
+
+    private static void DrawBackground(Graphics canvas, string imagePath)
+    {
+        canvas.Clear(Color.FromArgb(14, 18, 23));
+        if (File.Exists(imagePath))
+        {
+            using var image = Image.FromFile(imagePath);
+            canvas.DrawImage(image, new Rectangle(0, 0, Width, Height));
+        }
+
+        using var shade = new SolidBrush(WithOpacity(Night, 0.10));
+        canvas.FillRectangle(shade, 0, 0, Width, Height);
+    }
+
+    private static void DrawBrand(Graphics canvas, CardFonts fonts, string logoPath)
+    {
+        const string name = "muesli";
+        const float tracking = -1.1f;
+        var font = fonts.Bold(30);
+        var hasLogo = File.Exists(logoPath);
+        var logoWidth = hasLogo ? LogoSize + 11 : 0;
+        var width = (int)Math.Ceiling(28 + logoWidth + Measure(canvas, name, font, tracking));
+        var panel = new Rectangle(Width - Margin - width, Margin, width, LogoSize + 18);
+        FillPanel(canvas, panel, 0.44, 0.12);
+        if (hasLogo)
+        {
+            using var logo = Image.FromFile(logoPath);
+            canvas.DrawImage(logo, new Rectangle(panel.X + 14, panel.Y + 9, LogoSize, LogoSize));
+        }
+
+        Draw(canvas, name, font, Pale, panel.X + 14 + logoWidth, panel.Y + ((panel.Height - font.GetHeight(canvas)) / 2), tracking);
+    }
+
+    private static void DrawStats(Graphics canvas, CardFonts fonts, IReadOnlyList<(string Value, string Label)> stats)
+    {
+        FillPanel(canvas, new Rectangle(Margin, StatsTop, ContentWidth, StatsHeight), 0.48, 0.16);
+        using var divider = new SolidBrush(WithOpacity(Color.White, 0.11));
+        var width = ContentWidth / (float)stats.Count;
+        for (var index = 0; index < stats.Count; index++)
+        {
+            var left = Margin + (index * width);
+            if (index > 0) canvas.FillRectangle(divider, left, StatsTop + ((StatsHeight - 58) / 2), 1, 58);
+            Draw(canvas, stats[index].Value, fonts.SemiBold(30), Pale, left + 24, StatsTop + 24, -0.8f);
+            Draw(canvas, stats[index].Label, fonts.Bold(12), Muted, left + 24, StatsTop + 72, 1.7f);
+        }
+    }
+
+    private static void DrawFooter(Graphics canvas, CardFonts fonts)
+    {
+        const string site = "muesli.works";
+        DrawShadowed(canvas, "Private by design. Made on this PC.", fonts.Medium(15), WithOpacity(Pale, 0.88), Margin);
+        DrawShadowed(canvas, site, fonts.SemiBold(15), Cyan, Width - Margin - Measure(canvas, site, fonts.SemiBold(15), 0));
+    }
+
+    private static void DrawShadowed(Graphics canvas, string text, Font font, Color color, float x)
+    {
+        Draw(canvas, text, font, WithOpacity(Color.Black, 0.48), x, FooterTop + 1);
+        Draw(canvas, text, font, color, x, FooterTop);
+    }
+
+    private static void FillPanel(Graphics canvas, Rectangle bounds, double fill, double border)
+    {
+        using var path = RoundedRectangle(bounds, PanelRadius);
+        using var brush = new SolidBrush(WithOpacity(Night, fill));
+        using var pen = new Pen(WithOpacity(Color.White, border));
+        canvas.FillPath(brush, path);
+        canvas.DrawPath(pen, path);
+    }
+
+    private static void Draw(Graphics canvas, string text, Font font, Color color, float x, float y, float tracking = 0)
+    {
+        using var brush = new SolidBrush(color);
+        if (tracking == 0)
+        {
+            canvas.DrawString(text, font, brush, x, y, StringFormat.GenericTypographic);
+            return;
+        }
+
+        foreach (var character in text)
+        {
+            canvas.DrawString(character.ToString(), font, brush, x, y, StringFormat.GenericTypographic);
+            x += Advance(canvas, character.ToString(), font) + tracking;
+        }
+    }
+
+    private static float Measure(Graphics canvas, string text, Font font, float tracking) =>
+        tracking == 0 ? Advance(canvas, text, font) : text.Sum(character => Advance(canvas, character.ToString(), font) + tracking);
+
+    private static float Advance(Graphics canvas, string text, Font font)
+    {
+        using var format = new StringFormat(StringFormat.GenericTypographic);
+        format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        return canvas.MeasureString(text, font, PointF.Empty, format).Width;
+    }
+
+    private static Color WithOpacity(Color color, double opacity) =>
+        Color.FromArgb((int)Math.Round(opacity * byte.MaxValue), color);
 
     private static GraphicsPath RoundedRectangle(Rectangle rectangle, int radius)
     {
@@ -96,5 +184,41 @@ public static class InsightsShareImageService
         return path;
     }
 
-    private static SolidBrush ColorBrush(Color color) => new(color);
+    private sealed class CardFonts(string directory) : IDisposable
+    {
+        private const string Fallback = "Segoe UI";
+        private readonly List<PrivateFontCollection> _collections = [];
+        private readonly Dictionary<(string Face, float Size), Font> _fonts = [];
+
+        public Font Medium(float size) => Get("Medium", size);
+        public Font SemiBold(float size) => Get("SemiBold", size);
+        public Font Bold(float size) => Get("Bold", size);
+
+        private Font Get(string face, float size)
+        {
+            if (_fonts.TryGetValue((face, size), out var known)) return known;
+            var family = Load(Path.Combine(directory, $"NunitoSans-{face}.ttf"));
+            var style = family is null
+                ? face == "Medium" ? FontStyle.Regular : FontStyle.Bold
+                : family.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold;
+            return _fonts[(face, size)] = family is null
+                ? new Font(Fallback, size, style, GraphicsUnit.Pixel)
+                : new Font(family, size, style, GraphicsUnit.Pixel);
+        }
+
+        private FontFamily? Load(string path)
+        {
+            if (!File.Exists(path)) return null;
+            var collection = new PrivateFontCollection();
+            _collections.Add(collection);
+            collection.AddFontFile(path);
+            return collection.Families.FirstOrDefault();
+        }
+
+        public void Dispose()
+        {
+            foreach (var font in _fonts.Values) font.Dispose();
+            foreach (var collection in _collections) collection.Dispose();
+        }
+    }
 }

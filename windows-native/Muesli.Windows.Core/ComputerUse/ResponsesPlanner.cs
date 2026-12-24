@@ -20,7 +20,7 @@ public sealed class CuaPlannerException(string message, bool transient = false) 
 /// </summary>
 public sealed class ResponsesPlanner : ICuaPlanner
 {
-    public const string DefaultModel = "gpt-6.1-sol";
+    public const string DefaultModel = Muesli.Windows.Services.ChatGptResponsesClient.DefaultModel;
     private const string CodexUrl = "https://chatgpt.com/backend-api/codex/responses";
     private const string ApiUrl = "https://api.openai.com/v1/responses";
     private const int MaxOtherAppChars = 6000;

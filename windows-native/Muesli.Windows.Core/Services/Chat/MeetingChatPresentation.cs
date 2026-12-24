@@ -207,17 +207,14 @@ public static class MeetingChatScopePresentation
 /// <summary>Swift Date.formatted equivalents in the user's culture and local time.</summary>
 public static class MeetingChatFormat
 {
-    /// <summary>.formatted(date: .abbreviated, time: .omitted), e.g. "Oct 31, 2026".</summary>
     public static string AbbreviatedDate(DateTimeOffset date) =>
-        date.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture);
+        MeetingBrowser.Day(date.LocalDateTime, CultureInfo.CurrentCulture);
 
-    /// <summary>.formatted(date: .abbreviated, time: .shortened).</summary>
     public static string AbbreviatedDateTime(DateTimeOffset date) =>
-        date.ToLocalTime().ToString("MMM d, yyyy, " + CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern, CultureInfo.CurrentCulture);
+        MeetingBrowser.Timestamp(date.LocalDateTime, CultureInfo.CurrentCulture);
 
-    /// <summary>.dateTime.month(.abbreviated).day(), e.g. "Oct 31".</summary>
     public static string MonthDay(DateTimeOffset date) =>
-        date.ToLocalTime().ToString("MMM d", CultureInfo.CurrentCulture);
+        MeetingBrowser.MonthDay(date.LocalDateTime, CultureInfo.CurrentCulture);
 }
 
 /// <summary>

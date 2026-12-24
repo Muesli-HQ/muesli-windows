@@ -1,4 +1,3 @@
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -43,6 +42,7 @@ public static class DiagnosticIncidentPrompts
         var dialog = new ContentDialog
         {
             XamlRoot = owner.XamlRoot,
+            RequestedTheme = Themes.ThemeBrushes.CurrentTheme,
             Content = Body(incident),
             PrimaryButtonText = "Open GitHub Issue",
             CloseButtonText = "Not Now",
@@ -53,7 +53,7 @@ public static class DiagnosticIncidentPrompts
         // macOS sheet: 560-720 wide; ContentDialog otherwise caps content at 548.
         dialog.Resources["ContentDialogMaxWidth"] = 720.0;
         foreach (var key in new[] { "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed" })
-            dialog.Resources[key] = new SolidColorBrush(Colors.White);
+            dialog.Resources[key] = Resource("MuesliOnAccentBrush");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dialog, Heading(incident));
         try
         {
@@ -70,7 +70,7 @@ public static class DiagnosticIncidentPrompts
     private static string Heading(DiagnosticIncident incident) =>
         incident.IsManual ? "Report a Problem" : "Diagnostic Failure Detected";
 
-    private static Brush Resource(string key) => (Brush)Application.Current.Resources[key];
+    private static Brush Resource(string key) => Themes.ThemeBrushes.Get(key);
 
     private static FrameworkElement Body(DiagnosticIncident incident)
     {

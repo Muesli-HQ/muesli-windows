@@ -46,6 +46,40 @@ public sealed class DictionaryBookTests
     }
 
     [Fact]
+    public void AnEditThatChangesNothingKeepsWordsThatAreOffShortcutsAndAliases()
+    {
+        DictionaryEntryRecord[] stored =
+        [
+            Word("Kubernetes", threshold: .754, aliases: "cooper netties") with { IsEnabled = false, ImportSource = "Granola" },
+            Shortcut("sign off", " Best regards,\nSam\r\n", "close the mail"),
+            Shortcut("um you know", ""),
+            Word(" Kvex")
+        ];
+
+        foreach (var entry in stored)
+        {
+            var shown = (entry.IsShortcut ? entry.Replacement : "").Replace("\r\n", "\r").Replace('\n', '\r');
+            var draft = DictionaryBook.Draft(
+                entry, entry.Kind, entry.IsShortcut ? entry.Phrase : entry.TargetWord, shown, entry.MatchingThreshold, entry.Aliases);
+            Assert.Equal(entry, draft);
+            Assert.Equal(stored, DictionaryBook.Save(stored, draft, entry).Entries);
+        }
+    }
+
+    [Fact]
+    public void AChangedEntryKeepsWhatTheEditorDoesNotShow()
+    {
+        var word = Word("Kubernetes") with { IsEnabled = false, ImportSource = "Granola" };
+        var draft = DictionaryBook.Draft(word, word.Kind, " Kubernetes 2 ", "ignored", .9, ["cooper netties"]);
+
+        Assert.Equal(word with { Phrase = "Kubernetes 2", MatchingThreshold = .9, Aliases = ["cooper netties"] }, draft);
+
+        var added = DictionaryBook.Draft(null, DictionaryEntryKind.Shortcut, " sign off ", "Best regards,\rSam", .85, []);
+        Assert.Equal((true, "sign off", "Best regards,\nSam", true), (added.IsShortcut, added.Phrase, added.Replacement, added.IsEnabled));
+        Assert.NotEmpty(added.Id);
+    }
+
+    [Fact]
     public void AnOldPairCanBeEditedAndRemovedThroughItsGroupedRow()
     {
         DictionaryEntryRecord[] stored = [Word("newzly", "muesli"), Word("musley", "Muesli"), Word("Kvex")];

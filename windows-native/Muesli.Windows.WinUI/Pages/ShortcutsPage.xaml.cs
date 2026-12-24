@@ -31,15 +31,11 @@ public sealed partial class ShortcutsPage : Page
         InitializeComponent();
         ViewModel.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(ViewModel.IsStatusError) or nameof(ViewModel.IsStatusOpen))
-            {
-                StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
-            }
-
             if (args.PropertyName is nameof(ViewModel.IsCapturing) or null)
             {
                 // Pressing the current shortcut must record it, not act on it.
                 App.Dictation.PauseHotkey(ViewModel.IsCapturing);
+                IsTabStop = ViewModel.IsCapturing;
                 App.MeetingHotkey.Paused = ViewModel.IsCapturing;
                 App.ComputerUse.ShortcutPaused = ViewModel.IsCapturing;
                 App.Quill.ShortcutPaused = ViewModel.IsCapturing;
@@ -75,6 +71,20 @@ public sealed partial class ShortcutsPage : Page
     /// <summary>macOS hotkeyBadge prints the whole chord in one badge: "Ctrl + Shift + F8".</summary>
     public static string Keys(IReadOnlyList<string> parts) => string.Join(" + ", parts);
 
+    public static string Keycap(IReadOnlyList<string> parts, bool capturing) => capturing ? "Press shortcut…" : Keys(parts);
+
+    public static string CaptureButtonName(bool capturing, string change) => capturing ? "Cancel recording" : change;
+
+    public static Visibility TextToVisibility(string text) => BoolToVisibility(text.Length > 0);
+
+    private void QuillModels_Click(object sender, RoutedEventArgs e)
+    {
+        ModelsPage.OpenCleanupTabNext();
+        (App.Window as MainWindow)?.ShellPage?.NavigateTo("models");
+    }
+
+    private async void QuillSignIn_Click(object sender, RoutedEventArgs e) => await ViewModel.SignInForQuillAsync();
+
     private void ChangeShortcut_Click(object sender, RoutedEventArgs e) => BeginCapture("push");
 
     private void ChangeMeetingShortcut_Click(object sender, RoutedEventArgs e) => BeginCapture("meeting");
@@ -85,6 +95,12 @@ public sealed partial class ShortcutsPage : Page
 
     private void BeginCapture(string target)
     {
+        if (ViewModel.IsCapturing)
+        {
+            ViewModel.CancelCapture();
+            return;
+        }
+
         _recorder.Reset();
         ViewModel.BeginCapture(target);
         Focus(FocusState.Programmatic);
@@ -117,6 +133,9 @@ public sealed partial class ShortcutsPage : Page
         if (!_ready || RecordingModePicker.SelectedIndex < 0) return;
         ViewModel.SetRecordingMode(RecordingModePicker.SelectedIndex == 1);
         RecordingModePicker.SelectedIndex = ViewModel.IsPressToToggle ? 1 : 0;
+        if (!ViewModel.IsCapturing) return;
+        _recorder.Reset();
+        DispatcherQueue.TryEnqueue(() => Focus(FocusState.Programmatic));
     }
 
     /// <summary>Persists Computer Use enablement from this page once the user toggles it.</summary>
@@ -199,6 +218,13 @@ public sealed partial class ShortcutsPage : Page
         if (gesture is null) return;
         var button = CaptureButton;
         ViewModel.ApplyCapturedGesture(gesture);
+        if (ViewModel.IsCapturing)
+        {
+            _recorder.Reset();
+            return;
+        }
+
+        RecordingModePicker.SelectedIndex = ViewModel.IsPressToToggle ? 1 : 0;
         button.Focus(FocusState.Programmatic);
     }
 
@@ -207,6 +233,10 @@ public sealed partial class ShortcutsPage : Page
         if (IsLoaded) ViewModel.ApplyHoldThreshold();
     }
 
-    private void ApplyResponsiveLayout(double width) =>
+    private void ApplyResponsiveLayout(double width)
+    {
+        if (width <= 0) return;
         ContentRoot.Padding = MuesliPageMetrics.ContentPadding(width);
+        ContentRoot.Width = Math.Min(width, ContentRoot.MaxWidth);
+    }
 }

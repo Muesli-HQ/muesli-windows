@@ -35,6 +35,7 @@ public sealed class WinUiLibraryContext : IDisposable
             if (!startup.IsReady) throw new LibraryUnavailableException(startup);
             History = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
             Profile = paths;
+            Recordings = new DictationRecordings(paths, new AppLogService().Error);
             AppIcons = new AppIconCache(Path.Combine(paths.RootDirectory, "app-icons"), IsAppInUse);
             // This process holds the profile lease, so no icon is being written: every temporary
             // icon file left by an earlier run is abandoned.
@@ -56,11 +57,15 @@ public sealed class WinUiLibraryContext : IDisposable
 
     public ILibraryHistoryAdapter History { get; }
 
+    public DictationRecordings Recordings { get; }
+
     /// <summary>
     /// Raised after a meeting, dictation or folder was edited or deleted through this class, on the
     /// calling thread. New recordings are reported by their engines instead.
     /// </summary>
     public event Action? HistoryChanged;
+
+    public event Action? DictationsClearing;
 
     private long _untrackedRevision;
 
@@ -86,6 +91,12 @@ public sealed class WinUiLibraryContext : IDisposable
         var result = new DictationCorrectionService(History).Save(selection, replacement, remember, confirmedConflicts);
         HistoryChanged?.Invoke();
         return result;
+    }
+
+    public void UpdateDictation(PersistedDictation dictation)
+    {
+        History.SaveDictations([dictation]);
+        HistoryChanged?.Invoke();
     }
 
     /// <summary>
@@ -114,6 +125,7 @@ public sealed class WinUiLibraryContext : IDisposable
 
         if (removed)
         {
+            Recordings.Discard(id);
             ComputerUseRun.Delete(Profile.RootDirectory, id);
             PruneAppIcons();
         }
@@ -313,8 +325,10 @@ public sealed class WinUiLibraryContext : IDisposable
         return count;
     }
 
-    public int ClearDictations()
+    public int ClearDictations(out bool recordingsRemain)
     {
+        DictationsClearing?.Invoke();
+        recordingsRemain = !Recordings.DiscardAll();
         var count = History.LoadDictations().Count;
         if (count > 0) History.SaveDictations([], afterExplicitDeletion: true);
         var runs = Path.GetDirectoryName(ComputerUseConfiguration.RunStepsPath(Profile.RootDirectory, "x"))!;
@@ -325,7 +339,7 @@ public sealed class WinUiLibraryContext : IDisposable
         }
         // Also when nothing was left to delete: an earlier pruning may have been cut short.
         PruneAppIcons();
-        if (count > 0) HistoryChanged?.Invoke();
+        HistoryChanged?.Invoke();
         return count;
     }
 
@@ -429,7 +443,9 @@ public sealed class WinUiLibraryContext : IDisposable
 
     public void DeleteAutoTypeSession(long id)
     {
-        if (History is SqliteLibraryHistoryAdapter sqlite) new CotypistHistoryStore(sqlite.Store.Database).DeleteSession(id);
+        if (History is not SqliteLibraryHistoryAdapter sqlite) return;
+        new CotypistHistoryStore(sqlite.Store.Database).DeleteSession(id);
+        HistoryChanged?.Invoke();
     }
 
     public WinUiLibrarySnapshot ReadSnapshot()
@@ -474,7 +490,7 @@ public sealed class WinUiLibraryContext : IDisposable
                 null,
                 item.Id,
                 item.AppId,
-                item.AppName))
+                item.AppName) { Dictation = item })
             .Concat(meetings.Select(item => new WinUiTimelineEntry(
                 WinUiTimelineKind.Meeting,
                 item.CreatedAt,
@@ -560,6 +576,8 @@ public sealed record WinUiTimelineEntry(
 
     public DictationApp? TargetApp => HistoryApps.Of(AppId, AppName);
 
+    public PersistedDictation? Dictation { get; init; }
+
     public CotypistSession? AutoType { get; init; }
     public IReadOnlyList<CotypistAcceptance> AutoTypeSentences => AutoType?.Acceptances.Take(ShownAcceptances).ToList() ?? [];
     public int HiddenAutoTypeSentences => Math.Max(0, (AutoType?.Acceptances.Count ?? 0) - ShownAcceptances);
@@ -584,10 +602,6 @@ public sealed record WinUiTimelineEntry(
     public string KindLabel => IsMeeting ? "Meeting" : IsAutoType ? "AutoType" : "Dictation";
 
     public string TimeLabel => HistoryFormat.Time(Timestamp);
-
-    public string DateLabel => Timestamp.ToLocalTime().Date == DateTime.Today
-        ? "Today"
-        : Timestamp.ToLocalTime().ToString("MMM d, yyyy");
 
     /// <summary>Row title on one line, so a multi-line dictation still ellipsizes (P2-03).</summary>
     public string TitleLabel => (Title ?? "").Trim().Replace('\r', ' ').Replace('\n', ' ');

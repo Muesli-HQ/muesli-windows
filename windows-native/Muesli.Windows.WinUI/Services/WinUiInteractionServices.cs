@@ -120,6 +120,7 @@ public sealed class WinUiDialogService(Func<FrameworkElement?> xamlRootOwner) : 
         var dialog = new ContentDialog
         {
             XamlRoot = owner.XamlRoot,
+            RequestedTheme = Themes.ThemeBrushes.CurrentTheme,
             Title = title,
             Content = body,
             PrimaryButtonText = string.IsNullOrWhiteSpace(primaryLabel) ? "Save" : primaryLabel,
@@ -165,6 +166,7 @@ public sealed class WinUiDialogService(Func<FrameworkElement?> xamlRootOwner) : 
         var dialog = new ContentDialog
         {
             XamlRoot = owner.XamlRoot,
+            RequestedTheme = Themes.ThemeBrushes.CurrentTheme,
             Title = title,
             Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }
         };

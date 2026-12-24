@@ -17,16 +17,29 @@ public sealed partial class MeetingChatView
     /// text selection elsewhere survives while an answer streams.</summary>
     private sealed class TurnRow
     {
-        public StackPanel Root { get; } = new() { Spacing = 14 };
+        public StackPanel Root { get; }
+        public StackPanel Answer { get; } = new() { Spacing = 14 };
+        public HoverActions AnswerActions { get; }
+        private readonly StackPanel _question = new() { Spacing = 14 };
         private readonly Dictionary<string, (Border Host, string? Signature)> _parts = [];
 
-        public void Set(string part, string? signature, Func<UIElement?> build)
+        public TurnRow()
+        {
+            AnswerActions = new HoverActions(Answer, HorizontalAlignment.Left);
+            Root = new StackPanel { Spacing = 20, Children = { _question, AnswerActions.Host } };
+        }
+
+        public void SetQuestion(string part, string? signature, Func<UIElement?> build) => Set(_question, part, signature, build);
+
+        public void Set(string part, string? signature, Func<UIElement?> build) => Set(Answer, part, signature, build);
+
+        private void Set(StackPanel panel, string part, string? signature, Func<UIElement?> build)
         {
             if (!_parts.TryGetValue(part, out var current))
             {
                 current = (new Border { Visibility = Visibility.Collapsed }, null);
                 _parts[part] = current;
-                Root.Children.Add(current.Host);
+                panel.Children.Add(current.Host);
             }
             if (current.Signature == signature) return;
             current.Host.Child = signature is null ? null : build();
@@ -63,7 +76,11 @@ public sealed partial class MeetingChatView
         }
         if (chat.IsLoadingConversation)
         {
-            if (TurnsHost.Children.Count == 0) TurnsHost.Children.Add(Text("Loading conversation…", 13, Secondary));
+            if (TurnsHost.Children.Count == 0)
+                TurnsHost.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 8, Children = { WorkingRing(), Text("Loading conversation…", 13, Secondary) }
+                });
             return;
         }
 
@@ -127,9 +144,9 @@ public sealed partial class MeetingChatView
         var updates = (turn.Id == chat.ActiveTurnId ? chat.TurnControl?.Updates : turn.SteeringMessages) ?? [];
         var failed = turn.OriginalAnswer is null && !turn.IsPending;
 
-        row.Set("scope", scopeChanged ? turn.ScopeLabel ?? "Meeting context changed" : null,
+        row.SetQuestion("scope", scopeChanged ? turn.ScopeLabel ?? "Meeting context changed" : null,
             () => Text(turn.ScopeLabel ?? "Meeting context changed", 12, Secondary));
-        row.Set("question", $"{turn.Question}|{string.Join('|', updates)}|{turn.State == MeetingChatTurnState.SourceDeleted}", () => QuestionView(turn, updates));
+        row.SetQuestion("question", $"{turn.Question}|{string.Join('|', updates)}|{turn.State == MeetingChatTurnState.SourceDeleted}", () => QuestionView(turn, updates));
 
         var title = activities.Count == 0 ? "" : live && preview.Length == 0 ? activities[^1].Title : $"{activities.Count} research step{(activities.Count == 1 ? "" : "s")}";
         row.Set("activity", activities.Count == 0 ? null : $"{runningTool}{title}" + string.Concat(activities.Select(item => $"|{item.Id}{item.State}{item.Output?.Length}{item.Error?.Length}")),
@@ -151,7 +168,7 @@ public sealed partial class MeetingChatView
         row.Set("answer", answer is null ? null : $"{turn.OriginalAnswer is not null}{answer}", () => AnswerView(chat, answer!, turn.OriginalAnswer is null ? [] : turn.Citations));
         row.Set("sources", turn.OriginalAnswer is not null && turn.Citations.Count > 0 ? $"{turn.Citations.Count}{chat.SourceMutationVersion}" : null,
             () => Disclosure("sources:" + turn.Id, MeetingChatSourceGroup.Label(turn.Citations), "\uE8A5", () => SourceRows(chat, turn)));
-        row.Set("actions", turn.OriginalAnswer is null ? null : $"{turn.EditableDraft?.Length}", () => AnswerActions(chat, turn));
+        row.AnswerActions.Set(turn.OriginalAnswer is null ? null : $"{ActualTheme}{turn.EditableDraft?.Length}", actions => AnswerActions(chat, turn, actions));
         row.Set("failure", failed ? $"{turn.State}{turn.Error}{Locked}{chat.CanRetry(turn)}" : null, () => FailureView(chat, turn));
     }
 
@@ -177,19 +194,11 @@ public sealed partial class MeetingChatView
         }
         var bubble = new Border { CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 10, 14, 10), Background = Brush("MuesliBackgroundRaisedBrush"), Child = body };
         var copy = CopyButton(string.Join("\n\n", updates.Prepend(question)), "Copy message");
-        copy.HorizontalAlignment = HorizontalAlignment.Right;
-        copy.Opacity = 0;
-        var column = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 560 };
-        column.Children.Add(bubble);
-        column.Children.Add(copy);
-        // Shown on hover, and to a keyboard that reaches it.
-        var host = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        host.Children.Add(column);
-        host.PointerEntered += (_, _) => copy.Opacity = 1;
-        host.PointerExited += (_, _) => copy.Opacity = copy.FocusState == FocusState.Keyboard ? 1 : 0;
-        copy.GotFocus += (_, _) => copy.Opacity = 1;
-        copy.LostFocus += (_, _) => copy.Opacity = 0;
-        return host;
+        bubble.MaxWidth = 560;
+        bubble.HorizontalAlignment = HorizontalAlignment.Right;
+        var actions = new HoverActions(bubble, HorizontalAlignment.Right);
+        actions.Set("copy", _ => copy);
+        return actions.Host;
     }
 
     private StackPanel FailureView(MeetingChatCoordinator chat, MeetingChatTurn turn)
@@ -206,6 +215,7 @@ public sealed partial class MeetingChatView
         if (!chat.CanRetry(turn)) return panel;
         var retry = PlainButton(IconText("\uE72C", "Try again"));
         SetName(retry, "Try again");
+        retry.Margin = new Thickness(-8, 0, 0, 0);
         retry.IsEnabled = !Locked;
         retry.Click += async (_, _) => { _scrollToEnd = true; await chat.RetryAsync(turn.Id); };
         panel.Children.Add(retry);
@@ -282,9 +292,15 @@ public sealed partial class MeetingChatView
             body.Visibility = Show(open);
             SetName(button, $"{name}, {(open ? "expanded" : "collapsed")}");
         }
-        button.Click += (_, _) => { if (!_openDisclosures.Remove(key)) _openDisclosures.Add(key); Update(); };
-        Update();
         var panel = new StackPanel();
+        button.Click += (_, _) =>
+        {
+            var opened = !_openDisclosures.Remove(key);
+            if (opened) _openDisclosures.Add(key);
+            Update();
+            if (opened) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => panel.StartBringIntoView());
+        };
+        Update();
         panel.Children.Add(button);
         panel.Children.Add(body);
         return panel;
@@ -422,7 +438,7 @@ public sealed partial class MeetingChatView
             var header = Columns("auto", "*", "auto");
             Place(header, 0, Icon("\uE8A5", 13, Secondary));
             Place(header, 1, Text(group.Title, 14, Primary, maxLines: 2));
-            Place(header, 2, Text(MeetingChatFormat.AbbreviatedDate(group.StartDate), 11, Secondary));
+            Place(header, 2, Text(DateAndTime(group.StartDate), 11, Secondary));
             panel.Children.Add(header);
             foreach (var passage in group.Passages)
             {
@@ -442,17 +458,22 @@ public sealed partial class MeetingChatView
     /// <summary>macOS MeetingChatCitationView: the cited passage, whether it is still current, and a way to it.</summary>
     private async void ShowCitation(MeetingChatCoordinator chat, MeetingChatCitation citation, FrameworkElement anchor)
     {
-        var panel = new StackPanel { Spacing = 12, Width = 380 };
-        panel.Children.Add(Text(citation.Title, 17, Primary, maxLines: 3));
-        panel.Children.Add(Text($"{MeetingChatFormat.AbbreviatedDateTime(citation.StartDate)} · {citation.Kind.Label()}{(citation.Timestamp is { } time ? " · " + time : "")}", 12, Secondary));
+        var panel = new StackPanel { Spacing = 12, Width = 400 };
+        panel.Children.Add(IconText("\uE8A5", citation.Kind.Label()));
+        var title = Text(citation.Title, 18, Primary, maxLines: 3);
+        title.FontWeight = FontWeights.SemiBold;
+        panel.Children.Add(title);
+        panel.Children.Add(Text($"{DateAndTime(citation.StartDate)} · {citation.Kind.Label()}{(citation.Timestamp is { } time ? " · " + time : "")}", 12, Secondary));
         var excerpt = Text(citation.Excerpt, 14, Primary, selectable: true);
-        excerpt.LineHeight = 21;
+        excerpt.FontSize = 15;
+        excerpt.LineHeight = 23;
         excerpt.Margin = new Thickness(14);
         panel.Children.Add(new Border { CornerRadius = new CornerRadius(10), Background = Brush("MuesliBackgroundDeepBrush"), Child = new ScrollViewer { MaxHeight = 280, Content = excerpt } });
         var status = Text("", 12, Brush("MuesliWarningTextBrush"));
         status.Visibility = Visibility.Collapsed;
         panel.Children.Add(status);
-        var open = new Button { Content = "Open in meeting", Style = (Style)Application.Current.Resources["MuesliPrimaryButtonStyle"], IsEnabled = false };
+        var openLabel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new FontIcon { Glyph = "\uE8A7", FontSize = 12 }, new TextBlock { Text = "Open in meeting" } } };
+        var open = new Button { Content = openLabel, Style = (Style)Application.Current.Resources["MuesliPrimaryButtonStyle"], IsEnabled = false };
         panel.Children.Add(open);
         var flyout = new Flyout { Content = panel };
         flyout.Opened += Overlay_Opened;
@@ -470,12 +491,13 @@ public sealed partial class MeetingChatView
         status.Visibility = Visibility.Visible;
     }
 
-    private StackPanel? AnswerActions(MeetingChatCoordinator chat, MeetingChatTurn turn)
+    private StackPanel? AnswerActions(MeetingChatCoordinator chat, MeetingChatTurn turn, HoverActions actions)
     {
         if (chat.Sessions.FirstOrDefault(item => item.Id == turn.SessionId) is not { } session) return null;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(-8, 0, 0, 0) };
         row.Children.Add(CopyButton(MeetingChatExport.ClipboardText(turn), "Copy answer"));
         var menu = new MenuFlyout();
+        actions.KeepVisibleWhileOpen(menu);
         void Add(string text, Func<Task> run)
         {
             var item = new MenuFlyoutItem { Text = text };
@@ -492,6 +514,12 @@ public sealed partial class MeetingChatView
         SetName(export, "Export");
         export.Flyout = menu;
         row.Children.Add(export);
+        if (turn.EditableDraft is not null)
+        {
+            var saved = Icon("\uE73E", 12, Secondary);
+            SetName(saved, "Edited draft saved", tooltip: true);
+            row.Children.Add(saved);
+        }
         return row;
     }
 

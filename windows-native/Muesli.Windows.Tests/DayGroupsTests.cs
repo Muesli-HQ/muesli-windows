@@ -59,4 +59,14 @@ public sealed class DayGroupsTests
         Assert.Contains(list.Attributes(), attribute => attribute.Name.LocalName == "AutomationProperties.AutomationId" && attribute.Value == listId);
         Assert.DoesNotContain(list.Ancestors(), element => element.Name.LocalName is "ScrollViewer" or "StackPanel");
     }
+
+    [Theory]
+    [InlineData("DictationsPage.xaml", "DictationsEmptyState")]
+    [InlineData("TimelinePage.xaml", "TimelineEmptyState")]
+    public void The_empty_message_follows_the_filters_instead_of_the_bottom_of_the_window(string page, string emptyStateId)
+    {
+        var root = XDocument.Load(TestRepositoryLayout.Combine("windows-native", "Muesli.Windows.WinUI", "Pages", page)).Root!;
+        var emptyState = Assert.Single(root.Descendants(), element => element.Attributes().Any(attribute => attribute.Value == emptyStateId));
+        Assert.Contains(emptyState.Ancestors(), element => element.Name.LocalName == "ListView.Header");
+    }
 }

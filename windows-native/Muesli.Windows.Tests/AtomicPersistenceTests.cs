@@ -148,9 +148,9 @@ internal sealed class TestDirectory : IDisposable
 {
     private const int DeleteAttemptCount = 5;
 
-    public TestDirectory()
+    public TestDirectory(string prefix = "muesli-tests-")
     {
-        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"muesli-tests-{Guid.NewGuid():N}");
+        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{prefix}{Guid.NewGuid():N}");
         Directory.CreateDirectory(Path);
     }
 

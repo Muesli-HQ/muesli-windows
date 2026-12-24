@@ -15,8 +15,9 @@ namespace Muesli.Windows.WinUI.Pages;
 /// </summary>
 public sealed partial class ModelsPage
 {
-    /// <summary>Set before navigating here to open the Cotypist tab (Settings › Change).</summary>
-    public static bool OpenCotypistNext { get; set; }
+    private const string CotypistTabTag = "cotypist";
+
+    public static void OpenCotypistTabNext() => _nextTab = CotypistTabTag;
 
     private bool _showCotypist;
     private SelectorBarItem? CotypistTab { get; set; }
@@ -24,11 +25,9 @@ public sealed partial class ModelsPage
     private void InitializeCotypist()
     {
         if (App.Cotypist is not { } cotypist) return;
-        CotypistTab = new SelectorBarItem { Text = "Cotypist", Tag = "cotypist" };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CotypistTab, "Show Cotypist models");
+        CotypistTab = new SelectorBarItem { Text = "AutoType", Tag = CotypistTabTag };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CotypistTab, "Show AutoType models");
         CategoryBar.Items.Add(CotypistTab);
-        _showCotypist = OpenCotypistNext;
-        OpenCotypistNext = false;
         void Changed() => DispatcherQueue.TryEnqueue(RenderCotypistCards);
         void SettingsChanged(object? sender, MuesliSettings settings) => Changed();
         Loaded += (_, _) =>
@@ -85,7 +84,7 @@ public sealed partial class ModelsPage
             var chip = new Border
             {
                 Style = (Style)Resources[isInUse ? "ModelActiveChipStyle" : "ModelStatusChipStyle"],
-                Child = new TextBlock { Text = isInUse ? "Cotypist Active" : "Downloaded", FontSize = 11 }
+                Child = new TextBlock { Text = isInUse ? "AutoType Active" : "Downloaded", FontSize = 11 }
             };
             Grid.SetColumn(chip, 2);
             header.Children.Add(chip);
@@ -120,7 +119,7 @@ public sealed partial class ModelsPage
                 actions.Children.Add(Pill("Pause", prominent: false, () => cotypist.CancelDownload(model)));
                 break;
             case CotypistSetup.ModelState.Ready when !isSelected:
-                actions.Children.Add(Pill("Use for Cotypist", prominent: true, () => UseForCotypist(model)));
+                actions.Children.Add(Pill("Use for AutoType", prominent: true, () => UseForCotypist(model)));
                 var delete = new Button { Style = (Style)Resources["ModelDeleteButtonStyle"], Content = new FontIcon { Glyph = "", FontSize = 12 } };
                 ToolTipService.SetToolTip(delete, $"Delete {model.Label}");
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(delete, $"Delete {model.Label}");
@@ -143,7 +142,7 @@ public sealed partial class ModelsPage
             BorderThickness = new Thickness(isInUse ? 1.5 : 1)
         };
         if (isInUse) card.BorderBrush = (Brush)resources["MuesliAccentBrush"];
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, $"{model.Label} Cotypist model");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, $"{model.Label} AutoType model");
         return card;
     }
 
@@ -195,7 +194,8 @@ public sealed partial class ModelsPage
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary) await cotypist.DeleteAsync(model);
     }

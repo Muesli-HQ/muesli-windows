@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.DictationRow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
+    xmlns:svc="using:Muesli.Windows.WinUI.Services"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <Style x:Key="RowActionStyle" TargetType="Button" BasedOn="{StaticResource MuesliIconButtonStyle}">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextTertiaryBrush}" />
+        </Style>
+    </UserControl.Resources>
+    <Grid Background="Transparent">
+        <Grid.ContextFlyout>
+            <MenuFlyout>
+                <MenuFlyoutItem Text="Copy" Click="Copy_Click">
+                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem x:Name="CopyTraceMenuItem" Text="Copy CUA Trace" Click="CopyTrace_Click">
+                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+            </MenuFlyout>
+        </Grid.ContextFlyout>
+        <Grid ColumnDefinitions="80,*,Auto" ColumnSpacing="20" Padding="20,16">
+            <TextBlock x:Name="TimeLabel" Style="{StaticResource MuesliTimestampStyle}" VerticalAlignment="Top" Margin="0,2,0,0" />
+            <StackPanel Grid.Column="1" Spacing="8" MinWidth="0">
+                <controls:RecordingPlayer x:Name="Player" x:Load="False" />
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Border x:Name="CommandBadge" Visibility="Collapsed" VerticalAlignment="Top" Margin="0,2,8,0"
+                            Background="{ThemeResource MuesliAccentMutedBrush}" CornerRadius="4" Padding="5,2">
+                        <TextBlock Text="CUA" FontFamily="{StaticResource MuesliMonoFontFamily}" FontSize="10" FontWeight="Bold"
+                                   Foreground="{ThemeResource MuesliAccentTextBrush}" />
+                    </Border>
+                    <Grid Grid.Column="1" MinWidth="0">
+                        <TextBlock x:Name="Preview"
+                                   Style="{StaticResource MuesliReadingStyle}" LineHeight="0"
+                                   MaxLines="2" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Top"
+                                   IsTextTrimmedChanged="Preview_IsTextTrimmedChanged" />
+                        <TextBox x:Name="FullText"
+                                 Visibility="Collapsed"
+                                 IsReadOnly="True"
+                                 AcceptsReturn="True"
+                                 IsSpellCheckEnabled="False"
+                                 IsTextPredictionEnabled="False"
+                                 SelectionHighlightColorWhenNotFocused="{ThemeResource MuesliAccentMutedBrush}"
+                                 SelectionChanged="FullText_SelectionChanged"
+                                 SizeChanged="FullText_SizeChanged"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="0"
+                                 MinHeight="0"
+                                 FontFamily="{StaticResource MuesliFontFamily}"
+                                 FontSize="15"
+                                 Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                 TextWrapping="Wrap"
+                                 AutomationProperties.Name="Saved dictation text"
+                                 AutomationProperties.AutomationId="DictationText"
+                                 ToolTipService.ToolTip="Highlight a word or phrase to correct it.">
+                            <TextBox.Resources>
+                                <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="ControlFillColorTransparentBrush" />
+                                <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="ControlFillColorTransparentBrush" />
+                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                            </TextBox.Resources>
+                            <TextBox.ContextFlyout>
+                                <MenuFlyout Opening="TextMenu_Opening">
+                                    <MenuFlyoutItem x:Name="CorrectMenuItem" Text="Correct text" Click="Correct_Click"
+                                                    AutomationProperties.AutomationId="CorrectAndRememberAction" />
+                                    <MenuFlyoutItem Text="Copy" Click="CopySelection_Click" />
+                                </MenuFlyout>
+                            </TextBox.ContextFlyout>
+                        </TextBox>
+                    </Grid>
+                    <TextBlock x:Name="RunStatus" Grid.Column="2" Visibility="Collapsed" Margin="8,3,0,0"
+                               Style="{StaticResource MuesliCaptionMediumStyle}" TextWrapping="NoWrap" />
+                </Grid>
+                <Button x:Name="MoreButton"
+                        Style="{StaticResource MuesliTextActionButtonStyle}"
+                        FontFamily="{StaticResource MuesliFontFamilyMedium}" FontWeight="Medium"
+                        Foreground="{ThemeResource MuesliAccentTextBrush}"
+                        Margin="-6,-6,0,-6" Padding="6,0" Height="28"
+                        Visibility="Collapsed"
+                        Click="More_Click"
+                        AutomationProperties.AutomationId="DictationExpandButton" />
+                <StackPanel x:Name="RecordingActions" x:Load="False" Orientation="Horizontal" Spacing="12">
+                    <Button x:Name="RetranscribeButton"
+                            Style="{StaticResource MuesliCompactSecondaryButtonStyle}"
+                            AutomationProperties.Name="Retranscribe with another model"
+                            AutomationProperties.AutomationId="DictationRetranscribeButton">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="Retranscribe with…" />
+                            <FontIcon Glyph="&#xE70D;" FontSize="8" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="Retranscribe_Opening" />
+                        </Button.Flyout>
+                    </Button>
+                    <StackPanel x:Name="RetranscribeProgress" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                        <ProgressRing Width="14" Height="14" MinWidth="14" MinHeight="14" VerticalAlignment="Center"
+                                      AutomationProperties.Name="Retranscribing" />
+                        <Button Content="Cancel" Style="{StaticResource MuesliCompactSecondaryButtonStyle}" Click="CancelRetranscribe_Click"
+                                AutomationProperties.AutomationId="DictationRetranscribeCancel" />
+                    </StackPanel>
+                    <Button Style="{StaticResource MuesliCompactSecondaryButtonStyle}" Click="ShowRecording_Click"
+                            ToolTipService.ToolTip="Show recording in File Explorer"
+                            AutomationProperties.Name="Show recording"
+                            AutomationProperties.AutomationId="DictationShowRecording">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE8B7;" FontSize="12" />
+                            <TextBlock Text="Show Recording" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel x:Name="Trail" x:Load="False" Spacing="12" Margin="0,4,0,0">
+                    <Rectangle Height="1" Fill="{ThemeResource MuesliBorderSoftBrush}" />
+                    <ItemsControl x:Name="TrailSteps">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="svc:ComputerUseStep">
+                                <Grid ColumnDefinitions="48,*" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="4">
+                                    <TextBlock Text="{x:Bind StepLabel}" Style="{StaticResource MuesliTimestampStyle}" FontSize="11" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" Style="{StaticResource MuesliCaptionMediumStyle}" />
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind Body}" Style="{StaticResource MuesliCaptionStyle}"
+                                               Foreground="{ThemeResource MuesliTextPrimaryBrush}" IsTextSelectionEnabled="True" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="20" VerticalAlignment="Top">
+                <controls:TargetAppIcon x:Name="AppIcon" VerticalAlignment="Top" />
+                <StackPanel x:Name="Actions" Orientation="Horizontal" Spacing="2" Margin="0,-4,-8,-4" VerticalAlignment="Top">
+                    <StackPanel.OpacityTransition><ScalarTransition Duration="0:0:0.15" /></StackPanel.OpacityTransition>
+                    <TextBlock x:Name="Confirmation" Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,4,0"
+                               Style="{StaticResource MuesliCaptionMediumStyle}" TextWrapping="NoWrap"
+                               Foreground="{ThemeResource MuesliSuccessTextBrush}"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <Button x:Name="DetailsButton" Style="{StaticResource RowActionStyle}" Visibility="Collapsed" Click="Details_Click"
+                            AutomationProperties.AutomationId="DictationDetailsButton">
+                        <FontIcon x:Name="DetailsGlyph" FontSize="12" />
+                    </Button>
+                    <Button x:Name="CopyTraceButton" Style="{StaticResource RowActionStyle}" Visibility="Collapsed" Click="CopyTrace_Click"
+                            ToolTipService.ToolTip="Copy CUA trace"
+                            AutomationProperties.Name="Copy CUA trace"
+                            AutomationProperties.AutomationId="DictationCopyTraceButton">
+                        <FontIcon x:Name="CopyTraceGlyph" Glyph="&#xE9D5;" FontSize="12" />
+                    </Button>
+                    <Button Style="{StaticResource RowActionStyle}" Click="Copy_Click"
+                            ToolTipService.ToolTip="Copy dictation"
+                            AutomationProperties.Name="Copy dictation"
+                            AutomationProperties.AutomationId="DictationCopyButton">
+                        <FontIcon x:Name="CopyGlyph" Glyph="&#xE8C8;" FontSize="12" />
+                    </Button>
+                    <Button Style="{StaticResource RowActionStyle}" Click="Delete_Click"
+                            ToolTipService.ToolTip="Delete dictation"
+                            AutomationProperties.Name="Delete dictation"
+                            AutomationProperties.AutomationId="DictationDeleteButton">
+                        <FontIcon Glyph="&#xE74D;" FontSize="12" Foreground="{ThemeResource MuesliDestructiveTextBrush}" />
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+        <Rectangle Height="1" Margin="20,0" VerticalAlignment="Bottom" Fill="{ThemeResource MuesliBorderSoftBrush}" />
+    </Grid>
+</UserControl>

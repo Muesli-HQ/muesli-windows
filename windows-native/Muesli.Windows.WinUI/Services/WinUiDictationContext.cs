@@ -40,6 +40,7 @@ public sealed class WinUiDictationContext : IDisposable
     private volatile bool _testKeyHeld;
     // A press of a switched-off shortcut, heard only because setup's test step keeps the hook on.
     private volatile bool _pressIgnored;
+    private CancellationTokenSource? _retranscription;
     private int _disposed;
 
     // WPF dispatched every shortcut callback with DispatcherPriority.Send, so shortcut down, up,
@@ -81,12 +82,15 @@ public sealed class WinUiDictationContext : IDisposable
             new Win32ClipboardAdapter(),
             new NativeWindowActivationAdapter(),
             new NativeKeyboardInputAdapter());
-        _coordinator.RecoveryStore = new DictationRecoveryStore(
-            Path.Combine(library.Profile.RootDirectory, DictationRecoveryStore.DirectoryName));
+        _coordinator.RecoveryStore = library.Recordings.Failed;
         Recovery = new DictationRecoveryQueue(
-            _coordinator.RecoveryStore, TranscribeSavedRecordingAsync, SaveRecoveredDictation, () => _coordinator.ModelDisplayName);
+            library.Recordings.Failed,
+            (wavPath, token) => TranscribeSavedRecordingAsync(wavPath, _settings.Load().DictationModelId, token),
+            SaveRecoveredDictation,
+            () => _coordinator.ModelDisplayName);
         Recovery.Changed += RaiseChanged;
-        Recordings = new DictationAudioArchive(Path.Combine(library.Profile.RootDirectory, DictationAudioArchive.DirectoryName));
+        library.DictationsClearing += CancelSavedRecordingWork;
+        library.HistoryChanged += OnHistoryChanged;
         _ = Task.Run(() => { RefreshRecovery(); DiscardOrphanedRecordings(); });
         Status = "Ready";
     }
@@ -114,22 +118,60 @@ public sealed class WinUiDictationContext : IDisposable
 
     public DictationRecoveryQueue Recovery { get; }
 
-    public DictationAudioArchive Recordings { get; }
+    public DictationAudioArchive Recordings => _library.Recordings.Kept;
 
-    public string RetranscribeLabel => $"Retranscribe with {TranscriptionModelCatalog.GetRequired(_settings.Load().DictationModelId).DisplayName}";
+    public string? RetranscribingId { get; private set; }
 
-    public async Task<string> RetranscribeAsync(string dictationId, CancellationToken cancellationToken = default)
+    public bool CanRetranscribe => CanRetryRecovery && !_settings.Load().PrivateMode;
+
+    public IReadOnlyList<TranscriptionModelDefinition> RetranscriptionModels() => TranscriptionModelCatalog.Models
+        .Where(model => TranscriptionModelCatalog.IsSupportedOnThisPc(model) && TranscriptionModelReadiness.IsVerified(model))
+        .ToList();
+
+    public async Task RetranscribeAsync(string dictationId, string modelId)
     {
-        if (!CanRetryRecovery) throw new InvalidOperationException("Finish the current dictation or meeting, then try again.");
+        if (!CanRetranscribe) throw new InvalidOperationException("Finish the current dictation or meeting, then try again.");
         var recording = Recordings.Find(dictationId) ?? throw new DictationRecoveryException(DictationRecoveryFailure.InvalidRecording);
         var before = FindDictation(dictationId);
-        var text = await TranscribeSavedRecordingAsync(recording, cancellationToken);
-        if (text.Length == 0) throw new DictationRecoveryException(DictationRecoveryFailure.EmptyTranscript);
-        if (FindDictation(dictationId).Text != before.Text)
-            throw new InvalidOperationException("The transcript has changed, so it was not replaced.");
-        _library.History.SaveDictations([before with { Text = text, ModelProfile = _coordinator.ModelId }]);
+        var cancellation = new CancellationTokenSource();
+        _retranscription = cancellation;
+        RetranscribingId = dictationId;
         RaiseChanged();
-        return text;
+        try
+        {
+            var text = await TranscribeSavedRecordingAsync(recording, modelId, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (text.Length == 0) throw new DictationRecoveryException(DictationRecoveryFailure.EmptyTranscript);
+            var current = FindDictation(dictationId);
+            if (current.Text != before.Text)
+                throw new InvalidOperationException("The transcript has changed, so it was not replaced.");
+            _library.UpdateDictation(current with { Text = text, ModelProfile = modelId });
+        }
+        finally
+        {
+            _retranscription = null;
+            RetranscribingId = null;
+            RaiseChanged();
+        }
+    }
+
+    public void CancelRetranscription() => _retranscription?.Cancel();
+
+    public void DiscardFailedDictation(Guid id)
+    {
+        Recovery.Discard(id);
+        _library.Recordings.DiscardLatestCopy();
+    }
+
+    private void CancelSavedRecordingWork()
+    {
+        Recovery.CancelRetry();
+        CancelRetranscription();
+    }
+
+    private void OnHistoryChanged()
+    {
+        if (Recovery.Items.Count > 0) RefreshRecovery();
     }
 
     private PersistedDictation FindDictation(string id) =>
@@ -170,7 +212,8 @@ public sealed class WinUiDictationContext : IDisposable
     }
 
     public bool CanRetryRecovery =>
-        !_coordinator.IsRecording && !IsBusy && !IsTranscribing && Recovery.RetryingId is null && App.Meetings?.IsRecording != true;
+        !_coordinator.IsRecording && !IsBusy && !IsTranscribing && Recovery.RetryingId is null && RetranscribingId is null &&
+        App.Meetings is not { IsRecording: true } and not { IsStarting: true };
 
     public async Task<DictationRetryResult> RetryFailedDictationAsync(Guid id)
     {
@@ -193,14 +236,23 @@ public sealed class WinUiDictationContext : IDisposable
         }
     }
 
-    private async Task<string> TranscribeSavedRecordingAsync(string wavPath, CancellationToken cancellationToken)
+    private async Task<string> TranscribeSavedRecordingAsync(string wavPath, string modelId, CancellationToken cancellationToken)
     {
         var settings = _settings.Load();
-        await _coordinator.SwitchModelAsync(settings.DictationModelId, cancellationToken);
-        if (!_coordinator.IsModelReady)
-            throw new InvalidOperationException($"Download {_coordinator.ModelDisplayName} in Models, then retry this recording.");
-        var result = await _transcription.TranscribeFileAsync("Dictation", wavPath, null, cancellationToken);
-        var recognized = TranscriptionEngineArtifactsFilter.Apply(result.Text ?? "");
+        string recognized;
+        try
+        {
+            await _coordinator.SwitchModelAsync(modelId, cancellationToken);
+            if (!_coordinator.IsModelReady)
+                throw new InvalidOperationException($"Download {_coordinator.ModelDisplayName} in Models, then retry this recording.");
+            var result = await _transcription.TranscribeFileAsync("Dictation", wavPath, null, cancellationToken);
+            recognized = TranscriptionEngineArtifactsFilter.Apply(result.Text ?? "");
+        }
+        finally
+        {
+            if (modelId != settings.DictationModelId) await _coordinator.SwitchModelAsync(settings.DictationModelId, CancellationToken.None);
+        }
+
         return string.IsNullOrWhiteSpace(recognized)
             ? ""
             : (await PrepareLocalTextAsync(recognized, settings, null, () => { }, cancellationToken)).Text;
@@ -583,6 +635,9 @@ public sealed class WinUiDictationContext : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _settings.Changed -= OnSettingsChanged;
+        _library.DictationsClearing -= CancelSavedRecordingWork;
+        _library.HistoryChanged -= OnHistoryChanged;
+        CancelSavedRecordingWork();
         StopTimers();
         // Quitting mid-dictation must not leave the user's speakers muted or their music paused.
         try { Task.Run(_quieting.RestoreAsync).Wait(TimeSpan.FromSeconds(2)); }
@@ -778,6 +833,7 @@ public sealed class WinUiDictationContext : IDisposable
             _log.Info($"Dictation start ignored. recording={IsRecording}; busy={IsBusy}; transcribing={IsTranscribing}");
             return;
         }
+        CancelSavedRecordingWork();
         _captureTraceId = Guid.NewGuid().ToString("N")[..12];
         _log.Info($"Dictation start requested. trace={_captureTraceId}; source={(shouldPasteToActiveApp ? "shortcut" : "dashboard")}");
         DictationStarting?.Invoke();

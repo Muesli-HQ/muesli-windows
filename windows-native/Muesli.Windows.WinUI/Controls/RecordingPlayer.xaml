@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.RecordingPlayer"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
+    IsTabStop="False">
+    <Grid Background="Transparent" PointerPressed="Player_PointerPressed">
+        <Border Background="{ThemeResource MuesliBackgroundRaisedBrush}" CornerRadius="10" Opacity="0.74" />
+        <Border BorderBrush="{ThemeResource MuesliBorderBrush}" BorderThickness="1" CornerRadius="10" />
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Padding="12,8">
+            <Button x:Name="PlayButton"
+                    Style="{StaticResource MuesliSecondaryButtonStyle}"
+                    Width="34" Height="34" MinWidth="0" MinHeight="0" Padding="0" CornerRadius="17"
+                    VerticalAlignment="Center"
+                    IsEnabled="False"
+                    Click="PlayButton_Click"
+                    AutomationProperties.Name="Play recording"
+                    AutomationProperties.AutomationId="DictationRecordingPlay"
+                    ToolTipService.ToolTip="Play recording">
+                <FontIcon x:Name="PlayGlyph" Glyph="&#xF5B0;" FontSize="13" />
+            </Button>
+            <Grid Grid.Column="1" Height="44" MinWidth="0">
+                <controls:RecordingWaveform x:Name="Waveform" Visibility="Collapsed" Seeked="Waveform_Seeked" />
+                <StackPanel x:Name="LoadingState" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <ProgressRing Width="14" Height="14" MinWidth="14" MinHeight="14" />
+                    <TextBlock Text="Loading recording" Style="{StaticResource MuesliCaptionMediumStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+                </StackPanel>
+                <TextBlock x:Name="Unavailable" Text="Recording unavailable" Visibility="Collapsed" VerticalAlignment="Center"
+                           Style="{StaticResource MuesliCaptionMediumStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+            </Grid>
+            <TextBlock x:Name="TimeLabel" Grid.Column="2" MinWidth="88" TextAlignment="Right"
+                       Style="{StaticResource MuesliTimestampStyle}" FontSize="12"
+                       Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+        </Grid>
+    </Grid>
+</UserControl>

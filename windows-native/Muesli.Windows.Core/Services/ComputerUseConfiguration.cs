@@ -10,17 +10,11 @@ public static class ComputerUseConfiguration
 
     public sealed record PlannerModel(string Id, string Label, IReadOnlyList<string> Efforts, string DefaultEffort);
 
-    private static readonly string[] SolEfforts = ["low", "medium", "high", "xhigh", "max"];
-    private static readonly string[] AllEfforts = ["none", "low", "medium", "high", "xhigh", "max"];
-
     /// <summary>macOS <c>Models.swift</c> planner presets and <c>ReasoningEffortPolicy</c>.</summary>
     public static IReadOnlyList<PlannerModel> PlannerModels { get; } =
-    [
-        new("gpt-6.1-sol", "GPT-6.1 Sol (default)", SolEfforts, "medium"),
-        new("gpt-6-astra", "GPT-6 Astra", SolEfforts, "high"),
-        new("gpt-6-sol", "GPT-6 Sol", AllEfforts, "medium"),
-        new("gpt-6-luna", "GPT-6 Luna", AllEfforts, "medium"),
-    ];
+        ChatGptResponsesClient.Models
+            .Select(model => new PlannerModel(model.Id, model.Label, ReasoningEffortPolicy.SelectableEfforts(model.Id), model.DefaultEffort))
+            .ToList();
 
     /// <summary>The saved model, or the default when it is empty or not a preset.</summary>
     public static PlannerModel Model(string? id) =>
@@ -30,16 +24,7 @@ public static class ComputerUseConfiguration
     public static string Effort(PlannerModel model, string? effort) =>
         model.Efforts.Contains(effort) ? effort! : model.DefaultEffort;
 
-    public static string EffortLabel(string effort) => effort switch
-    {
-        "none" => "None",
-        "low" => "Low",
-        "medium" => "Medium",
-        "high" => "High",
-        "xhigh" => "Extra High",
-        "max" => "Maximum",
-        _ => effort,
-    };
+    public static string EffortLabel(string effort) => ReasoningEffortPolicy.Label(effort);
 
     public static bool TryValidate(MuesliSettings settings, bool chatGptSignedIn, out string error)
     {

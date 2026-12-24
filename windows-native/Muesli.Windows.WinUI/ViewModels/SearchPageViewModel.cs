@@ -12,202 +12,240 @@ public sealed partial class SearchKindFilter(string label, LibrarySearchKind? ki
     public string Label { get; } = label;
     public LibrarySearchKind? Kind { get; } = kind;
     public bool IsPeople { get; } = isPeople;
+    public string AutomationId => $"Search{Label}Tab";
 
     [ObservableProperty] public partial int Count { get; set; }
     [ObservableProperty] public partial bool IsSelected { get; set; }
+
+    public bool HasCount => Count > 0;
+    public string CountLabel => Count.ToString("N0");
+    public string AccessibleName => HasCount ? $"{Label}, {CountLabel}" : Label;
+
+    partial void OnCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasCount));
+        OnPropertyChanged(nameof(CountLabel));
+        OnPropertyChanged(nameof(AccessibleName));
+    }
 }
 
-public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboardService clipboard) : ObservableObject
+public sealed partial class SearchPageViewModel : ObservableObject
 {
-    public const int AllFilter = 0;
-    public const int DictationsFilter = 1;
-    public const int MeetingsFilter = 2;
-    public const int PeopleFilter = 3;
-
     private static readonly TimeSpan TypingPause = TimeSpan.FromMilliseconds(200);
-    private static readonly LibrarySearchKind[] RowsThePageDraws = [LibrarySearchKind.Dictation, LibrarySearchKind.Command, LibrarySearchKind.Meeting];
+    private static readonly TimeSpan CopiedTime = TimeSpan.FromSeconds(2);
 
-    private readonly LibrarySearch _search = new((SqliteLibraryHistoryAdapter)library.History);
+    private readonly WinUiLibraryContext _library;
+    private readonly IClipboardService _clipboard;
+    private readonly LibrarySearch _search;
     private CancellationTokenSource? _running;
     private LibrarySearchResult _found = LibrarySearchResult.Empty;
-    private bool _drawsEveryKind;
+    private string _peopleQuery = "";
+
+    public SearchPageViewModel(WinUiLibraryContext library, IClipboardService clipboard, bool includesAutoType)
+    {
+        _library = library;
+        _clipboard = clipboard;
+        _search = new LibrarySearch((SqliteLibraryHistoryAdapter)library.History);
+        KindFilters =
+        [
+            new("All", null) { IsSelected = true },
+            new("Dictations", LibrarySearchKind.Dictation),
+            new("Meetings", LibrarySearchKind.Meeting),
+            new("People", null, isPeople: true),
+            new("Commands", LibrarySearchKind.Command),
+            .. includesAutoType ? new[] { new SearchKindFilter("AutoType", LibrarySearchKind.AutoType) } : [],
+            new("Chat", LibrarySearchKind.Chat)
+        ];
+        Filter = KindFilters[0];
+    }
 
     [ObservableProperty] public partial string Query { get; private set; } = "";
+    [ObservableProperty] public partial SearchKindFilter Filter { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<SearchResultItem> Results { get; private set; } = [];
-    [ObservableProperty] public partial IReadOnlyList<SearchResultItem> VisibleResults { get; private set; } = [];
-    [ObservableProperty] public partial int FilterIndex { get; set; }
-    [ObservableProperty] public partial bool HasError { get; private set; }
-    [ObservableProperty] public partial string ErrorMessage { get; private set; } = "";
-    [ObservableProperty] public partial string PersistenceWarning { get; private set; } = "";
-    [ObservableProperty] public partial string StatusMessage { get; private set; } = "";
-    [ObservableProperty] public partial bool IsStatusOpen { get; set; }
-    [ObservableProperty] public partial bool IsStatusError { get; private set; }
-    [ObservableProperty] public partial bool IsSearching { get; private set; }
+    [ObservableProperty] public partial SearchResultItem? SelectedResult { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<MeetingPerson> People { get; private set; } = [];
+    [ObservableProperty] public partial MeetingPerson? HighlightedPerson { get; set; }
+    [ObservableProperty] public partial MeetingPerson? SelectedPerson { get; private set; }
+    [ObservableProperty] public partial SearchResultItem? PreviewResult { get; private set; }
+    [ObservableProperty] public partial string CopyLabel { get; private set; } = "Copy text";
     [ObservableProperty] public partial int PeriodIndex { get; set; }
     [ObservableProperty] public partial IReadOnlyList<DictationApp> Apps { get; private set; } = [];
     [ObservableProperty] public partial DictationApp? SelectedApp { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<MeetingPerson> People { get; private set; } = [];
-    [ObservableProperty] public partial MeetingPerson? SelectedPerson { get; private set; }
-    [ObservableProperty] public partial SearchResultItem? SelectedResult { get; set; }
-    [ObservableProperty] public partial SearchResultItem? PreviewResult { get; private set; }
+    [ObservableProperty] public partial bool IsSearching { get; private set; }
+    [ObservableProperty] public partial bool HasError { get; private set; }
+    [ObservableProperty] public partial string PersistenceWarning { get; private set; } = "";
+    [ObservableProperty] public partial string OpenError { get; private set; } = "";
 
-    public IReadOnlyList<SearchKindFilter> KindFilters { get; } =
-    [
-        new("All", null) { IsSelected = true },
-        new("Dictations", LibrarySearchKind.Dictation),
-        new("Meetings", LibrarySearchKind.Meeting),
-        new("People", null, isPeople: true),
-        new("Commands", LibrarySearchKind.Command),
-        new("AutoType", LibrarySearchKind.AutoType),
-        new("Chat", LibrarySearchKind.Chat)
-    ];
+    public IReadOnlyList<SearchKindFilter> KindFilters { get; }
 
     public IReadOnlyList<string> Periods { get; } = ["Any time", "Today", "Past 7 days", "Past 30 days"];
 
     public bool HasQuery => Query.Length > 0;
-    public bool HasPersistenceWarning => PersistenceWarning.Length > 0;
-    public bool HasVisibleResults => VisibleResults.Count > 0;
-    public bool ShowsPeople => KindFilters[FilterIndex].IsPeople && SelectedPerson is null;
-    public bool HasSelectedPerson => SelectedPerson is not null;
     public bool HasPreview => PreviewResult is not null;
-    public bool HasApps => Apps.Count > 0;
-    public bool ShowResults => HasVisibleResults && !HasError && !ShowsPeople;
-    public bool ShowPeople => ShowsPeople && People.Count > 0 && !HasError;
-    public bool ShowEmptyState => !HasError && !ShowResults && !ShowPeople;
-    public int DictationCount => _found.Count(LibrarySearchKind.Dictation) + _found.Count(LibrarySearchKind.Command);
-    public int MeetingCount => _found.Count(LibrarySearchKind.Meeting);
-
-    public string ResultStatus =>
-        !HasQuery && SelectedPerson is null ? ""
-        : ShowsPeople ? Plural(People.Count, "person", "people")
-        : MatchCount > VisibleResults.Count ? $"Top {VisibleResults.Count} matches · narrow your search for more"
-        : Plural(MatchCount, "match", "matches");
-
-    private int MatchCount => DrawnKinds.Where(kind => KindFilters[FilterIndex].Kind is not { } only || Covers(only, kind)).Sum(_found.Count);
-
-    private IReadOnlyList<LibrarySearchKind> DrawnKinds => _drawsEveryKind ? Enum.GetValues<LibrarySearchKind>() : RowsThePageDraws;
-
-    private bool Covers(LibrarySearchKind filter, LibrarySearchKind kind) =>
-        kind == filter || (!_drawsEveryKind && filter == LibrarySearchKind.Dictation && kind == LibrarySearchKind.Command);
+    public string PreviewSource => PreviewResult?.Source ?? "";
+    public string PreviewText => PreviewResult?.FullText ?? "";
+    public bool PreviewIsListedInDictations => PreviewResult?.IsListedInDictations == true;
+    public bool HasSelectedPerson => SelectedPerson is not null;
+    public string SelectedPersonName => SelectedPerson?.Name ?? "";
+    public bool HasPersistenceWarning => PersistenceWarning.Length > 0;
+    public bool HasOpenError => OpenError.Length > 0;
+    public bool ListsPeople => Filter.IsPeople && !HasSelectedPerson;
+    public bool ShowPeople => ListsPeople && People.Count > 0 && !HasError;
+    public bool ShowResults => !ListsPeople && Results.Count > 0 && !HasError && !HasPreview;
+    public bool ShowEmptyState => !ShowPeople && !ShowResults && !HasError && !HasPreview;
+    public bool ShowPeriods => !ListsPeople;
+    public bool ShowApps => !Filter.IsPeople && Apps.Count > 0;
+    public bool ShowRefinements => ShowPeriods || ShowApps || HasSelectedPerson;
 
     public string PageTitle =>
         SelectedPerson is { } person ? $"Meetings with {person.Name}"
-        : HasQuery ? $"Search results for \"{Query}\""
+        : HasQuery ? $"Search results for “{Query}”"
         : "Search";
 
-    /// <summary>
-    /// P2-06 — "1 meetings" was printing on every single-result search. Both halves are
-    /// pluralised from their own count.
-    /// </summary>
-    public string PageSummary => Plural(DictationCount, "dictation") + " · " + Plural(MeetingCount, "meeting");
+    public string Status =>
+        HasPreview || HasError || IsIdle ? ""
+        : ListsPeople ? Plural(People.Count, "person", "people")
+        : MatchCount > Results.Count ? $"Top {Results.Count:N0} matches · narrow your search for more"
+        : Plural(Results.Count, "match", "matches");
 
-    private static string Plural(int count, string noun, string? plural = null) =>
-        count.ToString("N0") + " " + (count == 1 ? noun : plural ?? noun + "s");
+    public string KeyHints =>
+        HasPreview ? "Esc Back"
+        : HasSelectedPerson ? "↑ ↓ Select   ↵ Open   Esc Back"
+        : "↑ ↓ Select   ↵ Open   Esc Close";
 
-    public string SectionHeadline => FilterIndex switch
-    {
-        1 => "DICTATIONS (" + DictationCount + ")",
-        2 => "MEETINGS (" + MeetingCount + ")",
-        PeopleFilter => "PEOPLE",
-        > PeopleFilter => $"{KindFilters[FilterIndex].Label.ToUpperInvariant()} ({KindFilters[FilterIndex].Count})",
-        _ => "RESULTS"
-    };
+    public string EmptyTitle =>
+        IsSearching ? "Searching…"
+        : ListsPeople ? "No people found."
+        : IsIdle ? "Search your words, meetings and chats"
+        : MatchesOtherKinds ? $"No matching {KindName}"
+        : HasQuery ? $"No results for “{Query}”"
+        : "No meetings in this period";
 
-    public bool ShowPageSectionLabel => ShowResults && FilterIndex != 0;
+    public string EmptyBody =>
+        IsSearching ? ""
+        : ListsPeople ? "People you add to a meeting appear here."
+        : IsIdle ? "Type in the search box at the top of the sidebar to find anything you said, wrote or recorded."
+        : MatchesOtherKinds ? "Other results match this search. Choose All to see them."
+        : "Try another word or filter.";
 
-    public string EmptyTitle
-    {
-        get
-        {
-            if (IsSearching)
-            {
-                return "Searching…";
-            }
+    public string ErrorMessage => ListsPeople ? "People couldn’t load. Try again." : "Search couldn’t load. Try again.";
 
-            if (ShowsPeople)
-            {
-                return "No people found.";
-            }
+    public Task Completion { get; private set; } = Task.CompletedTask;
 
-            if (!HasQuery && SelectedPerson is null)
-            {
-                return "Search your words, meetings and chats";
-            }
+    private bool IsIdle => !HasQuery && !HasSelectedPerson && !ListsPeople;
 
-            if (FilterIndex == 1 && DictationCount == 0 && MeetingCount > 0)
-            {
-                return "No matching dictations";
-            }
+    private int MatchCount => ShownKinds.Sum(_found.Count);
 
-            if (FilterIndex == 2 && MeetingCount == 0 && DictationCount > 0)
-            {
-                return "No matching meetings";
-            }
+    private bool MatchesOtherKinds => Filter.Kind is not null && Enum.GetValues<LibrarySearchKind>().Any(kind => _found.Count(kind) > 0);
 
-            return $"No results for \"{Query}\"";
-        }
-    }
+    private string KindName => Filter.Kind == LibrarySearchKind.AutoType ? "AutoType text" : Filter.Label.ToLowerInvariant();
 
-    public string EmptyBody
-    {
-        get
-        {
-            if (IsSearching)
-            {
-                return "";
-            }
+    private IReadOnlyList<LibrarySearchKind> ShownKinds =>
+        HasSelectedPerson ? [LibrarySearchKind.Meeting]
+        : Filter.Kind is { } only ? [only]
+        : Enum.GetValues<LibrarySearchKind>();
 
-            if (ShowsPeople)
-            {
-                return "People you add to a meeting appear here.";
-            }
-
-            if (!HasQuery && SelectedPerson is null)
-            {
-                return "Type in the search box at the top of the sidebar to find anything you said, wrote or recorded.";
-            }
-
-            if (FilterIndex == 1 && DictationCount == 0 && MeetingCount > 0)
-            {
-                return "Meetings still match this query. Switch tabs to view them.";
-            }
-
-            if (FilterIndex == 2 && MeetingCount == 0 && DictationCount > 0)
-            {
-                return "Dictations still match this query. Switch tabs to view them.";
-            }
-
-            return "Try another word or filter.";
-        }
-    }
-
-    public string ResultCount => PageSummary;
-
-    public void ShowEveryKind()
-    {
-        _drawsEveryKind = true;
-        RebuildVisible();
-    }
-
-    partial void OnFilterIndexChanged(int value)
-    {
-        foreach (var (filter, index) in KindFilters.Select((filter, index) => (filter, index))) filter.IsSelected = index == value;
-        Refresh();
-    }
-
-    partial void OnPeriodIndexChanged(int value) => Refresh();
-
-    partial void OnSelectedAppChanged(DictationApp? value) => Refresh();
+    private static string Plural(int count, string one, string many) => $"{count:N0} {(count == 1 ? one : many)}";
 
     public void Search(string? query)
     {
-        var changed = Query.Length > 0;
+        var isTyping = HasQuery;
         Query = query?.Trim() ?? "";
         PreviewResult = null;
-        Refresh(changed ? TypingPause : TimeSpan.Zero);
+        Refresh(isTyping ? TypingPause : TimeSpan.Zero);
     }
 
-    public Task Completion { get; private set; } = Task.CompletedTask;
+    public void Reload() => Refresh();
+
+    public void Choose(SearchKindFilter filter)
+    {
+        if (HasSelectedPerson) LeavePerson();
+        foreach (var item in KindFilters) item.IsSelected = item == filter;
+        Filter = filter;
+        PreviewResult = null;
+        Refresh();
+    }
+
+    public void OpenPerson(MeetingPerson? person)
+    {
+        if (person is null) return;
+        _peopleQuery = Query;
+        Query = "";
+        SelectedPerson = person;
+        PeriodIndex = 0;
+        Refresh();
+    }
+
+    public void ClosePerson()
+    {
+        if (!HasSelectedPerson) return;
+        LeavePerson();
+        Refresh();
+    }
+
+    private void LeavePerson()
+    {
+        if (!HasQuery) Query = _peopleQuery;
+        SelectedPerson = null;
+    }
+
+    public void ShowPreview(SearchResultItem? item) => PreviewResult = item is { FullText.Length: > 0 } ? item : null;
+
+    public void ClosePreview() => PreviewResult = null;
+
+    [RelayCommand]
+    private void Retry() => Refresh();
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task CopyPreviewAsync()
+    {
+        if (PreviewResult is not { } copied) return;
+        // Prompt 9 CR-01: see AboutPageViewModel.CopyDiagnosticsAsync — a busy clipboard throws.
+        try
+        {
+            await _clipboard.SetTextAsync(copied.FullText);
+        }
+        catch (Exception exception)
+        {
+            OpenError = $"The text couldn’t be copied: {WinUiClipboardService.DescribeFailure(exception)}";
+            return;
+        }
+
+        OpenError = "";
+        CopyLabel = "Copied";
+        await Task.Delay(CopiedTime);
+        if (PreviewResult == copied) CopyLabel = "Copy text";
+    }
+
+    public void ReportMissing() => OpenError = "This item is no longer available.";
+
+    public bool HasMeeting(string id) => _library.ReadSnapshot().Meetings.Any(meeting => meeting.Id == id);
+
+    public void MoveSelection(int step)
+    {
+        if (ShowPeople) HighlightedPerson = Next(People, HighlightedPerson, step);
+        else if (ShowResults) SelectedResult = Next(Results, SelectedResult, step);
+    }
+
+    private static T Next<T>(IReadOnlyList<T> items, T? current, int step) where T : class
+    {
+        var index = current is null ? -1 : items.ToList().IndexOf(current);
+        return items[index < 0 ? 0 : Math.Clamp(index + step, 0, items.Count - 1)];
+    }
+
+    partial void OnPeriodIndexChanged(int value) => Refresh();
+    partial void OnSelectedAppChanged(DictationApp? value) => Refresh();
+    partial void OnAppsChanged(IReadOnlyList<DictationApp> value) => NotifyDerived();
+    partial void OnSelectedPersonChanged(MeetingPerson? value) => NotifyDerived();
+
+    partial void OnPreviewResultChanged(SearchResultItem? value)
+    {
+        CopyLabel = "Copy text";
+        OpenError = "";
+        NotifyDerived();
+    }
+
+    partial void OnOpenErrorChanged(string value) => OnPropertyChanged(nameof(HasOpenError));
 
     private void Refresh(TimeSpan wait = default) => Completion = RefreshAsync(wait);
 
@@ -216,8 +254,8 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
         _running?.Cancel();
         var running = _running = new CancellationTokenSource();
         HasError = false;
-        ErrorMessage = "";
-        if (Query.Length == 0 && SelectedPerson is null && !ShowsPeople)
+        OpenError = "";
+        if (IsIdle)
         {
             Show(LibrarySearchResult.Empty, [], "");
             return;
@@ -226,13 +264,12 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
         IsSearching = true;
         NotifyDerived();
         var text = Query;
-        var kinds = KindFilters[FilterIndex].Kind is { } only ? DrawnKinds.Where(kind => Covers(only, kind)) : DrawnKinds;
         var request = new LibrarySearchRequest
         {
             Text = text,
-            Kinds = kinds.ToHashSet(),
+            Kinds = ShownKinds.ToHashSet(),
             Since = LibrarySearchRequest.StartOf((LibrarySearchPeriod)Math.Clamp(PeriodIndex, 0, Periods.Count - 1), DateTimeOffset.Now),
-            AppId = SelectedApp?.Id,
+            AppId = ShowApps ? SelectedApp?.Id : null,
             MeetingIds = SelectedPerson?.MeetingIds.ToHashSet(StringComparer.Ordinal)
         };
         try
@@ -240,9 +277,9 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
             if (wait > TimeSpan.Zero) await Task.Delay(wait, running.Token);
             var (found, people, apps, warning) = await Task.Run(() => (
                 _search.Search(request, running.Token),
-                _search.People(library.Profile.RootDirectory, text),
-                HistoryApps.Distinct(library.ReadSnapshot().Dictations.Select(item => HistoryApps.Of(item.AppId, item.AppName))),
-                library.History.LastWarning?.Trim() ?? ""), running.Token);
+                _search.People(_library.Profile.RootDirectory, text),
+                HistoryApps.Distinct(_library.ReadSnapshot().Dictations.Select(item => HistoryApps.Of(item.AppId, item.AppName))),
+                _library.History.LastWarning?.Trim() ?? ""), running.Token);
             if (running.IsCancellationRequested) return;
             if (!apps.SequenceEqual(Apps)) Apps = apps;
             Show(found, people, warning);
@@ -256,7 +293,6 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
             new AppLogService().Error("Search failed.", exception);
             Show(LibrarySearchResult.Empty, [], "");
             HasError = true;
-            ErrorMessage = "Search couldn't load. Try again.";
             NotifyDerived();
         }
     }
@@ -265,241 +301,104 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
     {
         IsSearching = false;
         PersistenceWarning = warning;
-        People = people;
         _found = found;
         foreach (var filter in KindFilters)
         {
-            filter.Count = filter.IsPeople ? people.Count
-                : filter.Kind is { } kind ? DrawnKinds.Where(drawn => Covers(kind, drawn)).Sum(found.Count)
-                : DrawnKinds.Sum(found.Count);
+            filter.Count = !HasQuery ? 0
+                : filter.IsPeople ? people.Count
+                : filter.Kind is { } kind ? found.Count(kind)
+                : Enum.GetValues<LibrarySearchKind>().Sum(found.Count);
         }
 
-        RebuildVisible();
-    }
-
-    [RelayCommand]
-    private void Retry() => Refresh();
-
-    [RelayCommand]
-    private void OpenPerson(MeetingPerson? person)
-    {
-        if (person is null) return;
-        Query = "";
-        SelectedPerson = person;
-        if (FilterIndex == MeetingsFilter) Refresh();
-        else FilterIndex = MeetingsFilter;
-    }
-
-    [RelayCommand]
-    private void ClearPerson()
-    {
-        if (SelectedPerson is null) return;
-        SelectedPerson = null;
-        FilterIndex = PeopleFilter;
-    }
-
-    public void MoveSelection(int step)
-    {
-        if (VisibleResults.Count == 0) return;
-        var current = SelectedResult is { } selected ? VisibleResults.ToList().FindIndex(item => item.Kind == selected.Kind && item.Id == selected.Id) : -1;
-        SelectedResult = VisibleResults[current < 0 ? (step > 0 ? 0 : VisibleResults.Count - 1) : Math.Clamp(current + step, 0, VisibleResults.Count - 1)];
-    }
-
-    [RelayCommand]
-    private void ShowPreview(SearchResultItem? item) => PreviewResult = item is { CopyText.Length: > 0 } ? item : null;
-
-    [RelayCommand]
-    private void ClosePreview() => PreviewResult = null;
-
-    [RelayCommand]
-    private Task CopyPreviewAsync(CancellationToken cancellationToken) => CopyDictationAsync(PreviewResult, cancellationToken);
-
-    partial void OnPreviewResultChanged(SearchResultItem? value) => OnPropertyChanged(nameof(HasPreview));
-
-    partial void OnSelectedPersonChanged(MeetingPerson? value) => NotifyDerived();
-
-    partial void OnAppsChanged(IReadOnlyList<DictationApp> value) => OnPropertyChanged(nameof(HasApps));
-
-    [RelayCommand]
-    private async Task CopyDictationAsync(SearchResultItem? item, CancellationToken cancellationToken)
-    {
-        if (item is null || string.IsNullOrWhiteSpace(item.CopyText))
-        {
-            return;
-        }
-
-        // Prompt 9 CR-01: see AboutPageViewModel.CopyDiagnosticsAsync — a busy clipboard throws,
-        // and this runs from an async void click handler (SearchPage.xaml.cs), so it must not escape.
-        try
-        {
-            await clipboard.SetTextAsync(item.CopyText, cancellationToken);
-            IsStatusError = false;
-            StatusMessage = "Copied";
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        catch (Exception exception)
-        {
-            IsStatusError = true;
-            StatusMessage = $"Could not copy the text: {WinUiClipboardService.DescribeFailure(exception)}";
-        }
-        IsStatusOpen = true;
-    }
-
-    private void RebuildVisible()
-    {
-        var kinds = KindFilters[FilterIndex].Kind is { } only ? DrawnKinds.Where(kind => Covers(only, kind)) : DrawnKinds;
-        Results = _found.Hits.Where(hit => kinds.Contains(hit.Kind)).Select(hit => SearchResultItem.From(hit, Query)).ToList();
-        VisibleResults = KindFilters[FilterIndex].Kind is null
-            ? Results.GroupBy(item => !_drawsEveryKind && item.IsCommand ? KindFilters[DictationsFilter].Label : item.SectionName)
-                .SelectMany(section => TagGroup(section.ToList(), SectionLabel(section.Key), showSectionHeader: true))
-                .ToList()
-            : TagGroup(Results, "", showSectionHeader: false);
-        SelectedResult = VisibleResults.FirstOrDefault(item => item.Kind == SelectedResult?.Kind && item.Id == SelectedResult.Id) ?? VisibleResults.FirstOrDefault();
+        var (chosen, person) = (SelectedResult, HighlightedPerson);
+        People = people;
+        Results = [.. found.Hits.Where(hit => ShownKinds.Contains(hit.Kind)).Select(SearchResultItem.From)];
+        SelectedResult = Results.FirstOrDefault(item => item.Kind == chosen?.Kind && item.Id == chosen.Id) ?? Results.FirstOrDefault();
+        HighlightedPerson = People.FirstOrDefault(item => item.Id == person?.Id) ?? People.FirstOrDefault();
         NotifyDerived();
-    }
-
-    private string SectionLabel(string name)
-    {
-        var total = KindFilters.First(filter => filter.Label == name).Count;
-        return $"{name.ToUpperInvariant()} ({total})";
-    }
-
-    private static IReadOnlyList<SearchResultItem> TagGroup(
-        IReadOnlyList<SearchResultItem> items,
-        string label,
-        bool showSectionHeader)
-    {
-        if (items.Count == 0)
-        {
-            return items;
-        }
-
-        return items
-            .Select((item, index) => item with
-            {
-                ShowSectionHeader = showSectionHeader && index == 0,
-                SectionLabel = label,
-                IsGroupStart = index == 0,
-                IsGroupEnd = index == items.Count - 1
-            })
-            .ToList();
     }
 
     private void NotifyDerived()
     {
         OnPropertyChanged(nameof(HasQuery));
+        OnPropertyChanged(nameof(HasPreview));
+        OnPropertyChanged(nameof(PreviewSource));
+        OnPropertyChanged(nameof(PreviewText));
+        OnPropertyChanged(nameof(PreviewIsListedInDictations));
+        OnPropertyChanged(nameof(HasSelectedPerson));
+        OnPropertyChanged(nameof(SelectedPersonName));
         OnPropertyChanged(nameof(HasPersistenceWarning));
-        OnPropertyChanged(nameof(HasVisibleResults));
+        OnPropertyChanged(nameof(ListsPeople));
+        OnPropertyChanged(nameof(ShowPeople));
         OnPropertyChanged(nameof(ShowResults));
         OnPropertyChanged(nameof(ShowEmptyState));
-        OnPropertyChanged(nameof(DictationCount));
-        OnPropertyChanged(nameof(MeetingCount));
+        OnPropertyChanged(nameof(ShowPeriods));
+        OnPropertyChanged(nameof(ShowApps));
+        OnPropertyChanged(nameof(ShowRefinements));
         OnPropertyChanged(nameof(PageTitle));
-        OnPropertyChanged(nameof(PageSummary));
-        OnPropertyChanged(nameof(SectionHeadline));
-        OnPropertyChanged(nameof(ShowPageSectionLabel));
+        OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(KeyHints));
         OnPropertyChanged(nameof(EmptyTitle));
         OnPropertyChanged(nameof(EmptyBody));
-        OnPropertyChanged(nameof(ResultCount));
-        OnPropertyChanged(nameof(ResultStatus));
-        OnPropertyChanged(nameof(ShowsPeople));
-        OnPropertyChanged(nameof(ShowPeople));
-        OnPropertyChanged(nameof(HasSelectedPerson));
+        OnPropertyChanged(nameof(ErrorMessage));
     }
 }
 
-public sealed record SearchResultItem(
-    string Kind,
-    string Id,
-    string Title,
-    string HighlightSource,
-    string Query,
-    string CopyText,
-    string ModelLabel,
-    string Metadata,
-    DateTime Timestamp,
-    bool ShowSectionHeader = false,
-    string SectionLabel = "",
-    bool IsGroupStart = false,
-    bool IsGroupEnd = false)
+public sealed record SearchResultItem
 {
-    public LibrarySearchKind SearchKind { get; init; }
-    public string SectionName { get; init; } = "";
-    public string MatchedIn { get; init; } = "";
-    public string AppName { get; init; } = "";
-    public string? MeetingId { get; init; }
-    public IReadOnlyList<TextHighlight> Highlights { get; init; } = [];
+    private const int HeadingLength = 100;
 
-    public bool IsDictation => Kind == "Dictation";
-    public bool IsMeeting => Kind == "Meeting";
-    public bool IsCommand => SearchKind == LibrarySearchKind.Command;
-    public bool IsAutoType => SearchKind == LibrarySearchKind.AutoType;
-    public bool IsChat => SearchKind == LibrarySearchKind.Chat;
-    public bool HasMatchedIn => MatchedIn.Length > 0;
-    public bool HasAppName => AppName.Length > 0;
+    public required LibrarySearchKind Kind { get; init; }
+    public required string Id { get; init; }
+    public required SearchExcerpt Heading { get; init; }
+    public required SearchExcerpt Excerpt { get; init; }
+    public required string FullText { get; init; }
+    public required string Source { get; init; }
+    public required string Caption { get; init; }
 
-    public string TimeLabel => HistoryFormat.Time(Timestamp);
+    public bool IsDictation => Kind == LibrarySearchKind.Dictation;
+    public bool HasExcerpt => Excerpt.Text.Length > 0;
+    public bool IsListedInDictations => Kind is LibrarySearchKind.Dictation or LibrarySearchKind.Command;
+    public string AccessibleName => $"{Heading.Text}, {Caption}";
 
-    public string TimestampLabel => HistoryFormat.DateAndTime(Timestamp);
-
-    public static SearchResultItem From(LibrarySearchHit hit, string query)
+    public static SearchResultItem From(LibrarySearchHit hit)
     {
-        var isMeeting = hit.Kind == LibrarySearchKind.Meeting;
-        var title = hit.Title.Trim();
-        var duration = FormatDuration(hit.DurationMs);
-        return new SearchResultItem(
-            hit.Kind switch
-            {
-                LibrarySearchKind.Meeting => "Meeting",
-                LibrarySearchKind.AutoType => "AutoType",
-                LibrarySearchKind.Chat => "Chat",
-                _ => "Dictation"
-            },
-            hit.Id,
-            title.Length > 0 ? title : isMeeting ? "Untitled meeting" : hit.Kind == LibrarySearchKind.Chat ? "New chat" : "Untitled dictation",
-            hit.Excerpt.Text,
-            hit.Excerpt.FirstMatch is { Length: > 0 } matched ? matched : query,
-            hit.FullText,
-            string.IsNullOrWhiteSpace(hit.ModelProfile) ? "Local model" : hit.ModelProfile,
-            isMeeting
-                ? string.Join(" • ", new[] { HistoryFormat.DateAndTime(hit.CreatedAt.UtcDateTime), duration }.Where(part => part.Length > 0))
-                : duration,
-            hit.CreatedAt.UtcDateTime)
+        var heading = HeadingOf(hit);
+        var source = $"{KindName(hit.Kind)} · {HistoryFormat.DateAndTime(hit.CreatedAt.UtcDateTime)}";
+        return new SearchResultItem
         {
-            SearchKind = hit.Kind,
-            SectionName = hit.Kind switch
+            Kind = hit.Kind,
+            Id = hit.Id,
+            Heading = heading,
+            Excerpt = heading == hit.Excerpt ? SearchExcerpt.Empty : hit.Excerpt,
+            FullText = hit.FullText,
+            Source = source,
+            Caption = string.Join(" · ", new[]
             {
-                LibrarySearchKind.Meeting => "Meetings",
-                LibrarySearchKind.Command => "Commands",
-                LibrarySearchKind.AutoType => "AutoType",
-                LibrarySearchKind.Chat => "Chat",
-                _ => "Dictations"
-            },
-            MatchedIn = hit.MatchedIn,
-            AppName = hit.App?.Name ?? "",
-            MeetingId = hit.MeetingId,
-            Highlights = hit.Excerpt.Highlights
+                source,
+                hit.Kind == LibrarySearchKind.Meeting && hit.DurationMs > 0 ? MeetingBrowser.Duration(hit.DurationMs) : "",
+                hit.App?.Name ?? "",
+                hit.MatchedIn
+            }.Where(part => part.Length > 0))
         };
     }
 
-    private static string FormatDuration(int durationMs)
+    private static SearchExcerpt HeadingOf(LibrarySearchHit hit) => hit.Kind switch
     {
-        var seconds = Math.Max(0, (int)Math.Round(durationMs / 1000.0));
-        if (seconds >= 3600)
-        {
-            return $"{seconds / 3600}h {(seconds % 3600) / 60}m";
-        }
+        LibrarySearchKind.AutoType => new SearchExcerpt("AutoType writing", []),
+        LibrarySearchKind.Meeting or LibrarySearchKind.Chat => string.IsNullOrWhiteSpace(hit.Title)
+            ? new SearchExcerpt(hit.Kind == LibrarySearchKind.Chat ? "New chat" : "Untitled meeting", [])
+            : new SearchExcerpt(hit.Title, hit.TitleHighlights),
+        _ when hit.Title.Length <= HeadingLength => hit.Excerpt,
+        _ => new SearchExcerpt(hit.Title[..HeadingLength].TrimEnd() + "…", [])
+    };
 
-        if (seconds >= 60)
-        {
-            var minutes = seconds / 60;
-            var remaining = seconds % 60;
-            return remaining == 0 ? $"{minutes}m" : $"{minutes}m {remaining}s";
-        }
-
-        return durationMs <= 0 ? "" : $"{seconds}s";
-    }
+    private static string KindName(LibrarySearchKind kind) => kind switch
+    {
+        LibrarySearchKind.Meeting => "Meeting",
+        LibrarySearchKind.Command => "Command",
+        LibrarySearchKind.AutoType => "AutoType",
+        LibrarySearchKind.Chat => "Chat",
+        _ => "Dictation"
+    };
 }

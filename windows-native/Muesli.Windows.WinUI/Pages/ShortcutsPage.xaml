@@ -2,12 +2,13 @@
 <Page
     x:Class="Muesli.Windows.WinUI.Pages.ShortcutsPage"
     x:Name="RootPage"
-    IsTabStop="True"
+    IsTabStop="False"
     XYFocusKeyboardNavigation="Enabled"
-    UseSystemFocusVisuals="True"
+    UseSystemFocusVisuals="False"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:Muesli.Windows.WinUI.Pages">
+    xmlns:local="using:Muesli.Windows.WinUI.Pages"
+    xmlns:vm="using:Muesli.Windows.WinUI.ViewModels">
     <Page.Resources>
         <!-- macOS section card: 16pt padding, cornerMedium, raised fill, 1pt border, 16pt rhythm. -->
         <Style x:Key="ShortcutSectionStyle" TargetType="Border" BasedOn="{StaticResource MuesliCardStyle}">
@@ -46,14 +47,14 @@
             <Setter Property="Padding" Value="6,2" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="FontSize" Value="14" />
-            <Setter Property="Foreground" Value="{ThemeResource MuesliAccentBrush}" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliAccentTextBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
-        <Style x:Key="ShortcutToggleStyle" TargetType="ToggleSwitch">
+        <Style x:Key="ShortcutToggleStyle" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
             <Setter Property="OnContent" Value="" />
             <Setter Property="OffContent" Value="" />
             <Setter Property="MinWidth" Value="0" />
-            <Setter Property="Width" Value="44" />
+            <Setter Property="Width" Value="40" />
             <Setter Property="VerticalAlignment" Value="Top" />
             <Setter Property="HorizontalAlignment" Value="Right" />
         </Style>
@@ -61,12 +62,23 @@
             <Setter Property="Height" Value="1" />
             <Setter Property="Fill" Value="{ThemeResource MuesliBorderSoftBrush}" />
         </Style>
+        <DataTemplate x:Key="ShortcutMessageTemplate" x:DataType="vm:ShortcutMessage">
+            <Grid AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{x:Bind Text, Mode=OneWay}">
+                <TextBlock Text="{x:Bind Text, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
+                           Foreground="{ThemeResource MuesliWarningTextBrush}"
+                           Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(IsWarning), Mode=OneWay}" />
+                <TextBlock Text="{x:Bind Text, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
+                           Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(IsNote), Mode=OneWay}" />
+            </Grid>
+        </DataTemplate>
     </Page.Resources>
 
     <Grid x:Name="PageRoot" Background="{ThemeResource MuesliBackgroundBrush}">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="ContentRoot"
                         Padding="{StaticResource MuesliPageContentPadding}"
+                        MaxWidth="{StaticResource MuesliPageContentMaxWidth}"
+                        HorizontalAlignment="Left"
                         Spacing="24">
                 <TextBlock Text="Shortcuts" Style="{StaticResource MuesliPageTitleStyle}" />
                 <TextBlock Text="Choose your preferred shortcuts for dictation and meeting recording."
@@ -91,7 +103,21 @@
                                           AutomationProperties.AutomationId="PushToTalkToggle" />
                         </Grid>
                         <Rectangle Style="{StaticResource ShortcutDividerStyle}" />
-                        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="8">
+                        <!-- macOS "Recording mode": Hold to talk or Press to toggle (modifier + key only). -->
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <TextBlock Text="Recording mode" Style="{StaticResource ShortcutCaptionStyle}" VerticalAlignment="Center" />
+                            <ComboBox x:Name="RecordingModePicker" Grid.Column="1" Width="200" Style="{StaticResource MuesliComboBoxStyle}"
+                                      SelectedIndex="{x:Bind local:ShortcutsPage.ModeIndex(ViewModel.IsPressToToggle), Mode=OneWay}"
+                                      IsEnabled="{x:Bind ViewModel.CanEditDictationShortcut, Mode=OneWay}"
+                                      SelectionChanged="RecordingMode_SelectionChanged"
+                                      ToolTipService.ToolTip="Choose Press to toggle to record a modifier + key shortcut."
+                                      AutomationProperties.Name="Dictation recording mode"
+                                      AutomationProperties.AutomationId="DictationRecordingModePicker">
+                                <ComboBoxItem Content="Hold to talk" />
+                                <ComboBoxItem Content="Press to toggle" />
+                            </ComboBox>
+                        </Grid>
+                        <Grid x:Name="DictationKeysRow" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="12">
                             <!-- Theme brushes in markup; the accent wash shows while listening for a key. -->
                             <Grid x:Name="PushKeycapWell" VerticalAlignment="Center"
                                   AutomationProperties.Name="Current push-to-talk shortcut"
@@ -99,14 +125,14 @@
                                 <Border Style="{StaticResource ShortcutBadgeStyle}" Padding="0" VerticalAlignment="Stretch" />
                                 <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="6"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingPush), Mode=OneWay}" />
-                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.HotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
+                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keycap(ViewModel.HotkeyParts, ViewModel.IsCapturingPush), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
                             </Grid>
                             <Button x:Name="ChangePushToTalkButton" Grid.Column="1"
                                     Click="ChangeShortcut_Click"
                                     Content="{x:Bind ViewModel.CapturePrompt, Mode=OneWay}"
                                     IsEnabled="{x:Bind ViewModel.CanChangeDictationShortcut, Mode=OneWay}"
                                     Style="{StaticResource ShortcutLinkStyle}"
-                                    AutomationProperties.Name="Change push-to-talk shortcut"
+                                    AutomationProperties.Name="{x:Bind local:ShortcutsPage.CaptureButtonName(ViewModel.IsCapturingPush, 'Change push-to-talk shortcut'), Mode=OneWay}"
                                     AutomationProperties.AutomationId="ChangePushToTalkButton"
                                     ToolTipService.ToolTip="Press to capture a new Windows shortcut. Escape cancels." />
                             <StackPanel x:Name="PttHoldRow" Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
@@ -123,31 +149,23 @@
                                            AutomationProperties.AutomationId="ShortcutHoldThreshold" />
                                 <TextBlock Text="ms" Style="{StaticResource ShortcutCaptionStyle}" />
                             </StackPanel>
-                            <TextBlock Grid.Row="1" Grid.ColumnSpan="4"
-                                       Text="Press a key, a modifier + key, or tap Right Ctrl, Alt, Shift or Win on its own. Escape cancels."
-                                       Style="{StaticResource ShortcutCaptionStyle}"
-                                       Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingPush), Mode=OneWay}"
-                                       AutomationProperties.LiveSetting="Assertive" />
                         </Grid>
-                        <!-- macOS "Recording mode": Hold to talk or Press to toggle (modifier + key only). -->
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                            <TextBlock Text="Recording mode" Style="{StaticResource ShortcutCaptionStyle}" VerticalAlignment="Center" />
-                            <ComboBox x:Name="RecordingModePicker" Grid.Column="1" Width="200"
-                                      SelectedIndex="{x:Bind local:ShortcutsPage.ModeIndex(ViewModel.IsPressToToggle), Mode=OneWay}"
-                                      IsEnabled="{x:Bind ViewModel.CanEditDictationShortcut, Mode=OneWay}"
-                                      SelectionChanged="RecordingMode_SelectionChanged"
-                                      ToolTipService.ToolTip="Choose Press to toggle to use a modifier + key shortcut."
-                                      AutomationProperties.Name="Dictation recording mode"
-                                      AutomationProperties.AutomationId="DictationRecordingModePicker">
-                                <ComboBoxItem Content="Hold to talk" />
-                                <ComboBoxItem Content="Press to toggle" />
-                            </ComboBox>
-                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8"
+                                    Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsPushToTalkOff), Mode=OneWay}">
+                            <FontIcon Glyph="&#xE946;" FontSize="12" Foreground="{ThemeResource MuesliAccentTextBrush}" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock Text="Push to Talk is turned off. Turn on the switch above to use these settings." Style="{StaticResource ShortcutCaptionStyle}"
+                                       AutomationProperties.AutomationId="PushToTalkOffNote" />
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind ViewModel.DictationHint, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
+                                   AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="DictationShortcutHint" />
+                        <ContentControl Content="{x:Bind ViewModel.DictationMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                                        Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.DictationMessage.IsShown), Mode=OneWay}"
+                                        AutomationProperties.AutomationId="DictationShortcutMessage" />
                     </StackPanel>
                 </Border>
 
                 <!-- Computer Use: its own configurable shortcut, enabled once ChatGPT is signed in. -->
-                <Border Style="{StaticResource ShortcutSectionStyle}" AutomationProperties.Name="Computer Use Command shortcut">
+                <Border Style="{StaticResource ShortcutSectionStyle}" Visibility="Collapsed" AutomationProperties.Name="Computer Use Command shortcut">
                     <StackPanel Spacing="16">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                             <StackPanel Spacing="4">
@@ -170,7 +188,7 @@
                                 <Border Style="{StaticResource ShortcutBadgeStyle}" Padding="0" VerticalAlignment="Stretch" />
                                 <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="6"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingComputerUse), Mode=OneWay}" />
-                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.ComputerUseHotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
+                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keycap(ViewModel.ComputerUseHotkeyParts, ViewModel.IsCapturingComputerUse), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
                             </Grid>
                             <Button x:Name="ChangeComputerUseButton" Grid.Column="1"
                                     Click="ChangeComputerUseShortcut_Click"
@@ -215,22 +233,23 @@
                                 <Border Style="{StaticResource ShortcutBadgeStyle}" Padding="0" VerticalAlignment="Stretch" />
                                 <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="6"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingQuill), Mode=OneWay}" />
-                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.QuillHotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
+                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keycap(ViewModel.QuillHotkeyParts, ViewModel.IsCapturingQuill), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
                             </Grid>
                             <Button x:Name="ChangeQuillButton" Grid.Column="1"
                                     Click="ChangeQuillShortcut_Click"
                                     Content="{x:Bind ViewModel.QuillCapturePrompt, Mode=OneWay}"
                                     IsEnabled="{x:Bind local:ShortcutsPage.CanChange(ViewModel.IsCapturing, ViewModel.IsCapturingQuill), Mode=OneWay}"
                                     Style="{StaticResource ShortcutLinkStyle}"
-                                    AutomationProperties.Name="Change Quill shortcut"
+                                    AutomationProperties.Name="{x:Bind local:ShortcutsPage.CaptureButtonName(ViewModel.IsCapturingQuill, 'Change Quill shortcut'), Mode=OneWay}"
                                     AutomationProperties.AutomationId="ChangeQuillShortcutButton"
                                     ToolTipService.ToolTip="Press to capture a new Windows shortcut. Escape cancels." />
-                            <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.QuillState, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}" TextWrapping="Wrap" />
                         </Grid>
+                        <TextBlock Text="{x:Bind ViewModel.QuillHint, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
+                                   AutomationProperties.LiveSetting="Polite" />
                         <!-- MAC-27: macOS Quill writing model. On this PC (Qwen Basic) is the default; ChatGPT is opt-in. -->
-                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                             <TextBlock Text="Writing model" Style="{StaticResource ShortcutCaptionStyle}" VerticalAlignment="Center" />
-                            <ComboBox x:Name="QuillBackendPicker" Grid.Column="1" MinWidth="240"
+                            <ComboBox x:Name="QuillBackendPicker" Grid.Column="1" MinWidth="200" Style="{StaticResource MuesliComboBoxStyle}"
                                       SelectedIndex="{x:Bind ViewModel.QuillBackendIndex, Mode=OneWay}"
                                       SelectionChanged="QuillBackend_SelectionChanged"
                                       AutomationProperties.Name="Quill writing model"
@@ -239,6 +258,18 @@
                                 <ComboBoxItem Content="ChatGPT (your signed-in account)" />
                             </ComboBox>
                         </Grid>
+                        <TextBlock Text="{x:Bind ViewModel.QuillState, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
+                                   Visibility="{x:Bind local:ShortcutsPage.TextToVisibility(ViewModel.QuillState), Mode=OneWay}"
+                                   AutomationProperties.AutomationId="QuillState" />
+                        <ContentControl Content="{x:Bind ViewModel.QuillMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                                        Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.QuillMessage.IsShown), Mode=OneWay}"
+                                        AutomationProperties.AutomationId="QuillMessage" />
+                        <Button Content="Open Models" Click="QuillModels_Click" HorizontalAlignment="Left"
+                                Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.NeedsQuillModel), Mode=OneWay}"
+                                AutomationProperties.AutomationId="QuillOpenModelsButton" />
+                        <Button Content="Sign in with ChatGPT" Click="QuillSignIn_Click" HorizontalAlignment="Left"
+                                Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.NeedsQuillSignIn), Mode=OneWay}"
+                                AutomationProperties.AutomationId="QuillSignInButton" />
                     </StackPanel>
                 </Border>
 
@@ -261,64 +292,66 @@
                                           AutomationProperties.HelpText="Turn on a global shortcut that starts a meeting and stops it." />
                         </Grid>
                         <Rectangle Style="{StaticResource ShortcutDividerStyle}" />
-                        <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="8">
+                        <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12">
                             <Grid VerticalAlignment="Center"
                                   AutomationProperties.Name="Current meeting recording shortcut"
                                   AutomationProperties.LiveSetting="Polite">
                                 <Border Style="{StaticResource ShortcutBadgeStyle}" Padding="0" VerticalAlignment="Stretch" />
                                 <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="6"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingMeeting), Mode=OneWay}" />
-                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.MeetingHotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
+                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keycap(ViewModel.MeetingHotkeyParts, ViewModel.IsCapturingMeeting), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
                             </Grid>
                             <Button x:Name="ChangeMeetingShortcutButton" Grid.Column="1"
                                     Click="ChangeMeetingShortcut_Click"
                                     Content="{x:Bind ViewModel.MeetingCapturePrompt, Mode=OneWay}"
                                     IsEnabled="{x:Bind local:ShortcutsPage.CanChange(ViewModel.IsCapturing, ViewModel.IsCapturingMeeting), Mode=OneWay}"
                                     Style="{StaticResource ShortcutLinkStyle}"
-                                    AutomationProperties.Name="Change meeting recording shortcut"
+                                    AutomationProperties.Name="{x:Bind local:ShortcutsPage.CaptureButtonName(ViewModel.IsCapturingMeeting, 'Change meeting recording shortcut'), Mode=OneWay}"
                                     AutomationProperties.AutomationId="ChangeMeetingShortcutButton"
                                     ToolTipService.ToolTip="Press to capture a new modifier + key shortcut. Escape cancels." />
-                            <TextBlock Grid.Row="1" Grid.ColumnSpan="3"
-                                       Text="Press a modifier + key, such as Ctrl+Shift+R. Escape cancels."
-                                       Style="{StaticResource ShortcutCaptionStyle}"
-                                       Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingMeeting), Mode=OneWay}"
-                                       AutomationProperties.LiveSetting="Assertive" />
                         </Grid>
+                        <TextBlock Text="{x:Bind ViewModel.MeetingHint, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <ContentControl Content="{x:Bind ViewModel.MeetingMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                                        Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.MeetingMessage.IsShown), Mode=OneWay}"
+                                        AutomationProperties.AutomationId="MeetingShortcutMessage" />
                     </StackPanel>
                 </Border>
 
                 <!-- macOS Hands-Free Mode: header and switch only. -->
                 <Border Style="{StaticResource ShortcutSectionStyle}" AutomationProperties.Name="Hands-Free Mode">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Hands-Free Mode" Style="{StaticResource ShortcutTitleStyle}" />
-                            <TextBlock Text="Double-tap the dictation shortcut to start; tap again to stop" Style="{StaticResource ShortcutCaptionStyle}" />
-                        </StackPanel>
-                        <ToggleSwitch x:Name="HandsFreeToggle" Grid.Column="1"
-                                      Style="{StaticResource ShortcutToggleStyle}"
-                                      IsOn="{x:Bind ViewModel.HandsFreeEnabled, Mode=OneWay}"
-                                      IsEnabled="{x:Bind ViewModel.IsHoldToTalk, Mode=OneWay}"
-                                      ToolTipService.ToolTip="Double-tap applies to Hold to talk only."
-                                      Toggled="HandsFree_Toggled"
-                                      AutomationProperties.Name="Hands-free dictation enabled"
-                                      AutomationProperties.HelpText="Double-tap the dictation shortcut to lock recording hands-free." />
-                    </Grid>
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Hands-Free Mode" Style="{StaticResource ShortcutTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.HandsFreeDescription, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="HandsFreeToggle" Grid.Column="1"
+                                          Style="{StaticResource ShortcutToggleStyle}"
+                                          IsOn="{x:Bind ViewModel.HandsFreeEnabled, Mode=OneWay}"
+                                          IsEnabled="{x:Bind ViewModel.CanUseHandsFree, Mode=OneWay}"
+                                          Toggled="HandsFree_Toggled"
+                                          AutomationProperties.Name="Hands-free dictation enabled"
+                                          AutomationProperties.HelpText="{x:Bind ViewModel.HandsFreeDescription, Mode=OneWay}"
+                                          AutomationProperties.AutomationId="HandsFreeToggle" />
+                        </Grid>
+                        <ContentControl Content="{x:Bind ViewModel.HandsFreeMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                                        Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.HandsFreeMessage.IsShown), Mode=OneWay}"
+                                        AutomationProperties.AutomationId="HandsFreeMessage" />
+                    </StackPanel>
                 </Border>
                 <!-- macOS "Reset to Defaults": only offered when a shortcut differs from its default. -->
                 <Button x:Name="ResetShortcutsButton"
-                        Content="Reset to defaults"
+                        Content="Reset to Defaults"
                         Click="ResetShortcuts_Click"
                         Style="{StaticResource MuesliGhostButtonStyle}"
                         IsEnabled="{x:Bind ViewModel.CanResetToDefaults, Mode=OneWay}"
                         Margin="-8,-8,0,0"
                         AutomationProperties.Name="Reset shortcuts to defaults"
                         AutomationProperties.AutomationId="ResetShortcutsButton" />
-                <InfoBar x:Name="StatusBar"
-                         IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
-                         Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                         IsClosable="True"
-                         AutomationProperties.LiveSetting="Polite"
-                         AutomationProperties.AutomationId="ShortcutsStatus" />
+                <ContentControl Content="{x:Bind ViewModel.ResetMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                                Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.ResetMessage.IsShown), Mode=OneWay}"
+                                AutomationProperties.AutomationId="ResetShortcutsMessage" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

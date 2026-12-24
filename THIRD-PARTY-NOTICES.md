@@ -137,13 +137,13 @@ does not replace the applicable license texts in `licenses/` or upstream terms.
 
 ## Fonts
 
-### Inter
+### Nunito Sans
 
-- Copyright: The Inter Project Authors.
-- Source: https://github.com/rsms/inter
+- Copyright: 2016 The Nunito Sans Project Authors.
+- Source: https://github.com/Fonthausen/NunitoSans
 - License: SIL Open Font License 1.1.
 - Use: application typography.
-- Included text: `licenses/OFL-1.1.txt`.
+- Included text: `Assets/fonts/NunitoSans-OFL.txt`.
 
 ## Downloaded model artifacts
 
