@@ -9,7 +9,7 @@ namespace Muesli.Windows.Services;
 /// OnReasoningSummary receives the provider's public reasoning summary so far (ChatGPT only); it is
 /// transient display text and is never saved.</summary>
 public sealed record MeetingTextGenerationRequest(string System, string User, int MaxOutputTokens = 1_500, int? OutputTokenLimit = null,
-    Func<string, Task>? OnReasoningSummary = null);
+    Func<string, Task>? OnReasoningSummary = null, Func<string, Task>? OnAnswerPreview = null);
 
 /// <summary>macOS MeetingTextGenerating: the text transport Ask Meetings answers through.</summary>
 public interface IMeetingTextGenerator
@@ -18,6 +18,7 @@ public interface IMeetingTextGenerator
     string Model { get; }
     Task<string> GenerateAsync(MeetingTextGenerationRequest request, CancellationToken cancellationToken);
     bool SupportsNativeTools => false;
+    int? ContextWindowTokens => null;
     Task<MeetingNativeToolResponse> GenerateNativeAsync(MeetingNativeToolRequest request, CancellationToken cancellationToken) =>
         throw new SummaryProviderException("unsupported-provider");
 }
@@ -33,11 +34,15 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
     /// <summary>macOS resourceTimeout: SSE heartbeats must not hold a chat open indefinitely.</summary>
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(180) };
 
+    private static readonly TimeSpan MaximumStreamDuration = TimeSpan.FromMinutes(10);
+
     private readonly HttpClient _http = httpClient ?? Http;
 
     public string Provider { get; } = settings.MeetingSummaryProvider.Trim().ToLowerInvariant();
 
     public string Model => MeetingSummaryModels.Model(settings);
+
+    public int? ContextWindowTokens => MeetingSummaryModels.ContextWindowTokens(settings);
 
     /// <summary>macOS supportsNativeTools: by provider, and for OpenRouter only OpenAI Responses families.</summary>
     public bool SupportsNativeTools
@@ -56,9 +61,9 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!MeetingSummaryService.IsHostedProvider(Provider)) throw new SummaryProviderException("missing-connection");
-        if (Provider == "chatgpt" && request.OnReasoningSummary is { } onReasoningSummary)
-            return await MeetingSummaryService.CompleteWithChatGptAsync(request.System, request.User, httpClient, cancellationToken,
-                Model, settings.MeetingSummaryReasoningEffort, onReasoningSummary);
+        if (Provider == "chatgpt")
+            return await MeetingSummaryService.CompleteWithChatGptAsync(request.System, request.User, httpClient ?? Http, cancellationToken,
+                Model, settings.MeetingSummaryReasoningEffort, request.OnReasoningSummary, MeetingSummaryService.NotesSignInAsync);
         return await MeetingSummaryService.CompleteAsync(Provider, request.System, request.User, settings, httpClient, cancellationToken);
     }
 
@@ -74,7 +79,9 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
         using var message = new HttpRequestMessage(HttpMethod.Post, url);
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         if (Provider == "openrouter") message.Headers.Add("X-OpenRouter-Title", "Muesli");
-        message.Content = Json(MeetingNativeToolTransport.RequestBody(request, Model, stream: false, MeetingSummaryModels.Effort(settings)));
+        var streams = request.Base.OnAnswerPreview is not null;
+        message.Content = Json(MeetingNativeToolTransport.RequestBody(request, Model, streams, MeetingSummaryModels.Effort(settings)));
+        if (streams) return await StreamAsync(message, request.Base, cancellationToken);
         using var response = await _http.SendAsync(message, cancellationToken);
         if (!response.IsSuccessStatusCode) throw new SummaryProviderException($"http-{(int)response.StatusCode}");
         return MeetingNativeToolTransport.ParseResponse(await response.Content.ReadAsStringAsync(cancellationToken));
@@ -84,9 +91,8 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
     /// deltas are never a completed tool call or final answer.</summary>
     private async Task<MeetingNativeToolResponse> ChatGptNativeAsync(MeetingNativeToolRequest request, CancellationToken cancellationToken)
     {
-        if (MeetingSummaryService.ChatGptCredentials is not { } credentials) throw new SummaryProviderException("not-signed-in");
         (string Token, string AccountId) signIn;
-        try { signIn = await credentials(cancellationToken); }
+        try { signIn = await MeetingSummaryService.NotesSignInAsync(cancellationToken); }
         catch (Exception exception) when (exception is not OperationCanceledException) { throw new SummaryProviderException("not-signed-in"); }
         var body = MeetingNativeToolTransport.RequestBody(request, Model, stream: true, MeetingSummaryModels.Effort(settings));
         // ChatGPT's Codex endpoint rejects this public Responses API field.
@@ -98,15 +104,28 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
         message.Headers.Add("originator", "muesli");
         message.Headers.Add("session_id", Guid.NewGuid().ToString());
         message.Content = Json(body);
-        using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw new SummaryProviderException($"http-{(int)response.StatusCode}");
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        return await ReadNativeStreamAsync(stream, cancellationToken, request.Base.OnReasoningSummary);
+        return await StreamAsync(message, request.Base, cancellationToken);
+    }
+
+    private async Task<MeetingNativeToolResponse> StreamAsync(HttpRequestMessage message, MeetingTextGenerationRequest request,
+        CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(MaximumStreamDuration);
+        try
+        {
+            using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (!response.IsSuccessStatusCode) throw new SummaryProviderException($"http-{(int)response.StatusCode}");
+            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+            return await ReadNativeStreamAsync(stream, deadline.Token, request.OnReasoningSummary, request.OnAnswerPreview);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw new TimeoutException(); }
     }
 
     internal static async Task<MeetingNativeToolResponse> ReadNativeStreamAsync(Stream stream, CancellationToken cancellationToken,
-        Func<string, Task>? onReasoningSummary = null)
+        Func<string, Task>? onReasoningSummary = null, Func<string, Task>? onAnswerPreview = null)
     {
+        var preview = new MeetingChatAnswerStream(onAnswerPreview);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var output = new MeetingNativeResponseAccumulator();
         var summary = new ReasoningSummaryAccumulator();
@@ -123,8 +142,14 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
             catch (JsonException) { continue; }
             if (payload is null) continue;
             if (summary.Apply(payload) && onReasoningSummary is not null) await onReasoningSummary(summary.Text);
+            if (MeetingNativeToolTransport.Str(payload["type"]) == "response.output_text.delta" && MeetingNativeToolTransport.Str(payload["delta"]) is { } delta)
+                await preview.AppendAsync(delta);
             cancellationToken.ThrowIfCancellationRequested();
-            if (output.Apply(payload) is { } completed) return completed;
+            if (output.Apply(payload) is { } completed)
+            {
+                await preview.FlushAsync();
+                return completed;
+            }
         }
         throw new SummaryProviderException("empty-response");
     }

@@ -1,16 +1,23 @@
 using System.Drawing.Imaging;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Muesli.Windows.ComputerUse;
+using Muesli.Windows.Services;
+using Muesli.Windows.WinUI.Services;
+using Muesli.Windows.WinUI.Themes;
 using Windows.Graphics.Capture;
 
 namespace Muesli.Windows.WinUI.Controls;
 
 /// <summary>A window or display the user can record; the capture item is created only on confirm.</summary>
-public sealed record MeetingScreenSource(string Id, string Title, string Subtitle, bool IsDisplay, long WindowId, ulong DisplayId, CuaRect Frame)
+public sealed record MeetingScreenSource(string Id, string Title, string Subtitle, bool IsDisplay, long WindowId, ulong DisplayId, CuaRect Frame, int ProcessId = 0)
 {
+    public string DisplayName => IsDisplay ? Title : $"{Title} · {Subtitle}";
+
     public GraphicsCaptureItem? CreateItem() => IsDisplay
         ? GraphicsCaptureItem.TryCreateFromDisplayId(new global::Windows.Graphics.DisplayId(DisplayId))
         : GraphicsCaptureItem.TryCreateFromWindowId(new global::Windows.UI.WindowId((ulong)WindowId));
@@ -28,7 +35,7 @@ public static class MeetingScreenSourcePicker
         var windows = Win32Desktop.ListWindows()
             .Where(window => window.Frame.Width > 100 && window.Frame.Height > 100 && !Win32Desktop.IsMinimized(window.Id))
             .Select(window => new MeetingScreenSource($"window-{window.Id}", window.AppName,
-                window.Title.Length > 0 ? window.Title : "Untitled window", false, window.Id, 0, window.Frame))
+                window.Title.Length > 0 ? window.Title : "Untitled window", false, window.Id, 0, window.Frame, window.ProcessId))
             .OrderBy(source => source.Title, StringComparer.CurrentCultureIgnoreCase);
         var displays = Microsoft.UI.Windowing.DisplayArea.FindAll().Select((area, index) => new MeetingScreenSource(
             $"display-{area.DisplayId.Value}", $"Display {index + 1}", $"{area.OuterBounds.Width} × {area.OuterBounds.Height}", true, 0,
@@ -39,15 +46,28 @@ public static class MeetingScreenSourcePicker
     /// <summary>The chosen source and whether to play the announcement, or null when cancelled.</summary>
     public static async Task<(MeetingScreenSource Source, bool Announce)?> PickAsync(XamlRoot root, IReadOnlyList<MeetingScreenSource> sources)
     {
+        var width = Math.Clamp(root.Size.Width - DialogChrome, MinContentWidth, MaxContentWidth);
         MeetingScreenSource? selected = null;
-        var showDisplays = false;
-        var grid = new GridView { SelectionMode = ListViewSelectionMode.Single, Height = 330, Padding = new Thickness(0) };
-        var empty = new TextBlock { Text = "No available windows. Choose an entire display instead.", Visibility = Visibility.Collapsed, Opacity = 0.7 };
-        var kind = new RadioButtons { MaxColumns = 2, Items = { "Windows", "Entire displays" }, SelectedIndex = 0 };
-        var announce = new CheckBox { Content = "Play ‘This meeting is being recorded’" };
+        var tiles = new GridView
+        {
+            SelectionMode = ListViewSelectionMode.Single,
+            Height = Math.Clamp(root.Size.Height - ReservedHeight, MinGridHeight, MaxGridHeight),
+            Padding = new Thickness(0),
+            ItemContainerTransitions = []
+        };
+        StyleSelection(tiles);
+        AutomationProperties.SetName(tiles, "Windows and displays");
+        AutomationProperties.SetAutomationId(tiles, "ScreenSourceGrid");
+        var empty = Text("No windows are available. Choose an entire display instead.", "MuesliCalloutStyle");
+        var kinds = new SelectorBar { Items = { new SelectorBarItem { Text = "Windows", IsSelected = true }, new SelectorBarItem { Text = "Entire displays" } } };
+        AutomationProperties.SetName(kinds, "What to show");
+        AutomationProperties.SetAutomationId(kinds, "ScreenSourceKind");
+        var announce = new CheckBox { Content = "Play \u201CThis meeting is being recorded\u201D" };
+        AutomationProperties.SetAutomationId(announce, "ScreenSourceAnnounce");
         var dialog = new ContentDialog
         {
             XamlRoot = root,
+            RequestedTheme = ThemeBrushes.CurrentTheme,
             Title = "Choose what to record",
             PrimaryButtonText = "Record Screen",
             CloseButtonText = "Cancel",
@@ -55,30 +75,36 @@ public static class MeetingScreenSourcePicker
             IsPrimaryButtonEnabled = false,
             Content = new StackPanel
             {
-                Spacing = 12, Width = 640,
+                Spacing = 16, Width = width,
                 Children =
                 {
-                    new TextBlock { Text = "Screen and meeting audio are saved on this PC.", Opacity = 0.7 },
-                    kind, grid, empty, announce,
-                    new TextBlock { Text = "Let participants know before recording. Playback on this PC may not reach remote participants.",
-                        FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap }
+                    Text("Screen and meeting audio are saved on this PC.", "MuesliCalloutStyle"),
+                    new Border { Child = kinds, HorizontalAlignment = HorizontalAlignment.Left, Style = Resource<Style>("MuesliSegmentedContainerStyle") },
+                    new Grid { Children = { tiles, empty } },
+                    new StackPanel
+                    {
+                        Spacing = 4,
+                        Children = { announce, Text("Let participants know before recording. Playback on this PC may not reach remote participants.", "MuesliCaptionStyle") }
+                    }
                 }
             }
         };
+        dialog.Resources["ContentDialogMaxWidth"] = MaxContentWidth + DialogChrome;
 
         void Render()
         {
-            grid.Items.Clear();
+            tiles.Items.Clear();
             selected = null;
             dialog.IsPrimaryButtonEnabled = false;
+            var showDisplays = ReferenceEquals(kinds.SelectedItem, kinds.Items[1]);
             var visible = sources.Where(source => source.IsDisplay == showDisplays).ToList();
             empty.Visibility = visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var source in visible) grid.Items.Add(Tile(source));
+            foreach (var source in visible) tiles.Items.Add(Tile(source, (width - TileGaps) / Math.Max(1, Math.Floor(width / MinTileWidth))));
         }
-        kind.SelectionChanged += (_, _) => { showDisplays = kind.SelectedIndex == 1; Render(); };
-        grid.SelectionChanged += (_, _) =>
+        kinds.SelectionChanged += (_, _) => Render();
+        tiles.SelectionChanged += (_, _) =>
         {
-            selected = (grid.SelectedItem as FrameworkElement)?.Tag as MeetingScreenSource;
+            selected = (tiles.SelectedItem as GridViewItem)?.Tag as MeetingScreenSource;
             dialog.IsPrimaryButtonEnabled = selected is not null;
         };
         Render();
@@ -86,31 +112,91 @@ public static class MeetingScreenSourcePicker
         return result == ContentDialogResult.Primary && selected is not null ? (selected, announce.IsChecked == true) : null;
     }
 
-    private static FrameworkElement Tile(MeetingScreenSource source)
+    private const double DialogChrome = 60;
+    private const double MinContentWidth = 420;
+    private const double MaxContentWidth = 652;
+    private const double ReservedHeight = 400;
+    private const double MinGridHeight = 180;
+    private const double MaxGridHeight = 330;
+    private const double MinTileWidth = 210;
+    private const double TileGaps = 14;
+    private const double TileMargin = 4;
+    private const double ThumbnailHeight = 120;
+
+    private static T Resource<T>(string key) => (T)Application.Current.Resources[key];
+
+    private static TextBlock Text(string text, string style) => new() { Text = text, Style = Resource<Style>(style), TextWrapping = TextWrapping.Wrap };
+
+    private static void StyleSelection(GridView tiles)
+    {
+        tiles.Resources["GridViewItemSelectionCheckMarkVisualEnabled"] = false;
+        tiles.Resources["GridViewItemCornerRadius"] = new CornerRadius(12);
+        tiles.Resources["GridViewItemBackground"] = ThemeBrushes.Get("MuesliSurfacePrimaryBrush");
+        tiles.Resources["GridViewItemBackgroundPointerOver"] = ThemeBrushes.Get("MuesliControlHoverBrush");
+        foreach (var state in new[] { "Selected", "SelectedPointerOver", "SelectedPressed" })
+        {
+            tiles.Resources[$"GridViewItemBackground{state}"] = ThemeBrushes.Get("MuesliAccentMutedBrush");
+            tiles.Resources[$"GridViewItem{state}BorderBrush"] = ThemeBrushes.Get("MuesliAccentBrush");
+            tiles.Resources[$"GridViewItem{state}InnerBorderBrush"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+    }
+
+    private static GridViewItem Tile(MeetingScreenSource source, double width)
     {
         var image = new Image { Stretch = Stretch.Uniform };
+        var progress = new ProgressRing { Width = 20, Height = 20, IsActive = true };
+        AutomationProperties.SetAccessibilityView(progress, AccessibilityView.Raw);
         var preview = new Grid
         {
-            Height = 112, Width = 196, CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(64, 0, 0, 0)),
-            Children = { image }
+            Height = ThumbnailHeight, CornerRadius = new CornerRadius(8),
+            Background = ThemeBrushes.Get("MuesliBackgroundDeepBrush"),
+            Children = { progress, image }
         };
-        _ = LoadPreviewAsync(source, image, preview);
-        var tile = new StackPanel
+        _ = LoadPreviewAsync(source, image, preview, progress);
+        var title = Text(source.Title, "MuesliHeadlineStyle");
+        title.TextWrapping = TextWrapping.NoWrap;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var subtitle = Text(source.Subtitle, "MuesliCaptionStyle");
+        subtitle.TextWrapping = TextWrapping.NoWrap;
+        subtitle.TextTrimming = TextTrimming.CharacterEllipsis;
+        var heading = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() } };
+        heading.Children.Add(Icon(source));
+        Grid.SetColumn(title, 1);
+        heading.Children.Add(title);
+        var tile = new GridViewItem
         {
-            Spacing = 4, Padding = new Thickness(6), Tag = source,
-            Children =
-            {
-                preview,
-                new TextBlock { Text = source.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 196 },
-                new TextBlock { Text = source.Subtitle, FontSize = 12, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 196 }
-            }
+            Tag = source,
+            Width = width - TileMargin * 2,
+            Margin = new Thickness(0, 0, TileMargin * 2, TileMargin * 2),
+            Padding = new Thickness(10),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = new StackPanel { Spacing = 6, Children = { preview, heading, subtitle } }
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, $"{source.Title}, {source.Subtitle}");
+        AutomationProperties.SetName(tile, $"{source.Title}, {source.Subtitle}");
+        ToolTipService.SetToolTip(tile, source.DisplayName);
         return tile;
     }
 
-    private static async Task LoadPreviewAsync(MeetingScreenSource source, Image image, Grid host)
+    private static FrameworkElement Icon(MeetingScreenSource source)
+    {
+        var icon = source.ProcessId > 0 ? Pages.ComputerUseRowStyle.AppIcon(new DictationTargetApp(source.Title, source.Title, ExecutablePath(source.ProcessId))) : null;
+        return icon is not null
+            ? new Image { Source = icon, Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center }
+            : new FontIcon { Glyph = source.IsDisplay ? "\uE7F4" : "\uE737", FontSize = 16, VerticalAlignment = VerticalAlignment.Center };
+    }
+
+    private static string? ExecutablePath(int processId)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(processId);
+            return process.MainModule?.FileName;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    private static async Task LoadPreviewAsync(MeetingScreenSource source, Image image, Grid host, ProgressRing progress)
     {
         try
         {
@@ -131,10 +217,14 @@ public static class MeetingScreenSourcePicker
             image.Source = bitmapImage;
         }
         catch (Exception) { host.Children.Add(Unavailable()); }
+        finally { host.Children.Remove(progress); }
     }
 
-    private static TextBlock Unavailable() => new()
+    private static TextBlock Unavailable()
     {
-        Text = "Preview unavailable", FontSize = 12, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-    };
+        var text = Text("Preview unavailable", "MuesliCaptionStyle");
+        text.HorizontalAlignment = HorizontalAlignment.Center;
+        text.VerticalAlignment = VerticalAlignment.Center;
+        return text;
+    }
 }

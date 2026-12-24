@@ -2,9 +2,29 @@ using System.Text.RegularExpressions;
 
 namespace Muesli.Windows.Services;
 
-public sealed record TranscriptChatMessage(string Text, string? Speaker, string? Timestamp)
+public sealed partial record TranscriptChatMessage(string Text, string? Speaker, string? Timestamp)
 {
-    public bool IsYou => string.Equals(Speaker, "You", StringComparison.OrdinalIgnoreCase);
+    public string? SourceSpeaker { get; init; }
+    public bool IsYou => string.Equals(SourceSpeaker ?? Speaker, "You", StringComparison.OrdinalIgnoreCase);
+
+    public static TranscriptChatMessage[] Parse(string transcript, IReadOnlyDictionary<string, string> aliases)
+    {
+        var known = SpeakerAliasService.KnownLabels(aliases);
+        return TextLines.Split(transcript).Where(line => line.Text.Trim().Length > 0).Select(line =>
+        {
+            if (SpeakerTranscript.ParseLine(line.Text.Trim(), known) is { } spoken)
+            {
+                var name = aliases.TryGetValue(spoken.Label, out var alias) && !string.IsNullOrWhiteSpace(alias) ? alias : spoken.Label;
+                return new TranscriptChatMessage(spoken.Body.Length > 0 ? spoken.Body : spoken.Label + spoken.Suffix, name, spoken.Timestamp) { SourceSpeaker = spoken.Label };
+            }
+            var untitled = LeadingTimestamp().Match(line.Text.Trim());
+            return new TranscriptChatMessage(
+                line.Text.Trim()[untitled.Length..], null, untitled.Success ? untitled.Groups[1].Value : null);
+        }).ToArray();
+    }
+
+    [GeneratedRegex(@"^\[([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)\]\s+")]
+    private static partial Regex LeadingTimestamp();
 
     public static TranscriptChatMessage[] Parse(string transcript) => transcript.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
         .Select(line => line.Trim()).Where(line => line.Length > 0).Select(line =>

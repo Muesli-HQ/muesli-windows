@@ -49,6 +49,15 @@ internal sealed class MeetingPersistenceBoundary
         long? startedAtMs = null) =>
         _store.AppendPart(journal, channel, transcriptionPath, startedAtMs);
 
+    public IReadOnlyList<HeldMeetingCapture> HoldLiveCaptures(MeetingSessionJournal journal, MeetingAudioChannel channel) =>
+        _store.HoldLiveCaptures(journal, channel);
+
+    public MeetingSessionJournal AdoptUnlistedCaptures(MeetingSessionJournal journal) =>
+        _store.AdoptUnlistedCaptures(journal);
+
+    public bool HasRecoverableAudio(MeetingSessionJournal? journal) =>
+        HasAudio(journal) || journal is not null && _store.HasUnlistedCapture(journal);
+
     public MeetingAudioPaths BuildFinalTracks(MeetingSessionJournal journal) =>
         _store.BuildFinalTracks(journal);
 

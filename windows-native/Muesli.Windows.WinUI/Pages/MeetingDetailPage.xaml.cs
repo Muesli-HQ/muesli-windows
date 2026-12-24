@@ -1,15 +1,22 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using Muesli.Windows.Services;
+using Muesli.Windows.WinUI.Controls;
 using Muesli.Windows.WinUI.ViewModels;
 
 namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class MeetingDetailPage : Page
 {
+    private const double ShortPageHeight = 620;
+    private const double NarrowActionsWidth = 520;
+    private const double NoticeBottomPadding = 14;
+    private const double DocumentTopPadding = 20;
+
     public MeetingDetailViewModel ViewModel { get; } = new(
         App.Library,
         App.Settings,
@@ -20,60 +27,14 @@ public sealed partial class MeetingDetailPage : Page
         App.UiDispatcher);
 
     private MeetingChatDocumentTarget? _citationTarget;
+    private string _meetingId = "";
+    private bool _leaveWithoutSaving;
 
-    /// <summary>
-    /// macOS MeetingDetailView with appState.meetingChatDocumentTarget: the "Referenced passage" banner,
-    /// "Back to Chat", and the cited transcript message highlighted.
-    /// </summary>
-    private void ShowCitationTarget()
-    {
-        BackLabel.Text = _citationTarget is null ? "Back to Meetings" : "Back to Chat";
-        AutomationProperties.SetName(BackButton, _citationTarget is null ? "Back to meetings" : "Back to chat");
-        CitationBanner.Visibility = _citationTarget is null ? Visibility.Collapsed : Visibility.Visible;
-        if (_citationTarget is not { } target) return;
-        var citation = target.Citation;
-        CitationBannerTitle.Text = "Referenced passage · " + citation.Kind.Label();
-        CitationBannerExcerpt.Text = citation.Excerpt;
-        var text = citation.Kind switch
-        {
-            MeetingChatSourceKind.Transcript => ViewModel.Transcript,
-            MeetingChatSourceKind.ManualNotes => ViewModel.ManualNotes,
-            _ => ViewModel.Summary
-        };
-        var range = target.Locate(text);
-        CitationBannerChanged.Visibility = range is null ? Visibility.Visible : Visibility.Collapsed;
-        if (range is not null && target.ShowsTranscript)
-            SavedTranscriptFeed.Highlight(MeetingChatDocumentTarget.TranscriptMessageIndex(text, range));
-    }
     public MeetingDetailPage()
     {
         InitializeComponent();
-        ViewModel.PropertyChanged += (_, args) =>
-        {
-            if (args.PropertyName is nameof(ViewModel.IsStatusError)
-                or nameof(ViewModel.IsWorking)
-                or nameof(ViewModel.IsStatusOpen)
-                or null
-                or "")
-            {
-                UpdateStatusSeverity();
-            }
-
-            if (args.PropertyName == nameof(ViewModel.Transcript)) SavedTranscriptFeed.Update(null, ViewModel.Transcript);
-            if (args.PropertyName == nameof(ViewModel.HasRecording)) RenderVideo();
-
-            if (args.PropertyName == nameof(ViewModel.IsPlaying))
-            {
-                // Drive the playhead once per rendered frame, only while audio plays.
-                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRenderingFrame;
-                if (ViewModel.IsPlaying) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRenderingFrame;
-            }
-
-            if (args.PropertyName is nameof(ViewModel.ShowNotesTab) or null or "")
-            {
-                SyncTabBar();
-            }
-        };
+        SummaryView.SaveMarkdown = ViewModel.SaveChecklist;
+        ViewModel.PropertyChanged += OnViewModelChanged;
         // A folder move or a delete changes what the shell rail's folder rows count. The rail
         // recomputes through the shared builder; this page never counts anything itself.
         ViewModel.LibraryChanged += OnLibraryChanged;
@@ -83,14 +44,16 @@ public sealed partial class MeetingDetailPage : Page
         ViewModel.MeetingRemoved += OnMeetingRemoved;
         ViewModel.RecordingStarted += OnRecordingStarted;
         App.ScreenRecording.Changed += OnScreenRecordingChanged;
+        App.Window.Activated += OnWindowActivated;
+        App.Window.Closed += OnWindowClosed;
         Loaded += (_, _) =>
         {
             RenderVideo();
-            ApplyResponsiveLayout(ActualWidth);
-            SyncTabBar();
+            ApplyLayout(ActualWidth, ActualHeight);
+            SyncTabs();
             UpdateStatusSeverity();
         };
-        SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
+        SizeChanged += (_, args) => ApplyLayout(args.NewSize.Width, args.NewSize.Height);
         Unloaded += (_, _) =>
         {
             Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRenderingFrame;
@@ -98,22 +61,47 @@ public sealed partial class MeetingDetailPage : Page
             ViewModel.MeetingRemoved -= OnMeetingRemoved;
             ViewModel.RecordingStarted -= OnRecordingStarted;
             App.ScreenRecording.Changed -= OnScreenRecordingChanged;
+            App.Window.Activated -= OnWindowActivated;
+            App.Window.Closed -= OnWindowClosed;
             StopVideo();
             ViewModel.Dispose();
         };
     }
 
-    public Visibility BoolToVisibility(bool value) =>
-        value ? Visibility.Visible : Visibility.Collapsed;
+    private static Visibility Shown(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
 
-    public Visibility InvertBoolToVisibility(bool value) =>
-        value ? Visibility.Collapsed : Visibility.Visible;
+    public static Visibility ShowsEmail(string? email, string displayName) =>
+        Shown(!string.IsNullOrEmpty(email) && email != displayName);
 
-    /// <summary>The same rule, reachable from a DataTemplate where <c>ViewModel</c> is not in scope.</summary>
-    public static Visibility StaticBoolToVisibility(bool value) =>
-        value ? Visibility.Visible : Visibility.Collapsed;
+    public static string RemoveLabel(string displayName) => $"Remove {displayName}";
 
-    private string _meetingId = "";
+    private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        switch (args.PropertyName)
+        {
+            case nameof(ViewModel.IsStatusError) or nameof(ViewModel.IsStatusOpen):
+                UpdateStatusSeverity();
+                break;
+            case nameof(ViewModel.HasRecording):
+                RenderVideo();
+                break;
+            case nameof(ViewModel.IsPlaying):
+                // Drive the playhead once per rendered frame, only while audio plays.
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRenderingFrame;
+                if (ViewModel.IsPlaying) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRenderingFrame;
+                break;
+            case nameof(ViewModel.SelectedTab):
+                SyncTabs();
+                Reader.ChangeView(null, 0, null, true);
+                break;
+            case nameof(ViewModel.ShowsCandidate):
+                SyncTabs();
+                break;
+            case nameof(ViewModel.IsEditing) when ViewModel.IsEditing:
+                DispatcherQueue.TryEnqueue(() => (ViewModel.IsEditingTranscript ? TranscriptEditor : (Control)SummaryEditor).Focus(FocusState.Programmatic));
+                break;
+        }
+    }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -125,15 +113,65 @@ public sealed partial class MeetingDetailPage : Page
         }
         _meetingId = e.Parameter as string ?? "";
         ViewModel.Load(_meetingId);
-        ShowPeople(MeetingParticipants.Load(App.Library.Profile.RootDirectory, _meetingId));
+        ShowPeople(ViewModel.Participants);
         MeetingChat.EmbeddedMeetingId = _meetingId;
-        MeetingChat.Visibility = ViewModel.HasMeeting && App.MeetingChat is not null ? Visibility.Visible : Visibility.Collapsed;
+        MeetingChat.Visibility = Shown(ViewModel.HasMeeting && App.MeetingChat is not null);
         _citationTarget = App.MeetingChatDocumentTarget is { } target && target.Citation.MeetingId == _meetingId ? target : null;
-        if (_citationTarget is not null) ViewModel.ShowNotesTab = !_citationTarget.ShowsTranscript;
         ShowCitationTarget();
         RenderVideo();
-        SyncTabBar();
+        SyncTabs();
         UpdateStatusSeverity();
+    }
+
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        if (_leaveWithoutSaving || ViewModel.SavePendingEdits()) return;
+        e.Cancel = true;
+        _leaveWithoutSaving = true;
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated) ViewModel.SavePendingEdits();
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args) => ViewModel.SavePendingEdits();
+
+    /// <summary>
+    /// macOS MeetingDetailView with appState.meetingChatDocumentTarget: the "Referenced passage" banner,
+    /// "Back to Chat", and the cited transcript message highlighted.
+    /// </summary>
+    private void ShowCitationTarget()
+    {
+        BackLabel.Text = _citationTarget is null ? "Back to Meetings" : "Back to Chat";
+        AutomationProperties.SetName(BackButton, _citationTarget is null ? "Back to meetings" : "Back to chat");
+        CitationBanner.Visibility = Shown(_citationTarget is not null);
+        if (_citationTarget is not { } target) return;
+        var citation = target.Citation;
+        CitationBannerTitle.Text = "Referenced passage · " + citation.Kind.Label();
+        CitationBannerExcerpt.Text = citation.Excerpt;
+        ViewModel.SelectedTab = citation.Kind switch
+        {
+            MeetingChatSourceKind.Transcript => MeetingDetailTab.Transcript,
+            MeetingChatSourceKind.ManualNotes => MeetingDetailTab.UserNotes,
+            _ => MeetingDetailTab.Summary
+        };
+        var texts = citation.Kind switch
+        {
+            MeetingChatSourceKind.Transcript => new[] { ViewModel.StoredTranscript, ViewModel.Transcript },
+            MeetingChatSourceKind.ManualNotes => [ViewModel.ManualNotes],
+            _ => [ViewModel.Summary]
+        };
+        var found = texts.Select(text => (Text: text, Range: target.Locate(text))).FirstOrDefault(item => item.Range is not null);
+        CitationBannerChanged.Visibility = Shown(found.Range is null);
+        if (found.Range is not { } range) return;
+        if (target.ShowsTranscript) SavedTranscript.Highlight(MeetingChatDocumentTarget.TranscriptMessageIndex(found.Text, range));
+        else if (ViewModel.SelectedTab == MeetingDetailTab.Summary)
+        {
+            SummaryView.HighlightedLine = MeetingNotesBlocks.LineOf(found.Text, range.Location);
+            SummaryView.ScrollToHighlight();
+        }
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)
@@ -144,9 +182,10 @@ public sealed partial class MeetingDetailPage : Page
     }
 
     private void OnRecordingStarted(object? sender, EventArgs e) => Frame.Navigate(typeof(MeetingRecordingPage));
-    private void RelatedMeeting_Click(object sender, RoutedEventArgs e)
+
+    private void OpenMeeting_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string id }) Frame.Navigate(typeof(MeetingDetailPage), id);
+        if (sender is Button { Tag: string { Length: > 0 } id }) Frame.Navigate(typeof(MeetingDetailPage), id);
     }
 
     private void OnLibraryChanged(object? sender, EventArgs e) =>
@@ -160,149 +199,131 @@ public sealed partial class MeetingDetailPage : Page
     private void Waveform_Seeked(object? sender, double fraction) =>
         ViewModel.SeekTo(fraction * ViewModel.PlaybackDurationSeconds);
 
+    private void Edit_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        ViewModel.ToggleEditingCommand.Execute(null);
+    }
+
+    private void Save_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        ViewModel.SavePendingEdits();
+    }
+
+    private void TitleEditor_GotFocus(object sender, RoutedEventArgs e) => TitleText.Visibility = Visibility.Collapsed;
+
+    private void TitleEditor_LostFocus(object sender, RoutedEventArgs e)
+    {
+        TitleText.Visibility = Visibility.Visible;
+        ViewModel.CommitTitle();
+    }
+
+    private void TitleEditor_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is not (global::Windows.System.VirtualKey.Enter or global::Windows.System.VirtualKey.Escape)) return;
+        e.Handled = true;
+        DetailTabBar.Focus(FocusState.Programmatic);
+    }
+
     private void DetailTabBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        ViewModel.ShowNotesTab = sender.SelectedItem == NotesTabItem;
+        if (sender.SelectedItem is { } item)
+            ViewModel.SelectedTab = item == SummaryTabItem ? MeetingDetailTab.Summary
+                : item == UserNotesTabItem ? MeetingDetailTab.UserNotes : MeetingDetailTab.Transcript;
     }
 
-    private void SyncTabBar()
+    private void CandidateBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        var desired = ViewModel.ShowNotesTab ? NotesTabItem : TranscriptTabItem;
-        if (DetailTabBar.SelectedItem != desired)
+        if (sender.SelectedItem is { } item && ViewModel.HasCandidate) ViewModel.ShowsCandidate = item == NewTranscriptItem;
+    }
+
+    private void SyncTabs()
+    {
+        var tab = ViewModel.SelectedTab switch
         {
-            DetailTabBar.SelectedItem = desired;
-        }
+            MeetingDetailTab.Summary => SummaryTabItem,
+            MeetingDetailTab.UserNotes => UserNotesTabItem,
+            _ => TranscriptTabItem
+        };
+        if (DetailTabBar.SelectedItem != tab) DetailTabBar.SelectedItem = tab;
+        var transcript = ViewModel.ShowsCandidate ? NewTranscriptItem : CurrentTranscriptItem;
+        if (CandidateBar.SelectedItem != transcript) CandidateBar.SelectedItem = transcript;
     }
 
-    private void UpdateStatusSeverity()
-    {
-        StatusBar.Severity = ViewModel.IsWorking
-            ? InfoBarSeverity.Informational
-            : ViewModel.IsStatusError
-                ? InfoBarSeverity.Error
-                : InfoBarSeverity.Success;
-    }
+    private void UpdateStatusSeverity() =>
+        StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Informational;
 
-    /// <summary>
-    /// Compact is the 720-wide window with the icon rail (~648 DIP of page). Action rows stack
-    /// instead of clipping. Medium follows the 1008 window; large is 1280 with the expanded rail.
-    /// The tier comes from <see cref="MuesliPageMetrics"/> rather than a private 760 threshold,
-    /// and the reading cap is the shared <c>MuesliPageContentMaxWidth</c> rather than a local 980
-    /// — the two things P1-04 froze.
-    /// </summary>
-    private void ApplyResponsiveLayout(double width)
+    private void ApplyLayout(double width, double height)
     {
-        if (width <= 0) return;
+        if (width <= 0 || height <= 0) return;
+        var page = MuesliPageMetrics.ContentPadding(width);
+        HeaderHost.Padding = new Thickness(page.Left, page.Top, page.Right, 0);
+        NoticeHost.Padding = new Thickness(page.Left, NoticeBottomPadding, page.Right, 0);
+        ReaderHost.Padding = new Thickness(page.Left, DocumentTopPadding, page.Right, page.Bottom);
+        EditorHost.Padding = new Thickness(page.Left, DocumentTopPadding, page.Right, 0);
 
         var compact = MuesliPageMetrics.IsCompact(width);
-        ContentStack.Padding = MuesliPageMetrics.ContentPadding(width);
-        ContentStack.MaxWidth = compact ? double.PositiveInfinity : ContentMaxWidth;
-        ContentStack.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        Grid.SetRow(TabWell, compact ? 1 : 0);
+        Grid.SetColumn(TabWell, compact ? 0 : 1);
+        var labels = Shown(width >= NarrowActionsWidth);
+        CopyText.Visibility = ExportText.Visibility = ResumeText.Visibility = labels;
 
-        HeaderCommands.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
-        HeaderCommands.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
-        ChromeActions.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
-        DetailTabWell.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
-        MoreActionsLabel.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-
-        if (compact)
-        {
-            Grid.SetRow(ChromeActions, 1);
-            Grid.SetColumn(ChromeActions, 0);
-            Grid.SetColumnSpan(ChromeActions, 2);
-            foreach (var button in new[] { SaveButton, CopyTranscriptButton, ExportButton, MoreActionsButton })
-            {
-                button.HorizontalAlignment = HorizontalAlignment.Stretch;
-            }
-
-            Grid.SetRow(SummaryTemplatePicker, 1);
-            Grid.SetColumn(SummaryTemplatePicker, 0);
-            Grid.SetColumnSpan(SummaryTemplatePicker, 2);
-            SummaryTemplatePicker.HorizontalAlignment = HorizontalAlignment.Stretch;
-            SummaryTemplatePicker.MaxWidth = double.PositiveInfinity;
-            Grid.SetRow(GenerateNotesButton, 1);
-            Grid.SetColumn(GenerateNotesButton, 2);
-            Grid.SetColumnSpan(GenerateNotesButton, 1);
-            GenerateNotesButton.HorizontalAlignment = HorizontalAlignment.Stretch;
-
-            Grid.SetRow(SaveTranscriptButton, 1);
-            Grid.SetColumn(SaveTranscriptButton, 0);
-            Grid.SetColumnSpan(SaveTranscriptButton, 1);
-            SaveTranscriptButton.HorizontalAlignment = HorizontalAlignment.Stretch;
-            Grid.SetRow(RetranscribeButton, 1);
-            Grid.SetColumn(RetranscribeButton, 1);
-            Grid.SetColumnSpan(RetranscribeButton, 2);
-            RetranscribeButton.HorizontalAlignment = HorizontalAlignment.Stretch;
-
-            Grid.SetRow(AliasSourceBox, 0);
-            Grid.SetColumn(AliasSourceBox, 0);
-            Grid.SetColumnSpan(AliasSourceBox, 3);
-            Grid.SetRow(AliasReplacementBox, 1);
-            Grid.SetColumn(AliasReplacementBox, 0);
-            Grid.SetColumnSpan(AliasReplacementBox, 2);
-            Grid.SetRow(AddAliasButton, 1);
-            Grid.SetColumn(AddAliasButton, 2);
-            Grid.SetColumnSpan(AddAliasButton, 1);
-
-            FolderPicker.HorizontalAlignment = HorizontalAlignment.Stretch;
-            FolderPicker.MaxWidth = double.PositiveInfinity;
-            CandidateActions.HorizontalAlignment = HorizontalAlignment.Stretch;
-        }
-        else
-        {
-            Grid.SetRow(ChromeActions, 0);
-            Grid.SetColumn(ChromeActions, 1);
-            Grid.SetColumnSpan(ChromeActions, 1);
-            foreach (var button in new[] { SaveButton, CopyTranscriptButton, ExportButton, MoreActionsButton })
-            {
-                button.HorizontalAlignment = HorizontalAlignment.Left;
-            }
-
-            Grid.SetRow(SummaryTemplatePicker, 0);
-            Grid.SetColumn(SummaryTemplatePicker, 1);
-            Grid.SetColumnSpan(SummaryTemplatePicker, 1);
-            SummaryTemplatePicker.HorizontalAlignment = HorizontalAlignment.Left;
-            SummaryTemplatePicker.MaxWidth = 260;
-            Grid.SetRow(GenerateNotesButton, 0);
-            Grid.SetColumn(GenerateNotesButton, 2);
-            Grid.SetColumnSpan(GenerateNotesButton, 1);
-            GenerateNotesButton.HorizontalAlignment = HorizontalAlignment.Left;
-
-            Grid.SetRow(SaveTranscriptButton, 0);
-            Grid.SetColumn(SaveTranscriptButton, 1);
-            Grid.SetColumnSpan(SaveTranscriptButton, 1);
-            SaveTranscriptButton.HorizontalAlignment = HorizontalAlignment.Left;
-            Grid.SetRow(RetranscribeButton, 0);
-            Grid.SetColumn(RetranscribeButton, 2);
-            Grid.SetColumnSpan(RetranscribeButton, 1);
-            RetranscribeButton.HorizontalAlignment = HorizontalAlignment.Left;
-
-            Grid.SetRow(AliasSourceBox, 0);
-            Grid.SetColumn(AliasSourceBox, 0);
-            Grid.SetColumnSpan(AliasSourceBox, 1);
-            Grid.SetRow(AliasReplacementBox, 0);
-            Grid.SetColumn(AliasReplacementBox, 1);
-            Grid.SetColumnSpan(AliasReplacementBox, 1);
-            Grid.SetRow(AddAliasButton, 0);
-            Grid.SetColumn(AddAliasButton, 2);
-            Grid.SetColumnSpan(AddAliasButton, 1);
-
-            FolderPicker.HorizontalAlignment = HorizontalAlignment.Left;
-            FolderPicker.MaxWidth = 280;
-            CandidateActions.HorizontalAlignment = HorizontalAlignment.Right;
-        }
+        var slot = height < ShortPageHeight ? DocumentPlayerSlot : HeaderPlayerSlot;
+        if (AudioHost.Parent == slot) return;
+        ((Grid)AudioHost.Parent).Children.Remove(AudioHost);
+        slot.Children.Add(AudioHost);
+        AudioHost.Margin = slot == HeaderPlayerSlot ? new Thickness(0, 10, 0, 0) : new Thickness(0, 0, 0, DocumentTopPadding);
     }
 
-    /// <summary>The shared reading-width cap; the literal is only the fallback if the key is gone.</summary>
-    private static double ContentMaxWidth =>
-        Application.Current.Resources["MuesliPageContentMaxWidth"] is double value ? value : 1040;
+    private void Folder_Click(object sender, RoutedEventArgs e) =>
+        MeetingFolderMenu.Show(FolderButton, ViewModel.FolderId, false, ViewModel.MoveToFolder, ViewModel.CreateFolderAndMove);
 
-    public static Visibility EmailVisibility(string? email, string displayName) =>
-        BoolToVisibilityStatic(!string.IsNullOrEmpty(email) && email != displayName);
+    private void MoreActionsMenu_Opening(object? sender, object e) => FillTemplates(TemplateMenu.Items);
 
-    public static string RemoveLabel(string displayName) => $"Remove {displayName}";
+    private void InvitationTemplateMenu_Opening(object? sender, object e)
+    {
+        if (sender is MenuFlyout menu) FillTemplates(menu.Items);
+    }
 
-    private static Visibility BoolToVisibilityStatic(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+    private void FillTemplates(IList<MenuFlyoutItemBase> items)
+    {
+        items.Clear();
+        foreach (var name in ViewModel.BuiltInTemplates) items.Add(TemplateItem(name));
+        if (ViewModel.CustomTemplates.Count > 0) items.Add(new MenuFlyoutSeparator());
+        foreach (var name in ViewModel.CustomTemplates) items.Add(TemplateItem(name));
+        items.Add(new MenuFlyoutSeparator());
+        var manage = new MenuFlyoutItem { Text = "Manage Templates…" };
+        manage.Click += (_, _) => Frame.Navigate(typeof(MeetingTemplatesPage));
+        items.Add(manage);
+    }
+
+    private RadioMenuFlyoutItem TemplateItem(string name)
+    {
+        var item = new RadioMenuFlyoutItem
+        {
+            Text = name, GroupName = "MeetingTemplate", IsChecked = name == ViewModel.SelectedTemplate, IsEnabled = ViewModel.CanGenerateSummary
+        };
+        item.Click += (_, _) => ViewModel.ChooseTemplate(name);
+        return item;
+    }
+
+    private async void Transcript_RenameRequested(object? sender, SpeakerRenameRequest request)
+    {
+        if (await ViewModel.DescribeSpeakerAsync(request.SourceSpeaker) is not { } rename || !request.Anchor.IsLoaded) return;
+        var panel = new SpeakerRenamePanel(rename);
+        var flyout = new Flyout { Content = panel, Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        panel.Cancelled += (_, _) => flyout.Hide();
+        panel.Reverted += (_, _) => { if (ViewModel.RevertSpeaker(request.SourceSpeaker)) flyout.Hide(); };
+        panel.Applied += (_, choice) =>
+        {
+            if (!ViewModel.RenameSpeaker(request.SourceSpeaker, choice.Name)) return;
+            flyout.Hide();
+            if (choice.AddToPeople)
+                UpdatePeople(() => MeetingParticipants.Add(App.Library.Profile.RootDirectory, _meetingId, choice.Name, choice.Email));
+        };
+        flyout.ShowAt(request.Anchor);
+    }
 
     /// <summary>macOS MeetingParticipantsView label, count, and popover list.</summary>
     private void ShowPeople(IReadOnlyList<MeetingParticipant> people)
@@ -310,13 +331,14 @@ public sealed partial class MeetingDetailPage : Page
         var description = people.Count == 1 ? "1 person" : $"{people.Count} people";
         PeopleLabel.Text = people.Count == 0 ? "Add people" : people[0].DisplayName;
         PeopleMore.Text = $"+{people.Count - 1}";
-        PeopleMore.Visibility = BoolToVisibilityStatic(people.Count > 1);
+        PeopleMore.Visibility = Shown(people.Count > 1);
         var help = people.Count == 0 ? "Add people to this meeting" : $"Show {description}";
         ToolTipService.SetToolTip(PeopleButton, help);
         AutomationProperties.SetName(PeopleButton, people.Count == 0 ? help : $"{description} in this meeting");
         PeopleCount.Text = people.Count == 0 ? "" : description;
-        PeopleEmpty.Visibility = BoolToVisibilityStatic(people.Count == 0);
+        PeopleEmpty.Visibility = Shown(people.Count == 0);
         PeopleList.ItemsSource = people;
+        _ = ViewModel.LoadSharedMeetingsAsync();
     }
 
     private void AddPerson_Click(object sender, RoutedEventArgs e)
@@ -371,7 +393,6 @@ public sealed partial class MeetingDetailPage : Page
 
     private void OnScreenRecordingChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(RenderVideo);
 
-
     private string _videoMode = "Video";
     private string? _selectedClipId;
     private string _renderedVideo = "";
@@ -395,11 +416,11 @@ public sealed partial class MeetingDetailPage : Page
         if (clips.Count == 0) return;
         if (hasAudio)
         {
-            var media = new Microsoft.UI.Xaml.Controls.SelectorBar();
+            var media = new SelectorBar();
             foreach (var mode in new[] { "Video", "Audio" })
                 media.Items.Add(new SelectorBarItem { Text = mode, IsSelected = mode == _videoMode });
             media.SelectionChanged += (bar, _) => { _videoMode = bar.SelectedItem?.Text ?? "Video"; RenderVideo(); };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(media, "Media");
+            AutomationProperties.SetName(media, "Media");
             VideoPanel.Children.Add(media);
         }
         if (!showVideo || selected is null) return;
@@ -410,12 +431,12 @@ public sealed partial class MeetingDetailPage : Page
                 parts.Items.Add(new ComboBoxItem { Content = $"Part {index + 1} · {clips[index].CapturedAt.ToLocalTime():t}", Tag = clips[index].Id });
             parts.SelectedIndex = clips.ToList().FindIndex(clip => clip.Id == selected.Id);
             parts.SelectionChanged += (_, _) => { _selectedClipId = (parts.SelectedItem as ComboBoxItem)?.Tag as string; RenderVideo(); };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parts, "Recording");
+            AutomationProperties.SetName(parts, "Recording");
             VideoPanel.Children.Add(parts);
         }
         if (App.ScreenRecording.MediaPath(selected) is not { } path)
         {
-            VideoPanel.Children.Add(new TextBlock { Text = "Screen recording unavailable", Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MuesliTextSecondaryBrush"] });
+            VideoPanel.Children.Add(new TextBlock { Text = "Screen recording unavailable", Foreground = Themes.ThemeBrushes.Get("MuesliTextSecondaryBrush") });
             return;
         }
         _videoPlayer = new MediaPlayerElement
@@ -423,7 +444,7 @@ public sealed partial class MeetingDetailPage : Page
             AreTransportControlsEnabled = true, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform, MinHeight = 220, MaxHeight = 400,
             Source = global::Windows.Media.Core.MediaSource.CreateFromUri(new Uri(path))
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_videoPlayer, "MeetingVideoPlayer");
+        AutomationProperties.SetAutomationId(_videoPlayer, "MeetingVideoPlayer");
         VideoPanel.Children.Add(_videoPlayer);
     }
 

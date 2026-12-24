@@ -75,6 +75,20 @@ public static class MeetingTranscriptTimeline
         return last.StartOffsetMs + last.DurationMs + (remaining - consumed);
     }
 
+    public static long ToTrackMs(long meetingMs, IReadOnlyList<MeetingTrackPart> parts)
+    {
+        var position = Math.Max(0, meetingMs);
+        if (parts.Count == 0) return position;
+        long consumed = 0;
+        foreach (var part in parts)
+        {
+            if (position < part.StartOffsetMs) return consumed;
+            if (position < part.StartOffsetMs + part.DurationMs) return consumed + (position - part.StartOffsetMs);
+            consumed += part.DurationMs;
+        }
+        return consumed;
+    }
+
     public static List<TranscriptSegment> Normalize(
         IEnumerable<TranscriptSegment>? segments,
         IReadOnlyList<MeetingTrackPart> parts)

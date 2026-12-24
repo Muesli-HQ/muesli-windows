@@ -15,7 +15,8 @@ public sealed record DictionarySuggestion(string Observed, string Replacement)
     public int OccurrenceCount { get; init; } = 1;
 
     [JsonIgnore] public string Display => $"{Observed} → {Replacement}";
-    [JsonIgnore] public string Key => KeyFor(Observed, Replacement);
+    [JsonIgnore] public string Key => $"{Normalize(Observed)}->{DictionaryExchangeService.VocabularyKey((Replacement ?? "").Trim())}";
+    [JsonIgnore] public string DismissalKey => KeyFor(Observed, Replacement);
     [JsonIgnore] public string AppName => AppContext.Split('|')[0].Trim();
     /// <summary>macOS row detail: "Seen 2x | Notepad".</summary>
     [JsonIgnore] public string Detail => AppName.Length == 0 ? $"Seen {OccurrenceCount}x" : $"Seen {OccurrenceCount}x | {AppName}";

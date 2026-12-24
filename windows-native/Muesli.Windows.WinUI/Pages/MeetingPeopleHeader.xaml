@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Pages.MeetingPeopleHeader"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:vm="using:Muesli.Windows.WinUI.ViewModels"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    IsTabStop="False"
+    mc:Ignorable="d">
+    <StackPanel Spacing="8">
+        <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.ShowsDirectory, Mode=OneWay}">
+            <Border Background="{ThemeResource MuesliSurfacePrimaryBrush}"
+                    BorderBrush="{ThemeResource MuesliBorderBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="10,0">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <FontIcon Glyph="&#xE721;" FontSize="13" Foreground="{ThemeResource MuesliTextTertiaryBrush}" VerticalAlignment="Center" />
+                    <TextBox Grid.Column="1"
+                             Text="{x:Bind ViewModel.Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="Search people…"
+                             Style="{StaticResource MuesliSearchTextBoxStyle}"
+                             AutomationProperties.Name="Search people"
+                             AutomationProperties.AutomationId="PeopleSearchBox" />
+                </Grid>
+            </Border>
+
+            <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.HasDuplicates, Mode=OneWay}" AutomationProperties.AutomationId="PossibleDuplicatePeople">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE716;" FontSize="14" Foreground="{ThemeResource MuesliWarningTextBrush}" />
+                    <TextBlock Text="Possible duplicates" Style="{StaticResource MuesliHeadlineStyle}" Foreground="{ThemeResource MuesliWarningTextBrush}" />
+                </StackPanel>
+                <ItemsControl ItemsSource="{x:Bind ViewModel.Duplicates, Mode=OneWay}" IsTabStop="False">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Spacing="8" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:DuplicatePeopleListItem">
+                            <Grid>
+                                <Border Background="{ThemeResource MuesliBackgroundRaisedBrush}" CornerRadius="10" />
+                                <Border Background="{ThemeResource MuesliWarningTextBrush}" CornerRadius="10" Opacity="0.1" />
+                                <Border BorderBrush="{ThemeResource MuesliWarningTextBrush}" BorderThickness="1" CornerRadius="10" Opacity="0.35" />
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="16,12">
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Names}" Style="{StaticResource MuesliBodyStyle}" TextWrapping="Wrap" />
+                                        <TextBlock Text="{x:Bind Evidence}" Style="{StaticResource MuesliCaptionStyle}" Foreground="{ThemeResource MuesliWarningTextBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Style="{StaticResource MuesliSecondaryButtonStyle}" Content="Review" VerticalAlignment="Center"
+                                            Tag="{x:Bind}" Click="Review_Click"
+                                            AutomationProperties.Name="{x:Bind ReviewLabel}" AutomationProperties.AutomationId="ReviewDuplicatePeopleButton" />
+                                </Grid>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <Expander Header="Merged people"
+                      Visibility="{x:Bind ViewModel.HasMerges, Mode=OneWay}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                      AutomationProperties.AutomationId="MergedPeopleExpander">
+                <ItemsControl ItemsSource="{x:Bind ViewModel.Merges, Mode=OneWay}" IsTabStop="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:MergedPeopleListItem">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="0,4">
+                                <TextBlock Text="{x:Bind Names}" Style="{StaticResource MuesliBodyStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <Button Grid.Column="1" Style="{StaticResource MuesliGhostButtonStyle}" Content="Undo"
+                                        Tag="{x:Bind}" Click="UndoMerge_Click"
+                                        AutomationProperties.Name="{x:Bind UndoLabel}" AutomationProperties.AutomationId="UndoMergePeopleButton" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Expander>
+        </StackPanel>
+
+        <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.ShowsPerson, Mode=OneWay}">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <Button Style="{StaticResource MuesliGhostButtonStyle}" Margin="-8,0,0,0"
+                        Command="{x:Bind ViewModel.CloseCommand}"
+                        AutomationProperties.Name="Back to people" AutomationProperties.AutomationId="BackToPeopleButton">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE76B;" FontSize="10" />
+                        <TextBlock Text="People" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="2" Style="{StaticResource MuesliDestructiveButtonStyle}"
+                        Command="{x:Bind ViewModel.DeleteCommand}" CommandParameter="{x:Bind ViewModel.Selected, Mode=OneWay}"
+                        AutomationProperties.Name="Delete person" AutomationProperties.AutomationId="DeleteSelectedPersonButton">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                        <TextBlock Text="Delete" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+            <StackPanel Spacing="2">
+                <TextBlock Text="{x:Bind ViewModel.SelectedName, Mode=OneWay}" Style="{StaticResource MuesliTitle2Style}" TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="SelectedPersonName" />
+                <TextBlock Text="{x:Bind ViewModel.SelectedEmails, Mode=OneWay}" Style="{StaticResource MuesliBodyStyle}"
+                           Visibility="{x:Bind ViewModel.HasSelectedEmails, Mode=OneWay}"
+                           Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock Text="{x:Bind ViewModel.Error, Mode=OneWay}"
+                   Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                   Style="{StaticResource MuesliCaptionStyle}" Foreground="{ThemeResource MuesliDestructiveTextBrush}"
+                   TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Assertive" />
+    </StackPanel>
+</UserControl>

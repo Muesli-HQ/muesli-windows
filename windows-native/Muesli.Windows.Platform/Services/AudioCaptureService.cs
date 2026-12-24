@@ -396,7 +396,7 @@ public sealed class AudioCaptureService : IDisposable
         CaptureSession? createdSession = null;
         try
         {
-            var writer = new WaveFileWriter(path, capture.WaveFormat);
+            var writer = new CaptureWaveFile(path, capture.WaveFormat, exception => ReportCaptureFault(exception, endsCapture: false));
             var writerMs = stepTimer.ElapsedMilliseconds - clientMs;
             // Each endpoint property read is a property-store round trip; read them once.
             var deviceId = knownDeviceId ?? device.ID;
@@ -408,9 +408,7 @@ public sealed class AudioCaptureService : IDisposable
                 deviceId,
                 deviceName,
                 AccumulateLevels,
-                exception => CaptureFaulted?.Invoke(
-                    this,
-                    new CaptureFaultedEventArgs(MeetingAudioChannel.Microphone, exception)));
+                exception => ReportCaptureFault(exception, endsCapture: true));
             _segments.Add(new CaptureSegment(path, deviceId, deviceName));
             _session = createdSession;
             var beforeStartMs = stepTimer.ElapsedMilliseconds;
@@ -433,6 +431,63 @@ public sealed class AudioCaptureService : IDisposable
             _segments.RemoveAll(segment => segment.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
             CapturedAudio.TryDelete(path);
             throw;
+        }
+    }
+
+    private void ReportCaptureFault(Exception exception, bool endsCapture) =>
+        CaptureFaulted?.Invoke(this, new CaptureFaultedEventArgs(MeetingAudioChannel.Microphone, exception, endsCapture));
+
+    public async Task<bool> RestartIfEndedAsync()
+    {
+        await _operationGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _segments.Count == 0) return false;
+            if (_session is { HasEnded: false }) return true;
+            if (Interlocked.Exchange(ref _session, null) is { } ended)
+            {
+                await ended.StopAndDisposeAsync().ConfigureAwait(false);
+                _droppedBuffers += ended.DroppedBuffers;
+            }
+
+            var previousName = _segments[^1].DeviceName;
+            if (TryStartSegment(() => PickDevice(_preferredDeviceName)))
+            {
+                _usingFallback = false;
+            }
+            else if (!IsSystemDefault(_preferredDeviceName) && TryStartSegment(PickDefaultCaptureDevice))
+            {
+                _usingFallback = true;
+            }
+            else
+            {
+                return false;
+            }
+
+            RaiseRouteChanged(new AudioRouteChangedEventArgs(
+                _usingFallback ? AudioRouteChangeKind.Fallback : AudioRouteChangeKind.Recovered,
+                previousName,
+                _session?.DeviceName ?? SystemDefaultMicrophone,
+                "The microphone stopped unexpectedly. Recording continued in a new segment."));
+            return true;
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
+    private bool TryStartSegment(Func<MMDevice> pick)
+    {
+        try
+        {
+            StartSegment(pick());
+            return true;
+        }
+        catch (Exception exception)
+        {
+            ReportCaptureFault(exception, endsCapture: false);
+            return false;
         }
     }
 
@@ -690,16 +745,16 @@ public sealed class AudioCaptureService : IDisposable
 
     private sealed class CaptureSession
     {
-        private readonly object _writerGate = new();
         private readonly Action<byte[], int, WaveFormat?> _accumulateLevels;
         private readonly Action<Exception> _captureFaulted;
         private readonly CaptureBufferPump _pump;
-        private WaveFileWriter? _writer;
+        private readonly CaptureWaveFile _writer;
         private int _stopped;
+        private volatile bool _ended;
 
         public CaptureSession(
             WasapiCapture capture,
-            WaveFileWriter writer,
+            CaptureWaveFile writer,
             string path,
             string deviceId,
             string deviceName,
@@ -724,27 +779,26 @@ public sealed class AudioCaptureService : IDisposable
         public string DeviceId { get; }
         public string DeviceName { get; }
         public long DroppedBuffers => _pump.Dropped;
+        public bool HasEnded => _ended;
 
         private void OnDataAvailable(object? sender, WaveInEventArgs args) => _pump.Offer(args.Buffer, args.BytesRecorded);
 
         private void Consume(byte[] buffer, int count)
         {
-            lock (_writerGate)
-            {
-                _writer?.Write(buffer, 0, count);
-            }
+            _writer.Write(buffer, count);
             _accumulateLevels(buffer, count, Capture.WaveFormat);
         }
 
         private void OnRecordingStopped(object? sender, StoppedEventArgs args)
         {
             if (Volatile.Read(ref _stopped) != 0) return;
+            _ended = true;
             // The device stopped on its own: finish the file with every accepted buffer before repair reads it.
             var exception = args.Exception ?? new InvalidOperationException("Microphone capture stopped unexpectedly.");
             _ = Task.Run(async () =>
             {
                 await _pump.DrainAsync().ConfigureAwait(false);
-                DisposeWriter();
+                _writer.Dispose();
                 _captureFaulted(exception);
             });
         }
@@ -778,19 +832,11 @@ public sealed class AudioCaptureService : IDisposable
                 Capture.RecordingStopped -= OnRecordingStopped;
                 if (drain) await _pump.DrainAsync().ConfigureAwait(false);
                 else _pump.Discard();
-                DisposeWriter();
+                _writer.Dispose();
                 _ = Task.Run(() => ContainEngineCallAsync(() => { Capture.Dispose(); return Task.CompletedTask; }));
             }
         }
 
-        private void DisposeWriter()
-        {
-            lock (_writerGate)
-            {
-                _writer?.Dispose();
-                _writer = null;
-            }
-        }
     }
 
     /// <summary>NAudio delivers a final packet after StopRecording returns; wait (bounded) for its capture thread to end.</summary>
@@ -914,10 +960,12 @@ public sealed class AudioRouteChangedEventArgs(
 
 public sealed class CaptureFaultedEventArgs(
     MeetingAudioChannel channel,
-    Exception exception) : EventArgs
+    Exception exception,
+    bool endsCapture = true) : EventArgs
 {
     public MeetingAudioChannel Channel { get; } = channel;
     public Exception Exception { get; } = exception;
+    public bool EndsCapture { get; } = endsCapture;
 }
 
 public sealed class AudioDeviceUnavailableException(string deviceName)

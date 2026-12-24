@@ -14,6 +14,8 @@ public interface IMeetingRepository
 
     IReadOnlyList<MeetingRecord> List(MeetingQuery query);
 
+    IReadOnlyList<MeetingDetail> ListAllDetails(HistorySort sort);
+
     int Count();
 
     /// <summary>Writes the meeting head row, leaving notes, transcripts and aliases untouched.</summary>
@@ -52,6 +54,8 @@ public interface IMeetingRepository
 
     /// <summary>Follow-ups that point back at this meeting as the one that resolved them.</summary>
     IReadOnlyList<FollowUpRecord> ListFollowUpsLinkedTo(string meetingId);
+
+    IReadOnlyList<(string MeetingId, string LinkedMeetingId)> ListFollowUpLinks(string idPrefix);
 
     bool DeleteFollowUp(string id);
 }

@@ -274,7 +274,7 @@ public static class MeetingSummaryService
     public static bool IsModelProvider(string? provider) =>
         (provider ?? "").Trim().ToLowerInvariant() is "openai" or "openrouter" or "ollama" or "lmstudio" or "custom"
             or SummaryProviderDisclosure.ChatGpt or SummaryProviderDisclosure.ClaudeCode
-            or SummaryProviderDisclosure.Anthropic;
+            or SummaryProviderDisclosure.Anthropic or SummaryProviderDisclosure.Gemini;
 
     private static readonly HttpClient ChatGptHttp = new() { Timeout = TimeSpan.FromSeconds(180) };
 
@@ -301,6 +301,16 @@ public static class MeetingSummaryService
             httpClient, apiKey, settings.AnthropicModel, systemPrompt, userPrompt,
             briefTask: settings.MeetingSummaryPromptOverride.StartsWith(TitlePromptPrefix, StringComparison.Ordinal),
             cancellationToken);
+    }
+
+    private static Task<string> SummarizeWithGeminiAsync(
+        string systemPrompt, string userPrompt, MuesliSettings settings, HttpClient httpClient,
+        CancellationToken cancellationToken, int? outputLimit)
+    {
+        var apiKey = GeminiTextClient.ResolveApiKey(settings);
+        return apiKey.Length == 0
+            ? throw new SummaryProviderException("missing-key")
+            : GeminiTextClient.RespondAsync(httpClient, apiKey, settings.GeminiModel, systemPrompt, userPrompt, outputLimit, cancellationToken);
     }
 
     // A title is a short side request; the notes themselves get the full budget.
@@ -338,6 +348,7 @@ public static class MeetingSummaryService
     {
         SummaryProviderDisclosure.ChatGpt => SummarizeWithChatGptAsync(systemPrompt, userPrompt, settings, httpClient, cancellationToken),
         SummaryProviderDisclosure.Anthropic => SummarizeWithAnthropicAsync(systemPrompt, userPrompt, settings, httpClient ?? AnthropicHttp, cancellationToken),
+        SummaryProviderDisclosure.Gemini => SummarizeWithGeminiAsync(systemPrompt, userPrompt, settings, httpClient ?? AnthropicHttp, cancellationToken, outputLimit),
         SummaryProviderDisclosure.ClaudeCode => ClaudeCodeSummarizer.RunAsync(
             systemPrompt, userPrompt, settings.ClaudeCodeModel, settings.ClaudeCodeExecutablePath, ClaudeCodeRunTimeout(settings), cancellationToken),
         "openai" => SummarizeWithOpenAIAsync(systemPrompt, userPrompt, settings, httpClient ?? Http, cancellationToken, outputLimit),
@@ -409,7 +420,7 @@ public static class MeetingSummaryService
             throw new SummaryProviderException("missing-key");
         }
 
-        var model = string.IsNullOrWhiteSpace(settings.OpenAIModel) ? "gpt-5.4-mini" : settings.OpenAIModel;
+        var model = string.IsNullOrWhiteSpace(settings.OpenAIModel) ? SummaryModelPreset.OpenAIModels[0].Id : settings.OpenAIModel;
         // macOS: reasoning follows the shared summary thinking setting and the model's supported levels.
         var effort = ReasoningEffortPolicy.Resolved(model, settings.MeetingSummaryReasoningEffort);
         var body = new
@@ -472,13 +483,14 @@ public static class MeetingSummaryService
         CancellationToken cancellationToken,
         string? model = null,
         string? preferredEffort = null,
-        Func<string, Task>? onReasoningSummary = null)
+        Func<string, Task>? onReasoningSummary = null,
+        Func<CancellationToken, Task<(string Token, string AccountId)>>? signInSource = null)
     {
         httpClient ??= Http;
         model ??= Muesli.Windows.ComputerUse.ResponsesPlanner.DefaultModel;
         // Quill passes no summary preference and keeps the low effort it always used.
         var effort = preferredEffort is null ? "low" : ReasoningEffortPolicy.Resolved(model, preferredEffort);
-        if (ChatGptCredentials is not { } credentials) throw new SummaryProviderException("not-signed-in");
+        if ((signInSource ?? ChatGptCredentials) is not { } credentials) throw new SummaryProviderException("not-signed-in");
         (string Token, string AccountId) signIn;
         try { signIn = await credentials(cancellationToken); }
         catch (Exception exception) when (exception is not OperationCanceledException) { throw new SummaryProviderException("not-signed-in"); }
@@ -508,6 +520,21 @@ public static class MeetingSummaryService
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         var text = await ReadResponsesStreamTextAsync(stream, cancellationToken, onReasoningSummary);
         return string.IsNullOrWhiteSpace(text) ? throw new SummaryProviderException("empty-response") : text.Trim();
+    }
+
+    public static bool IsChatGptSignedIn(bool computerUseSignedIn) =>
+        ChatGptAuthManager.Shared?.IsSignedIn == true || computerUseSignedIn;
+
+    internal static async Task<(string Token, string AccountId)> NotesSignInAsync(CancellationToken cancellationToken)
+    {
+        if (ChatGptAuthManager.Shared is { IsSignedIn: true } notes)
+        {
+            var credential = await notes.GetValidCredentialAsync(cancellationToken);
+            return (credential.AccessToken, credential.AccountId);
+        }
+        return ChatGptCredentials is { } computerUse
+            ? await computerUse(cancellationToken)
+            : throw new SummaryProviderException("not-signed-in");
     }
 
     /// <summary>Concatenates a Responses event stream's output text.</summary>

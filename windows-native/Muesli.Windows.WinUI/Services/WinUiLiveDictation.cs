@@ -1,6 +1,3 @@
-using System.Diagnostics;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Muesli.Windows.Core.Services;
 using Muesli.Windows.Services;
 
@@ -141,7 +138,7 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
     }
 
     /// <summary>Reuses the streamed transcript; an incomplete stream is preserved for recovery, never re-run.</summary>
-    public async Task<TranscriptionResult> TranscribeAsync(string wavPath, string recoveryDirectory, CancellationToken cancellationToken)
+    public async Task<TranscriptionResult> TranscribeAsync(string wavPath, CancellationToken cancellationToken)
     {
         try
         {
@@ -153,12 +150,11 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
                 decision => log($"buffered_finalizer {decision}"),
                 cancellationToken: cancellationToken);
         }
-        catch (BufferedDictationFinalizer.IncompleteStream incomplete)
+        catch (BufferedDictationFinalizer.IncompleteStream)
         {
             // Do not replace the safe visible prefix with an incomplete hypothesis.
             Target?.Cancel();
-            throw new LiveDictationRecoveryException(
-                BufferedDictationRecovery.Preserve(wavPath, incomplete.PartialText, recoveryDirectory), incomplete);
+            throw;
         }
     }
 
@@ -179,35 +175,4 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
         Target?.Cancel();
         Audio.Detach();
     }
-
-    /// <summary>macOS "Live transcription could not finish" alert.</summary>
-    public static void ShowRecovery(BufferedDictationRecovery.Outcome outcome) => App.UiDispatcher.TryEnqueue(async () =>
-    {
-        if (App.Window is MainWindow window) window.ShowDashboard();
-        if (App.Window.Content is not FrameworkElement owner) return;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = owner.XamlRoot,
-            Title = "Live transcription could not finish",
-            Content = new TextBlock { Text = outcome.Message, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
-            PrimaryButtonText = "Show Recording",
-            CloseButtonText = "OK",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        try
-        {
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{outcome.ShowPath}\"") { UseShellExecute = true });
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or System.Runtime.InteropServices.COMException)
-        {
-            // Another dialog is open; the outcome is in the log and the files are on disk.
-        }
-    });
-}
-
-internal sealed class LiveDictationRecoveryException(BufferedDictationRecovery.Outcome outcome, Exception inner)
-    : Exception(inner.Message, inner)
-{
-    public BufferedDictationRecovery.Outcome Outcome { get; } = outcome;
 }

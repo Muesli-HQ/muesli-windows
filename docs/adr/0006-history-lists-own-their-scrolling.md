@@ -23,7 +23,6 @@ the library and rebuilt all the rows.
 - Dictation text is still saved before it is pasted. The save takes 0 to 2 ms after the first one,
   and a crash during the paste must not lose the words.
 
-## Not done
+## Later
 
-Meetings still builds every row. It is fast with a few meetings and would need the same change for
-hundreds.
+Meetings follows the same rule since 0009.

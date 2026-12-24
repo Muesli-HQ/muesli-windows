@@ -15,6 +15,9 @@ public partial class InsightsPageViewModel(
 {
     private InsightsShareCardData _shareData = new("12 months", 0, 0, 0, 0, 0, 0, 0);
     private string? _previewFile;
+    private InsightsSource? _source;
+    private InsightsSnapshot? _snapshot;
+    private int _request;
     [ObservableProperty] public partial int RangeIndex { get; set; } = 1;
     [ObservableProperty] public partial int ActivityModeIndex { get; set; }
     [ObservableProperty] public partial string TotalWords { get; private set; } = "0";
@@ -74,6 +77,7 @@ public partial class InsightsPageViewModel(
     [ObservableProperty] public partial bool IsStatusOpen { get; set; }
     [ObservableProperty] public partial bool IsStatusError { get; private set; }
     [ObservableProperty] public partial bool IsLoading { get; private set; }
+    [ObservableProperty] public partial bool IsUpdating { get; private set; }
     [ObservableProperty] public partial bool HasData { get; private set; }
     [ObservableProperty] public partial bool HasLoadError { get; private set; }
 
@@ -88,10 +92,10 @@ public partial class InsightsPageViewModel(
     partial void OnHasLoadErrorChanged(bool value) => OnPropertyChanged(nameof(IsEmpty));
     partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(IsEmpty));
 
-    public void Load() => Reload();
+    public void Load() => _ = ReloadAsync(readLibrary: true);
 
     [RelayCommand]
-    private void Refresh() => Reload();
+    private Task RefreshAsync() => ReloadAsync(readLibrary: true);
 
     [RelayCommand]
     private void PreviewShare()
@@ -157,7 +161,7 @@ public partial class InsightsPageViewModel(
         catch (Exception exception) { ShowStatus($"Could not open Windows sharing: {exception.Message}", true); }
     }
 
-    partial void OnRangeIndexChanged(int value) => Reload();
+    partial void OnRangeIndexChanged(int value) => _ = ReloadAsync(readLibrary: false);
 
     private void BuildCotypist(InsightsRange range)
     {
@@ -172,28 +176,65 @@ public partial class InsightsPageViewModel(
         var rangeDays = range switch { InsightsRange.ThirtyDays => 30, InsightsRange.NinetyDays => 90, InsightsRange.TwelveMonths => 365, _ => int.MaxValue };
         CotypistRateLabel = rangeDays > totals.RateDays ? $"Taken, last {totals.RateDays} days" : "Of suggestions shown";
     }
-    partial void OnActivityModeIndexChanged(int value) => Reload();
+    partial void OnActivityModeIndexChanged(int value) => ShowActivity();
 
-    private void Reload()
+    private sealed record InsightsSource(IReadOnlyList<PersistedDictation> Dictations, InsightsLibrary Library);
+
+    private InsightsRange Range => RangeIndex switch
     {
-        IsLoading = true;
+        0 => InsightsRange.ThirtyDays,
+        1 => InsightsRange.NinetyDays,
+        2 => InsightsRange.TwelveMonths,
+        _ => InsightsRange.AllTime
+    };
+
+    private InsightsSource ReadSource()
+    {
+        var dictations = library.History.LoadDictations();
+        var meetings = library.History.LoadMeetings();
+        return new InsightsSource(dictations, new InsightsLibrary(
+            dictations.Select(item => (item.Timestamp.ToLocalTime(), item.Text, item.DurationMs)),
+            meetings.Select(item => (item.CreatedAt.ToLocalTime(), item.Transcript))));
+    }
+
+    private async Task ReloadAsync(bool readLibrary)
+    {
+        var request = ++_request;
+        var range = Range;
+        IsLoading = !HasData;
+        IsUpdating = true;
         HasLoadError = false;
-        OnPropertyChanged(nameof(IsEmpty));
         try
         {
-            var source = library.ReadSnapshot();
-            var range = RangeIndex switch
+            var known = readLibrary ? null : _source;
+            var (source, snapshot) = await Task.Run(() =>
             {
-                0 => InsightsRange.ThirtyDays,
-                1 => InsightsRange.NinetyDays,
-                2 => InsightsRange.TwelveMonths,
-                _ => InsightsRange.AllTime
-            };
-            var snapshot = InsightsWordAnalyzer.Build(
-                source.Dictations.Select(item => (item.Timestamp, item.Text, item.DurationMs)),
-                source.Meetings.Select(item => (item.CreatedAt, item.Transcript)),
-                range,
-                DateTime.Now);
+                var read = known ?? ReadSource();
+                return (read, read.Library.Snapshot(range, DateTime.Now));
+            });
+            if (request != _request) return;
+            _source = source;
+            Show(source, snapshot, range);
+        }
+        catch (Exception exception)
+        {
+            if (request != _request) return;
+            HasLoadError = !HasData;
+            ShowStatus($"Insights could not be loaded: {exception.Message}", true);
+        }
+        finally
+        {
+            if (request == _request)
+            {
+                IsLoading = false;
+                IsUpdating = false;
+            }
+        }
+    }
+
+    private void Show(InsightsSource source, InsightsSnapshot snapshot, InsightsRange range)
+    {
+        _snapshot = snapshot;
         TotalWords = snapshot.Selected.TotalWords.ToString("N0");
         Meetings = snapshot.Selected.Meetings.ToString("N0");
         AveragePace = snapshot.Selected.AverageWpm <= 0 ? "—" : $"{snapshot.Selected.AverageWpm:N0} WPM";
@@ -237,27 +278,7 @@ public partial class InsightsPageViewModel(
         var total = Math.Max(1, snapshot.Selected.TotalWords);
         DictationShare = snapshot.Selected.DictationWords / (double)total;
         MeetingShare = snapshot.Selected.MeetingWords / (double)total;
-        ActivityModeLabel = ActivityModeIndex == 1 ? "Meetings" : "Words";
-        var peak = Math.Max(1, snapshot.DailyActivity
-            .Select(day => ActivityModeIndex == 1 ? day.Meetings : day.Words)
-            .DefaultIfEmpty(0)
-            .Max());
-        var cells = snapshot.DailyActivity.Select(day => new InsightsDayItem(
-            day.Date.ToString("MMM d, yyyy"),
-            day.Words,
-            day.Meetings,
-                HeatLevel(ActivityModeIndex == 1 ? day.Meetings : day.Words, peak))).ToList();
-        var heatmapLead = HeatmapLead(snapshot.DailyActivity);
-        Days = AlignHeatmapToMonday(heatmapLead, cells);
-        MonthLabels = BuildMonthLabels(snapshot.DailyActivity, heatmapLead);
-        WeekdayLabels = [
-            new InsightsWeekdayItem("Mon"),
-            new InsightsWeekdayItem(""),
-            new InsightsWeekdayItem("Wed"),
-            new InsightsWeekdayItem(""),
-            new InsightsWeekdayItem("Fri"),
-            new InsightsWeekdayItem(""),
-            new InsightsWeekdayItem("")];
+        ShowActivity();
         DictationWords = BuildWords(snapshot.DictationWords);
         MeetingWords = BuildWords(snapshot.MeetingWords);
         BuildUsage(source, range);
@@ -274,18 +295,27 @@ public partial class InsightsPageViewModel(
         HasPreview = false;
         PreviewUri = null;
         HasData = snapshot.Selected.TotalWords > 0 || snapshot.Selected.Meetings > 0;
-        }
-        catch (Exception exception)
-        {
-            HasData = false;
-            HasLoadError = true;
-            ShowStatus($"Insights could not be loaded: {exception.Message}", true);
-        }
-        finally
-        {
-            IsLoading = false;
-            OnPropertyChanged(nameof(IsEmpty));
-        }
+    }
+
+    private void ShowActivity()
+    {
+        var countsMeetings = ActivityModeIndex == 1;
+        ActivityModeLabel = countsMeetings ? "Meetings" : "Words";
+        if (_snapshot is not { } snapshot) return;
+        var peak = Math.Max(1, snapshot.DailyActivity
+            .Select(day => countsMeetings ? day.Meetings : day.Words)
+            .DefaultIfEmpty(0)
+            .Max());
+        var cells = snapshot.DailyActivity.Select(day => new InsightsDayItem(
+            day.Date.ToString("dddd, MMM d, yyyy"),
+            day.Words,
+            day.Meetings,
+            HeatLevel(countsMeetings ? day.Meetings : day.Words, peak),
+            CountsMeetings: countsMeetings)).ToList();
+        var heatmapLead = HeatmapLead(snapshot.DailyActivity);
+        Days = PadFirstWeek(heatmapLead, cells);
+        MonthLabels = BuildMonthLabels(snapshot.DailyActivity, heatmapLead);
+        WeekdayLabels = [.. new[] { "", "Mon", "", "Wed", "", "Fri", "" }.Select(label => new InsightsWeekdayItem(label))];
     }
 
     /// <summary>
@@ -347,17 +377,10 @@ public partial class InsightsPageViewModel(
     /// </summary>
     private const double HeatmapColumnPitch = 18;
 
-    /// <summary>
-    /// Number of placeholder cells needed before the first real day so Monday is the top row.
-    /// </summary>
     private static int HeatmapLead(IReadOnlyList<InsightsDailyActivity> days) =>
-        days.Count == 0 ? 0 : ((int)days[0].Date.DayOfWeek + 6) % 7;
+        days.Count == 0 ? 0 : (int)days[0].Date.DayOfWeek;
 
-    /// <summary>
-    /// Leading empty cells so Monday is the first row, matching the macOS contribution heatmap.
-    /// Placeholders stay in the grid so later weeks do not shift up.
-    /// </summary>
-    private static IReadOnlyList<InsightsDayItem> AlignHeatmapToMonday(int lead, IReadOnlyList<InsightsDayItem> days) =>
+    private static IReadOnlyList<InsightsDayItem> PadFirstWeek(int lead, IReadOnlyList<InsightsDayItem> days) =>
         lead <= 0 || days.Count == 0
             ? days
             : Enumerable.Repeat(InsightsDayItem.Placeholder, lead).Concat(days).ToList();
@@ -416,7 +439,7 @@ public partial class InsightsPageViewModel(
         return path;
     }
 
-    private void BuildUsage(WinUiLibrarySnapshot source, InsightsRange range)
+    private void BuildUsage(InsightsSource source, InsightsRange range)
     {
         var now = DateTime.Now;
         var apps = DictationTargetApps.LoadAll(library.Profile.RootDirectory);
@@ -424,12 +447,12 @@ public partial class InsightsPageViewModel(
         var models = InsightsWordAnalyzer.Usage(source.Dictations.Select(item =>
         {
             var name = string.IsNullOrWhiteSpace(item.ModelProfile) ? null : TranscriptionModelCatalog.DisplayNameFor(item.ModelProfile);
-            return (item.Timestamp, item.Text, name, name);
+            return (item.Timestamp.ToLocalTime(), item.Text, name, name);
         }), range, now);
         var appUsage = InsightsWordAnalyzer.Usage(source.Dictations.Select(item =>
         {
             var app = apps.TryGetValue(item.Id, out var found) ? found : null;
-            return (item.Timestamp, item.Text, app?.AppId, app?.Name);
+            return (item.Timestamp.ToLocalTime(), item.Text, app?.AppId, app?.Name);
         }), range, now);
         (TopModels, MoreModels, MoreModelsLabel) = Rank(models.Where(row => row.Id != "unknown").ToList(), "models", _ => null);
         (TopApps, MoreApps, MoreAppsLabel) = Rank(appUsage.Where(row => row.Id != "unknown").ToList(), "apps",
@@ -470,8 +493,14 @@ public partial class InsightsPageViewModel(
     }
 }
 
-public sealed record InsightsDayItem(string DateLabel, int Words, int Meetings, int Level, bool IsPlaceholder = false)
+public sealed record InsightsDayItem(
+    string DateLabel, int Words, int Meetings, int Level, bool IsPlaceholder = false, bool CountsMeetings = false)
 {
+    public bool HasActivity => Level > 0;
+    public string CountLabel => IsPlaceholder ? ""
+        : CountsMeetings ? InsightsPageViewModel.Count(Meetings, "meeting", "meetings")
+        : InsightsPageViewModel.Count(Words, "word dictated", "words dictated");
+
     /// <summary>Padding cells render nothing; -1 is the "no level" sentinel.</summary>
     public static InsightsDayItem Placeholder { get; } = new("", 0, 0, -1, true);
 

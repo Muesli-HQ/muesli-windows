@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Runtime.InteropServices;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
@@ -55,8 +56,21 @@ public sealed record RecoverableMeetingSession(
     int SystemPartCount,
     IReadOnlyList<string> RecoveryWarnings);
 
+public sealed record HeldMeetingCapture(string Path, long? StartOffsetMs);
+
+internal enum CapturedAudioCondition
+{
+    Usable,
+    Empty,
+    Unreadable
+}
+
 public sealed class MeetingSessionJournalStore
 {
+    private const int AudioInspectionAttempts = 6;
+    private const long LargestDisposableUnreadableBytes = 64 * 1024;
+    private const string HeldSuffix = ".held.wav";
+    private static readonly TimeSpan LiveNameClockTolerance = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan MinimumUsableAudioDuration = TimeSpan.FromMilliseconds(100);
     private const string JournalFileName = "session.json";
     private const string MicrophoneLivePrefix = "meeting-mic-live-";
@@ -64,6 +78,7 @@ public sealed class MeetingSessionJournalStore
     private readonly string _sessionsRoot;
     private readonly string _recordingsRoot;
     private readonly AtomicJsonFile _json;
+    private readonly Action<string>? _report;
     private readonly object _gate = new();
 
     public MeetingSessionJournalStore(
@@ -75,6 +90,7 @@ public sealed class MeetingSessionJournalStore
         _sessionsRoot = Path.Combine(captureRoot, "in-progress");
         _recordingsRoot = Path.Combine(captureRoot, "recordings");
         _json = new AtomicJsonFile(report);
+        _report = report;
     }
 
     public static string MicrophoneCapturePrefix => MicrophoneLivePrefix;
@@ -153,44 +169,82 @@ public sealed class MeetingSessionJournalStore
         {
             throw new FileNotFoundException("Captured meeting audio part was not found.", fullSource);
         }
-        if (!HasUsableAudio(fullSource))
+        var condition = Inspect(fullSource);
+        if (condition == CapturedAudioCondition.Empty)
         {
             return journal;
+        }
+        if (condition == CapturedAudioCondition.Unreadable)
+        {
+            throw new IOException("Captured meeting audio is still in use and could not be secured yet.");
         }
 
         lock (_gate)
         {
-            var existing = channel == MeetingAudioChannel.Microphone
-                ? journal.MicrophoneParts
-                : journal.SystemParts;
-            var existingOffsets = channel == MeetingAudioChannel.Microphone
-                ? journal.MicrophonePartOffsetsMs
-                : journal.SystemPartOffsetsMs;
-            var prefix = channel == MeetingAudioChannel.Microphone ? "microphone-part" : "system-part";
-            var relativeName = $"{prefix}-{existing.Count + 1:D4}.wav";
-            var destination = Path.Combine(SessionDirectory(journal.SessionId), relativeName);
-            AtomicCopy(fullSource, destination);
-
-            var updatedParts = existing.Append(relativeName).ToList();
-            // No caller-supplied anchor means "immediately after the previous part", which is the
-            // contiguous behaviour every pre-schema-3 journal already assumed.
-            var anchor = startOffsetMs ?? ContiguousAnchorUnderGate(journal, channel);
-            var updatedOffsets = existingOffsets.Append(Math.Max(0, anchor)).ToList();
-            var updated = channel == MeetingAudioChannel.Microphone
-                ? journal with
-                {
-                    MicrophoneParts = updatedParts,
-                    MicrophonePartOffsetsMs = updatedOffsets,
-                    UpdatedAtUtc = DateTimeOffset.UtcNow
-                }
-                : journal with
-                {
-                    SystemParts = updatedParts,
-                    SystemPartOffsetsMs = updatedOffsets,
-                    UpdatedAtUtc = DateTimeOffset.UtcNow
-                };
-            SaveUnderGate(updated);
+            var updated = AddPartUnderGate(journal, channel, fullSource, startOffsetMs) with
+            {
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            };
+            TrySaveUnderGate(updated);
             return updated;
+        }
+    }
+
+    public IReadOnlyList<HeldMeetingCapture> HoldLiveCaptures(MeetingSessionJournal journal, MeetingAudioChannel channel)
+    {
+        ValidateJournal(journal);
+        var directory = SessionDirectory(journal.SessionId);
+        if (!Directory.Exists(directory))
+        {
+            return [];
+        }
+        var held = new List<HeldMeetingCapture>();
+        foreach (var path in LiveCapturePaths(directory, channel).Where(path => !IsHeld(path)))
+        {
+            var heldPath = Path.ChangeExtension(path, null) + HeldSuffix;
+            if (File.Exists(heldPath) || TryCreateHardLink(heldPath, path))
+            {
+                held.Add(new HeldMeetingCapture(heldPath, LiveNameOffsetMs(journal, channel, path)));
+            }
+        }
+        return held;
+    }
+
+    public MeetingSessionJournal AdoptUnlistedCaptures(MeetingSessionJournal journal)
+    {
+        ValidateJournal(journal);
+        lock (_gate)
+        {
+            if (!Directory.Exists(SessionDirectory(journal.SessionId)))
+            {
+                return journal;
+            }
+            var known = journal.MicrophoneParts.Count + journal.SystemParts.Count;
+            var warnings = new List<string>();
+            var updated = AdoptLiveFilesUnderGate(journal, MeetingAudioChannel.Microphone, warnings);
+            updated = AdoptLiveFilesUnderGate(updated, MeetingAudioChannel.System, warnings);
+            if (updated.MicrophoneParts.Count + updated.SystemParts.Count != known)
+            {
+                TrySaveUnderGate(updated);
+            }
+            return updated;
+        }
+    }
+
+    public bool HasUnlistedCapture(MeetingSessionJournal journal)
+    {
+        ValidateJournal(journal);
+        var directory = SessionDirectory(journal.SessionId);
+        return Directory.Exists(directory) &&
+               (LiveCapturePaths(directory, MeetingAudioChannel.Microphone).Count > 0 ||
+                LiveCapturePaths(directory, MeetingAudioChannel.System).Count > 0);
+    }
+
+    public static void ReleaseHeldCaptures(IEnumerable<HeldMeetingCapture> captures)
+    {
+        foreach (var capture in captures)
+        {
+            TryDelete(capture.Path);
         }
     }
 
@@ -221,14 +275,6 @@ public sealed class MeetingSessionJournalStore
         MeetingTranscriptTimeline.Build(
             PartDurationsMs(journal, channel),
             channel == MeetingAudioChannel.Microphone ? journal.MicrophonePartOffsetsMs : journal.SystemPartOffsetsMs);
-
-    private long ContiguousAnchorUnderGate(MeetingSessionJournal journal, MeetingAudioChannel channel)
-    {
-        var timeline = MeetingTranscriptTimeline.Build(
-            PartDurationsMs(journal, channel),
-            channel == MeetingAudioChannel.Microphone ? journal.MicrophonePartOffsetsMs : journal.SystemPartOffsetsMs);
-        return timeline.Count == 0 ? 0 : timeline[^1].StartOffsetMs + timeline[^1].DurationMs;
-    }
 
     /// <param name="activeSessionId">The session this process is recording right now. It is live,
     /// not interrupted, so it is neither repaired nor rewritten as recoverable.</param>
@@ -262,8 +308,8 @@ public sealed class MeetingSessionJournalStore
                 }
 
                 var warnings = new List<string>();
-                journal = AdoptLiveFilesUnderGate(journal, MicrophoneLivePrefix, MeetingAudioChannel.Microphone, warnings);
-                journal = AdoptLiveFilesUnderGate(journal, SystemLivePrefix, MeetingAudioChannel.System, warnings);
+                journal = AdoptLiveFilesUnderGate(journal, MeetingAudioChannel.Microphone, warnings);
+                journal = AdoptLiveFilesUnderGate(journal, MeetingAudioChannel.System, warnings);
                 journal = journal with
                 {
                     State = MeetingSessionState.RecoverableInterruption,
@@ -274,7 +320,7 @@ public sealed class MeetingSessionJournalStore
                         .ToList(),
                     UpdatedAtUtc = DateTimeOffset.UtcNow
                 };
-                SaveUnderGate(journal);
+                TrySaveUnderGate(journal);
 
                 if (journal.MicrophoneParts.Count > 0 || journal.SystemParts.Count > 0)
                 {
@@ -336,21 +382,45 @@ public sealed class MeetingSessionJournalStore
 
     private MeetingSessionJournal AdoptLiveFilesUnderGate(
         MeetingSessionJournal journal,
-        string prefix,
         MeetingAudioChannel channel,
         List<string> warnings)
     {
         var directory = SessionDirectory(journal.SessionId);
-        foreach (var path in Directory.EnumerateFiles(directory, $"{prefix}*.wav", SearchOption.TopDirectoryOnly)
-                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        var secured = PartsOf(journal, channel)
+            .Select(part => Path.Combine(directory, part))
+            .Where(File.Exists)
+            .ToList();
+        var candidates = Directory
+            .EnumerateFiles(directory, $"{PartPrefix(channel)}-*.wav", SearchOption.TopDirectoryOnly)
+            .Where(path => !PartsOf(journal, channel).Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase))
+            .Select(path => (Path: path, OffsetMs: UnlistedPartOffsetMs(journal, path)))
+            .Concat(LiveCapturePaths(directory, channel)
+                .Select(path => (Path: path, OffsetMs: LiveNameOffsetMs(journal, channel, path))))
+            .OrderBy(candidate => candidate.OffsetMs ?? long.MaxValue)
+            .ThenBy(candidate => candidate.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        foreach (var (path, offsetMs) in candidates)
         {
+            var isPart = Path.GetFileName(path).StartsWith(PartPrefix(channel), StringComparison.OrdinalIgnoreCase);
             try
             {
-                var headerRepaired = WavCrashRecovery.RepairHeader(path);
-                if (!HasUsableAudio(path))
+                if (secured.Any(existing => IsSameCapture(existing, path)))
+                {
+                    TryDelete(path);
+                    continue;
+                }
+
+                var headerRepaired = false;
+                var condition = Inspect(path, () => headerRepaired = true);
+                if (condition == CapturedAudioCondition.Empty)
                 {
                     TryDelete(path);
                     warnings.Add($"{ChannelLabel(channel)} interrupted track contained no usable audio and was discarded.");
+                    continue;
+                }
+                if (condition == CapturedAudioCondition.Unreadable)
+                {
+                    warnings.Add($"{ChannelLabel(channel)} interrupted track could not be read yet and was left in place.");
                     continue;
                 }
 
@@ -359,8 +429,14 @@ public sealed class MeetingSessionJournalStore
                     warnings.Add($"{ChannelLabel(channel)} WAV header was repaired after an interrupted recording.");
                 }
 
-                journal = AppendPartUnderGate(journal, channel, path);
-                TryDelete(path);
+                journal = isPart
+                    ? ListPart(journal, channel, Path.GetFileName(path), offsetMs)
+                    : AddPartUnderGate(journal, channel, path, offsetMs);
+                secured.Add(Path.Combine(directory, PartsOf(journal, channel)[^1]));
+                if (!isPart)
+                {
+                    TryDelete(path);
+                }
             }
             catch (Exception exception)
             {
@@ -370,21 +446,97 @@ public sealed class MeetingSessionJournalStore
         return journal;
     }
 
-    private MeetingSessionJournal AppendPartUnderGate(
+    private MeetingSessionJournal AddPartUnderGate(
         MeetingSessionJournal journal,
         MeetingAudioChannel channel,
-        string sourcePath)
+        string sourcePath,
+        long? startOffsetMs)
     {
-        var existing = channel == MeetingAudioChannel.Microphone
-            ? journal.MicrophoneParts
-            : journal.SystemParts;
-        var prefix = channel == MeetingAudioChannel.Microphone ? "microphone-part" : "system-part";
-        var relativeName = $"{prefix}-{existing.Count + 1:D4}.wav";
-        var destination = Path.Combine(SessionDirectory(journal.SessionId), relativeName);
-        AtomicCopy(sourcePath, destination);
+        var directory = SessionDirectory(journal.SessionId);
+        var number = PartsOf(journal, channel).Count + 1;
+        string relativeName;
+        do
+        {
+            relativeName = $"{PartPrefix(channel)}-{number++:D4}.wav";
+        }
+        while (File.Exists(Path.Combine(directory, relativeName)));
+
+        var destination = Path.Combine(directory, relativeName);
+        if (TryCreateHardLink(destination, sourcePath))
+        {
+            FlushToDisk(destination);
+        }
+        else
+        {
+            AtomicCopy(sourcePath, destination);
+        }
+        return ListPart(journal, channel, relativeName, startOffsetMs);
+    }
+
+    private MeetingSessionJournal ListPart(
+        MeetingSessionJournal journal,
+        MeetingAudioChannel channel,
+        string relativeName,
+        long? startOffsetMs)
+    {
+        var timeline = BuildTrackTimeline(journal, channel);
+        var contiguousAnchor = timeline.Count == 0 ? 0 : timeline[^1].StartOffsetMs + timeline[^1].DurationMs;
+        var parts = PartsOf(journal, channel).Append(relativeName).ToList();
+        var offsets = timeline
+            .Select(part => part.StartOffsetMs)
+            .Append(Math.Max(0, startOffsetMs ?? contiguousAnchor))
+            .ToList();
         return channel == MeetingAudioChannel.Microphone
-            ? journal with { MicrophoneParts = existing.Append(relativeName).ToList() }
-            : journal with { SystemParts = existing.Append(relativeName).ToList() };
+            ? journal with { MicrophoneParts = parts, MicrophonePartOffsetsMs = offsets }
+            : journal with { SystemParts = parts, SystemPartOffsetsMs = offsets };
+    }
+
+    private static List<string> PartsOf(MeetingSessionJournal journal, MeetingAudioChannel channel) =>
+        channel == MeetingAudioChannel.Microphone ? journal.MicrophoneParts : journal.SystemParts;
+
+    private static string PartPrefix(MeetingAudioChannel channel) =>
+        channel == MeetingAudioChannel.Microphone ? "microphone-part" : "system-part";
+
+    private static string LivePrefix(MeetingAudioChannel channel) =>
+        channel == MeetingAudioChannel.Microphone ? MicrophoneLivePrefix : SystemLivePrefix;
+
+    private static bool IsHeld(string path) => path.EndsWith(HeldSuffix, StringComparison.OrdinalIgnoreCase);
+
+    private static IReadOnlyList<string> LiveCapturePaths(string directory, MeetingAudioChannel channel) =>
+        Directory.EnumerateFiles(directory, $"{LivePrefix(channel)}*.wav", SearchOption.TopDirectoryOnly)
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    internal static long? LiveNameOffsetMs(MeetingSessionJournal journal, MeetingAudioChannel channel, string path)
+    {
+        var name = Path.GetFileName(path)[LivePrefix(channel).Length..];
+        var separator = name.IndexOf('-');
+        if (separator <= 0 || !long.TryParse(name.AsSpan(0, separator), out var capturedAtMs))
+        {
+            return null;
+        }
+        return OffsetFromStart(journal, capturedAtMs);
+    }
+
+    private static long? UnlistedPartOffsetMs(MeetingSessionJournal journal, string path) =>
+        OffsetFromStart(journal, new DateTimeOffset(File.GetCreationTimeUtc(path)).ToUnixTimeMilliseconds());
+
+    private static long? OffsetFromStart(MeetingSessionJournal journal, long capturedAtMs)
+    {
+        var startedAtMs = journal.StartedAtUtc.ToUnixTimeMilliseconds();
+        return capturedAtMs < startedAtMs - LiveNameClockTolerance.TotalMilliseconds ||
+               capturedAtMs > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + LiveNameClockTolerance.TotalMilliseconds
+            ? null
+            : Math.Max(0, capturedAtMs - startedAtMs);
+    }
+
+    private static bool IsSameCapture(string first, string second)
+    {
+        var firstInfo = new FileInfo(first);
+        var secondInfo = new FileInfo(second);
+        return firstInfo.Length == secondInfo.Length &&
+               firstInfo.CreationTimeUtc == secondInfo.CreationTimeUtc &&
+               firstInfo.LastWriteTimeUtc == secondInfo.LastWriteTimeUtc;
     }
 
     private string? CombineTrackUnderGate(
@@ -397,10 +549,19 @@ public sealed class MeetingSessionJournalStore
             return null;
         }
 
-        var sources = relativeParts
-            .Select(part => ResolveOwnedPart(journal.SessionId, part))
-            .Where(HasUsableAudio)
-            .ToList();
+        var sources = new List<string>();
+        foreach (var part in relativeParts.Select(part => ResolveOwnedPart(journal.SessionId, part)))
+        {
+            var condition = Inspect(part);
+            if (condition == CapturedAudioCondition.Unreadable)
+            {
+                throw new IOException("A meeting audio part is in use by another program. The recording is kept so it can be finished later.");
+            }
+            if (condition == CapturedAudioCondition.Usable)
+            {
+                sources.Add(part);
+            }
+        }
         if (sources.Count == 0)
         {
             return null;
@@ -491,6 +652,18 @@ public sealed class MeetingSessionJournalStore
         _json.Save(Path.Combine(SessionDirectory(journal.SessionId), JournalFileName), journal);
     }
 
+    private void TrySaveUnderGate(MeetingSessionJournal journal)
+    {
+        try
+        {
+            SaveUnderGate(journal);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _report?.Invoke($"Meeting journal could not be written: {exception.GetType().Name}");
+        }
+    }
+
     private string SessionDirectory(string sessionId) => Path.Combine(_sessionsRoot, sessionId);
 
     private static void AtomicCopy(string sourcePath, string destinationPath)
@@ -503,6 +676,8 @@ public sealed class MeetingSessionJournalStore
             {
                 stream.Flush(flushToDisk: true);
             }
+            File.SetCreationTimeUtc(temporaryPath, File.GetCreationTimeUtc(sourcePath));
+            File.SetLastWriteTimeUtc(temporaryPath, File.GetLastWriteTimeUtc(sourcePath));
             File.Move(temporaryPath, destinationPath, overwrite: true);
         }
         finally
@@ -540,25 +715,73 @@ public sealed class MeetingSessionJournalStore
     private static string ChannelLabel(MeetingAudioChannel channel) =>
         channel == MeetingAudioChannel.Microphone ? "Microphone" : "System audio";
 
-    internal static bool HasUsableAudio(string path)
+    internal static bool HasUsableAudio(string path) => Inspect(path) == CapturedAudioCondition.Usable;
+
+    internal static CapturedAudioCondition Inspect(string path, Action? headerRepaired = null)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            long length = 0;
+            try
+            {
+                if (!File.Exists(path) || (length = new FileInfo(path).Length) <= 44)
+                {
+                    return CapturedAudioCondition.Empty;
+                }
+
+                if (WavCrashRecovery.RepairHeader(path))
+                {
+                    headerRepaired?.Invoke();
+                }
+                using var reader = new WaveFileReader(path);
+                return reader.TotalTime >= MinimumUsableAudioDuration
+                    ? CapturedAudioCondition.Usable
+                    : CapturedAudioCondition.Empty;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= AudioInspectionAttempts)
+                {
+                    return CapturedAudioCondition.Unreadable;
+                }
+                Thread.Sleep(50 * attempt);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or ArgumentException or FormatException)
+            {
+                return length > LargestDisposableUnreadableBytes
+                    ? CapturedAudioCondition.Unreadable
+                    : CapturedAudioCondition.Empty;
+            }
+        }
+    }
+
+    private static bool TryCreateHardLink(string linkPath, string existingPath)
     {
         try
         {
-            if (!File.Exists(path) || new FileInfo(path).Length <= 44)
-            {
-                return false;
-            }
-
-            WavCrashRecovery.RepairHeader(path);
-            using var reader = new WaveFileReader(path);
-            return reader.TotalTime >= MinimumUsableAudioDuration;
+            return CreateHardLink(linkPath, existingPath, IntPtr.Zero);
         }
-        catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or FormatException)
+        catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
             return false;
         }
     }
+
+    private static void FlushToDisk(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            stream.Flush(flushToDisk: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLink(string fileName, string existingFileName, IntPtr securityAttributes);
 
     private static void TryDelete(string path)
     {
@@ -581,15 +804,19 @@ public static class WavCrashRecovery
     public static bool RepairHeader(string path)
     {
         var fullPath = Path.GetFullPath(path);
-        using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        if (stream.Length <= 44 || stream.Length > uint.MaxValue)
+        long length;
+        byte[] header;
+        using (var reader = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         {
-            return false;
+            length = reader.Length;
+            if (length <= 44 || length > uint.MaxValue)
+            {
+                return false;
+            }
+            header = new byte[(int)Math.Min(length, 4096)];
+            reader.ReadExactly(header);
         }
 
-        var headerLength = (int)Math.Min(stream.Length, 4096);
-        var header = new byte[headerLength];
-        stream.ReadExactly(header);
         if (!header.AsSpan(0, 4).SequenceEqual("RIFF"u8) ||
             !header.AsSpan(8, 4).SequenceEqual("WAVE"u8))
         {
@@ -602,8 +829,8 @@ public static class WavCrashRecovery
             return false;
         }
 
-        var expectedRiffSize = checked((uint)(stream.Length - 8));
-        var expectedDataSize = checked((uint)(stream.Length - dataOffset - 8));
+        var expectedRiffSize = checked((uint)(length - 8));
+        var expectedDataSize = checked((uint)(length - dataOffset - 8));
         var currentRiffSize = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4, 4));
         var currentDataSize = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(dataOffset + 4, 4));
         if (currentRiffSize == expectedRiffSize && currentDataSize == expectedDataSize)
@@ -611,6 +838,7 @@ public static class WavCrashRecovery
             return false;
         }
 
+        using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         Span<byte> value = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(value, expectedRiffSize);
         stream.Position = 4;

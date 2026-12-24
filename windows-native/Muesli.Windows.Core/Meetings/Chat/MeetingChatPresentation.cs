@@ -103,15 +103,26 @@ public sealed record MeetingChatSourceGroup(string MeetingId, string Title, Date
 
     public static string Label(IReadOnlyList<MeetingChatCitation> citations)
     {
-        var meetings = citations.Select(item => item.MeetingId).Distinct().Count();
-        return $"{meetings} meeting{(meetings == 1 ? "" : "s")} · {citations.Count} passage{(citations.Count == 1 ? "" : "s")}";
+        var meetings = citations.Where(item => !item.IsDictation).Select(item => item.MeetingId).Distinct().Count();
+        var dictations = citations.Where(item => item.IsDictation).Select(item => item.MeetingId).Distinct().Count();
+        var sources = new List<string>();
+        if (meetings > 0 || dictations == 0) sources.Add(MeetingChatFormat.Count(meetings, "meeting"));
+        if (dictations > 0) sources.Add(MeetingChatFormat.Count(dictations, "dictation"));
+        return $"{string.Join(", ", sources)} · {MeetingChatFormat.Count(citations.Count, "passage")}";
     }
 }
 
 /// <summary>macOS MeetingChatWaitingStatus: vary only a genuine provider wait; tool events keep their labels.</summary>
 public static class MeetingChatWaitingStatus
 {
-    public static IReadOnlyList<string> Phrases { get; } = ["Thinking", "Working through your question", "Preparing your answer", "Putting the answer together"];
+    public static IReadOnlyList<string> Phrases { get; } =
+    [
+        "Thinking", "Working through your question", "Preparing your answer", "Putting the answer together",
+        "Thinking it through", "Finding the words", "Working on a reply", "Giving this some thought",
+        "Forming a response", "Getting an answer ready", "Thinking about your question", "Drafting a reply",
+        "Working it out", "Putting thoughts into words", "Considering your question", "Taking a moment",
+        "Composing an answer", "Gathering thoughts", "Shaping a reply", "Putting it into words"
+    ];
 
     public static string Label(string phase, TimeSpan elapsed, IReadOnlyList<string>? phrases = null)
     {
@@ -150,8 +161,16 @@ public static class MeetingChatExport
             parts.Add("");
         }
         if (turn.Coverage is { } coverage)
-            parts.AddRange([$"{(coverage.IsPartialRecap ? "Partial recap. " : "")}Evidence from {coverage.EvidenceMeetingCount} of {coverage.EligibleMeetingCount} eligible saved meetings.", ""]);
+            parts.AddRange([$"{(coverage.IsPartialRecap ? "Partial recap. " : "")}Evidence from {EvidenceLabel(coverage)}.", ""]);
         return string.Join('\n', parts);
+    }
+
+    private static string EvidenceLabel(MeetingChatCoverage coverage)
+    {
+        var meetings = $"{coverage.EvidenceMeetingCount} of {coverage.EligibleMeetingCount} eligible saved meetings";
+        return coverage.EligibleDictationCount == 0
+            ? meetings
+            : $"{meetings} and {coverage.EvidenceDictationCount} of {coverage.EligibleDictationCount} saved dictations";
     }
 
     public static string PlainText(MeetingChatTurn turn, MeetingChatSession session, bool useEditedDraft) =>
@@ -167,15 +186,31 @@ public static class MeetingChatScopePresentation
         var selection = scope.Selection;
         switch (selection.Kind)
         {
-            case MeetingChatSelectionKind.All: return "All saved meetings";
+            case MeetingChatSelectionKind.All: return scope.IncludesDictations ? "Saved history" : "All saved meetings";
             case MeetingChatSelectionKind.Folder: return $"{folderName(selection.FolderId ?? "") ?? "Folder"} · This folder only";
             default:
                 var ids = selection.Ids;
-                if (ids.Count == 0) return "No meetings selected";
+                if (ids.Count == 0) return "Choose meetings";
                 if (ids.Count == 1 && choices.FirstOrDefault(item => item.Id == ids[0]) is { } source) return source.Title;
                 return $"{ids.Count} selected meeting{(ids.Count == 1 ? "" : "s")}";
         }
     }
+
+    public static bool HasValidDates(MeetingChatScope scope, DateTimeOffset now)
+    {
+        var tomorrow = StartOfDay(now).AddDays(1);
+        if (scope.StartDate >= tomorrow || scope.EndDateExclusive > tomorrow) return false;
+        return !(scope.StartDate >= scope.EndDateExclusive);
+    }
+
+    public static (DateTimeOffset Earliest, DateTimeOffset Latest) DateBounds(IEnumerable<MeetingChatSourceChoice> meetings, DateTimeOffset now)
+    {
+        var today = StartOfDay(now);
+        var earliest = meetings.Where(meeting => meeting.StartDate <= now).Select(meeting => (DateTimeOffset?)meeting.StartDate).Min();
+        return (earliest is { } start ? StartOfDay(start.ToOffset(now.Offset)) : today, today);
+    }
+
+    private static DateTimeOffset StartOfDay(DateTimeOffset date) => new(date.Date, date.Offset);
 
     public static string? DateLabel(MeetingChatScope scope)
     {
@@ -194,6 +229,8 @@ public static class MeetingChatScopePresentation
 /// <summary>Swift Date.formatted equivalents in the user's culture and local time.</summary>
 public static class MeetingChatFormat
 {
+    public static string Count(int count, string noun) => $"{count.ToString(CultureInfo.CurrentCulture)} {noun}{(count == 1 ? "" : "s")}";
+
     /// <summary>.formatted(date: .abbreviated, time: .omitted), e.g. "Oct 31, 2026".</summary>
     public static string AbbreviatedDate(DateTimeOffset date) =>
         date.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture);

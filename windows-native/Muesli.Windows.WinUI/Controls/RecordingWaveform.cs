@@ -1,6 +1,8 @@
 using Muesli.Windows.WinUI.Themes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -50,11 +52,46 @@ public sealed class RecordingWaveform : UserControl
         _canvas.PointerReleased += (_, e) => _canvas.ReleasePointerCapture(e.Pointer);
         KeyDown += (_, e) =>
         {
-            var step = e.Key switch { VirtualKey.Left => -0.05, VirtualKey.Right => 0.05, _ => 0 };
-            if (step == 0) return;
+            double? target = e.Key switch
+            {
+                VirtualKey.Left => Progress - KeyboardStep,
+                VirtualKey.Right => Progress + KeyboardStep,
+                VirtualKey.Home => 0,
+                VirtualKey.End => 1,
+                _ => null
+            };
+            if (target is not { } position) return;
             e.Handled = true;
-            Seeked?.Invoke(this, Math.Clamp(Progress + step, 0, 1));
+            Seek(position);
         };
+    }
+
+    private const double KeyboardStep = 0.05;
+
+    private void Seek(double position)
+    {
+        var before = Progress;
+        Seeked?.Invoke(this, Math.Clamp(position, 0, 1));
+        FrameworkElementAutomationPeer.FromElement(this)?.RaisePropertyChangedEvent(
+            RangeValuePatternIdentifiers.ValueProperty, before * 100, Progress * 100);
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new SeekBarPeer(this);
+
+    private sealed partial class SeekBarPeer(RecordingWaveform owner) : FrameworkElementAutomationPeer(owner), IRangeValueProvider
+    {
+        public bool IsReadOnly => !owner.IsEnabled;
+        public double LargeChange => KeyboardStep * 100;
+        public double SmallChange => KeyboardStep * 100;
+        public double Maximum => 100;
+        public double Minimum => 0;
+        public double Value => Math.Round(Math.Clamp(owner.Progress, 0, 1) * 100);
+        public void SetValue(double value) => owner.Seek(value / 100);
+
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Slider;
+        protected override string GetClassNameCore() => nameof(RecordingWaveform);
+        protected override object GetPatternCore(PatternInterface pattern) =>
+            pattern == PatternInterface.RangeValue ? this : base.GetPatternCore(pattern);
     }
 
     private void SeekTo(PointerRoutedEventArgs e)

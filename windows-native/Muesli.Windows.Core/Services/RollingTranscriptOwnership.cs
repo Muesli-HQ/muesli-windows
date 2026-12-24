@@ -24,6 +24,9 @@ public static class RollingTranscriptOwnership
             MeetingLiveTranscriptionSession.CoalesceGaps(allGaps),
             droppedChunks,
             modelId,
-            LiveTranscriptOwnershipMode.UnifiedLiveAndFinal);
+            LiveTranscriptOwnershipMode.UnifiedLiveAndFinal)
+        {
+            OnMeetingClock = true
+        };
     }
 }

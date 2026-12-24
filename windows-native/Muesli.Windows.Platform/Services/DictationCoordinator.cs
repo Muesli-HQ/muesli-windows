@@ -52,6 +52,7 @@ public sealed class DictationCoordinator : IDisposable
     public bool IsModelReady => _transcriptionClient.IsSelectedModelReady;
     public CaptureCleanupResult StartupCaptureCleanup => _audioCaptureService.StartupCleanupResult;
     public SoundFeedbackService SoundFeedback { get; }
+    public DictationRecoveryStore? RecoveryStore { get; set; }
 
     public DictationCoordinator(
         NativeTranscriptionClient? transcriptionClient = null,
@@ -68,14 +69,11 @@ public sealed class DictationCoordinator : IDisposable
         _audioCaptureService.DeviceListChanged += OnDeviceListChanged;
         _audioCaptureService.RouteChanged += OnRouteChanged;
         _audioCaptureService.LevelChanged += OnLevelChanged;
-        _audioCaptureService.CaptureFaulted += (_, args) =>
-        {
-            _captureFault = args.Exception;
-            _log.Error("Dictation microphone stopped while recording.", args.Exception);
-        };
+        _audioCaptureService.CaptureFaulted += OnCaptureFaulted;
     }
 
     public event EventHandler? DeviceListChanged;
+    public event EventHandler? CaptureLost;
     public event EventHandler<AudioRouteChangedEventArgs>? RouteChanged;
     public event EventHandler<AudioLevelEventArgs>? LevelChanged;
 
@@ -347,13 +345,13 @@ public sealed class DictationCoordinator : IDisposable
 
     /// <param name="transcribe">Live dictation's finalizer, given the recorded WAV in place of recognition.</param>
     public async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken,
-        Func<string, Task<TranscriptionResult>>? transcribe = null)
+        Func<string, Task<TranscriptionResult>>? transcribe = null, Action<CapturedAudio>? onSpeechCaptured = null)
     {
-        return await StopAsync(traceId, cancellationToken, keepLatestDictationAlias: true, transcribe);
+        return await StopAsync(traceId, cancellationToken, keepLatestDictationAlias: true, transcribe, onSpeechCaptured);
     }
 
     private async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken, bool keepLatestDictationAlias,
-        Func<string, Task<TranscriptionResult>>? transcribe = null)
+        Func<string, Task<TranscriptionResult>>? transcribe = null, Action<CapturedAudio>? onSpeechCaptured = null)
     {
         await _gate.WaitAsync();
         CapturedAudio? capturedAudio = null;
@@ -413,9 +411,7 @@ public sealed class DictationCoordinator : IDisposable
                 if (DictationAudioQualityPolicy.IsNoSpeech(capturedAudio))
                 {
                     if (rolling is not null) await rolling.DrainAsync();
-                    if (_captureFault is not null)
-                        throw new InvalidOperationException(
-                            "the microphone stopped while recording. Check it is connected and try again.", _captureFault);
+                    if (_captureFault is { } fault) throw new DictationCaptureException(fault);
                     coordinatorStarted.Stop();
                     return new DictationStopResult(
                         new TranscriptionResult(
@@ -433,13 +429,16 @@ public sealed class DictationCoordinator : IDisposable
                             coordinatorStarted.ElapsedMilliseconds));
                 }
 
+                onSpeechCaptured?.Invoke(capturedAudio);
                 var transcriptionStarted = Stopwatch.StartNew();
                 IsTranscribing = true;
                 var warmupPending = _modelWarmupTask is { IsCompleted: false };
                 _log.Info($"Dictation recognition started. trace={traceId}; model={ModelId}; " +
                     $"warmupPending={warmupPending}");
+                var hosted = transcribe is null ? DetachHostedSession() : null;
+                var transcriberName = hosted is null ? ModelDisplayName : DictationProviders.Label(hosted.Provider);
                 transcriptionTask = transcribe is not null ? transcribe(capturedAudio.TranscriptionPath)
-                    : DetachHostedSession() is { } hosted
+                    : hosted is not null
                     ? TranscribeHostedAsync(hosted, capturedAudio.TranscriptionPath)
                     : rolling is null
                     ? _transcriptionClient.TranscribeFileAsync("Dictation", capturedAudio.TranscriptionPath)
@@ -470,6 +469,18 @@ public sealed class DictationCoordinator : IDisposable
                             TaskScheduler.Default);
                     }
                     throw;
+                }
+                catch (Exception failure) when (DictationFailurePolicy.ShouldPreserve(
+                    failure, linkedCancellation.IsCancellationRequested, isTemporaryCapture: !keepLatestDictationAlias))
+                {
+                    throw DictationFailurePolicy.Preserve(
+                        failure,
+                        RecoveryStore,
+                        capturedAudio.TranscriptionPath,
+                        DateTimeOffset.Now.AddMilliseconds(-capturedAudio.HeldMs),
+                        capturedAudio.HeldMs / 1000.0,
+                        transcriberName,
+                        _log.Error);
                 }
                 transcriptionStarted.Stop();
                 coordinatorStarted.Stop();
@@ -504,7 +515,8 @@ public sealed class DictationCoordinator : IDisposable
                         transcriptionStarted.ElapsedMilliseconds,
                         coordinatorStarted.ElapsedMilliseconds,
                         warmupPending,
-                        _startAvailableMemory));
+                        _startAvailableMemory),
+                    _captureFault);
             }
             finally
             {
@@ -681,6 +693,7 @@ public sealed class DictationCoordinator : IDisposable
             return;
         }
         EndPerformanceBoost();
+        _audioCaptureService.CaptureFaulted -= OnCaptureFaulted;
         _audioCaptureService.DeviceListChanged -= OnDeviceListChanged;
         _audioCaptureService.RouteChanged -= OnRouteChanged;
         _audioCaptureService.LevelChanged -= OnLevelChanged;
@@ -701,7 +714,42 @@ public sealed class DictationCoordinator : IDisposable
     }
 
     private void OnDeviceListChanged(object? sender, EventArgs e) => DeviceListChanged?.Invoke(this, e);
-    private void OnRouteChanged(object? sender, AudioRouteChangedEventArgs e) => RouteChanged?.Invoke(this, e);
+    private void OnRouteChanged(object? sender, AudioRouteChangedEventArgs e)
+    {
+        RouteChanged?.Invoke(this, e);
+        if (e.Kind == AudioRouteChangeKind.Failed && e.Exception is { } failure) ReportLostCapture(failure);
+    }
+
+    private void OnCaptureFaulted(object? sender, CaptureFaultedEventArgs args)
+    {
+        _log.Error($"Dictation capture faulted. endsCapture={args.EndsCapture}; diskFull={DictationFailureText.IsDiskFull(args.Exception)}", args.Exception);
+        if (args.EndsCapture) _ = ContinueOrEndCaptureAsync(args.Exception);
+        else _captureFault ??= args.Exception;
+    }
+
+    private async Task ContinueOrEndCaptureAsync(Exception fault)
+    {
+        var earlierFault = _captureFault;
+        _captureFault ??= fault;
+        await Task.Delay(DictationCaptureHealth.RouteChangeGrace).ConfigureAwait(false);
+        if (Volatile.Read(ref _disposed) != 0 || !IsRecording) return;
+        if (await _audioCaptureService.RestartIfEndedAsync().ConfigureAwait(false))
+        {
+            _captureFault = earlierFault;
+            _log.Info("Dictation capture continued after the microphone stopped.");
+            return;
+        }
+
+        ReportLostCapture(fault);
+    }
+
+    private void ReportLostCapture(Exception fault)
+    {
+        if (!IsRecording) return;
+        _captureFault ??= fault;
+        CaptureLost?.Invoke(this, EventArgs.Empty);
+    }
+
     private void OnLevelChanged(object? sender, AudioLevelEventArgs e) => LevelChanged?.Invoke(this, e);
 
 }
@@ -719,7 +767,8 @@ public static class DictationAudioQualityPolicy
 
 public sealed record DictationStopResult(
     TranscriptionResult Transcription,
-    DictationLatencyMetrics Latency);
+    DictationLatencyMetrics Latency,
+    Exception? CaptureFault = null);
 
 public sealed record DictationLatencyMetrics(
     string TraceId,

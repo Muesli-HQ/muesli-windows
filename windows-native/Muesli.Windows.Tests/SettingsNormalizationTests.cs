@@ -84,7 +84,7 @@ public sealed class SettingsNormalizationTests
         Assert.Equal("F8", normalized.Hotkey);
         Assert.Equal("active-app", normalized.PasteBehavior);
         Assert.Equal("Middle Right", normalized.IndicatorAnchor);
-        Assert.Equal("gpt-5.4-mini", normalized.OpenAIModel);
+        Assert.Equal("gpt-6.2-sol", normalized.OpenAIModel);
         Assert.Equal("llama3.1:8b", normalized.OllamaModel);
         Assert.NotNull(normalized.DictionarySuggestions);
         Assert.Empty(normalized.DictionarySuggestions);

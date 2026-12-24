@@ -41,6 +41,7 @@ internal sealed class FloatingIndicatorWindow : Window
     private readonly Border _pill = new() { BorderThickness = new Thickness(1) };
     private readonly Grid _content = new();
     private readonly List<Border> _waveBars = [];
+    private string _captureNotice = "";
     private readonly IndicatorAmplitudeSmoother _smoother = new();
     private readonly FloatingIndicatorDragSession _drag = new();
     private readonly DispatcherQueueTimer _waveTimer;
@@ -282,6 +283,7 @@ internal sealed class FloatingIndicatorWindow : Window
         _hotkeyLabel = string.IsNullOrWhiteSpace(snapshot.HotkeyLabel) ? "shortcut" : snapshot.HotkeyLabel;
         _recordingAccentHex = string.IsNullOrWhiteSpace(snapshot.RecordingColorHex) ? "1e1e2e" : snapshot.RecordingColorHex;
         _message = snapshot.Message ?? "";
+        _captureNotice = snapshot.RecordingNotice ?? "";
         _highContrast = snapshot.HighContrast;
         _indicatorAnchor = string.IsNullOrWhiteSpace(snapshot.IndicatorAnchor) ? "Middle Right" : snapshot.IndicatorAnchor;
         _savedLeft = snapshot.SavedLeft;
@@ -330,7 +332,7 @@ internal sealed class FloatingIndicatorWindow : Window
     {
         var size = MinimalResting
             ? FloatingIndicatorLayout.MinimalRestingSize(_indicatorAnchor)
-            : FloatingIndicatorLayout.SizeFor(_state, _hovered, _message);
+            : FloatingIndicatorLayout.SizeFor(_state, _hovered, _message, recordingNotice: _captureNotice);
         _widthDip = size.Width;
         _heightDip = size.Height;
         _cornerRadiusDip = size.CornerRadius;
@@ -366,7 +368,7 @@ internal sealed class FloatingIndicatorWindow : Window
         switch (_state)
         {
             case FloatingIndicatorState.Preparing:
-                _content.Children.Add(WaveformBars(brush));
+                _content.Children.Add(BarsOrNotice(brush));
                 break;
             case FloatingIndicatorState.Recording:
                 BuildRecording(brush);
@@ -449,6 +451,19 @@ internal sealed class FloatingIndicatorWindow : Window
         return stack;
     }
 
+    private FrameworkElement BarsOrNotice(Brush brush) => _captureNotice.Length == 0
+        ? WaveformBars(brush)
+        : new TextBlock
+        {
+            Text = _captureNotice,
+            FontSize = 11,
+            FontWeight = FontWeights.Medium,
+            Foreground = brush,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
     private void BuildRecording(Brush brush)
     {
         // macOS layout: cancel glyph in a 10-point box at x=7, bars centred on the pill, stop square
@@ -469,7 +484,7 @@ internal sealed class FloatingIndicatorWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center
         });
-        grid.Children.Add(WaveformBars(brush));
+        grid.Children.Add(BarsOrNotice(brush));
         grid.Children.Add(new Border
         {
             Width = FloatingIndicatorLayout.StopSquareSize,

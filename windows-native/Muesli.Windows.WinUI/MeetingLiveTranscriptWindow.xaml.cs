@@ -1,6 +1,7 @@
-using Muesli.Windows.WinUI.Themes;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Muesli.Windows.Core.Contracts;
@@ -14,7 +15,10 @@ namespace Muesli.Windows.WinUI;
 
 public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
 {
-    private readonly WinUiMeetingContext _meetings;
+    private readonly MeetingAudioWarningTracker _warnings = new();
+    private IMeetingLiveSurface _meeting;
+    private MeetingRecordingPhase _phase;
+    private string _failure = "";
     private readonly IUiDispatcher _dispatcher;
     private readonly IntPtr _hwnd;
     private readonly DispatcherTimer _exit = new() { Interval = TimeSpan.FromMilliseconds(180) };
@@ -29,7 +33,7 @@ public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
     public MeetingLiveTranscriptWindow(WinUiMeetingContext meetings, IUiDispatcher dispatcher, IClipboardService clipboard)
     {
         InitializeComponent();
-        _meetings = meetings; _dispatcher = dispatcher;
+        _meeting = new MeetingRuntimeSurface(meetings, App.Library); _dispatcher = dispatcher;
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         AppWindow.IsShownInSwitchers = false;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -47,9 +51,18 @@ public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
             _dismissed = false;
             if (_hoverPresentation) Hide();
         };
-        _meetings.Changed += Meetings_Changed;
+        _meeting.Changed += Meetings_Changed;
         Closed += (_, _) => _visible = false;
     }
+
+#if DEBUG
+    public void UsePreview(IMeetingLiveSurface preview)
+    {
+        _meeting.Changed -= Meetings_Changed;
+        _meeting = preview;
+        _meeting.Changed += Meetings_Changed;
+    }
+#endif
 
     public void ShowForActiveMeeting()
     {
@@ -62,7 +75,7 @@ public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
     {
         _indicator = frame;
         _exit.Stop();
-        if (_dismissed || !(_meetings.IsRecording || _meetings.IsPaused) || _disposed != 0) return;
+        if (_dismissed || !(_meeting.Flags.IsRecording || _meeting.Flags.IsPaused) || _disposed != 0) return;
         if (_visible && !_hoverPresentation) return;
         _hoverPresentation = true;
         Show();
@@ -71,7 +84,7 @@ public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
 
     public void ScheduleHoverExit() { _exit.Stop(); _exit.Start(); }
     public void HideIfIdle() { if (!IsActive) { Hide(); _dismissed = false; } }
-    private bool IsActive => _meetings.IsRecording || _meetings.IsPaused || _meetings.IsBusy;
+    private bool IsActive => _meeting.Flags is { IsRecording: true } or { IsPaused: true } or { IsBusy: true };
     private void Show()
     {
         if (!_visible) { Position(); AppWindow.Show(false); _visible = true; }
@@ -85,19 +98,29 @@ public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
         if (!IsActive) { HideIfIdle(); return; }
         // Pausing from the header keeps the panel open so Resume stays under the pointer.
         if (_hoverPresentation && !App.Settings.Load().ShowLiveWaveformOnHover) Hide();
-        var pauseLabel = _meetings.IsPaused ? "Resume meeting" : "Pause meeting";
-        PauseGlyph.Glyph = _meetings.IsPaused ? "" : "";
-        PauseButton.IsEnabled = _meetings.IsRecording || _meetings.IsPaused;
-        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(PauseButton, pauseLabel);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PauseButton, pauseLabel);
-        var capture = _meetings.CaptureSnapshot;
-        StateLabel.Text = _meetings.IsPaused ? "Paused" : _meetings.IsRecording ? "Live" : "Saving";
-        StateDot.Fill = ThemeBrushes.Get(_meetings.IsPaused ? "MuesliTextTertiaryBrush" : "MuesliSuccessBrush");
-        WarningIcon.Visibility = capture.HealthWarnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(WarningIcon, string.Join(" ", capture.HealthWarnings));
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WarningIcon, string.Join(" ", capture.HealthWarnings));
-        TranscriptFeed.Update(_meetings.LatestLiveSnapshot, _meetings.LiveTranscript ?? "");
+        _phase = MeetingRecordingPhases.Next(_phase, _meeting.Flags);
+        var paused = _phase == MeetingRecordingPhase.Paused;
+        var pauseLabel = paused ? "Resume meeting" : "Pause meeting";
+        PauseGlyph.Glyph = paused ? "\uF5B0" : "\uF8AE";
+        PauseButton.Visibility = _phase is MeetingRecordingPhase.Recording or MeetingRecordingPhase.Paused ? Visibility.Visible : Visibility.Collapsed;
+        PauseButton.IsEnabled = !_meeting.Flags.IsBusy;
+        ToolTipService.SetToolTip(PauseButton, pauseLabel);
+        AutomationProperties.SetName(PauseButton, pauseLabel);
+        StateLabel.Text = _phase == MeetingRecordingPhase.Recording ? "Live" : MeetingRecordingPhases.StatusLabel(_phase, _meeting.ProcessingStage);
+        AutomationProperties.SetName(StateLabel, MeetingRecordingPhases.AccessibleStatus(_phase, _meeting.ProcessingStage));
+        LiveDot.Visibility = _phase == MeetingRecordingPhase.Recording ? Visibility.Visible : Visibility.Collapsed;
+        IdleDot.Visibility = _phase == MeetingRecordingPhase.Recording ? Visibility.Collapsed : Visibility.Visible;
+        ShowWarning();
+        TranscriptFeed.Update(_meeting.LiveSnapshot, _meeting.LiveTranscript ?? "");
         CopyButton.IsEnabled = TranscriptFeed.CopyText.Length > 0;
+    }
+    private void ShowWarning()
+    {
+        var warning = _failure.Length > 0 ? _failure
+            : _warnings.Observe(_meeting.MeetingId, _meeting.Capture, _meeting.LiveSnapshot)?.Message ?? "";
+        WarningIcon.Visibility = warning.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(WarningIcon, warning);
+        AutomationProperties.SetName(WarningIcon, warning);
     }
     private void Position()
     {
@@ -126,14 +149,19 @@ public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
     private void Dismiss_Click(object sender, RoutedEventArgs e) { _dismissed = true; Hide(); ScheduleHoverExit(); }
     private void DismissAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     { args.Handled = true; _dismissed = true; Hide(); ScheduleHoverExit(); }
-    private void TogglePause_Click(object sender, RoutedEventArgs e) =>
-        _ = _meetings.IsPaused ? _meetings.ResumeAsync() : _meetings.PauseAsync();
+    private async void TogglePause_Click(object sender, RoutedEventArgs e)
+    {
+        _failure = "";
+        try { await (_meeting.Flags.IsPaused ? _meeting.ResumeAsync() : _meeting.PauseAsync()); }
+        catch (Exception exception) { _failure = exception.Message; }
+        UpdateContent();
+    }
     private void OpenNotes_Click(object sender, RoutedEventArgs e) => OpenNotes();
     private void OpenNotes() { Hide(); if (App.Window is MainWindow main) main.ShowDashboard("recording"); }
     private async void Copy_Click(object sender, RoutedEventArgs e) => await LiveTranscriptFeed.CopyAsync(CopyButton, TranscriptFeed.CopyText);
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _exit.Stop(); _meetings.Changed -= Meetings_Changed; Close();
+        _exit.Stop(); _meeting.Changed -= Meetings_Changed; Close();
     }
 }

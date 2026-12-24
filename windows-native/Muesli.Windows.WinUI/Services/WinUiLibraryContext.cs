@@ -1,4 +1,5 @@
 using Muesli.Windows.Core.Insights;
+using Muesli.Windows.Cotypist;
 using Muesli.Windows.Core.Profiles;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Persistence;
@@ -58,17 +59,24 @@ public sealed class WinUiLibraryContext : IDisposable
     public bool DeleteDictation(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        var dictations = History.LoadDictations().ToList();
-        var removed = dictations.RemoveAll(item =>
-            string.Equals(item.Id, id, StringComparison.Ordinal)) > 0;
+        var removed = History is SqliteLibraryHistoryAdapter sqlite
+            ? sqlite.DeleteDictation(id)
+            : RemoveDictationFromDocument(id);
         if (removed)
         {
-            History.SaveDictations(dictations, afterExplicitDeletion: true);
             ComputerUseRun.Delete(Profile.RootDirectory, id);
             DictationTargetApps.Remove(Profile.RootDirectory, id);
         }
 
         return removed;
+    }
+
+    private bool RemoveDictationFromDocument(string id)
+    {
+        var dictations = History.LoadDictations().ToList();
+        if (dictations.RemoveAll(item => string.Equals(item.Id, id, StringComparison.Ordinal)) == 0) return false;
+        History.SaveDictations(dictations, afterExplicitDeletion: true);
+        return true;
     }
 
     public PersistedMeeting? FindMeeting(string id) => History is SqliteLibraryHistoryAdapter sqlite
@@ -154,14 +162,20 @@ public sealed class WinUiLibraryContext : IDisposable
     public bool DeleteMeeting(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        if (History is SqliteLibraryHistoryAdapter sqlite)
-            foreach (var link in sqlite.Store.Meetings.ListFollowUpsLinkedTo(id).Where(link => link.Id == $"meeting_thread_{id}"))
-                sqlite.Store.Meetings.DeleteFollowUp(link.Id);
-        var meetings = History.LoadMeetings().ToList();
-        var meeting = meetings.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+        var meeting = FindMeeting(id);
         if (meeting is null) return false;
-        meetings.Remove(meeting);
-        History.SaveMeetings(meetings, afterExplicitDeletion: true);
+        if (History is SqliteLibraryHistoryAdapter sqlite)
+        {
+            foreach (var link in sqlite.Store.Meetings.ListFollowUpsLinkedTo(id).Where(link => link.Id == ThreadLinkPrefix + id))
+                sqlite.Store.Meetings.DeleteFollowUp(link.Id);
+            sqlite.DeleteMeeting(id);
+        }
+        else
+        {
+            History.SaveMeetings(
+                History.LoadMeetings().Where(item => !string.Equals(item.Id, id, StringComparison.Ordinal)).ToList(),
+                afterExplicitDeletion: true);
+        }
         MeetingParticipants.RemoveMeeting(Profile.RootDirectory, id);
         MeetingImports.RemoveMeeting(Profile.RootDirectory, id);
         // macOS deletes the saved recording with the meeting. Only Muesli-owned capture files under
@@ -172,6 +186,8 @@ public sealed class WinUiLibraryContext : IDisposable
             new AppLogService().Error($"Deleted meeting audio could not be removed. failed={cleanup.FailedPaths.Count}");
         return true;
     }
+
+    private const string ThreadLinkPrefix = "meeting_thread_";
 
     public bool SupportsMeetingThreads => History is SqliteLibraryHistoryAdapter;
 
@@ -194,20 +210,16 @@ public sealed class WinUiLibraryContext : IDisposable
     /// The meetings that follow up another (<c>FollowUps</c>) and the meetings that have follow-ups
     /// (<c>Parents</c>), for the browser's relationship icons.
     /// </summary>
-    // ponytail: one follow-up query per meeting; a single join if libraries grow into the thousands.
     public (HashSet<string> FollowUps, HashSet<string> Parents) ThreadLinks(IEnumerable<string> ids)
     {
         var followUps = new HashSet<string>(StringComparer.Ordinal);
         var parents = new HashSet<string>(StringComparer.Ordinal);
         if (History is not SqliteLibraryHistoryAdapter sqlite) return (followUps, parents);
-        foreach (var id in ids)
+        var wanted = ids.ToHashSet(StringComparer.Ordinal);
+        foreach (var (parent, child) in sqlite.Store.Meetings.ListFollowUpLinks(ThreadLinkPrefix).Where(link => wanted.Contains(link.MeetingId)))
         {
-            foreach (var link in sqlite.Store.Meetings.ListFollowUps(id))
-            {
-                if (link.LinkedMeetingId is not { } child || link.Id != $"meeting_thread_{child}") continue;
-                followUps.Add(child);
-                parents.Add(id);
-            }
+            followUps.Add(child);
+            parents.Add(parent);
         }
         return (followUps, parents);
     }
@@ -309,6 +321,23 @@ public sealed class WinUiLibraryContext : IDisposable
     public void SaveDictionary(IEnumerable<DictionaryEntryRecord> entries) =>
         History.SaveDictionary(entries.ToList());
 
+    public WinUiDictationHistory ReadDictations() => new(
+        History.LoadDictations().OrderByDescending(item => item.Timestamp).ToList(),
+        DictationTargetApps.LoadAll(Profile.RootDirectory));
+
+    public IReadOnlyList<WinUiTimelineEntry> ReadAutoTypeEntries() =>
+        History is SqliteLibraryHistoryAdapter sqlite
+            ? new CotypistHistoryStore(sqlite.Store.Database).Sessions()
+                .Where(session => session.Acceptances.Count > 0)
+                .Select(WinUiTimelineEntry.From)
+                .ToList()
+            : [];
+
+    public void DeleteAutoTypeSession(long id)
+    {
+        if (History is SqliteLibraryHistoryAdapter sqlite) new CotypistHistoryStore(sqlite.Store.Database).DeleteSession(id);
+    }
+
     public WinUiLibrarySnapshot ReadSnapshot()
     {
         var dictations = History.LoadDictations()
@@ -354,7 +383,9 @@ public sealed class WinUiLibraryContext : IDisposable
             .OrderByDescending(item => item.Timestamp)
             .ToList();
 
-        var dictationWords = dictations.Sum(item => CountWords(item.Text));
+        var totals = LibraryMetrics.Summarize(
+            dictations.Select(item => (item.Timestamp, CountWords(item.Text), item.DurationMs)), DateTime.Today);
+        var dictationWords = totals.Words;
         var meetingWords = meetings.Sum(item => item.WordCount > 0 ? item.WordCount : CountWords(item.Transcript));
         // P2-01: pace is dictation-only (see LibraryMetrics), so the two durations stay separate.
         // TotalDurationMs remains the whole library's recorded time for the library-info surface.
@@ -362,7 +393,7 @@ public sealed class WinUiLibraryContext : IDisposable
         var totalDurationMs = dictationDurationMs +
                               meetings.Sum(item => Math.Max(0, item.DurationMs));
         var activeDays = timeline
-            .Select(item => item.Timestamp.Date)
+            .Select(item => item.Timestamp.ToLocalTime().Date)
             .Distinct()
             .OrderByDescending(date => date)
             .ToList();
@@ -381,11 +412,12 @@ public sealed class WinUiLibraryContext : IDisposable
             dictationDurationMs,
             activeDays.Count,
             // Prompt 9: dictation-only streak, one definition shared with Insights (LibraryMetrics).
-            LibraryMetrics.CurrentStreakDays(dictations.Select(item => item.Timestamp.Date), DateTime.Today),
-            LibraryMetrics.LongestStreakDays(dictations.Select(item => item.Timestamp.Date)),
+            totals.CurrentStreakDays,
+            totals.LongestStreakDays,
             History.LastWarning)
         {
             TargetApps = targetApps,
+            AverageWordsPerMinute = totals.AverageWordsPerMinute,
         };
     }
 
@@ -401,8 +433,13 @@ public sealed class WinUiLibraryContext : IDisposable
 public enum WinUiTimelineKind
 {
     Dictation,
-    Meeting
+    Meeting,
+    AutoType
 }
+
+public sealed record WinUiDictationHistory(
+    IReadOnlyList<PersistedDictation> Dictations,
+    IReadOnlyDictionary<string, DictationTargetApp> TargetApps);
 
 public sealed record WinUiTimelineEntry(
     WinUiTimelineKind Kind,
@@ -414,7 +451,31 @@ public sealed record WinUiTimelineEntry(
     string? Status,
     string Id)
 {
+    private const int ShownAcceptances = 3;
+
     public bool IsMeeting => Kind == WinUiTimelineKind.Meeting;
+    public bool IsDictation => Kind == WinUiTimelineKind.Dictation;
+    public bool IsAutoType => Kind == WinUiTimelineKind.AutoType;
+
+    public CotypistSession? AutoType { get; init; }
+    public IReadOnlyList<CotypistAcceptance> AutoTypeSentences => AutoType?.Acceptances.Take(ShownAcceptances).ToList() ?? [];
+    public int HiddenAutoTypeSentences => Math.Max(0, (AutoType?.Acceptances.Count ?? 0) - ShownAcceptances);
+    public bool HasHiddenAutoTypeSentences => HiddenAutoTypeSentences > 0;
+    public string HiddenAutoTypeLabel => HasHiddenAutoTypeSentences ? $"+{HiddenAutoTypeSentences:N0} more" : "";
+
+    public static WinUiTimelineEntry From(CotypistSession session) => new(
+        WinUiTimelineKind.AutoType,
+        session.StartedAt.LocalDateTime,
+        string.Join(Environment.NewLine, session.Acceptances.Select(acceptance => acceptance.ContextBefore + acceptance.Text)),
+        "",
+        0,
+        "",
+        null,
+        $"autotype:{session.Id}")
+    {
+        AutoType = session,
+        TargetApp = session.TargetAppName.Length == 0 ? null : new DictationTargetApp(session.TargetAppName, session.TargetAppId, null),
+    };
 
     /// <summary>The run behind a Computer Use command, or null for a dictation or meeting.</summary>
     public ComputerUseRun? Run { get; init; }
@@ -428,7 +489,7 @@ public sealed record WinUiTimelineEntry(
     /// <summary>The dictation text with macOS "Show more".</summary>
     public ExpandableText Body => field ??= new(Title);
 
-    public string KindLabel => IsMeeting ? "Meeting" : "Dictation";
+    public string KindLabel => IsMeeting ? "Meeting" : IsAutoType ? "AutoType" : "Dictation";
 
     public string TimeLabel => Timestamp.ToLocalTime().ToString("hh:mm tt");
 
@@ -494,6 +555,6 @@ public sealed record WinUiLibrarySnapshot(
     /// the range-scoped equivalent in <see cref="LibraryMetrics"/>) instead of dividing its own
     /// pair of numbers.
     /// </summary>
-    public int AverageWordsPerMinute =>
+    public int AverageWordsPerMinute { get; init; } =
         LibraryMetrics.AverageWordsPerMinute(DictationWords, DictationDurationMs);
 }

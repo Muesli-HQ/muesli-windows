@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace Muesli.Windows.Services;
 
 internal sealed record CapturePairStartResult(
@@ -17,7 +19,10 @@ internal sealed record MeetingCaptureRepairHost(
     Action<MeetingSessionState, string?> SaveState,
     Action<string> LogDiagnostic,
     SemaphoreSlim LifecycleGate,
-    Func<CancellationToken> LifecycleToken);
+    Func<CancellationToken> LifecycleToken)
+{
+    public Action<IReadOnlyList<string>, DateTimeOffset> ObserveWarnings { get; init; } = static (_, _) => { };
+}
 
 /// <summary>
 /// Microphone and system capture, live-stream ownership, and route health. Callbacks enqueue bounded
@@ -35,8 +40,15 @@ internal sealed class MeetingCaptureSession : IDisposable
     private readonly SemaphoreSlim _repairGate = new(1, 1);
     private IReadOnlyList<LiveTranscriptSegment>? _pendingLiveCheckpoint;
     private int _liveCheckpointScheduled;
-    private long? _micPartStartedAtMs;
-    private long? _systemPartStartedAtMs;
+    private const long NotStarted = -1;
+    private const int AppCheckSeconds = 5;
+    private const int DiskCheckSeconds = 10;
+    private const int RouteAnchorToleranceMs = 300;
+    private static readonly TimeSpan SegmentAnchorTolerance = TimeSpan.FromSeconds(5);
+    private long _micPartStartedAtMs = NotStarted;
+    private long _systemPartStartedAtMs = NotStarted;
+    private long _micLiveShiftMs;
+    private int _micRouteAnchorPending;
     private AudioCaptureService? _micCapture;
     private SystemAudioCaptureService? _systemCapture;
     private MeetingAudioHealthMonitor? _healthMonitor;
@@ -51,6 +63,12 @@ internal sealed class MeetingCaptureSession : IDisposable
     private bool _systemAvailable;
     private int _disposed;
     private MeetingCaptureRepairHost? _repairHost;
+    private MeetingLiveOnlyMicrophone? _liveOnlyMicrophone;
+    private MeetingMicrophoneRecovery? _microphoneRecovery;
+    private MeetingAppFollower? _appFollower;
+    private string? _diskWarning;
+    private bool _systemWriteFailed;
+    private int _repairingMicrophone;
 
     public MeetingCaptureSession(MeetingPersistenceBoundary persistence, NativeTranscriptionClient transcription, AppLogService? logService = null)
     {
@@ -96,11 +114,23 @@ internal sealed class MeetingCaptureSession : IDisposable
             _rollingCommitted = [];
             _rollingGaps = [];
         }
-        _healthMonitor = new MeetingAudioHealthMonitor(healthAnchor ?? new DateTimeOffset(startedAt));
+        _healthMonitor = new MeetingAudioHealthMonitor(
+            healthAnchor ?? new DateTimeOffset(startedAt),
+            expectsRemoteAudio: _targetProcessId is not null);
+        _microphoneRecovery = new MeetingMicrophoneRecovery(DateTimeOffset.UtcNow);
+        _appFollower = _targetProcessId is { } processId ? new MeetingAppFollower(processId) : null;
+        _diskWarning = null;
+        _systemWriteFailed = false;
         _micAvailable = false;
         _systemAvailable = false;
-        _micPartStartedAtMs = null;
-        _systemPartStartedAtMs = null;
+        ResetMicrophoneAnchor();
+        Interlocked.Exchange(ref _systemPartStartedAtMs, NotStarted);
+    }
+
+    private long ResetMicrophoneAnchor()
+    {
+        Interlocked.Exchange(ref _micLiveShiftMs, 0);
+        return Interlocked.Exchange(ref _micPartStartedAtMs, NotStarted);
     }
 
     public void RestoreLiveResult(MeetingLiveTranscriptionResult? liveResult) => _liveResult = liveResult;
@@ -180,10 +210,7 @@ internal sealed class MeetingCaptureSession : IDisposable
         CancellationToken cancellationToken)
     {
         var sessionDirectory = _persistence.GetSessionDirectory(journal.SessionId);
-        _micCapture = new AudioCaptureService(
-            sessionDirectory,
-            MeetingSessionJournalStore.MicrophoneCapturePrefix,
-            cleanupInterruptedDictation: false);
+        _micCapture = CreateMicrophoneCapture(sessionDirectory);
         _systemCapture = new SystemAudioCaptureService(
             sessionDirectory,
             MeetingSessionJournalStore.SystemCapturePrefix);
@@ -197,7 +224,8 @@ internal sealed class MeetingCaptureSession : IDisposable
             try
             {
                 await _micCapture.StartAsync(_microphoneName).ConfigureAwait(false);
-                _micPartStartedAtMs = ElapsedMeetingMs();
+                Interlocked.CompareExchange(ref _micPartStartedAtMs, ElapsedMeetingMs(), NotStarted);
+                _microphoneRecovery?.NoteCaptureStarted(DateTimeOffset.UtcNow);
                 _micAvailable = true;
             }
             catch (Exception exception)
@@ -210,8 +238,8 @@ internal sealed class MeetingCaptureSession : IDisposable
         {
             try
             {
+                Interlocked.Exchange(ref _systemPartStartedAtMs, ElapsedMeetingMs());
                 systemStart = await _systemCapture.StartAsync(_targetProcessId, cancellationToken).ConfigureAwait(false);
-                _systemPartStartedAtMs = ElapsedMeetingMs();
                 _systemAvailable = true;
             }
             catch (Exception exception)
@@ -244,8 +272,14 @@ internal sealed class MeetingCaptureSession : IDisposable
 
     public async Task CheckpointAllAsync()
     {
+        StopLiveOnlyMicrophone();
         await CheckpointChannelAsync(MeetingAudioChannel.Microphone).ConfigureAwait(false);
         await CheckpointChannelAsync(MeetingAudioChannel.System).ConfigureAwait(false);
+        await DisposeCaptureAsync().ConfigureAwait(false);
+        if (_repairHost?.Journal() is { } journal)
+        {
+            _repairHost.SetJournal(_persistence.AdoptUnlistedCaptures(journal));
+        }
         await FinishLiveAsync().ConfigureAwait(false);
         if (!MeetingPersistenceBoundary.HasAudio(_repairHost?.Journal()))
         {
@@ -256,55 +290,99 @@ internal sealed class MeetingCaptureSession : IDisposable
     public async Task CheckpointChannelAsync(MeetingAudioChannel channel)
     {
         var journal = _repairHost?.Journal();
-        if (journal is null)
+        var isMicrophone = channel == MeetingAudioChannel.Microphone;
+        if (journal is null || (isMicrophone ? _micCapture is null : _systemCapture is null))
         {
             return;
         }
-        CapturedAudio? audio = null;
+        var held = _persistence.HoldLiveCaptures(journal, channel);
+        var startedAtMs = Interlocked.Read(ref (isMicrophone ? ref _micPartStartedAtMs : ref _systemPartStartedAtMs));
         try
         {
-            audio = channel == MeetingAudioChannel.Microphone
-                ? _micCapture is null
-                    ? null
-                    : await _micCapture.StopAsync(keepLatestDictationAlias: false).ConfigureAwait(false)
-                : _systemCapture is null
-                    ? null
-                    : await _systemCapture.StopAsync().ConfigureAwait(false);
-            if (audio is not null && audio.ByteLength > 44)
-            {
-                var anchor = channel == MeetingAudioChannel.Microphone ? _micPartStartedAtMs : _systemPartStartedAtMs;
-                journal = _persistence.AppendPart(journal, channel, audio.TranscriptionPath, anchor);
-                _repairHost?.SetJournal(journal);
-            }
+            Func<Task<CapturedAudio>> stop = isMicrophone
+                ? () => _micCapture!.StopAsync(keepLatestDictationAlias: false)
+                : () => _systemCapture!.StopAsync();
+            await SecureCaptureAsync(channel, held, startedAtMs, stop).ConfigureAwait(false);
+        }
+        finally
+        {
+            MarkChannelUnavailable(channel);
+            Interlocked.Exchange(ref (isMicrophone ? ref _micPartStartedAtMs : ref _systemPartStartedAtMs), NotStarted);
+        }
+    }
+
+    internal async Task SecureCaptureAsync(
+        MeetingAudioChannel channel,
+        IReadOnlyList<HeldMeetingCapture> held,
+        long startedAtMs,
+        Func<Task<CapturedAudio>> stop)
+    {
+        CapturedAudio? audio = null;
+        Exception? stopFailure = null;
+        try
+        {
+            audio = await stop().ConfigureAwait(false);
         }
         catch (Exception exception)
+        {
+            stopFailure = exception;
+            _logService?.Info($"Meeting channel stop failed. channel={channel}; category={exception.GetType().Name}; heldParts={held.Count}");
+        }
+
+        IReadOnlyList<HeldMeetingCapture> captures = held.Count > 0
+            ? held
+            : audio is null ? [] : [new HeldMeetingCapture(audio.TranscriptionPath, startedAtMs < 0 ? null : startedAtMs)];
+        var secured = 0;
+        var failed = captures.Count == 0 && stopFailure is not null;
+        for (var index = 0; index < captures.Count; index++)
+        {
+            var journal = _repairHost?.Journal();
+            if (journal is null)
+            {
+                return;
+            }
+            var capture = captures[index];
+            try
+            {
+                var updated = _persistence.AppendPart(journal, channel, capture.Path, PartAnchorMs(capture, index, startedAtMs));
+                _repairHost?.SetJournal(updated);
+                secured++;
+                if (held.Count > 0)
+                {
+                    MeetingSessionJournalStore.ReleaseHeldCaptures([capture]);
+                }
+            }
+            catch (Exception exception)
+            {
+                failed = true;
+                _logService?.Info($"Meeting channel checkpoint failed. channel={channel}; category={exception.GetType().Name}; audioKept=true");
+            }
+        }
+
+        if (secured == captures.Count)
+        {
+            audio?.Dispose();
+        }
+        if (failed)
         {
             _repairHost?.AddWarning(channel == MeetingAudioChannel.Microphone
                 ? "Microphone audio could not be finalized; your side may be incomplete."
                 : MeetingFinalizationPipeline.SystemAudioMissingWarning);
-            _logService?.Info($"Meeting channel checkpoint failed. channel={channel}; category={exception.GetType().Name}");
-        }
-        finally
-        {
-            audio?.Dispose();
-            if (channel == MeetingAudioChannel.Microphone)
-            {
-                _micAvailable = false;
-                _micPartStartedAtMs = null;
-            }
-            else
-            {
-                _systemAvailable = false;
-                _systemPartStartedAtMs = null;
-            }
         }
     }
+
+    internal static long? PartAnchorMs(HeldMeetingCapture capture, int index, long startedAtMs) =>
+        index == 0 && startedAtMs >= 0 &&
+        (capture.StartOffsetMs is not { } named || Math.Abs(startedAtMs - named) <= SegmentAnchorTolerance.TotalMilliseconds)
+            ? startedAtMs
+            : capture.StartOffsetMs;
 
     public void StartHealthLoop(CancellationToken token)
     {
         _healthLoop = Task.Run(async () =>
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            var elapsedSeconds = 0;
             try
             {
                 while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
@@ -314,9 +392,13 @@ internal sealed class MeetingCaptureSession : IDisposable
                     {
                         continue;
                     }
-                    foreach (var warning in snapshot.Warnings)
+                    try
                     {
-                        _repairHost?.AddWarning(warning);
+                        CheckCaptureHealth(snapshot, elapsedSeconds++);
+                    }
+                    catch (Exception exception)
+                    {
+                        _logService?.Info($"Meeting capture health check failed. category={exception.GetType().Name}");
                     }
                     HealthChanged?.Invoke(this, new MeetingAudioHealthChangedEventArgs(snapshot));
                     var host = _repairHost;
@@ -324,12 +406,109 @@ internal sealed class MeetingCaptureSession : IDisposable
                     {
                         host.TryTransition(MeetingSessionTrigger.Degrade, "audio health warning");
                     }
+                    else if (!snapshot.IsDegraded)
+                    {
+                        TryRestoreHealthyState("audio health recovered");
+                    }
                 }
             }
             catch (OperationCanceledException)
             {
             }
         }, token);
+    }
+
+    private void CheckCaptureHealth(MeetingAudioHealthSnapshot snapshot, int elapsedSeconds)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var muted = snapshot.Microphone.Health == MeetingChannelHealth.Silent && MicrophoneMuteState.IsMuted(_microphoneName);
+        if (elapsedSeconds % DiskCheckSeconds == 0)
+        {
+            CheckDiskSpace();
+        }
+        var warnings = snapshot.Warnings
+            .Select(warning => muted && warning == snapshot.Microphone.Warning ? MicrophoneMutedWarning : warning)
+            .Append(_diskWarning)
+            .OfType<string>()
+            .ToList();
+        _repairHost?.ObserveWarnings(warnings, now);
+
+        if (_liveOnlyMicrophone is null && _micAvailable && _repairHost?.IsRecording() == true &&
+            _microphoneRecovery?.ShouldRestart(snapshot.Microphone, muted, now) == true)
+        {
+            _logService?.Info($"Meeting microphone stopped delivering audio; restarting it. health={snapshot.Microphone.Health}");
+            _ = RepairChannelAsync(MeetingAudioChannel.Microphone, new TimeoutException("Microphone stopped delivering audio."));
+        }
+        if (elapsedSeconds % AppCheckSeconds == 0 && _systemAvailable &&
+            _systemCapture?.CurrentMode == SystemAudioCaptureMode.ProcessTreeLoopback &&
+            _appFollower?.RestartedProcessId() is { } restarted)
+        {
+            _logService?.Info("Meeting app restarted during the recording; following the new process.");
+            _targetProcessId = restarted;
+            _ = RepairChannelAsync(MeetingAudioChannel.System, new InvalidOperationException("Meeting app restarted."));
+        }
+    }
+
+    internal const string MicrophoneMutedWarning = "Microphone is muted in Windows, so your side isn't being recorded.";
+    internal const string RecordingStoppedForSpaceWarning =
+        "Recording audio stopped for part of this meeting because the drive was full. The transcript continued.";
+    internal const string DriveFullWarning =
+        "This drive is full, so audio is no longer being saved. The transcript continues. Free up space to save audio again.";
+
+    private void CheckDiskSpace()
+    {
+        if (_repairHost?.Journal() is not { } journal)
+        {
+            return;
+        }
+        var free = MeetingDiskSpace.FreeBytes(_persistence.GetSessionDirectory(journal.SessionId));
+        if (_liveOnlyMicrophone is not null && free >= MeetingDiskSpace.ResumeWritingBytes)
+        {
+            _logService?.Info("Drive has room again; saving meeting audio resumed.");
+            StopLiveOnlyMicrophone();
+            _ = RepairChannelAsync(MeetingAudioChannel.Microphone, new InvalidOperationException("Saving microphone audio again."));
+        }
+        _diskWarning = _liveOnlyMicrophone is not null || _systemWriteFailed
+            ? DriveFullWarning
+            : MeetingDiskSpace.LowSpaceWarning(free);
+    }
+
+    private void StartLiveOnlyMicrophone()
+    {
+        if (_liveOnlyMicrophone is not null)
+        {
+            return;
+        }
+        var microphone = new MeetingLiveOnlyMicrophone(_microphoneName);
+        microphone.MetricsAvailable += metrics => OnAudioMetrics(this, metrics);
+        microphone.PcmSamplesAvailable += samples => OnLivePcmSamples(this, samples);
+        microphone.Faulted += exception =>
+        {
+            StopLiveOnlyMicrophone();
+            _ = RepairChannelAsync(MeetingAudioChannel.Microphone, exception);
+        };
+        ResetMicrophoneAnchor();
+        microphone.Start();
+        _liveOnlyMicrophone = microphone;
+        _micAvailable = true;
+        _diskWarning = DriveFullWarning;
+        _repairHost?.AddWarning(RecordingStoppedForSpaceWarning);
+        _logService?.Info("Drive is full; the microphone continues for the transcript only.");
+    }
+
+    private void StopLiveOnlyMicrophone() => Interlocked.Exchange(ref _liveOnlyMicrophone, null)?.Dispose();
+
+    private void OnSystemWriteStateChanged(object? sender, AudioWriteStateChangedEventArgs args)
+    {
+        _systemWriteFailed = args.Failure is not null;
+        if (args.Failure is null)
+        {
+            _logService?.Info("Meeting system audio is being saved again.");
+            return;
+        }
+        _logService?.Info($"Meeting system audio could not be saved; the transcript continues. category={args.Failure.GetType().Name}");
+        _diskWarning = DriveFullWarning;
+        _repairHost?.AddWarning(RecordingStoppedForSpaceWarning);
     }
 
     public Task AwaitHealthLoopAsync() => _healthLoop ?? Task.CompletedTask;
@@ -356,7 +535,7 @@ internal sealed class MeetingCaptureSession : IDisposable
         catch
         {
         }
-        await DisposeCaptureAsync().ConfigureAwait(false);
+        await DisposeCaptureAsync(keepUnsecuredAudio: false).ConfigureAwait(false);
     }
 
     public async Task CancelLiveAsync()
@@ -379,8 +558,14 @@ internal sealed class MeetingCaptureSession : IDisposable
         await session.DisposeAsync().ConfigureAwait(false);
     }
 
-    public Task DisposeCaptureAsync()
+    public Task DisposeCaptureAsync(bool keepUnsecuredAudio = true)
     {
+        StopLiveOnlyMicrophone();
+        if (keepUnsecuredAudio && (_micCapture ?? (object?)_systemCapture) is not null && _repairHost?.Journal() is { } journal)
+        {
+            _persistence.HoldLiveCaptures(journal, MeetingAudioChannel.Microphone);
+            _persistence.HoldLiveCaptures(journal, MeetingAudioChannel.System);
+        }
         UnsubscribeCaptureEvents();
         _micCapture?.Dispose();
         _micCapture = null;
@@ -389,9 +574,19 @@ internal sealed class MeetingCaptureSession : IDisposable
         return Task.CompletedTask;
     }
 
+    private static AudioCaptureService CreateMicrophoneCapture(string sessionDirectory) => new(
+        sessionDirectory,
+        MeetingSessionJournalStore.MicrophoneCapturePrefix,
+        cleanupInterruptedDictation: false);
+
     public async Task RepairChannelAsync(MeetingAudioChannel channel, Exception? failure)
     {
         if (Volatile.Read(ref _disposed) != 0 || _repairHost is null)
+        {
+            return;
+        }
+        var isMicrophone = channel == MeetingAudioChannel.Microphone;
+        if (isMicrophone && Interlocked.Exchange(ref _repairingMicrophone, 1) != 0)
         {
             return;
         }
@@ -469,26 +664,21 @@ internal sealed class MeetingCaptureSession : IDisposable
                     {
                         _repairHost.Transition(MeetingSessionTrigger.Degrade, $"{channel} capture fault");
                     }
-                    _repairHost.AddWarning($"{ChannelLabel(channel)} capture was interrupted; Muesli is attempting a loss-bounded restart.");
-                    await CheckpointChannelAsync(channel).ConfigureAwait(false);
                     try
                     {
-                        if (channel == MeetingAudioChannel.Microphone && _micCapture is not null)
+                        if (isMicrophone && await ContinueWithoutSavingAsync(failure).ConfigureAwait(false))
                         {
-                            await _micCapture.StartAsync(_microphoneName).ConfigureAwait(false);
-                            _micPartStartedAtMs = ElapsedMeetingMs();
-                            _micAvailable = true;
+                            return;
                         }
-                        else if (channel == MeetingAudioChannel.System && _systemCapture is not null)
+                        if (isMicrophone)
                         {
-                            var result = await _systemCapture.StartAsync(_targetProcessId).ConfigureAwait(false);
-                            _systemPartStartedAtMs = ElapsedMeetingMs();
-                            _systemAvailable = true;
-                            if (!string.IsNullOrWhiteSpace(result.Warning))
-                            {
-                                _repairHost.AddWarning(result.Warning);
-                            }
+                            await RestartMicrophoneAsync().ConfigureAwait(false);
                         }
+                        else
+                        {
+                            await RestartSystemAudioAsync().ConfigureAwait(false);
+                        }
+                        _repairHost.AddWarning($"{ChannelLabel(channel)} recording was interrupted and restarted; a few words may be missing.");
                         UpdateRepairAttempts(channel, decision.Attempt);
                         TryRestoreHealthyState($"{channel} capture restarted");
                         _repairHost.SaveState(_repairHost.State(), null);
@@ -511,7 +701,108 @@ internal sealed class MeetingCaptureSession : IDisposable
         }
         finally
         {
+            if (isMicrophone)
+            {
+                Volatile.Write(ref _repairingMicrophone, 0);
+            }
             _repairGate.Release();
+        }
+    }
+
+    private async Task<bool> ContinueWithoutSavingAsync(Exception? failure)
+    {
+        var journal = _repairHost?.Journal();
+        if (journal is null || !MeetingDiskSpace.IsDiskFull(failure) ||
+            MeetingDiskSpace.FreeBytes(_persistence.GetSessionDirectory(journal.SessionId)) >= MeetingDiskSpace.ResumeWritingBytes)
+        {
+            return false;
+        }
+        StartLiveOnlyMicrophone();
+        await RetireMicrophoneAsync().ConfigureAwait(false);
+        _repairHost!.SaveState(_repairHost.State(), "drive-full");
+        return true;
+    }
+
+    private async Task RestartMicrophoneAsync()
+    {
+        var journal = _repairHost?.Journal() ?? throw new InvalidOperationException("Meeting journal is unavailable.");
+        var previous = _micCapture;
+        var held = _persistence.HoldLiveCaptures(journal, MeetingAudioChannel.Microphone);
+        var previousStartedAtMs = ResetMicrophoneAnchor();
+        UnsubscribeMicrophone(previous);
+        var replacement = CreateMicrophoneCapture(_persistence.GetSessionDirectory(journal.SessionId));
+        SubscribeMicrophone(replacement);
+        try
+        {
+            await replacement.StartAsync(_microphoneName).ConfigureAwait(false);
+        }
+        catch
+        {
+            UnsubscribeMicrophone(replacement);
+            replacement.Dispose();
+            Interlocked.Exchange(ref _micPartStartedAtMs, previousStartedAtMs);
+            throw;
+        }
+        Interlocked.CompareExchange(ref _micPartStartedAtMs, ElapsedMeetingMs(), NotStarted);
+        _microphoneRecovery?.NoteCaptureStarted(DateTimeOffset.UtcNow);
+        _micCapture = replacement;
+        _micAvailable = true;
+        if (previous is not null)
+        {
+            await SecureCaptureAsync(
+                MeetingAudioChannel.Microphone,
+                held,
+                previousStartedAtMs,
+                () => previous.StopAsync(keepLatestDictationAlias: false)).ConfigureAwait(false);
+            previous.Dispose();
+        }
+    }
+
+    private async Task RetireMicrophoneAsync()
+    {
+        var journal = _repairHost?.Journal();
+        var previous = Interlocked.Exchange(ref _micCapture, null);
+        if (journal is null || previous is null)
+        {
+            return;
+        }
+        UnsubscribeMicrophone(previous);
+        var held = _persistence.HoldLiveCaptures(journal, MeetingAudioChannel.Microphone);
+        await SecureCaptureAsync(
+            MeetingAudioChannel.Microphone,
+            held,
+            NotStarted,
+            () => previous.StopAsync(keepLatestDictationAlias: false)).ConfigureAwait(false);
+        previous.Dispose();
+    }
+
+    private async Task RestartSystemAudioAsync()
+    {
+        var capture = _systemCapture ?? throw new InvalidOperationException("System audio capture is unavailable.");
+        SystemAudioCaptureStartResult result;
+        if (capture.IsRunning)
+        {
+            result = await capture.ReconnectAsync(_targetProcessId).ConfigureAwait(false);
+        }
+        else
+        {
+            Interlocked.Exchange(ref _systemPartStartedAtMs, ElapsedMeetingMs());
+            result = await capture.StartAsync(_targetProcessId).ConfigureAwait(false);
+        }
+        _systemAvailable = true;
+        UpdateSystemCaptureMode();
+        if (!string.IsNullOrWhiteSpace(result.Warning))
+        {
+            _repairHost?.AddWarning(result.Warning);
+        }
+    }
+
+    private void UpdateSystemCaptureMode()
+    {
+        if (_systemCapture?.CurrentMode?.ToString() is { } mode && _repairHost?.Journal() is { } journal &&
+            journal.SystemCaptureMode != mode)
+        {
+            _repairHost.SetJournal(journal with { SystemCaptureMode = mode });
         }
     }
 
@@ -579,9 +870,7 @@ internal sealed class MeetingCaptureSession : IDisposable
             var rollingJournal = _repairHost?.Journal();
             if (rollingJournal is not null && _liveConfiguration?.OwnershipMode != LiveTranscriptOwnershipMode.UnifiedLiveAndFinal)
             {
-                rollingJournal = rollingJournal with { LiveTranscriptSegments = _rollingCommitted.ToList() };
-                _persistence.Save(rollingJournal);
-                _repairHost?.SetJournal(rollingJournal);
+                SaveLiveJournal(rollingJournal with { LiveTranscriptSegments = _rollingCommitted.ToList() });
             }
         }
         var session = Interlocked.Exchange(ref _liveSession, null);
@@ -598,14 +887,12 @@ internal sealed class MeetingCaptureSession : IDisposable
             var journal = _repairHost?.Journal();
             if (journal is not null)
             {
-                journal = journal with
+                SaveLiveJournal(journal with
                 {
                     LiveDroppedPacketCount = _liveResult.DroppedPackets,
                     LiveTranscriptGaps = _liveResult.Gaps.ToList(),
                     LiveTranscriptSegments = _liveResult.Committed.ToList()
-                };
-                _persistence.Save(journal);
-                _repairHost?.SetJournal(journal);
+                });
             }
             _logService?.Info($"Live transcription finalized. model={_liveResult.ModelId}; ownership={_liveResult.OwnershipMode}; segments={_liveResult.Committed.Count}; gaps={_liveResult.Gaps.Count}; dropped={_liveResult.DroppedPackets}; transcriptLogged=false");
         }
@@ -615,18 +902,45 @@ internal sealed class MeetingCaptureSession : IDisposable
         }
     }
 
+    private void SaveLiveJournal(MeetingSessionJournal journal)
+    {
+        _repairHost?.SetJournal(journal);
+        try
+        {
+            _persistence.Save(journal);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logService?.Info($"Live transcript could not be saved to the journal. category={exception.GetType().Name}; transcriptLogged=false");
+        }
+    }
+
+    private void SubscribeMicrophone(AudioCaptureService? capture)
+    {
+        if (capture is null) return;
+        capture.RouteChanged += OnMicrophoneRouteChanged;
+        capture.MetricsAvailable += OnAudioMetrics;
+        capture.CaptureFaulted += OnCaptureFaulted;
+        capture.LevelChanged += OnMicrophoneLevelChanged;
+        capture.PcmSamplesAvailable += OnLivePcmSamples;
+    }
+
+    private void UnsubscribeMicrophone(AudioCaptureService? capture)
+    {
+        if (capture is null) return;
+        capture.RouteChanged -= OnMicrophoneRouteChanged;
+        capture.MetricsAvailable -= OnAudioMetrics;
+        capture.CaptureFaulted -= OnCaptureFaulted;
+        capture.LevelChanged -= OnMicrophoneLevelChanged;
+        capture.PcmSamplesAvailable -= OnLivePcmSamples;
+    }
+
     private void SubscribeCaptureEvents()
     {
-        if (_micCapture is not null)
-        {
-            _micCapture.RouteChanged += OnMicrophoneRouteChanged;
-            _micCapture.MetricsAvailable += OnAudioMetrics;
-            _micCapture.CaptureFaulted += OnCaptureFaulted;
-            _micCapture.LevelChanged += OnMicrophoneLevelChanged;
-            _micCapture.PcmSamplesAvailable += OnLivePcmSamples;
-        }
+        SubscribeMicrophone(_micCapture);
         if (_systemCapture is not null)
         {
+            _systemCapture.WriteStateChanged += OnSystemWriteStateChanged;
             _systemCapture.RouteChanged += OnSystemRouteChanged;
             _systemCapture.MetricsAvailable += OnAudioMetrics;
             _systemCapture.CaptureFaulted += OnCaptureFaulted;
@@ -636,16 +950,10 @@ internal sealed class MeetingCaptureSession : IDisposable
 
     private void UnsubscribeCaptureEvents()
     {
-        if (_micCapture is not null)
-        {
-            _micCapture.RouteChanged -= OnMicrophoneRouteChanged;
-            _micCapture.MetricsAvailable -= OnAudioMetrics;
-            _micCapture.CaptureFaulted -= OnCaptureFaulted;
-            _micCapture.LevelChanged -= OnMicrophoneLevelChanged;
-            _micCapture.PcmSamplesAvailable -= OnLivePcmSamples;
-        }
+        UnsubscribeMicrophone(_micCapture);
         if (_systemCapture is not null)
         {
+            _systemCapture.WriteStateChanged -= OnSystemWriteStateChanged;
             _systemCapture.RouteChanged -= OnSystemRouteChanged;
             _systemCapture.MetricsAvailable -= OnAudioMetrics;
             _systemCapture.CaptureFaulted -= OnCaptureFaulted;
@@ -667,11 +975,23 @@ internal sealed class MeetingCaptureSession : IDisposable
     private void OnLivePcmSamples(object? sender, LivePcmSamplesEventArgs e)
     {
         _liveSession?.TryEnqueue(e);
-        var partOffsetMs = e.Channel == LiveTranscriptChannel.Microphone ? _micPartStartedAtMs : _systemPartStartedAtMs;
-        _rollingPreview?.Feed(new LivePcmSamplesEventArgs(e.Channel, e.Samples,
-            e.StartSample + (partOffsetMs ?? 0) * 16));
-        if (partOffsetMs is { } offset)
-            ScreenAudioSink?.Invoke(e.Samples, e.StartSample + offset * 16, e.Channel == LiveTranscriptChannel.Microphone);
+        var meetingSample = e.StartSample + (e.Channel == LiveTranscriptChannel.Microphone
+            ? MicrophoneOffsetMs(e)
+            : Math.Max(0, Interlocked.Read(ref _systemPartStartedAtMs))) * 16;
+        _rollingPreview?.Feed(new LivePcmSamplesEventArgs(e.Channel, e.Samples, meetingSample));
+        ScreenAudioSink?.Invoke(e.Samples, meetingSample, e.Channel == LiveTranscriptChannel.Microphone);
+    }
+
+    private long MicrophoneOffsetMs(LivePcmSamplesEventArgs packet)
+    {
+        var arrivedOffsetMs = Math.Max(0, ElapsedMeetingMs() - ((packet.StartSample + packet.Samples.Length) / 16));
+        var anchor = Interlocked.CompareExchange(ref _micPartStartedAtMs, arrivedOffsetMs, NotStarted);
+        if (anchor == NotStarted) return arrivedOffsetMs;
+        if (Interlocked.Exchange(ref _micRouteAnchorPending, 0) != 0 && arrivedOffsetMs > anchor + RouteAnchorToleranceMs)
+        {
+            Interlocked.Exchange(ref _micLiveShiftMs, arrivedOffsetMs - anchor);
+        }
+        return anchor + Interlocked.Read(ref _micLiveShiftMs);
     }
 
     private void OnLiveTranscriptSnapshot(object? sender, LiveTranscriptSnapshot snapshot)
@@ -760,6 +1080,7 @@ internal sealed class MeetingCaptureSession : IDisposable
             _micAvailable = true;
             TryRestoreHealthyState("microphone route recovered");
         }
+        Volatile.Write(ref _micRouteAnchorPending, 1);
     }
 
     private void OnSystemRouteChanged(object? sender, AudioRouteChangedEventArgs args)
@@ -773,6 +1094,7 @@ internal sealed class MeetingCaptureSession : IDisposable
         if (args.Kind == AudioRouteChangeKind.Recovered)
         {
             _systemAvailable = true;
+            UpdateSystemCaptureMode();
             TryRestoreHealthyState("system route recovered");
         }
     }
@@ -808,7 +1130,7 @@ internal sealed class MeetingCaptureSession : IDisposable
     private void TryRestoreHealthyState(string reason)
     {
         var host = _repairHost;
-        if (_micAvailable && _systemAvailable && host?.State() == MeetingSessionState.DegradedRecording)
+        if (_micAvailable && _systemAvailable && _healthMonitor?.Evaluate(DateTimeOffset.UtcNow).IsDegraded != true && host?.State() == MeetingSessionState.DegradedRecording)
         {
             host.TryTransition(MeetingSessionTrigger.Recover, reason);
         }

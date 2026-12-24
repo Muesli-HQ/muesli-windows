@@ -265,7 +265,7 @@ public sealed class MeetingChatNativeHarnessTests
         Assert.Equal("medium", ReasoningEffortPolicy.Resolved("gpt-6.1-sol", "none"));
         Assert.Null(ReasoningEffortPolicy.Resolved("chat-latest", "high"));
         var settings = new MuesliSettings { MeetingSummaryProvider = "chatgpt", MeetingSummaryReasoningEffort = "high" };
-        Assert.Equal("gpt-6.1-sol", MeetingSummaryModels.Model(settings));
+        Assert.Equal("gpt-6.2-sol", MeetingSummaryModels.Model(settings));
         Assert.Equal("high", MeetingSummaryModels.Effort(settings));
         var openRouter = settings with { MeetingSummaryProvider = "openrouter", OpenRouterModel = "openai/gpt-6-sol" };
         Assert.Equal("gpt-6-sol", MeetingSummaryModels.PolicyModel(openRouter));

@@ -83,10 +83,12 @@ public sealed class WinUiMeetingDetailContext : IDisposable
             previousMeetingNotes: _library.Predecessor(meeting.Id) is { } predecessor ? MeetingContinuation.CarriedNotes(predecessor) : null,
             participantNames: MeetingParticipants.Load(_library.Profile.RootDirectory, meeting.Id).Select(person => person.Name));
         var generatedTitle = await MeetingSummaryService.CreateTitleAsync(meeting, settings, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         // Notes typed while generation ran were saved meanwhile; build on the latest copy.
+        var latest = _library.FindMeeting(meeting.Id) ?? meeting;
         var updated = MeetingNotesComposer.ApplyResummarization(
-            _library.FindMeeting(meeting.Id) ?? meeting,
-            result.Summary,
+            latest,
+            MeetingNotesBlocks.CarryChecks(latest.Summary ?? "", result.Summary),
             normalized,
             generatedTitle);
         if (!_library.UpdateMeeting(updated))
@@ -117,6 +119,18 @@ public sealed class WinUiMeetingDetailContext : IDisposable
 
     public RetranscriptionResult RejectCandidate(string meetingId, string candidateId) =>
         _transcriptEdits.RejectCandidate(meetingId, candidateId);
+
+    public MeetingPeopleDirectory LoadPeople() => LoadPeople(_library.History.LoadMeetings());
+
+    public IReadOnlyList<SharedPeopleMeeting> MeetingsWithSharedPeople(string meetingId)
+    {
+        if (MeetingParticipants.Load(_library.Profile.RootDirectory, meetingId).Count == 0) return [];
+        var meetings = _library.History.LoadMeetings();
+        return SharedPeopleMeetings.Find(meetingId, LoadPeople(meetings), meetings);
+    }
+
+    private MeetingPeopleDirectory LoadPeople(IEnumerable<PersistedMeeting> meetings) =>
+        MeetingPeople.Read(_library.Profile.RootDirectory, meetings.Select(meeting => meeting.Id).ToHashSet(StringComparer.Ordinal));
 
     public PersistedMeeting SaveSpeakerAlias(PersistedMeeting meeting, string source, string replacement)
     {

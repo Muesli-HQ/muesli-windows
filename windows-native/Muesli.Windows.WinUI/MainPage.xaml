@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
     mc:Ignorable="d"
     KeyboardAcceleratorPlacementMode="Hidden">
     <!--
@@ -24,47 +25,16 @@
 
     <Grid x:Name="ShellRoot" Background="{ThemeResource MuesliBackgroundBrush}">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="NavigationColumn" Width="240" MinWidth="68" />
+            <ColumnDefinition x:Name="NavigationColumn" Width="240" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!--
-            macOS SidebarView: a 240-wide rail on backgroundDeep with the brand header, a quiet
-            search launcher, the scrolling destinations, and a pinned footer (download status,
-            Models, Shortcuts, Settings, About, appearance). Rows are 36 tall with a 20-wide icon
-            column, 12 to the label, radius 6; hover is backgroundHover, selection surfaceSelected.
-            A hand-built rail rather than NavigationView, so meeting folders sit inside it.
-        -->
         <Border x:Name="Navigation"
                 Grid.Column="0"
                 Background="{ThemeResource MuesliSidebarBrush}"
-                BorderBrush="{ThemeResource MuesliBorderBrush}"
-                BorderThickness="0,0,1,0"
                 XYFocusKeyboardNavigation="Enabled"
                 AutomationProperties.AutomationId="MainNavigation"
                 AutomationProperties.Name="Muesli navigation">
-            <Border.Resources>
-                <!-- Rail rows hover with backgroundHover and never draw the button elevation border. -->
-                <ResourceDictionary>
-                    <ResourceDictionary.ThemeDictionaries>
-                        <ResourceDictionary x:Key="Default">
-                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#232528" />
-                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#2A2C30" />
-                            <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent" />
-                            <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent" />
-                            <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent" />
-                        </ResourceDictionary>
-                        <ResourceDictionary x:Key="Light">
-                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#E8E8EC" />
-                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#DFDFE3" />
-                            <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent" />
-                            <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent" />
-                            <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent" />
-                        </ResourceDictionary>
-                        <ResourceDictionary x:Key="HighContrast" />
-                    </ResourceDictionary.ThemeDictionaries>
-                </ResourceDictionary>
-            </Border.Resources>
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -72,39 +42,32 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Header: below the 32-DIP caption strip plus pageTop 8, level with the page title. -->
                 <StackPanel x:Name="NavigationHeader" Grid.Row="0" Margin="16,40,16,8">
-                    <Grid x:Name="BrandRow" ColumnSpacing="12">
+                    <Grid x:Name="BrandRow">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="22" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <!--
-                            The brand mark: the 13 rounded bars of the canonical app icon (macOS
-                            MenuBarIconRenderer crops the same mark) in the accent, about the macOS
-                            sidebar size. MainPage.DrawBrandMark lays every bar on whole pixels in the
-                            icon's own proportions, so it stays crisp at every display scale.
-                        -->
-                        <Canvas x:Name="BrandMark"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="muesli"
-                                AutomationProperties.AccessibilityView="Raw" />
-                        <TextBlock x:Name="BrandNameText" Grid.Column="1"
-                                   Text="muesli"
-                                   Style="{StaticResource MuesliTitle2Style}"
-                                   VerticalAlignment="Center" />
-                        <!--
-                            macOS SidebarToggleButton: a 36-pt circle (raised fallback), sidebar
-                            glyph 16 in textSecondary. Collapsing reuses the compact rail; below
-                            1008 DIP the rail is already compact and the toggle is hidden.
-                        -->
+                        <StackPanel x:Name="BrandBlock" Spacing="4" Margin="0,2,8,0">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Canvas x:Name="BrandMark"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="muesli"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock x:Name="BrandNameText"
+                                           Text="muesli"
+                                           Style="{StaticResource MuesliTitle2Style}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock x:Name="GreetingText"
+                                       Margin="34,0,0,0"
+                                       Style="{StaticResource MuesliCaptionStyle}"
+                                       Foreground="{ThemeResource MuesliTextTertiaryBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.AutomationId="SidebarGreeting" />
+                        </StackPanel>
                         <Button x:Name="SidebarCollapseButton"
-                                Grid.Column="2"
+                                Grid.Column="1"
                                 Style="{StaticResource MuesliSidebarToggleButtonStyle}"
                                 Click="ToggleSidebarCollapse_Click"
                                 AutomationProperties.AutomationId="SidebarCollapseToggle"
@@ -113,21 +76,10 @@
                             <FontIcon x:Name="SidebarCollapseIcon"
                                       Glyph="&#xE8A0;"
                                       FontFamily="{ThemeResource SymbolThemeFontFamily}"
-                                      FontSize="15" />
+                                      FontSize="16" />
                         </Button>
                     </Grid>
-                    <!-- "Hi, name" under the wordmark (leading 34 = mark 22 + gap 12); hidden without a name. -->
-                    <TextBlock x:Name="GreetingText"
-                               Margin="34,2,0,0"
-                               Style="{StaticResource MuesliCaptionStyle}"
-                               Foreground="{ThemeResource MuesliTextTertiaryBrush}"
-                               AutomationProperties.AutomationId="SidebarGreeting" />
 
-                    <!--
-                        macOS search launcher: chrome-less 32 tall, magnifier in the 20 column, "Search…"
-                        in callout, the shortcut hint on the right; hover adds the quiet overlay. On
-                        Windows the field types in place and routes the page to live results.
-                    -->
                     <Border x:Name="SearchWell"
                             Height="32"
                             Margin="-8,20,-8,0"
@@ -146,7 +98,7 @@
                                       Glyph="&#xE721;"
                                       FontFamily="{ThemeResource SymbolThemeFontFamily}"
                                       FontSize="14"
-                                      HorizontalAlignment="Left"
+                                      HorizontalAlignment="Center"
                                       Foreground="{ThemeResource MuesliTextSecondaryBrush}"
                                       VerticalAlignment="Center" />
                             <TextBox x:Name="SearchBox"
@@ -178,22 +130,38 @@
                             </Button>
                         </Grid>
                     </Border>
+                    <Button x:Name="CollapsedSearchButton"
+                            Width="36"
+                            Height="32"
+                            Style="{StaticResource MuesliIconButtonStyle}"
+                            HorizontalAlignment="Center"
+                            Visibility="Collapsed"
+                            Click="CollapsedSearch_Click"
+                            AutomationProperties.AutomationId="SidebarSearchButton"
+                            AutomationProperties.Name="Search dictations and meetings"
+                            ToolTipService.ToolTip="Search dictations and meetings (Ctrl+F)">
+                        <FontIcon Glyph="&#xE721;"
+                                  FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                  FontSize="14" />
+                    </Button>
                 </StackPanel>
 
-                <ScrollViewer Grid.Row="1"
+                <ScrollViewer x:Name="DestinationsScroller"
+                              Grid.Row="1"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Padding="0,0,0,8">
+                    <Grid Padding="0,0,0,8">
+                        <StackPanel x:Name="DestinationsHost">
                         <Button x:Name="TimelineNav"
                                 Style="{StaticResource MuesliSidebarButtonStyle}"
                                 Tag="timeline"
                                 Click="NavButton_Click"
                                 AutomationProperties.AutomationId="NavTimeline"
                                 AutomationProperties.Name="Navigate to Timeline">
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <FontIcon x:Name="TimelineIcon" Glyph="&#xE823;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                                <TextBlock Grid.Column="1" Text="Timeline" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="Timeline" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </Grid>
                         </Button>
                         <Button x:Name="DictationsNav"
@@ -202,84 +170,98 @@
                                 Click="NavButton_Click"
                                 AutomationProperties.AutomationId="NavDictations"
                                 AutomationProperties.Name="Navigate to Dictations">
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <!-- macOS "waveform": Segoe Fluent has no waveform glyph, so it is drawn. -->
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <PathIcon x:Name="DictationsIcon"
                                           Width="15" Height="14"
-                                          HorizontalAlignment="Left"
+                                          HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
                                           Foreground="{ThemeResource MuesliTextSecondaryBrush}"
                                           Data="M0,6 A0.75,0.75 0 0 1 1.5,6 V8 A0.75,0.75 0 0 1 0,8 Z M2.15,4.25 A0.75,0.75 0 0 1 3.65,4.25 V9.75 A0.75,0.75 0 0 1 2.15,9.75 Z M4.3,1.75 A0.75,0.75 0 0 1 5.8,1.75 V12.25 A0.75,0.75 0 0 1 4.3,12.25 Z M6.45,3.75 A0.75,0.75 0 0 1 7.95,3.75 V10.25 A0.75,0.75 0 0 1 6.45,10.25 Z M8.6,2.5 A0.75,0.75 0 0 1 10.1,2.5 V11.5 A0.75,0.75 0 0 1 8.6,11.5 Z M10.75,5 A0.75,0.75 0 0 1 12.25,5 V9 A0.75,0.75 0 0 1 10.75,9 Z M12.9,6.5 A0.75,0.75 0 0 1 14.4,6.5 V7.5 A0.75,0.75 0 0 1 12.9,7.5 Z" />
-                                <TextBlock Grid.Column="1" Text="Dictations" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="Dictations" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </Grid>
                         </Button>
-
-                        <!-- Meetings header: one row, with 36-wide disclosure and new-folder targets. -->
-                        <Grid x:Name="MeetingsRow" Margin="8,2" Height="36">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="36" />
-                                <ColumnDefinition Width="36" />
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="MeetingsNav"
-                                    Grid.ColumnSpan="3"
-                                    Margin="0"
-                                    Style="{StaticResource MuesliSidebarButtonStyle}"
-                                    Tag="meetings"
-                                    Click="NavButton_Click"
-                                    AutomationProperties.AutomationId="NavMeetings"
-                                    AutomationProperties.Name="Navigate to Meetings">
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                    <FontIcon x:Name="MeetingsIcon" Glyph="&#xE716;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                                    <TextBlock Grid.Column="1" Text="Meetings" VerticalAlignment="Center" />
-                                </Grid>
-                            </Button>
-                            <Button x:Name="MeetingChevronButton"
-                                    Grid.Column="1"
-                                    Style="{StaticResource MuesliSidebarRowActionButtonStyle}"
-                                    Click="ToggleMeetingFolders_Click"
-                                    AutomationProperties.Name="Expand or collapse meeting folders"
-                                    AutomationProperties.AutomationId="MeetingFoldersChevron"
-                                    ToolTipService.ToolTip="Show or hide meeting folders">
-                                <FontIcon x:Name="MeetingChevronIcon"
-                                          Glyph="&#xE96E;"
-                                          FontFamily="{ThemeResource SymbolThemeFontFamily}"
-                                          FontSize="11" />
-                            </Button>
-                            <Button x:Name="CreateMeetingFolderButton"
-                                    Grid.Column="2"
-                                    Margin="0,0,4,0"
-                                    Style="{StaticResource MuesliSidebarRowActionButtonStyle}"
-                                    Click="CreateMeetingFolder_Click"
-                                    AutomationProperties.Name="Create meeting folder"
-                                    AutomationProperties.AutomationId="CreateMeetingFolderButton"
-                                    ToolTipService.ToolTip="New folder">
-                                <FontIcon Glyph="&#xE8F4;"
-                                          FontFamily="{ThemeResource SymbolThemeFontFamily}"
-                                          FontSize="12" />
-                            </Button>
-                        </Grid>
-
-                        <!-- Folder rows: leading 24 under Meetings, 16 per nesting level, 2 apart. -->
-                        <StackPanel x:Name="MeetingChildrenHost"
-                                    Margin="24,0,0,0"
-                                    Spacing="2"
-                                    AutomationProperties.Name="Meeting folders"
-                                    AutomationProperties.AutomationId="MeetingFolderRail" />
-
-                        <!-- macOS: Ask Meetings follows Meetings and opens the chat index. -->
+                        <StackPanel x:Name="MeetingsSection" Background="Transparent">
+                            <Grid x:Name="MeetingsRow"
+                                  Margin="8,2"
+                                  Height="36"
+                                  Background="Transparent"
+                                  PointerEntered="MeetingsRow_PointerEntered"
+                                  PointerExited="MeetingsRow_PointerExited"
+                                  PointerCanceled="MeetingsRow_PointerExited">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="36" />
+                                    <ColumnDefinition Width="40" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="MeetingsRowHover"
+                                        Grid.ColumnSpan="3"
+                                        Background="{ThemeResource MuesliHoverBrush}"
+                                        CornerRadius="6"
+                                        Opacity="0" />
+                                <Button x:Name="MeetingsNav"
+                                        Grid.ColumnSpan="3"
+                                        Margin="0"
+                                        Style="{StaticResource MuesliSidebarHeaderButtonStyle}"
+                                        Tag="meetings"
+                                        Click="NavButton_Click"
+                                        AutomationProperties.AutomationId="NavMeetings"
+                                        AutomationProperties.Name="Navigate to Meetings">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <FontIcon x:Name="MeetingsIcon" Glyph="&#xE716;" Style="{StaticResource MuesliSidebarIconStyle}" />
+                                        <TextBlock Grid.Column="1" Text="Meetings" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                <Button x:Name="MeetingChevronButton"
+                                        Grid.Column="1"
+                                        Style="{StaticResource MuesliSidebarRowActionButtonStyle}"
+                                        Click="ToggleMeetingFolders_Click"
+                                        AutomationProperties.AutomationId="MeetingFoldersChevron">
+                                    <FontIcon x:Name="MeetingChevronIcon"
+                                              Glyph="&#xE96E;"
+                                              FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                              FontSize="11" />
+                                </Button>
+                                <Button x:Name="CreateMeetingFolderButton"
+                                        Grid.Column="2"
+                                        Style="{StaticResource MuesliSidebarRowActionButtonStyle}"
+                                        Padding="0,0,4,0"
+                                        Click="CreateMeetingFolder_Click"
+                                        AutomationProperties.Name="New meeting folder"
+                                        AutomationProperties.AutomationId="CreateMeetingFolderButton"
+                                        ToolTipService.ToolTip="New meeting folder">
+                                    <FontIcon Glyph="&#xE8F4;"
+                                              FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                              FontSize="12" />
+                                </Button>
+                            </Grid>
+                            <StackPanel x:Name="MeetingChildrenHost"
+                                        Margin="8,0"
+                                        Spacing="2"
+                                        AutomationProperties.Name="Meeting folders"
+                                        AutomationProperties.AutomationId="MeetingFolderRail" />
+                        </StackPanel>
                         <Button x:Name="AskMeetingsNav"
                                 Style="{StaticResource MuesliSidebarButtonStyle}"
                                 Tag="askmeetings"
                                 Click="NavButton_Click"
                                 AutomationProperties.AutomationId="NavAskMeetings"
-                                AutomationProperties.Name="Navigate to Ask Meetings">
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <FontIcon x:Name="AskMeetingsIcon" Glyph="&#xE8BD;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                                <TextBlock Grid.Column="1" Text="Ask Meetings" VerticalAlignment="Center" />
+                                AutomationProperties.Name="Navigate to Chat">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <FontIcon x:Name="AskMeetingsIcon" Glyph="&#xE8F2;" Style="{StaticResource MuesliSidebarIconStyle}" />
+                                <TextBlock Grid.Column="1" Text="Chat" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <Border x:Name="ChatNewBadge"
+                                        Grid.Column="2"
+                                        Style="{StaticResource MuesliNewBadgeStyle}"
+                                        AutomationProperties.AutomationId="ChatNewBadge">
+                                    <TextBlock Text="New"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{ThemeResource MuesliOnBadgeBrush}"
+                                               AutomationProperties.Name="New feature" />
+                                </Border>
                             </Grid>
                         </Button>
                         <Button x:Name="DictionaryNav"
@@ -287,17 +269,30 @@
                                 Tag="dictionary"
                                 Click="NavButton_Click"
                                 AutomationProperties.AutomationId="NavDictionary"
-                                AutomationProperties.Name="Navigate to Dictionary">
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                AutomationProperties.Name="Navigate to Vocabulary">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <FontIcon x:Name="DictionaryIcon" Glyph="&#xE82D;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                                <TextBlock Grid.Column="1" Text="Dictionary" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="Vocabulary" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </Grid>
                         </Button>
                     </StackPanel>
+                    <Rectangle x:Name="ReorderMarker"
+                               Height="3"
+                               RadiusX="1.5"
+                               RadiusY="1.5"
+                               Margin="8,0"
+                               VerticalAlignment="Top"
+                               Fill="{ThemeResource MuesliAccentTextBrush}"
+                               IsHitTestVisible="False"
+                               Visibility="Collapsed">
+                        <Rectangle.RenderTransform>
+                            <TranslateTransform x:Name="ReorderMarkerOffset" />
+                        </Rectangle.RenderTransform>
+                    </Rectangle>
+                    </Grid>
                 </ScrollViewer>
 
-                <!-- Pinned footer, as on macOS: it stays at the bottom while the destinations scroll. -->
                 <StackPanel x:Name="NavigationFooter" Grid.Row="2" Padding="0,4,0,0">
                     <!--
                         macOS model-preparation status card: backgroundRaised, 1pt border, radius 6,
@@ -358,10 +353,10 @@
                             Click="NavButton_Click"
                             AutomationProperties.AutomationId="NavModels"
                             AutomationProperties.Name="Navigate to Models">
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <FontIcon x:Name="ModelsIcon" Glyph="&#xE950;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                            <TextBlock Grid.Column="1" Text="Models" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="Models" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </Grid>
                     </Button>
                     <Button x:Name="ShortcutsNav"
@@ -370,10 +365,10 @@
                             Click="NavButton_Click"
                             AutomationProperties.AutomationId="NavShortcuts"
                             AutomationProperties.Name="Navigate to Shortcuts">
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <FontIcon x:Name="ShortcutsIcon" Glyph="&#xE765;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                            <TextBlock Grid.Column="1" Text="Shortcuts" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="Shortcuts" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </Grid>
                     </Button>
                     <Button x:Name="SettingsNav"
@@ -382,10 +377,10 @@
                             Click="NavButton_Click"
                             AutomationProperties.AutomationId="NavSettings"
                             AutomationProperties.Name="Navigate to Settings">
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <FontIcon x:Name="SettingsIcon" Glyph="&#xE713;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                            <TextBlock Grid.Column="1" Text="Settings" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="Settings" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </Grid>
                     </Button>
                     <Button x:Name="AboutNav"
@@ -394,10 +389,10 @@
                             Click="NavButton_Click"
                             AutomationProperties.AutomationId="NavAbout"
                             AutomationProperties.Name="Navigate to About">
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <FontIcon x:Name="AboutIcon" Glyph="&#xE946;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                            <TextBlock Grid.Column="1" Text="About" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="About" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </Grid>
                     </Button>
 
@@ -434,6 +429,18 @@
             </Grid>
         </Border>
 
+        <controls:SidebarResizeHandle x:Name="SidebarDivider"
+                                      Width="9"
+                                      Margin="0,0,-4,0"
+                                      HorizontalAlignment="Right"
+                                      Canvas.ZIndex="1"
+                                      Moved="SidebarDivider_Moved"
+                                      Released="SidebarDivider_Released"
+                                      Cancelled="SidebarDivider_Cancelled"
+                                      Adjusted="SidebarDivider_Adjusted"
+                                      AutomationProperties.AutomationId="SidebarResizeHandle"
+                                      AutomationProperties.Name="Resize sidebar" />
+
         <!--
             Horizontal gutters belong to the page (MuesliPageGutter* / page Padding). The shell
             only reserves the 32-DIP caption strip so page titles sit below the native buttons
@@ -449,39 +456,175 @@
 
         <Grid x:Name="TourOverlay"
               Grid.ColumnSpan="2"
+              Canvas.ZIndex="2"
               Visibility="Collapsed"
-              Background="{ThemeResource MuesliOverlayBrush}"
               TabFocusNavigation="Cycle"
               AutomationProperties.AutomationId="FeatureTourOverlay">
+            <Path x:Name="TourScrim" />
+            <Rectangle x:Name="TourSpotlight"
+                       HorizontalAlignment="Left"
+                       VerticalAlignment="Top"
+                       RadiusX="10"
+                       RadiusY="10"
+                       Stroke="{ThemeResource MuesliAccentBrush}"
+                       StrokeThickness="2"
+                       IsHitTestVisible="False"
+                       Visibility="Collapsed" />
             <Border x:Name="TourCard"
-                    Style="{StaticResource MuesliCardStyle}"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Margin="40"
-                    MaxWidth="520"
-                    Padding="22">
-                <StackPanel Spacing="12">
-                    <TextBlock x:Name="TourStepLabel" Style="{StaticResource MuesliSectionLabelStyle}" />
-                    <TextBlock x:Name="TourTitle"
-                               FontFamily="{StaticResource MuesliFontFamilySemiBold}"
-                               FontSize="20"
-                               FontWeight="SemiBold"
-                               TextWrapping="Wrap"
-                               Foreground="{ThemeResource MuesliTextPrimaryBrush}" />
+                    Style="{StaticResource MuesliTourCardStyle}"
+                    Width="380"
+                    MaxWidth="380"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Padding="20">
+                <StackPanel Spacing="16">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="24" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon x:Name="TourIcon"
+                                  Height="24"
+                                  VerticalAlignment="Top"
+                                  FontSize="19"
+                                  Foreground="{ThemeResource MuesliAccentBrush}" />
+                        <StackPanel Grid.Column="1" Spacing="5">
+                            <TextBlock x:Name="TourEyebrow"
+                                       FontSize="10"
+                                       FontWeight="Bold"
+                                       Foreground="{ThemeResource MuesliAccentTextBrush}" />
+                            <TextBlock x:Name="TourTitle"
+                                       FontSize="18"
+                                       FontWeight="Bold"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource MuesliTextPrimaryBrush}" />
+                        </StackPanel>
+                        <Button Grid.Column="2"
+                                Style="{StaticResource MuesliIconButtonStyle}"
+                                VerticalAlignment="Top"
+                                Click="TourSkip_Click"
+                                AutomationProperties.AutomationId="FeatureTourClose"
+                                AutomationProperties.Name="End walkthrough"
+                                ToolTipService.ToolTip="End walkthrough">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </Grid>
                     <TextBlock x:Name="TourBody"
+                               FontSize="14"
+                               LineHeight="21"
                                TextWrapping="Wrap"
                                Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                        <Button Content="Skip tour"
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="TourProgress"
+                                   Style="{StaticResource MuesliCaptionStyle}"
+                                   Foreground="{ThemeResource MuesliTextTertiaryBrush}"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="1"
+                                Content="Skip"
+                                Style="{StaticResource MuesliGhostButtonStyle}"
                                 Click="TourSkip_Click"
                                 AutomationProperties.AutomationId="FeatureTourSkip"
                                 AutomationProperties.Name="Skip feature tour" />
+                        <Button x:Name="TourBackButton"
+                                Grid.Column="3"
+                                Style="{StaticResource MuesliSecondaryButtonStyle}"
+                                Click="TourBack_Click"
+                                AutomationProperties.AutomationId="FeatureTourBack"
+                                AutomationProperties.Name="Previous feature tour step">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE76B;" FontSize="10" />
+                                <TextBlock Text="Back" />
+                            </StackPanel>
+                        </Button>
                         <Button x:Name="TourNextButton"
-                                Content="Next"
+                                Grid.Column="4"
                                 Style="{StaticResource MuesliPrimaryButtonStyle}"
                                 Click="TourNext_Click"
                                 AutomationProperties.AutomationId="FeatureTourNext"
-                                AutomationProperties.Name="Next feature tour step" />
+                                AutomationProperties.Name="Next feature tour step">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon x:Name="TourNextIcon" Glyph="&#xE76C;" FontSize="10" />
+                                <TextBlock x:Name="TourNextLabel" Text="Next" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="TourInvitationOverlay"
+              Grid.ColumnSpan="2"
+              Canvas.ZIndex="2"
+              Visibility="Collapsed"
+              TabFocusNavigation="Cycle"
+              AutomationProperties.AutomationId="FeatureTourInvitation">
+            <Border x:Name="TourInvitationCard"
+                    Style="{StaticResource MuesliTourCardStyle}"
+                    Width="460"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Padding="24">
+                <StackPanel Spacing="20">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="26" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE735;"
+                                  Height="26"
+                                  VerticalAlignment="Top"
+                                  FontSize="20"
+                                  Foreground="{ThemeResource MuesliAccentBrush}" />
+                        <StackPanel Grid.Column="1" Spacing="5">
+                            <TextBlock x:Name="TourInvitationEyebrow"
+                                       FontSize="10"
+                                       FontWeight="Bold"
+                                       Foreground="{ThemeResource MuesliAccentTextBrush}" />
+                            <TextBlock Text="Want a quick tour of what’s new?"
+                                       FontSize="21"
+                                       FontWeight="Bold"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource MuesliTextPrimaryBrush}" />
+                        </StackPanel>
+                        <Button Grid.Column="2"
+                                Style="{StaticResource MuesliIconButtonStyle}"
+                                VerticalAlignment="Top"
+                                Click="TourInvitationSkip_Click"
+                                AutomationProperties.AutomationId="FeatureTourInvitationClose"
+                                AutomationProperties.Name="Skip walkthrough"
+                                ToolTipService.ToolTip="Skip walkthrough">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="TourInvitationBody"
+                               FontSize="14"
+                               LineHeight="21"
+                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
+                        <Button Content="Skip"
+                                Style="{StaticResource MuesliSecondaryButtonStyle}"
+                                Click="TourInvitationSkip_Click"
+                                AutomationProperties.AutomationId="FeatureTourInvitationSkip" />
+                        <Button x:Name="TourInvitationAccept"
+                                Style="{StaticResource MuesliPrimaryButtonStyle}"
+                                Click="TourInvitationAccept_Click"
+                                AutomationProperties.AutomationId="FeatureTourAccept"
+                                AutomationProperties.Name="Take the Tour">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="Take the Tour" />
+                                <FontIcon Glyph="&#xE72A;" FontSize="11" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                 </StackPanel>
             </Border>

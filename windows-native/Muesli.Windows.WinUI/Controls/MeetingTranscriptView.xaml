@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.MeetingTranscriptView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls">
+    <UserControl.Resources>
+        <Style x:Key="TurnBubbleStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource MuesliSurfacePrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource MuesliBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="MaxWidth" Value="680" />
+            <Setter Property="Margin" Value="0,0,80,0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style x:Key="YourBubbleStyle" TargetType="Border" BasedOn="{StaticResource TurnBubbleStyle}">
+            <Setter Property="Background" Value="{ThemeResource MuesliAccentMutedBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource MuesliAccentTintRimBrush}" />
+            <Setter Property="Margin" Value="80,0,0,0" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+        </Style>
+        <Style x:Key="SpeakerNameStyle" TargetType="Button" BasedOn="{StaticResource MuesliGhostButtonStyle}">
+            <Setter Property="MinHeight" Value="20" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="Margin" Value="-6,-2,0,-2" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+        </Style>
+        <Style x:Key="FixedSpeakerNameStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliCaptionMediumStyle}">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <DataTemplate x:Key="OtherTurnTemplate" x:DataType="controls:TranscriptTurn">
+            <Grid Padding="{x:Bind Spacing, Mode=OneWay}">
+                <Border Margin="-8,-4"
+                        CornerRadius="8"
+                        Background="{ThemeResource MuesliSelectedBrush}"
+                        Visibility="{x:Bind IsHighlighted, Mode=OneWay}" />
+                <Border Style="{StaticResource TurnBubbleStyle}">
+                    <StackPanel Spacing="4">
+                        <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind ShowsHeader, Mode=OneWay}">
+                            <Button Style="{StaticResource SpeakerNameStyle}"
+                                    Content="{x:Bind Speaker, Mode=OneWay}"
+                                    Tag="{x:Bind}"
+                                    Click="Speaker_Click"
+                                    Visibility="{x:Bind CanRename, Mode=OneWay}"
+                                    ToolTipService.ToolTip="{x:Bind RenameLabel, Mode=OneWay}"
+                                    AutomationProperties.Name="{x:Bind RenameLabel, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="{x:Bind RenameId}" />
+                            <TextBlock Style="{StaticResource FixedSpeakerNameStyle}"
+                                       Text="{x:Bind Speaker, Mode=OneWay}"
+                                       Visibility="{x:Bind ShowsFixedName, Mode=OneWay}" />
+                            <TextBlock Style="{StaticResource MuesliMetadataStyle}"
+                                       Text="{x:Bind Timestamp, Mode=OneWay}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource MuesliReadingStyle}"
+                                   Text="{x:Bind Text, Mode=OneWay}"
+                                   IsTextSelectionEnabled="True"
+                                   AutomationProperties.Name="{x:Bind AccessibleText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="YourTurnTemplate" x:DataType="controls:TranscriptTurn">
+            <Grid Padding="{x:Bind Spacing, Mode=OneWay}">
+                <Border Margin="-8,-4"
+                        CornerRadius="8"
+                        Background="{ThemeResource MuesliSelectedBrush}"
+                        Visibility="{x:Bind IsHighlighted, Mode=OneWay}" />
+                <Border Style="{StaticResource YourBubbleStyle}">
+                    <StackPanel Spacing="4">
+                        <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind ShowsHeader, Mode=OneWay}">
+                            <TextBlock Style="{StaticResource FixedSpeakerNameStyle}" Text="{x:Bind Speaker, Mode=OneWay}" />
+                            <TextBlock Style="{StaticResource MuesliMetadataStyle}"
+                                       Text="{x:Bind Timestamp, Mode=OneWay}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource MuesliReadingStyle}"
+                                   Text="{x:Bind Text, Mode=OneWay}"
+                                   IsTextSelectionEnabled="True"
+                                   AutomationProperties.Name="{x:Bind AccessibleText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </DataTemplate>
+        <controls:TranscriptTurnTemplates x:Key="TurnTemplates"
+                                          Yours="{StaticResource YourTurnTemplate}"
+                                          Others="{StaticResource OtherTurnTemplate}" />
+    </UserControl.Resources>
+    <ItemsRepeater x:Name="Turns" ItemTemplate="{StaticResource TurnTemplates}">
+        <ItemsRepeater.Layout>
+            <StackLayout />
+        </ItemsRepeater.Layout>
+    </ItemsRepeater>
+</UserControl>

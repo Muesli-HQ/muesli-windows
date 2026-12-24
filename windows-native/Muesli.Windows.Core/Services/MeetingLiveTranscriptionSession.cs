@@ -52,7 +52,10 @@ public sealed record MeetingLiveTranscriptionResult(
     IReadOnlyList<LiveTranscriptGap> Gaps,
     long DroppedPackets,
     string ModelId,
-    LiveTranscriptOwnershipMode OwnershipMode);
+    LiveTranscriptOwnershipMode OwnershipMode)
+{
+    public bool OnMeetingClock { get; init; }
+}
 
 public sealed record LiveTranscriptionConfiguration(
     string ModelId,

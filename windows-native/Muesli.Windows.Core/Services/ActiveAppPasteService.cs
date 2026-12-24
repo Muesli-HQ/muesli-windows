@@ -100,6 +100,11 @@ public sealed class ActiveAppPasteService
                 "Windows could not restore focus to the original app. The transcript was saved in Muesli history and the clipboard was left unchanged.");
         }
 
+        if (_windows is IPasteFocusAdapter focus && PasteTargetProbe.Classify(focus.ReadFocus(targetWindow)) == PasteTargetKind.NotText)
+        {
+            throw new NoPasteTargetException();
+        }
+
         // One Ctrl+V lands the whole transcript at once, as on macOS. Typed Unicode input reaches
         // the target one character at a time, which long dictations showed as visible bursts.
         try

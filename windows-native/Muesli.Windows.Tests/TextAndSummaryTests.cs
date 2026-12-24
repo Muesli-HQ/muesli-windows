@@ -10,7 +10,7 @@ public sealed class TextAndSummaryTests
     {
         var corrected = DictionaryCorrectionService.Apply(
             "muesly and Mueslium",
-            [new DictionaryEntryRecord { Phrase = "muesli", Replacement = "Muesli", MatchingThreshold = 0.80 }]);
+            [new DictionaryEntryRecord { Phrase = "muesli", Replacement = "Muesli", MatchingThreshold = 0.90 }]);
         Assert.Equal("Muesli and Mueslium", corrected);
 
         var aliased = SpeakerAliasService.Apply(

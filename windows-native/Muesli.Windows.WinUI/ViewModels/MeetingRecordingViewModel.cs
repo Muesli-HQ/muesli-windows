@@ -6,131 +6,245 @@ using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI.ViewModels;
 
-/// <summary>
-/// State for the in-progress meeting's own page: its title, what is being captured, the written
-/// notes, the live transcript and the recording controls. The Meetings list no longer hosts any of
-/// this; it only links here while a recording is active.
-/// </summary>
 public partial class MeetingRecordingViewModel : ObservableObject, IDisposable
 {
-    private readonly WinUiLibraryContext _library;
-    private readonly WinUiMeetingContext _meetingRuntime;
-    private readonly IAppDialogService _dialogs;
+    private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(700);
+    private static readonly TimeSpan ReconnectFeedback = TimeSpan.FromSeconds(2.5);
+
+    private readonly IMeetingLiveSurface _meeting;
     private readonly IUiDispatcher _dispatcher;
     private readonly Action _showLiveTranscript;
-    private string? _notesMeetingId;
+    private readonly MeetingAudioWarningTracker _warnings = new();
+    private string? _loadedMeetingId;
     private string? _lastMeetingId;
-    private bool _loadingNotes;
+    private bool _loading;
     private bool _wasActive;
+    private bool _isSwitchingAudio;
     private CancellationTokenSource? _notesDebounce;
+    private CancellationTokenSource? _titleDebounce;
 
-    public MeetingRecordingViewModel(
-        WinUiLibraryContext library,
-        WinUiMeetingContext meetingRuntime,
-        IAppDialogService dialogs,
-        IUiDispatcher dispatcher,
-        Action showLiveTranscript)
+    public MeetingRecordingViewModel(IMeetingLiveSurface meeting, IUiDispatcher dispatcher, Action showLiveTranscript)
     {
-        _library = library;
-        _meetingRuntime = meetingRuntime;
-        _dialogs = dialogs;
+        _meeting = meeting;
         _dispatcher = dispatcher;
         _showLiveTranscript = showLiveTranscript;
-        _meetingRuntime.Changed += OnMeetingChanged;
-        UpdateRuntimeState();
+        _meeting.Changed += OnMeetingChanged;
+        Refresh();
     }
 
-    /// <summary>
-    /// The recording is over. Carries the saved meeting's id, or null when nothing was kept
-    /// (discarded, or the start failed), so the page can open the meeting or return to the list.
-    /// </summary>
     public event EventHandler<string?>? Finished;
 
-    private void OnMeetingChanged(object? sender, EventArgs args) => _dispatcher.TryEnqueue(UpdateRuntimeState);
+    private void OnMeetingChanged(object? sender, EventArgs args) => _dispatcher.TryEnqueue(Refresh);
 
     public void Dispose()
     {
-        _meetingRuntime.Changed -= OnMeetingChanged;
+        _meeting.Changed -= OnMeetingChanged;
+        CommitTitle();
         _notesDebounce?.Cancel();
+        if (CanEditNotes && !IsBusy && !_meeting.AreNotesSaved) SaveRecordingNotes();
     }
 
-    [ObservableProperty] public partial string Title { get; private set; } = "";
-    [ObservableProperty] public partial bool IsRecording { get; private set; }
-    [ObservableProperty] public partial bool IsBusy { get; private set; }
-    [ObservableProperty] public partial bool IsPaused { get; private set; }
-    [ObservableProperty] public partial string CaptureStatus { get; private set; } = "";
+    public IMeetingLiveSurface Meeting => _meeting;
+
+    [ObservableProperty] public partial MeetingRecordingPhase Phase { get; private set; }
+    [ObservableProperty] public partial string Title { get; set; } = "";
+    [ObservableProperty] public partial string Disclosure { get; private set; } = "";
     [ObservableProperty] public partial string Notice { get; private set; } = "";
-    [ObservableProperty] public partial string LiveTranscript { get; private set; } = "";
-    [ObservableProperty] public partial string PartialYou { get; private set; } = "";
-    [ObservableProperty] public partial string PartialOthers { get; private set; } = "";
     [ObservableProperty] public partial string ManualNotes { get; set; } = "";
     [ObservableProperty] public partial string NotesSaveStatus { get; private set; } = "Saved";
     [ObservableProperty] public partial bool ShowLiveTab { get; set; }
     [ObservableProperty] public partial bool IsSourceMissing { get; private set; }
+    [ObservableProperty] public partial bool IsReconnecting { get; private set; }
+    [ObservableProperty] public partial MeetingAudioWarning? AudioWarning { get; private set; }
+    [ObservableProperty] public partial string TemplateName { get; private set; } = "";
+    [ObservableProperty] public partial IReadOnlyList<MeetingParticipant> People { get; private set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<RecordingFolderOption> FolderOptions { get; private set; } = [];
+    [ObservableProperty] public partial RecordingFolderOption? SelectedFolder { get; set; }
 
-    public bool IsActive => IsRecording || IsBusy || IsPaused;
-    public bool CanStop => (IsRecording || IsPaused) && !IsBusy;
-    public bool CanPause => IsRecording && !IsBusy;
-    public bool CanResume => IsPaused && !IsBusy;
-    public bool ShowRecordingNotes => !ShowLiveTab;
-    public bool CanEditRecordingNotes => _meetingRuntime.ActiveMeetingId is not null && CanStop;
+    public bool IsActive => Phase != MeetingRecordingPhase.Idle;
+    public bool IsRecording => Phase == MeetingRecordingPhase.Recording;
+    public bool IsPaused => Phase == MeetingRecordingPhase.Paused;
+    public bool IsPreparing => Phase == MeetingRecordingPhase.Preparing;
+    public bool IsProcessing => Phase == MeetingRecordingPhase.Processing;
+    public bool NeedsAttention => Phase == MeetingRecordingPhase.NeedsAttention;
+    public bool ShowsControls => MeetingRecordingPhases.ShowsControls(Phase);
+    public bool ShowsTimer => IsRecording;
+    public bool ShowsResume => IsPaused || NeedsAttention;
+    public bool ShowsNotes => !ShowLiveTab;
+    public bool ShowsAudioWarning => AudioWarning is not null && ShowsControls;
+    public bool ShowsReconnect => AudioWarning?.CanReconnect == true;
+    public bool ShowsSourceMissing => IsSourceMissing && ShowsControls;
     public bool HasNotice => !string.IsNullOrWhiteSpace(Notice);
-    public DateTime StartedAt => _meetingRuntime.StartedAt;
+    public string AudioWarningText => AudioWarning?.Message ?? "";
+    public string ReconnectLabel => IsReconnecting ? "Reconnecting…" : "Reconnect audio";
+    public string StatusLabel => MeetingRecordingPhases.StatusLabel(Phase, _meeting.ProcessingStage);
+    public string AccessibleStatus => MeetingRecordingPhases.AccessibleStatus(Phase, _meeting.ProcessingStage);
+    public string TemplateLabel => $"Template: {TemplateName}";
+    public DateTime StartedAt => _meeting.StartedAt;
 
-    /// <summary>The short state word in front of the elapsed time: Recording, Paused, Saving….</summary>
-    public string StateLabel =>
-        IsRecording ? "Recording"
-        : IsPaused ? (_meetingRuntime.FinalizationFailed ? "Not saved yet" : "Paused")
-        : _meetingRuntime.IsStarting ? "Starting"
-        : IsBusy ? (_meetingRuntime.ProcessingStage.Length > 0 ? _meetingRuntime.ProcessingStage : "Saving")
-        : "";
+    private bool IsBusy => _meeting.Flags.IsBusy;
+    private bool IsEditable => ShowsControls && _meeting.MeetingId is not null;
+    public bool CanEditNotes => IsEditable;
+    public bool CanEditTitle => IsEditable;
+    public bool CanChooseTemplate => IsEditable && !NeedsAttention && !IsBusy;
+    public bool CanStop => ShowsControls && !IsBusy && !_isSwitchingAudio;
+    public bool CanPause => IsRecording && !IsBusy && !_isSwitchingAudio;
+    public bool CanResume => ShowsResume && !IsBusy && !_isSwitchingAudio;
+    public bool CanReconnect => IsRecording && !IsBusy && !IsReconnecting;
+    public bool CanRecordScreen => IsRecording && !IsBusy && _meeting.CanRecordScreen;
 
-    partial void OnShowLiveTabChanged(bool value) => OnPropertyChanged(nameof(ShowRecordingNotes));
+    partial void OnShowLiveTabChanged(bool value) => OnPropertyChanged(nameof(ShowsNotes));
     partial void OnNoticeChanged(string value) => OnPropertyChanged(nameof(HasNotice));
+    partial void OnTemplateNameChanged(string value) => OnPropertyChanged(nameof(TemplateLabel));
 
-    // Typing updates the in-memory draft (which Stop and discard already persist) and writes to
-    // disk only after a pause.
+    partial void OnIsSourceMissingChanged(bool value) => OnPropertyChanged(nameof(ShowsSourceMissing));
+
+    partial void OnIsReconnectingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ReconnectLabel));
+        NotifyCommands();
+    }
+
+    partial void OnAudioWarningChanged(MeetingAudioWarning? value)
+    {
+        OnPropertyChanged(nameof(ShowsAudioWarning));
+        OnPropertyChanged(nameof(ShowsReconnect));
+        OnPropertyChanged(nameof(AudioWarningText));
+    }
+
     partial void OnManualNotesChanged(string value)
     {
-        if (_loadingNotes || !CanEditRecordingNotes) return;
-        _meetingRuntime.UpdateManualNotesDraft(value);
+        if (_loading || !CanEditNotes) return;
+        _meeting.UpdateNotesDraft(value);
         NotesSaveStatus = "Saving…";
-        _notesDebounce?.Cancel();
-        _notesDebounce = new CancellationTokenSource();
-        _ = SaveNotesAfterPauseAsync(_notesDebounce.Token);
+        Debounce(ref _notesDebounce, SaveRecordingNotes);
     }
 
-    private async Task SaveNotesAfterPauseAsync(CancellationToken token)
+    partial void OnTitleChanged(string value)
     {
-        try { await Task.Delay(700, token); }
-        catch (OperationCanceledException) { return; }
-        if (CanEditRecordingNotes) SaveRecordingNotes();
+        if (_loading || !CanEditTitle) return;
+        Debounce(ref _titleDebounce, CommitTitle);
     }
 
-    [RelayCommand(CanExecute = nameof(CanEditRecordingNotes))]
+    partial void OnSelectedFolderChanged(RecordingFolderOption? value)
+    {
+        if (_loading || value is null) return;
+        Attempt("Could not move the meeting", () => _meeting.SelectFolder(value.Id.Length == 0 ? null : value.Id));
+    }
+
+    private void Debounce(ref CancellationTokenSource? pending, Action action)
+    {
+        pending?.Cancel();
+        pending = new CancellationTokenSource();
+        _ = RunAfterPauseAsync(action, pending.Token);
+    }
+
+    private static async Task RunAfterPauseAsync(Action action, CancellationToken token)
+    {
+        try { await Task.Delay(SaveDelay, token); }
+        catch (OperationCanceledException) { return; }
+        action();
+    }
+
+    public void CommitTitle()
+    {
+        _titleDebounce?.Cancel();
+        if (!CanEditTitle) return;
+        var title = Title.Trim();
+        if (title.Length == 0 || title == _meeting.Title) return;
+        Attempt("Could not rename the meeting", () => _meeting.Rename(title));
+    }
+
+    public void RestoreEmptyTitle()
+    {
+        if (Title.Trim().Length > 0) return;
+        _loading = true;
+        Title = _meeting.Title;
+        _loading = false;
+    }
+
     private void SaveRecordingNotes()
     {
+        if (!CanEditNotes) return;
+        if (IsBusy)
+        {
+            Debounce(ref _notesDebounce, SaveRecordingNotes);
+            return;
+        }
         try
         {
-            _meetingRuntime.SaveManualNotes(ManualNotes);
+            _meeting.SaveNotes(ManualNotes);
             NotesSaveStatus = "Saved";
         }
         catch (Exception exception) { NotesSaveStatus = $"Could not save notes: {exception.Message}"; }
     }
 
-    [RelayCommand] private void KeepRecording() => _meetingRuntime.KeepRecording();
+    public void SelectTemplate(string name) =>
+        Attempt("Could not change the template", () =>
+        {
+            _meeting.SelectTemplate(name);
+            TemplateName = _meeting.Template;
+        });
+
+    public bool AddPerson(string name, string? email) =>
+        Attempt("Could not update people", () =>
+        {
+            _meeting.AddPerson(name, email);
+            People = _meeting.People;
+        });
+
+    public void RemovePerson(string personId) =>
+        Attempt("Could not update people", () =>
+        {
+            _meeting.RemovePerson(personId);
+            People = _meeting.People;
+        });
+
+    public void LoadDetails()
+    {
+        _loading = true;
+        People = _meeting.People;
+        FolderOptions = MeetingRecordingFolders.Options(_meeting.Folders);
+        var folderId = _meeting.FolderId ?? "";
+        SelectedFolder = FolderOptions.FirstOrDefault(option => option.Id == folderId) ?? FolderOptions[0];
+        _loading = false;
+    }
+
+    private bool Attempt(string failure, Action action)
+    {
+        try
+        {
+            action();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            Notice = $"{failure}: {exception.Message}";
+            return false;
+        }
+    }
+
+    [RelayCommand] private void DismissNotice() => Notice = "";
+
+    [RelayCommand] private void KeepRecording() => _meeting.KeepRecording();
 
     [RelayCommand] private void ShowLiveTranscript() => _showLiveTranscript();
+
+    [RelayCommand]
+    private void DismissAudioWarning()
+    {
+        _warnings.Dismiss();
+        AudioWarning = null;
+    }
 
     [RelayCommand(CanExecute = nameof(CanStop))]
     private async Task StopRecordingAsync(CancellationToken cancellationToken)
     {
+        CommitTitle();
         try
         {
             Notice = "";
-            // Leaving the page is driven by the runtime going idle (UpdateRuntimeState), so a stop
-            // from the floating pill or the tray ends up in the same place.
-            await _meetingRuntime.StopAndSaveAsync(cancellationToken);
+            await _meeting.StopAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -140,115 +254,141 @@ public partial class MeetingRecordingViewModel : ObservableObject, IDisposable
         {
             Notice = $"Could not save the meeting: {exception.Message}";
         }
-        finally
-        {
-            UpdateRuntimeState();
-        }
+        finally { Refresh(); }
     }
 
     [RelayCommand(CanExecute = nameof(CanStop))]
-    private async Task DiscardRecordingAsync()
-    {
-        try
-        {
-            await _meetingRuntime.ConfirmAndDiscardAsync(_dialogs, !string.IsNullOrWhiteSpace(ManualNotes));
-        }
-        catch (Exception exception)
-        {
-            Notice = $"Could not discard the recording: {exception.Message}";
-        }
-        finally
-        {
-            UpdateRuntimeState();
-        }
-    }
+    private Task DiscardRecordingAsync() =>
+        RunAsync("Could not discard the recording", () => _meeting.DiscardAsync(!string.IsNullOrWhiteSpace(ManualNotes)));
 
     [RelayCommand(CanExecute = nameof(CanPause))]
-    private async Task PauseRecordingAsync()
-    {
-        try
-        {
-            Notice = "";
-            await _meetingRuntime.PauseAsync();
-        }
-        catch (Exception exception)
-        {
-            Notice = $"Could not pause the recording: {exception.Message}";
-        }
-        finally
-        {
-            UpdateRuntimeState();
-        }
-    }
+    private Task PauseRecordingAsync() => RunAsync("Could not pause the recording", _meeting.PauseAsync);
 
     [RelayCommand(CanExecute = nameof(CanResume))]
-    private async Task ResumeRecordingAsync()
+    private Task ResumeRecordingAsync() => RunAsync("Could not resume the recording", _meeting.ResumeAsync);
+
+    [RelayCommand(CanExecute = nameof(CanReconnect))]
+    private async Task ReconnectAudioAsync()
+    {
+        _isSwitchingAudio = true;
+        IsReconnecting = true;
+        try
+        {
+            await RunAsync("Could not reconnect audio. The meeting is paused, so choose Resume to try again", async () =>
+            {
+                await _meeting.PauseAsync();
+                await _meeting.ResumeAsync();
+            });
+            _isSwitchingAudio = false;
+            NotifyCommands();
+            await Task.Delay(ReconnectFeedback);
+        }
+        finally
+        {
+            _isSwitchingAudio = false;
+            IsReconnecting = false;
+            Refresh();
+        }
+    }
+
+    private async Task RunAsync(string failure, Func<Task> action)
     {
         try
         {
             Notice = "";
-            await _meetingRuntime.ResumeAsync();
+            await action();
         }
-        catch (Exception exception)
-        {
-            Notice = $"Could not resume the recording: {exception.Message}";
-        }
-        finally
-        {
-            UpdateRuntimeState();
-        }
+        catch (Exception exception) { Notice = $"{failure}: {exception.Message}"; }
+        finally { Refresh(); }
     }
 
-    private void UpdateRuntimeState()
+    private void Refresh()
     {
-        IsRecording = _meetingRuntime.IsRecording;
-        IsBusy = _meetingRuntime.IsBusy;
-        IsPaused = _meetingRuntime.IsPaused;
-        if (IsActive)
-        {
-            Title = string.IsNullOrWhiteSpace(_meetingRuntime.ActiveTitle) ? "Meeting" : _meetingRuntime.ActiveTitle;
-            CaptureStatus = _meetingRuntime.FinalizationFailed
-                ? "Saving failed. The recording is kept. Choose Stop to try again."
-                : _meetingRuntime.CaptureStatus;
-        }
-        LiveTranscript = _meetingRuntime.LiveTranscript;
-        IsSourceMissing = _meetingRuntime.IsSourceMissing;
-        if (_meetingRuntime.ActiveMeetingId is { } id)
+        Phase = MeetingRecordingPhases.Next(Phase, _meeting.Flags);
+        if (_meeting.MeetingId is { } id)
         {
             _lastMeetingId = id;
-            if (id != _notesMeetingId)
-            {
-                _notesMeetingId = id;
-                _loadingNotes = true;
-                ManualNotes = _meetingRuntime.ManualNotes;
-                _loadingNotes = false;
-                NotesSaveStatus = _meetingRuntime.AreNotesSaved ? "Saved" : "Notes have not been saved. Retry saving.";
-                ShowLiveTab = false;
-            }
+            if (id != _loadedMeetingId) Load(id);
         }
-        var snapshot = _meetingRuntime.LatestLiveSnapshot;
-        PartialYou = snapshot?.PartialMicrophone ?? "";
-        PartialOthers = snapshot?.PartialSystem ?? "";
-
-        OnPropertyChanged(nameof(IsActive));
-        OnPropertyChanged(nameof(CanStop));
-        OnPropertyChanged(nameof(CanPause));
-        OnPropertyChanged(nameof(CanResume));
-        OnPropertyChanged(nameof(CanEditRecordingNotes));
-        OnPropertyChanged(nameof(StateLabel));
-        OnPropertyChanged(nameof(StartedAt));
-        SaveRecordingNotesCommand.NotifyCanExecuteChanged();
-        StopRecordingCommand.NotifyCanExecuteChanged();
-        DiscardRecordingCommand.NotifyCanExecuteChanged();
-        PauseRecordingCommand.NotifyCanExecuteChanged();
-        ResumeRecordingCommand.NotifyCanExecuteChanged();
+        else if (_loadedMeetingId is null && IsActive)
+        {
+            _loading = true;
+            Title = _meeting.Title;
+            _loading = false;
+        }
+        if (!IsProcessing) TemplateName = _meeting.Template;
+        if (IsActive) Disclosure = MeetingRecordingPhases.Disclosure(Phase, _meeting.CaptureStatus);
+        IsSourceMissing = _meeting.IsSourceMissing;
+        if (!IsReconnecting) AudioWarning = _warnings.Observe(_meeting.MeetingId, _meeting.Capture, _meeting.LiveSnapshot);
+        NotifyState();
 
         var active = IsActive;
         if (_wasActive && !active)
         {
-            var saved = _lastMeetingId is { } last && _library.FindMeeting(last) is not null ? last : null;
+            var saved = _lastMeetingId is { } last && _meeting.FindMeeting(last) is not null ? last : null;
             Finished?.Invoke(this, saved);
         }
         _wasActive = active;
+    }
+
+    private void Load(string id)
+    {
+        _loadedMeetingId = id;
+        _loading = true;
+        Title = _meeting.Title;
+        ManualNotes = _meeting.ManualNotes;
+        _loading = false;
+        ShowLiveTab = false;
+        NotesSaveStatus = "Saved";
+        if (_meeting.AreNotesSaved) return;
+        NotesSaveStatus = "Saving…";
+        Debounce(ref _notesDebounce, SaveRecordingNotes);
+    }
+
+    private void NotifyState()
+    {
+        foreach (var name in StateProperties) OnPropertyChanged(name);
+        NotifyCommands();
+    }
+
+    private void NotifyCommands()
+    {
+        OnPropertyChanged(nameof(CanChooseTemplate));
+        OnPropertyChanged(nameof(CanReconnect));
+        OnPropertyChanged(nameof(CanRecordScreen));
+        StopRecordingCommand.NotifyCanExecuteChanged();
+        DiscardRecordingCommand.NotifyCanExecuteChanged();
+        PauseRecordingCommand.NotifyCanExecuteChanged();
+        ResumeRecordingCommand.NotifyCanExecuteChanged();
+        ReconnectAudioCommand.NotifyCanExecuteChanged();
+    }
+
+    private static readonly string[] StateProperties =
+    [
+        nameof(IsActive), nameof(IsRecording), nameof(IsPaused), nameof(IsPreparing), nameof(IsProcessing), nameof(NeedsAttention),
+        nameof(ShowsControls), nameof(ShowsTimer), nameof(ShowsResume), nameof(ShowsAudioWarning), nameof(ShowsSourceMissing),
+        nameof(CanEditNotes), nameof(CanEditTitle), nameof(StatusLabel), nameof(AccessibleStatus), nameof(StartedAt)
+    ];
+}
+
+public sealed record RecordingFolderOption(string Id, string DisplayName, string ParentSuffix, string AccessibleName);
+
+internal static class MeetingRecordingFolders
+{
+    public static IReadOnlyList<RecordingFolderOption> Options(IReadOnlyList<PersistedMeetingFolder> folders)
+    {
+        var names = folders.GroupBy(folder => folder.Id, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First().Name, StringComparer.Ordinal);
+        var options = new List<RecordingFolderOption> { new("", "No folder", "", "No folder") };
+        foreach (var node in MeetingFolderHierarchy.Flatten(folders))
+        {
+            var parent = node.Depth > 0 && node.Folder.ParentId is { } parentId && names.TryGetValue(parentId, out var name) ? name : null;
+            options.Add(new RecordingFolderOption(
+                node.Folder.Id,
+                node.Folder.Name,
+                parent is null ? "" : $"in {parent}",
+                parent is null ? node.Folder.Name : $"{node.Folder.Name}, in {parent}"));
+        }
+        return options;
     }
 }

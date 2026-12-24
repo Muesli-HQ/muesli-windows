@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Muesli.Windows.Services;
 
@@ -8,8 +9,50 @@ namespace Muesli.Windows.Services;
 /// Titles are intentionally not read; only the process name and id are exposed to the core
 /// paste coordinator.
 /// </summary>
-public sealed class NativeWindowActivationAdapter : IWindowActivationAdapter, IWindowDescriptionAdapter
+public sealed class NativeWindowActivationAdapter : IWindowActivationAdapter, IWindowDescriptionAdapter, IPasteFocusAdapter
 {
+    private const int MaximumClassNameLength = 256;
+
+    public PasteFocus? ReadFocus(IntPtr window)
+    {
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+        var thread = GetWindowThreadProcessId(window, out _);
+        return thread != 0 && GetGUIThreadInfo(thread, ref info)
+            ? new PasteFocus(ClassName(window), ClassName(info.Focus), info.Caret != IntPtr.Zero)
+            : null;
+    }
+
+    private static string ClassName(IntPtr window)
+    {
+        if (window == IntPtr.Zero) return "";
+        var name = new StringBuilder(MaximumClassNameLength);
+        return GetClassName(window, name, name.Capacity) > 0 ? name.ToString() : "";
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int Size;
+        public int Flags;
+        public IntPtr Active;
+        public IntPtr Focus;
+        public IntPtr Capture;
+        public IntPtr MenuOwner;
+        public IntPtr MoveSize;
+        public IntPtr Caret;
+        public int CaretLeft;
+        public int CaretTop;
+        public int CaretRight;
+        public int CaretBottom;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
+
     public IntPtr ForegroundWindow => WindowsInputInterop.GetForegroundWindowNative();
 
     public bool Exists(IntPtr window) => WindowsInputInterop.IsWindowNative(window);

@@ -105,13 +105,18 @@ internal sealed class MeetingFinalizationPipeline
             StageChanged?.Invoke(MeetingProcessingStage.Transcribing);
             TranscriptionResult micTranscript;
             TranscriptionResult systemTranscript;
+            var micTimeline = _persistence.BuildTrackTimeline(journal, MeetingAudioChannel.Microphone);
+            var systemTimeline = _persistence.BuildTrackTimeline(journal, MeetingAudioChannel.System);
+            var transcriptOnMeetingClock = false;
             if (request.LiveResult?.OwnershipMode == LiveTranscriptOwnershipMode.UnifiedLiveAndFinal)
             {
                 var owned = await MeetingGapRecoveryService.BuildUnifiedOwnerResultsAsync(
                     request.LiveResult,
                     tracks,
                     _transcriptionClient,
-                    request.CancellationToken).ConfigureAwait(false);
+                    request.CancellationToken,
+                    new MeetingTrackTimelines(micTimeline, systemTimeline)).ConfigureAwait(false);
+                transcriptOnMeetingClock = request.LiveResult.OnMeetingClock;
                 micTranscript = owned.Microphone;
                 systemTranscript = owned.System;
                 healthWarnings.Add(request.LiveResult.Gaps.Count == 0
@@ -176,11 +181,9 @@ internal sealed class MeetingFinalizationPipeline
             }
 
             var micDiarization = await DiarizeMicrophoneAsync(request, tracks.MicrophonePath, micTranscript).ConfigureAwait(false);
-            var micTimeline = _persistence.BuildTrackTimeline(journal, MeetingAudioChannel.Microphone);
-            var systemTimeline = _persistence.BuildTrackTimeline(journal, MeetingAudioChannel.System);
             var merged = TranscriptFormatter.Merge(
-                MeetingTranscriptTimeline.Normalize(micTranscript.Segments, micTimeline),
-                MeetingTranscriptTimeline.Normalize(systemTranscript.Segments, systemTimeline),
+                transcriptOnMeetingClock ? micTranscript.Segments ?? [] : MeetingTranscriptTimeline.Normalize(micTranscript.Segments, micTimeline),
+                transcriptOnMeetingClock ? systemTranscript.Segments ?? [] : MeetingTranscriptTimeline.Normalize(systemTranscript.Segments, systemTimeline),
                 MeetingTranscriptTimeline.Normalize(diarizationSegments, systemTimeline),
                 request.StartedAt,
                 micDiarization is null ? null : MeetingTranscriptTimeline.Normalize(micDiarization, micTimeline));

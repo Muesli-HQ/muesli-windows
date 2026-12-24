@@ -54,42 +54,6 @@ public static class MeetingDocumentWriter
         parts.Add(meeting.ManualNotes.Trim());
     }
 
-    private static string ApplyAliases(string text, Dictionary<string, string>? aliases)
-    {
-        if (string.IsNullOrWhiteSpace(text) || aliases is null || aliases.Count == 0)
-            return text;
-
-        var result = text;
-        foreach (var pair in aliases.OrderByDescending(p => p.Key.Length))
-        {
-            if (!string.IsNullOrWhiteSpace(pair.Value) && pair.Key != pair.Value)
-            {
-                result = result.Replace(pair.Key, pair.Value);
-            }
-        }
-
-        return result;
-    }
-
-    private static string ApplyAliasesToNotes(string text, Dictionary<string, string>? aliases)
-    {
-        if (string.IsNullOrWhiteSpace(text) || aliases is null || aliases.Count == 0)
-            return text;
-
-        var result = text;
-        foreach (var pair in aliases.OrderByDescending(p => p.Key.Length))
-        {
-            if (string.IsNullOrWhiteSpace(pair.Value) || pair.Key == pair.Value)
-                continue;
-
-            var escaped = Regex.Escape(pair.Key);
-            var pattern = new Regex($@"(?<!\w){escaped}(?!\w)");
-            result = pattern.Replace(result, pair.Value);
-        }
-
-        return result;
-    }
-
     /// <summary>
     /// Renders deterministic Markdown to PDF bytes for callers that own their own atomic write
     /// (for example the automatic exporter). Honors the same EXP-01 release gate as

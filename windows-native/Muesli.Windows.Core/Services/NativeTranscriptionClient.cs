@@ -24,6 +24,10 @@ internal interface ITranscriptionModelSession : IDisposable
     /// </summary>
     Task<BufferedTranscriptionWindow> TranscribePreviewAsync(float[] samples, bool requiresWordTimings, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Live previews require a supported Parakeet, Whisper, or Bodhan model.");
+
+    bool RunsOnGpu => false;
+
+    Task UnloadAsync() => Task.CompletedTask;
 }
 
 internal interface ITranscriptionModelSessionFactory
@@ -137,6 +141,10 @@ internal sealed class NativeTranscriptionModelSessionFactory : ITranscriptionMod
         public Task<BufferedTranscriptionWindow> TranscribePreviewAsync(float[] samples, bool requiresWordTimings, CancellationToken cancellationToken) =>
             Session.TranscribePreviewAsync(samples, requiresWordTimings, cancellationToken);
 
+        public bool RunsOnGpu => Session.RunsOnGpu;
+
+        public Task UnloadAsync() => Session.UnloadAsync();
+
         private ITranscriptionModelSession Session
         {
             get
@@ -162,6 +170,7 @@ internal sealed class NativeTranscriptionModelSessionFactory : ITranscriptionMod
 /// </summary>
 public sealed class NativeTranscriptionClient : IDisposable
 {
+    private readonly Action<string, Exception?> _report;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private readonly ITranscriptionModelSessionFactory _sessionFactory;
     private readonly Func<TranscriptionModelDefinition, bool> _isReady;
@@ -179,8 +188,10 @@ public sealed class NativeTranscriptionClient : IDisposable
     internal NativeTranscriptionClient(
         TranscriptionModelDefinition model,
         ITranscriptionModelSessionFactory sessionFactory,
-        Func<TranscriptionModelDefinition, bool>? isReady = null)
+        Func<TranscriptionModelDefinition, bool>? isReady = null,
+        Action<string, Exception?>? report = null)
     {
+        _report = report ?? WriteToLog;
         _model = model;
         _sessionFactory = sessionFactory;
         _isReady = isReady ?? TranscriptionModelReadiness.IsVerified;
@@ -283,12 +294,57 @@ public sealed class NativeTranscriptionClient : IDisposable
             }
 
             _session ??= _sessionFactory.Create(_model);
-            return await operation(_session);
+            return await RunRecoveringLostGpuAsync(_session, operation);
         }
         finally
         {
             _operationGate.Release();
         }
+    }
+
+    private bool _gpuStayedLost;
+
+    private async Task<T> RunRecoveringLostGpuAsync<T>(
+        ITranscriptionModelSession session,
+        Func<ITranscriptionModelSession, Task<T>> operation)
+    {
+        try
+        {
+            var result = await operation(session);
+            _gpuStayedLost = false;
+            return result;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException && GpuDeviceLoss.IsLoss(exception, session.RunsOnGpu))
+        {
+            _report($"The graphics device was lost; unloading the model. model={_model.Id}; retrying={!_gpuStayedLost}", exception);
+            await UnloadAfterLossAsync(session);
+            if (_gpuStayedLost) throw new GpuDeviceLostException(_model.DisplayName, exception);
+        }
+
+        try
+        {
+            var recovered = await operation(session);
+            _report($"The model runs again after the graphics device was lost. model={_model.Id}", null);
+            return recovered;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _gpuStayedLost = true;
+            await UnloadAfterLossAsync(session);
+            throw new GpuDeviceLostException(_model.DisplayName, exception);
+        }
+    }
+
+    private static void WriteToLog(string message, Exception? exception)
+    {
+        if (exception is null) new AppLogService().Info(message);
+        else new AppLogService().Error(message, exception);
+    }
+
+    private async Task UnloadAfterLossAsync(ITranscriptionModelSession session)
+    {
+        try { await session.UnloadAsync(); }
+        catch (Exception exception) { _report("The model could not be unloaded after the graphics device was lost.", exception); }
     }
 
     private void DisposeSession()

@@ -82,7 +82,7 @@ internal sealed class WindowsProcessLoopbackCapture : IDisposable
         try
         {
             _audioClient = await ActivateProcessAudioClientAsync(_processId, cancellationToken).ConfigureAwait(false);
-            WaveFormat = _audioClient.MixFormat;
+            WaveFormat = FormatFor(_audioClient);
             _audioClient.Initialize(
                 AudioClientShareMode.Shared,
                 AudioClientStreamFlags.Loopback |
@@ -102,6 +102,18 @@ internal sealed class WindowsProcessLoopbackCapture : IDisposable
         {
             DisposeResources();
             throw;
+        }
+    }
+
+    private static WaveFormat FormatFor(AudioClient client)
+    {
+        try
+        {
+            return client.MixFormat;
+        }
+        catch (Exception exception) when (exception is NotImplementedException or COMException)
+        {
+            return WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
         }
     }
 

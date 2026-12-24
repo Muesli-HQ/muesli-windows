@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Muesli.Windows.Services;
+using Muesli.Windows.Services.Shell;
 
 namespace Muesli.Windows.WinUI.Pages;
 
@@ -7,9 +9,19 @@ namespace Muesli.Windows.WinUI.Pages;
 internal static class FolderNamePrompt
 {
     /// <summary>The trimmed name, or null when cancelled or left blank.</summary>
-    public static async Task<string?> AskAsync(XamlRoot root, string title, string message, string initial, string primary = "Create")
+    public static async Task<string?> AskAsync(XamlRoot root, string title, string message, string initial, string primary = "Create",
+        Func<string, string?>? problemWith = null)
     {
         var box = new TextBox { PlaceholderText = "Folder name", Text = initial };
+        var problem = new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["MuesliCaptionStyle"],
+            Foreground = Themes.ThemeBrushes.Get("MuesliDestructiveTextBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(problem, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Assertive);
+        box.TextChanged += (_, _) => problem.Visibility = Visibility.Collapsed;
         box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
         var dialog = new ContentDialog
         {
@@ -18,11 +30,18 @@ internal static class FolderNamePrompt
             Content = new StackPanel
             {
                 Spacing = 12,
-                Children = { new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, box }
+                Children = { new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, box, problem }
             },
             PrimaryButtonText = primary,
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary
+        };
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            if (problemWith?.Invoke(box.Text) is not { } reason) return;
+            args.Cancel = true;
+            problem.Text = reason;
+            problem.Visibility = Visibility.Visible;
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Folder name");
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
@@ -49,7 +68,7 @@ internal static class MeetingFolderMenu
             menu.Items.Add(unfiled);
         }
         var stored = App.Library.History.LoadMeetingFolders();
-        var folders = ViewModels.MeetingFolderListItem.BuildTree(App.Library.ReadSnapshot()).Where(folder => !folder.IsAllMeetings).ToList();
+        var folders = MeetingFolderHierarchy.Flatten(stored).Select(node => node.Folder).ToList();
         if (includeUnfiled && folders.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
         foreach (var folder in folders)
         {
@@ -68,7 +87,8 @@ internal static class MeetingFolderMenu
         var create = new MenuFlyoutItem { Text = "New Folder...", Icon = new FontIcon { Glyph = "" } };
         create.Click += async (_, _) =>
         {
-            if (await FolderNamePrompt.AskAsync(anchor.XamlRoot, "New Folder", "Create a new folder and move this meeting into it.", "") is { } name)
+            if (await FolderNamePrompt.AskAsync(anchor.XamlRoot, "New Folder", "Create a new folder and move this meeting into it.", "",
+                    problemWith: name => MeetingFolderNames.Problem(stored, null, null, name)) is { } name)
                 createAndMove(name);
         };
         menu.Items.Add(create);

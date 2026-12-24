@@ -184,7 +184,7 @@ public sealed class HostedProviderTests
         {
             var withoutModel = DictationProviders.Disclosure(hosted, fallbackModelInstalled: false);
             Assert.Contains("sent to", withoutModel, StringComparison.Ordinal);
-            Assert.Contains("that dictation is lost", withoutModel, StringComparison.Ordinal);
+            Assert.Contains("the recording is kept", withoutModel, StringComparison.Ordinal);
             Assert.DoesNotContain("transcribed on this PC", withoutModel, StringComparison.Ordinal);
         }
         Assert.Equal(DictationProviders.Disclosure("local"), DictationProviders.Disclosure("local", fallbackModelInstalled: false));

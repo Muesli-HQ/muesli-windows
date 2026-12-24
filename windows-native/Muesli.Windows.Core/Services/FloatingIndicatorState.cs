@@ -31,7 +31,7 @@ public static class FloatingIndicatorStateClassifier
     private static readonly string[] CancelMarkers = ["cancelled", "cancel"];
 
     // "blocked"/"could not" cover MicrophoneAccessDiagnostics; "in models to dictate" covers the missing-model prompt.
-    private static readonly string[] ErrorMarkers = ["failed", "error", "unavailable", "no speech", "no text remained", "blocked", "could not", "in models to dictate", "insertion stopped", "provisional text remains"];
+    private static readonly string[] ErrorMarkers = ["failed", "error", "unavailable", "no speech", "no text remained", "blocked", "could not", "in models to dictate", "insertion stopped", "provisional text remains", "microphone stopped", "disk full"];
 
     /// <summary>
     /// A dictation that landed in the focused app is the normal outcome: macOS returns straight to
@@ -42,7 +42,7 @@ public static class FloatingIndicatorStateClassifier
     // Text work after the microphone stops (local or hosted cleanup) is still visible progress.
     private static readonly string[] TranscribingMarkers = ["transcribing", "cleaning up"];
 
-    private static readonly string[] PreparingMarkers = ["preparing", "hold to dictate", "listening", "arming", "shortcut"];
+    private static readonly string[] PreparingMarkers = ["preparing", "hold to dictate", "listening", "arming", "shortcut", "still connecting"];
 
     /// <summary>Cancellation is a user-requested return to idle, never an error toast.</summary>
     public const string Cancelled = "cancelled";
@@ -65,7 +65,7 @@ public static class FloatingIndicatorStateClassifier
         }
 
         // The text was inserted normally; the pill only explains the wait.
-        if (string.Equals(status, DictationSlowNotice.LowMemoryMessage, StringComparison.Ordinal))
+        if (string.Equals(status, DictationSlowNotice.LowMemoryMessage, StringComparison.Ordinal) || DictationFeedback.IsNotice(status))
         {
             return FloatingIndicatorState.Notice;
         }

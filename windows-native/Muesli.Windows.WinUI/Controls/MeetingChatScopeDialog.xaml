@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentDialog
+    x:Class="Muesli.Windows.WinUI.Controls.MeetingChatScopeDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:services="using:Muesli.Windows.Services"
+    xmlns:local="using:Muesli.Windows.WinUI.Controls"
+    Title="Meeting context"
+    PrimaryButtonText="Apply"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    PrimaryButtonClick="Apply_Click"
+    Style="{StaticResource DefaultContentDialogStyle}">
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">640</x:Double>
+        <Style x:Key="MeetingChoiceItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+    </ContentDialog.Resources>
+    <StackPanel Width="532" Spacing="16">
+        <TextBlock Text="Choose what this conversation can search. Earlier answers keep their original sources." Style="{StaticResource MuesliCalloutStyle}" TextWrapping="Wrap" />
+        <Border Style="{StaticResource MuesliSegmentedContainerStyle}" HorizontalAlignment="Left">
+            <SelectorBar x:Name="ModeBar" SelectionChanged="ModeBar_SelectionChanged" AutomationProperties.Name="Search in">
+                <SelectorBarItem Text="Saved history" AutomationProperties.AutomationId="meeting-chat-scope-history" />
+                <SelectorBarItem Text="All meetings" AutomationProperties.AutomationId="meeting-chat-scope-all" />
+                <SelectorBarItem Text="Folder" AutomationProperties.AutomationId="meeting-chat-scope-folder" />
+                <SelectorBarItem Text="Specific meetings" AutomationProperties.AutomationId="meeting-chat-scope-meetings" />
+            </SelectorBar>
+        </Border>
+        <TextBlock x:Name="ModeDetail" Style="{StaticResource MuesliCaptionStyle}" />
+        <ComboBox x:Name="FolderBox" PlaceholderText="Choose a folder" MinWidth="260" SelectionChanged="FolderBox_SelectionChanged" AutomationProperties.Name="Folder">
+            <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="services:PersistedMeetingFolder">
+                    <TextBlock Text="{x:Bind Name}" />
+                </DataTemplate>
+            </ComboBox.ItemTemplate>
+        </ComboBox>
+        <StackPanel x:Name="MeetingsPanel" Spacing="8">
+            <TextBox x:Name="FilterBox" PlaceholderText="Find meetings by title" TextChanged="FilterBox_TextChanged" AutomationProperties.Name="Find meetings by title" />
+            <Grid MinHeight="28">
+                <TextBlock x:Name="SelectedText" Style="{StaticResource MuesliCaptionStyle}" VerticalAlignment="Center" />
+                <Button x:Name="ClearButton" Content="Clear selection" Style="{StaticResource MuesliTextActionButtonStyle}" HorizontalAlignment="Right" Click="Clear_Click" />
+            </Grid>
+            <Grid Height="240">
+                <ListView x:Name="MeetingList" SelectionMode="Multiple" SelectionChanged="MeetingList_SelectionChanged" ItemContainerStyle="{StaticResource MeetingChoiceItemStyle}" ContainerContentChanging="MeetingList_ContainerContentChanging" AutomationProperties.Name="Meetings">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="services:MeetingChatSourceChoice">
+                            <StackPanel Padding="0,6" Spacing="2">
+                                <TextBlock Text="{x:Bind Title}" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind local:MeetingChatScopeDialog.DateLabel(StartDate)}" Style="{StaticResource MuesliCaptionStyle}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <TextBlock x:Name="NoMeetings" Style="{StaticResource MuesliCalloutStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+        </StackPanel>
+        <CheckBox x:Name="DatesBox" Content="Date range" Checked="DatesBox_Changed" Unchecked="DatesBox_Changed" />
+        <StackPanel x:Name="DatesPanel" Orientation="Horizontal" Spacing="12">
+            <CalendarDatePicker x:Name="FromPicker" Header="From" Width="180" DateChanged="FromPicker_DateChanged" />
+            <CalendarDatePicker x:Name="ThroughPicker" Header="Through" Width="180" DateChanged="ThroughPicker_DateChanged" />
+        </StackPanel>
+    </StackPanel>
+</ContentDialog>

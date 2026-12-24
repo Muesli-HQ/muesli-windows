@@ -63,6 +63,10 @@ public sealed class MeetingAudioHealthMonitor
     private readonly TimeSpan _silentAfter;
     private readonly TimeSpan _callbackFreshness;
     private readonly TimeSpan _clippingAfter;
+    private readonly TimeSpan _remoteSilentAfter;
+    private readonly bool _expectsRemoteAudio;
+    private TimeSpan _microphoneSpeechBeforeRemoteAudio;
+    private DateTimeOffset? _lastMicrophoneSpeechAt;
     private readonly ChannelState _microphone = new();
     private readonly ChannelState _system = new();
 
@@ -71,9 +75,13 @@ public sealed class MeetingAudioHealthMonitor
         TimeSpan? missingAfter = null,
         TimeSpan? silentAfter = null,
         TimeSpan? callbackFreshness = null,
-        TimeSpan? clippingAfter = null)
+        TimeSpan? clippingAfter = null,
+        TimeSpan? remoteSilentAfter = null,
+        bool expectsRemoteAudio = true)
     {
         _startedAt = startedAt;
+        _remoteSilentAfter = remoteSilentAfter ?? TimeSpan.FromSeconds(45);
+        _expectsRemoteAudio = expectsRemoteAudio;
         _missingAfter = missingAfter ?? TimeSpan.FromSeconds(3);
         _silentAfter = silentAfter ?? TimeSpan.FromSeconds(15);
         _callbackFreshness = callbackFreshness ?? TimeSpan.FromSeconds(2);
@@ -95,6 +103,11 @@ public sealed class MeetingAudioHealthMonitor
             if (metrics.Peak > SignalThreshold)
             {
                 channel.LastSignalAt = metrics.Timestamp;
+            }
+
+            if (metrics.Channel == MeetingAudioChannel.Microphone && metrics.Peak >= PeerActiveThreshold)
+            {
+                NoteMicrophoneSpeech(metrics.Timestamp);
             }
 
             if (metrics.ClippedRatio >= ClippingRatioThreshold)
@@ -154,8 +167,10 @@ public sealed class MeetingAudioHealthMonitor
         {
             health = MeetingChannelHealth.Missing;
         }
-        else if (peerActive && state.FirstCallbackAt is { } firstCallback &&
-                 now - (state.LastSignalAt ?? firstCallback) >= _silentAfter)
+        else if (channel == MeetingAudioChannel.System
+                     ? _expectsRemoteAudio && state.LastSignalAt is null && _microphoneSpeechBeforeRemoteAudio >= _remoteSilentAfter
+                     : peerActive && state.FirstCallbackAt is { } firstCallback &&
+                       now - (state.LastSignalAt ?? firstCallback) >= _silentAfter)
         {
             health = MeetingChannelHealth.Silent;
         }
@@ -181,19 +196,29 @@ public sealed class MeetingAudioHealthMonitor
             warning);
     }
 
+    private void NoteMicrophoneSpeech(DateTimeOffset at)
+    {
+        if (_system.LastSignalAt is null && _lastMicrophoneSpeechAt is { } previous && at > previous)
+        {
+            var sincePrevious = at - previous;
+            _microphoneSpeechBeforeRemoteAudio += sincePrevious <= _callbackFreshness ? sincePrevious : TimeSpan.Zero;
+        }
+        _lastMicrophoneSpeechAt = at;
+    }
+
     private static string? WarningFor(MeetingAudioChannel channel, MeetingChannelHealth health) =>
         (channel, health) switch
         {
             (MeetingAudioChannel.Microphone, MeetingChannelHealth.Missing) =>
-                "Microphone callbacks stopped while system audio remained active; your side may be incomplete.",
+                "Microphone audio stopped arriving while the call continued; your side may be incomplete.",
             (MeetingAudioChannel.Microphone, MeetingChannelHealth.Silent) =>
                 "Microphone audio stayed silent while system audio was active; check the selected microphone.",
             (MeetingAudioChannel.Microphone, MeetingChannelHealth.Clipping) =>
                 "Microphone audio is clipping; reduce the input level or move the microphone farther away.",
             (MeetingAudioChannel.System, MeetingChannelHealth.Missing) =>
-                "System-audio callbacks stopped while the microphone remained active; remote speakers may be incomplete.",
+                "System audio stopped arriving while you were speaking; remote speakers may be incomplete.",
             (MeetingAudioChannel.System, MeetingChannelHealth.Silent) =>
-                "System audio stayed silent while the microphone was active; remote speakers may be missing.",
+                "System audio has been silent since the recording started; remote speakers may be missing. Check which output device the call is using.",
             (MeetingAudioChannel.System, MeetingChannelHealth.Clipping) =>
                 "System audio is clipping; reduce the meeting application's output level.",
             _ => null

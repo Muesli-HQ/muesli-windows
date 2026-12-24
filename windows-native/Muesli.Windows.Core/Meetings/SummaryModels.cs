@@ -1,18 +1,39 @@
 namespace Muesli.Windows.Services;
 
 /// <summary>macOS SummaryModelPreset (2f10b23d). The first entry is the default an empty setting means.</summary>
-public sealed record SummaryModelPreset(string Id, string Label)
+public sealed record SummaryModelPreset(string Id, string Label, int? ContextWindowTokens = null)
 {
+    private const int MillionTokenContext = 1_050_000;
+    private const int GeminiContext = 1_048_576;
+
     public static IReadOnlyList<SummaryModelPreset> OpenAIModels { get; } =
     [
-        new("gpt-6.1-sol", "GPT-6.1 Sol (default)"), new("gpt-6-astra", "GPT-6 Astra"), new("gpt-6-sol", "GPT-6 Sol"),
-        new("gpt-6-luna", "GPT-6 Luna"), new("chat-latest", "Chat Latest (Instant)")
+        new("gpt-6.2-sol", "GPT-6.2 Sol (default)", MillionTokenContext), new("gpt-6.2-astra", "GPT-6.2 Astra", MillionTokenContext),
+        new("gpt-6.1-terra", "GPT-6.1 Terra", MillionTokenContext), new("gpt-6.1-sol", "GPT-6.1 Sol", MillionTokenContext),
+        new("gpt-6-astra", "GPT-6 Astra", MillionTokenContext), new("gpt-6-sol", "GPT-6 Sol", MillionTokenContext),
+        new("gpt-6-luna", "GPT-6 Luna", MillionTokenContext), new("chat-latest", "Chat Latest (Instant)")
     ];
 
     public static IReadOnlyList<SummaryModelPreset> ChatGptModels { get; } =
     [
-        new("gpt-6.1-sol", "GPT-6.1 Sol (default)"), new("gpt-6-astra", "GPT-6 Astra"), new("gpt-6-sol", "GPT-6 Sol"),
-        new("gpt-6-luna", "GPT-6 Luna")
+        new("gpt-6.2-sol", "GPT-6.2 Sol (default)", 500_000), new("gpt-6.2-astra", "GPT-6.2 Astra", 272_000),
+        new("gpt-6.1-terra", "GPT-6.1 Terra", 500_000), new("gpt-6.1-sol", "GPT-6.1 Sol", 500_000),
+        new("gpt-6-astra", "GPT-6 Astra"), new("gpt-6-sol", "GPT-6 Sol"), new("gpt-6-luna", "GPT-6 Luna")
+    ];
+
+    public static IReadOnlyList<SummaryModelPreset> GeminiModels { get; } =
+    [
+        new("gemini-helium", "Gemini Helium (default)", GeminiContext), new("gemini-4-hydrogen", "Gemini 4 Hydrogen", GeminiContext),
+        new("gemini-4-neon", "Gemini 4 Neon", GeminiContext), new("gemini-4-carbon", "Gemini 4 Carbon", GeminiContext),
+        new("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", GeminiContext)
+    ];
+
+    public static IReadOnlyList<SummaryModelPreset> AnthropicModels { get; } =
+        AnthropicMessagesClient.Models.Select(model => new SummaryModelPreset(model.Id, model.Label)).ToList();
+
+    public static IReadOnlyList<SummaryModelPreset> ClaudeCodeModels { get; } =
+    [
+        new("", "Claude Code default"), new("sonnet", "Claude Sonnet"), new("opus", "Claude Opus"), new("haiku", "Claude Haiku")
     ];
 
     /// <summary>The preset list a provider's model menu offers; empty for free-text providers.</summary>
@@ -20,8 +41,20 @@ public sealed record SummaryModelPreset(string Id, string Label)
     {
         "chatgpt" => ChatGptModels,
         "openai" => OpenAIModels,
+        "gemini" => GeminiModels,
+        "anthropic" => AnthropicModels,
+        "claude_code" => ClaudeCodeModels,
         _ => []
     };
+
+    public static IReadOnlyList<SummaryModelPreset> MenuPresets(string provider, string currentModel)
+    {
+        var presets = For(provider);
+        var model = currentModel.Trim();
+        return model.Length == 0 || presets.Any(preset => preset.Id == model)
+            ? presets
+            : [.. presets, new SummaryModelPreset(model, presets.Count == 0 ? model : $"Custom: {model}")];
+    }
 }
 
 /// <summary>
@@ -39,7 +72,7 @@ public static class ReasoningEffortPolicy
         "gpt-5.4-mini" or "gpt-5.4" or "gpt-5.4-nano" or "gpt-5.2" => (Standard, "none"),
         "gpt-5.4-pro" => (["medium", "high", "xhigh"], "medium"),
         "gpt-6-astra" => (Sol, "high"),
-        "gpt-6.1-sol" => (Sol, "medium"),
+        "gpt-6.2-sol" or "gpt-6.2-astra" or "gpt-6.1-terra" or "gpt-6.1-sol" => (Sol, "medium"),
         "gpt-6-sol" or "gpt-6-luna" => (Wide, "medium"),
         "gpt-5.6-sol" or "gpt-5.6-terra" or "gpt-5.6-luna" => (Wide, "high"),
         "gpt-5-mini" => (["minimal", "low", "medium", "high"], "medium"),
@@ -71,16 +104,48 @@ public static class ReasoningEffortPolicy
 /// <summary>macOS MeetingTextGenerationClient.model and the summary_thinking model lookup.</summary>
 public static class MeetingSummaryModels
 {
-    public static string Model(MuesliSettings settings) => settings.MeetingSummaryProvider.Trim().ToLowerInvariant() switch
+    public static string Provider(MuesliSettings settings) => settings.MeetingSummaryProvider.Trim().ToLowerInvariant();
+
+    public static string Model(MuesliSettings settings) => Provider(settings) switch
     {
-        "chatgpt" => settings.ChatGptSummaryModel is { Length: > 0 } model ? model : SummaryModelPreset.ChatGptModels[0].Id,
-        "openai" => settings.OpenAIModel is { Length: > 0 } model ? model : SummaryModelPreset.OpenAIModels[0].Id,
+        "chatgpt" => FirstConfigured(settings.ChatGptModel, settings.ChatGptSummaryModel, SummaryModelPreset.ChatGptModels[0].Id),
+        "openai" => FirstConfigured(settings.OpenAIModel, SummaryModelPreset.OpenAIModels[0].Id),
+        "gemini" => GeminiTextClient.NormalizeModel(settings.GeminiModel),
+        "anthropic" => AnthropicMessagesClient.NormalizeModel(settings.AnthropicModel),
+        "claude_code" => settings.ClaudeCodeModel,
         "openrouter" => settings.OpenRouterModel,
         "ollama" => settings.OllamaModel,
         "lmstudio" => settings.LmStudioModel,
         "custom" => settings.CustomLlmModel,
         _ => ""
     };
+
+    public static MuesliSettings WithModel(MuesliSettings settings, string provider, string model)
+    {
+        var id = model.Trim();
+        return provider switch
+        {
+            "chatgpt" => settings with { ChatGptModel = id, ChatGptSummaryModel = "" },
+            "openai" => settings with { OpenAIModel = id },
+            "gemini" => settings with { GeminiModel = id },
+            "anthropic" => settings with { AnthropicModel = id },
+            "claude_code" => settings with { ClaudeCodeModel = id },
+            "openrouter" => settings with { OpenRouterModel = id },
+            "ollama" => settings with { OllamaModel = id },
+            "lmstudio" => settings with { LmStudioModel = id },
+            "custom" => settings with { CustomLlmModel = id },
+            _ => settings
+        };
+    }
+
+    public static int? ContextWindowTokens(MuesliSettings settings)
+    {
+        var model = Model(settings);
+        return SummaryModelPreset.For(Provider(settings)).FirstOrDefault(preset => preset.Id == model)?.ContextWindowTokens;
+    }
+
+    private static string FirstConfigured(params string?[] candidates) =>
+        candidates.Select(candidate => candidate?.Trim() ?? "").First(candidate => candidate.Length > 0);
 
     /// <summary>The model whose reasoning levels apply; OpenRouter OpenAI models use the bare model name.</summary>
     public static string PolicyModel(MuesliSettings settings)

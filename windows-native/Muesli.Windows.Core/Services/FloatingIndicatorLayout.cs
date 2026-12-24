@@ -251,7 +251,7 @@ public static class FloatingIndicatorLayout
     public static DipSize SizeFor(FloatingIndicatorState state, bool hovered, string? message = "", bool computerUse = false, string? recordingNotice = null)
     {
         // macOS: the recording pill widens to its notice text plus 54 points.
-        if (state == FloatingIndicatorState.Recording && !string.IsNullOrEmpty(recordingNotice))
+        if (state is FloatingIndicatorState.Recording or FloatingIndicatorState.Preparing && !string.IsNullOrEmpty(recordingNotice))
             return new DipSize(Math.Ceiling(recordingNotice.Length * 6.2) + 54, LiveHeight, LiveRadius);
         if (computerUse && state == FloatingIndicatorState.Transcribing)
             return new DipSize(ComputerUseWidthFor(message), TranscribingHeight, TranscribingRadius);

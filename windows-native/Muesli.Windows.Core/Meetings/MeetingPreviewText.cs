@@ -10,12 +10,16 @@ public static class MeetingPreviewText
 {
     public static string Snippet(string? source, int limit = 88)
     {
-        var compact = string.Join(' ', PlainText(source ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var compact = Compact(PlainText(source ?? "", includeHeadings: false));
+        if (compact.Length == 0) compact = Compact(PlainText(source ?? ""));
         if (compact.Length == 0) return "No notes yet";
         return compact.Length <= limit ? compact : compact[..Math.Max(0, limit - 3)] + "...";
     }
 
-    public static string PlainText(string markdown)
+    private static string Compact(string text) =>
+        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    public static string PlainText(string markdown, bool includeHeadings = true)
     {
         var lines = new List<string>();
         var insideFence = false;
@@ -29,6 +33,7 @@ public static class MeetingPreviewText
                 continue;
             }
             if (insideFence || Rule.IsMatch(line)) continue;
+            if (!includeHeadings && SectionHeading.IsMatch(line)) continue;
 
             line = Heading.Replace(line, "");
             line = Quote.Replace(line, "");
@@ -46,6 +51,7 @@ public static class MeetingPreviewText
 
     private static readonly Regex Rule = new(@"^\s{0,3}([-*_]{3,}|[=-]{3,})\s*$", RegexOptions.Compiled);
     private static readonly Regex Heading = new(@"^\s{0,3}#{1,6}\s*", RegexOptions.Compiled);
+    private static readonly Regex SectionHeading = new(@"^#{1,6}(?:\s|$)", RegexOptions.Compiled);
     private static readonly Regex Quote = new(@"^\s*>+\s*", RegexOptions.Compiled);
     private static readonly Regex ListMarker = new(@"^\s*(?:[-+*]|\d+[.)])\s+", RegexOptions.Compiled);
     private static readonly Regex Checkbox = new(@"^\s*\[[ xX]\]\s+", RegexOptions.Compiled);

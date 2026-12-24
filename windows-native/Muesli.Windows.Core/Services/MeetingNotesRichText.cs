@@ -14,13 +14,43 @@ public static class MeetingNotesRichText
         var heading = Regex.Match(line, @"^(#{1,6}) ");
         var level = heading.Success ? heading.Groups[1].Length : 0;
         if (level > 0 && line.Length > heading.Length) line = line[heading.Length..];
-        else level = 0; // Keep an empty typed heading marker until it has content.
-        if (line.StartsWith("- [ ] ")) line = "☐ " + line[6..];
-        else if (line.StartsWith("- [x] ") || line.StartsWith("- [X] ")) line = "☑ " + line[6..];
-        else if (line.StartsWith("- ")) line = "• " + line[2..];
+        // Keep an empty typed heading marker until it has content.
+        else if (level > 0) level = 0;
+        else if (Regex.Match(line, @"^([ \t]*)[-*+] (?:\[([ xX])\] )?") is { Success: true } item)
+        {
+            var marker = !item.Groups[2].Success ? "• " : item.Groups[2].Value == " " ? "☐ " : "☑ ";
+            line = item.Groups[1].Value + marker + line[item.Length..];
+        }
         var runs = new List<MeetingNoteRun>();
         ParseInline(line, runs, false, false);
         return new(level, runs);
+    }
+
+    public static IReadOnlyList<MeetingNoteRun> ParseInline(string text)
+    {
+        var runs = new List<MeetingNoteRun>();
+        ParseInline(text, runs, false, false);
+        return runs;
+    }
+
+    private static bool OpensEmphasis(string text, int index, string marker)
+    {
+        if (marker == "`") return true;
+        var next = index + marker.Length;
+        return next < text.Length && !char.IsWhiteSpace(text[next])
+            && (marker[0] != '_' || index == 0 || !char.IsLetterOrDigit(text[index - 1]));
+    }
+
+    private static int ClosingMarker(string text, int from, string marker)
+    {
+        for (var end = text.IndexOf(marker, from, StringComparison.Ordinal); end >= 0; end = text.IndexOf(marker, end + 1, StringComparison.Ordinal))
+        {
+            if (marker == "`") return end;
+            var after = end + marker.Length;
+            var insideWord = marker[0] == '_' && after < text.Length && char.IsLetterOrDigit(text[after]);
+            if (!char.IsWhiteSpace(text[end - 1]) && !insideWord) return end;
+        }
+        return -1;
     }
 
     private static void ParseInline(string text, List<MeetingNoteRun> runs, bool bold, bool italic, int depth = 0)
@@ -47,7 +77,7 @@ public static class MeetingNotesRichText
             }
             var marker = text.AsSpan(index).StartsWith("**") ? "**" : text.AsSpan(index).StartsWith("__") ? "__"
                 : text[index] is '*' or '_' or '`' ? text[index].ToString() : "";
-            var end = marker.Length == 0 ? -1 : text.IndexOf(marker, index + marker.Length, StringComparison.Ordinal);
+            var end = marker.Length == 0 || !OpensEmphasis(text, index, marker) ? -1 : ClosingMarker(text, index + marker.Length, marker);
             if (end > index + marker.Length)
             {
                 Flush(); var inner = text[(index + marker.Length)..end];
@@ -67,8 +97,14 @@ public static class MeetingNotesRichText
         if (runs.Count > 0)
         {
             var text = runs[0].Text;
+            var indent = text[..(text.Length - text.TrimStart(' ', '\t').Length)];
             foreach (var (display, markdown) in new[] { ("☐ ", "- [ ] "), ("☑ ", "- [x] "), ("• ", "- ") })
-                if (text.StartsWith(display)) { prefix = markdown; runs[0] = runs[0] with { Text = text[display.Length..] }; break; }
+                if (text.AsSpan(indent.Length).StartsWith(display, StringComparison.Ordinal))
+                {
+                    prefix = indent + markdown;
+                    runs[0] = runs[0] with { Text = text[(indent.Length + display.Length)..] };
+                    break;
+                }
         }
         return prefix + string.Concat(runs.Select(run =>
         {

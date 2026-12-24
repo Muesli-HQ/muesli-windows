@@ -99,6 +99,24 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             return (IReadOnlyList<MeetingRecord>)results;
         });
 
+    public IReadOnlyList<MeetingDetail> ListAllDetails(HistorySort sort) =>
+        _database.Read(connection =>
+        {
+            var heads = List(new MeetingQuery { Sort = sort, Limit = int.MaxValue });
+            var notes = ReadNotes(connection, null).ToLookup(note => note.MeetingId, StringComparer.Ordinal);
+            var transcripts = ReadTranscripts(connection, null).ToLookup(item => item.MeetingId, StringComparer.Ordinal);
+            var aliases = ReadAliases(connection, null).ToLookup(alias => alias.MeetingId, StringComparer.Ordinal);
+            var followUps = ReadFollowUps(connection, "meeting_id", null).ToLookup(item => item.MeetingId, StringComparer.Ordinal);
+            return (IReadOnlyList<MeetingDetail>)heads.Select(head => new MeetingDetail
+            {
+                Meeting = head,
+                Notes = notes[head.Id].ToList(),
+                Transcripts = transcripts[head.Id].ToList(),
+                SpeakerAliases = aliases[head.Id].ToList(),
+                FollowUps = followUps[head.Id].ToList()
+            }).ToList();
+        });
+
     public int Count() =>
         _database.Read(connection => Db.Command(connection, "SELECT count(*) FROM meetings;").ScalarInt32());
 
@@ -234,6 +252,19 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
 
     public IReadOnlyList<FollowUpRecord> ListFollowUpsLinkedTo(string meetingId) =>
         _database.Read(connection => ReadFollowUps(connection, "linked_meeting_id", meetingId));
+
+    public IReadOnlyList<(string MeetingId, string LinkedMeetingId)> ListFollowUpLinks(string idPrefix) =>
+        _database.Read(connection =>
+        {
+            using var command = Db.Command(
+                connection,
+                "SELECT meeting_id, linked_meeting_id FROM follow_ups WHERE linked_meeting_id IS NOT NULL AND id = $prefix || linked_meeting_id;")
+                .Bind("$prefix", idPrefix);
+            using var reader = command.ExecuteReader();
+            var links = new List<(string, string)>();
+            while (reader.Read()) links.Add((reader.GetString(0), reader.GetString(1)));
+            return (IReadOnlyList<(string, string)>)links;
+        });
 
     public bool DeleteFollowUp(string id) =>
         _database.Write(connection =>
@@ -539,15 +570,17 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         return reader.Read() ? Map(reader) : null;
     }
 
-    private static IReadOnlyList<MeetingNote> ReadNotes(SqliteConnection connection, string meetingId)
+    private static string OwnedBy(string column, string? key) => key is null ? "" : $"WHERE {column} = $key";
+
+    private static IReadOnlyList<MeetingNote> ReadNotes(SqliteConnection connection, string? meetingId)
     {
         using var command = Db.Command(
             connection,
-            """
-            SELECT meeting_id, kind, content, created_at_utc, updated_at_utc
-            FROM meeting_notes WHERE meeting_id = $meetingId ORDER BY kind;
-            """)
-            .Bind("$meetingId", meetingId);
+            $"""
+             SELECT meeting_id, kind, content, created_at_utc, updated_at_utc
+             FROM meeting_notes {OwnedBy("meeting_id", meetingId)} ORDER BY meeting_id, kind;
+             """)
+            .Bind("$key", meetingId);
         using var reader = command.ExecuteReader();
         var notes = new List<MeetingNote>();
         while (reader.Read())
@@ -565,15 +598,15 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         return notes;
     }
 
-    private static IReadOnlyList<MeetingTranscript> ReadTranscripts(SqliteConnection connection, string meetingId)
+    private static IReadOnlyList<MeetingTranscript> ReadTranscripts(SqliteConnection connection, string? meetingId)
     {
         using var command = Db.Command(
             connection,
-            """
-            SELECT meeting_id, kind, content, created_at_utc, updated_at_utc
-            FROM meeting_transcripts WHERE meeting_id = $meetingId ORDER BY kind;
-            """)
-            .Bind("$meetingId", meetingId);
+            $"""
+             SELECT meeting_id, kind, content, created_at_utc, updated_at_utc
+             FROM meeting_transcripts {OwnedBy("meeting_id", meetingId)} ORDER BY meeting_id, kind;
+             """)
+            .Bind("$key", meetingId);
         using var reader = command.ExecuteReader();
         var transcripts = new List<MeetingTranscript>();
         while (reader.Read())
@@ -591,15 +624,15 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         return transcripts;
     }
 
-    private static IReadOnlyList<SpeakerAliasRecord> ReadAliases(SqliteConnection connection, string meetingId)
+    private static IReadOnlyList<SpeakerAliasRecord> ReadAliases(SqliteConnection connection, string? meetingId)
     {
         using var command = Db.Command(
             connection,
-            """
-            SELECT meeting_id, speaker_key, alias
-            FROM speaker_aliases WHERE meeting_id = $meetingId ORDER BY speaker_key;
-            """)
-            .Bind("$meetingId", meetingId);
+            $"""
+             SELECT meeting_id, speaker_key, alias
+             FROM speaker_aliases {OwnedBy("meeting_id", meetingId)} ORDER BY meeting_id, speaker_key;
+             """)
+            .Bind("$key", meetingId);
         using var reader = command.ExecuteReader();
         var aliases = new List<SpeakerAliasRecord>();
         while (reader.Read())
@@ -618,13 +651,13 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     private static IReadOnlyList<FollowUpRecord> ReadFollowUps(
         SqliteConnection connection,
         string keyColumn,
-        string keyValue)
+        string? keyValue)
     {
         using var command = Db.Command(
             connection,
             $"""
              SELECT {FollowUpColumns}
-             FROM follow_ups WHERE {keyColumn} = $key ORDER BY created_at_utc, id;
+             FROM follow_ups {OwnedBy(keyColumn, keyValue)} ORDER BY created_at_utc, id;
              """)
             .Bind("$key", keyValue);
         using var reader = command.ExecuteReader();

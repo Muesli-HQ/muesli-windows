@@ -65,7 +65,10 @@ public sealed class MeetingCandidateResolver
     /// <summary>Consecutive empty scans before a confirmed meeting is treated as ended.</summary>
     public const int RequiredAbsences = 3;
 
-    private readonly HashSet<string> _dismissed = new(StringComparer.OrdinalIgnoreCase);
+    public const int RequiredAbsencesForDismissedRoom = 600;
+
+    private readonly Dictionary<string, int> _dismissedAbsences = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _endedDismissals = new();
     private string? _pendingKey;
     private int _confirmations;
     private string? _confirmedKey;
@@ -110,11 +113,16 @@ public sealed class MeetingCandidateResolver
     {
         var qualifies = QualifiesAsMeeting(snapshot);
         var key = snapshot.CandidateKey;
+        NoteDismissalAbsences(qualifies ? key : null);
 
         if (!qualifies || key is null)
         {
             _pendingKey = null;
             _confirmations = 0;
+            if (_confirmedKey is null && _endedDismissals.TryDequeue(out var endedDismissal))
+            {
+                return new(MeetingCandidateAction.Ended, endedDismissal, "dismissed meeting absent through the grace window");
+            }
             if (_confirmedKey is null) return new(MeetingCandidateAction.None, null, DescribeSuppression(snapshot));
 
             _absences++;
@@ -130,17 +138,17 @@ public sealed class MeetingCandidateResolver
 
         _absences = 0;
 
-        if (_dismissed.Contains(key))
+        if (IsDismissed(key))
         {
             return new(MeetingCandidateAction.None, key, "candidate was dismissed by the user");
         }
 
-        if (_confirmedKey is not null && _confirmedKey.Equals(key, StringComparison.OrdinalIgnoreCase))
+        if (MeetingSourceKey.IsSameMeeting(_confirmedKey, key))
         {
             return new(MeetingCandidateAction.None, key, "already prompted for this meeting");
         }
 
-        if (_pendingKey is null || !_pendingKey.Equals(key, StringComparison.OrdinalIgnoreCase))
+        if (!MeetingSourceKey.IsSameMeeting(_pendingKey, key))
         {
             _pendingKey = key;
             _confirmations = 1;
@@ -165,8 +173,8 @@ public sealed class MeetingCandidateResolver
     public void Dismiss(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
-        _dismissed.Add(key);
-        if (_confirmedKey is not null && _confirmedKey.Equals(key, StringComparison.OrdinalIgnoreCase))
+        _dismissedAbsences[key] = 0;
+        if (MeetingSourceKey.IsSameMeeting(_confirmedKey, key))
         {
             _confirmedKey = null;
         }
@@ -181,8 +189,8 @@ public sealed class MeetingCandidateResolver
     /// </summary>
     public void Reprompt(string? key)
     {
-        if (string.IsNullOrWhiteSpace(key) || _dismissed.Contains(key)) return;
-        if (_confirmedKey is not null && _confirmedKey.Equals(key, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(key) || IsDismissed(key)) return;
+        if (MeetingSourceKey.IsSameMeeting(_confirmedKey, key))
         {
             _confirmedKey = null;
             _absences = 0;
@@ -193,12 +201,34 @@ public sealed class MeetingCandidateResolver
     public void Forget(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
-        _dismissed.Remove(key);
+        _dismissedAbsences.Remove(key);
+    }
+
+    private bool IsDismissed(string key) =>
+        _dismissedAbsences.Keys.Any(dismissed => MeetingSourceKey.IsSameMeeting(dismissed, key));
+
+    private void NoteDismissalAbsences(string? presentKey)
+    {
+        foreach (var dismissed in _dismissedAbsences.Keys.ToList())
+        {
+            if (MeetingSourceKey.IsSameMeeting(dismissed, presentKey))
+            {
+                _dismissedAbsences[dismissed] = 0;
+                continue;
+            }
+            var limit = MeetingSourceKey.HasRoom(dismissed) ? RequiredAbsencesForDismissedRoom : RequiredAbsences;
+            if (++_dismissedAbsences[dismissed] >= limit)
+            {
+                _dismissedAbsences.Remove(dismissed);
+                _endedDismissals.Enqueue(dismissed);
+            }
+        }
     }
 
     public void Reset()
     {
-        _dismissed.Clear();
+        _dismissedAbsences.Clear();
+        _endedDismissals.Clear();
         _pendingKey = null;
         _confirmedKey = null;
         _confirmations = 0;

@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace Muesli.Windows.Services;
 
 public sealed class MeetingRecordingCoordinator : IDisposable
@@ -12,6 +14,11 @@ public sealed class MeetingRecordingCoordinator : IDisposable
     private readonly object _warningGate = new();
     private readonly MeetingSessionStateMachine _stateMachine = new();
     private readonly List<string> _healthWarnings = [];
+    private readonly MeetingHealthWarningTracker _currentWarnings = new();
+    private const string PowerSuspendCategory = "power-suspend";
+    internal const string SleptWarning = "Recording paused while Windows was asleep, so that time isn't in the transcript.";
+    private string? _suspendWarning;
+    private bool _suspendedForPower;
     private MeetingSessionJournal? _journal;
     private LiveTranscriptionConfiguration? _liveConfiguration;
     private CancellationTokenSource? _lifecycleCancellation;
@@ -49,7 +56,10 @@ public sealed class MeetingRecordingCoordinator : IDisposable
             SaveState: SaveJournalState,
             LogDiagnostic: LogSessionDiagnostic,
             LifecycleGate: _gate,
-            LifecycleToken: () => _lifecycleCancellation?.Token ?? CancellationToken.None));
+            LifecycleToken: () => _lifecycleCancellation?.Token ?? CancellationToken.None)
+        {
+            ObserveWarnings = ObserveCurrentWarnings
+        });
         _capture.HealthChanged += (_, args) => HealthChanged?.Invoke(this, args);
         _capture.LevelChanged += (_, args) => LevelChanged?.Invoke(this, args);
         _capture.LiveTranscriptChanged += (_, args) => LiveTranscriptChanged?.Invoke(this, args);
@@ -97,7 +107,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
                     _journal?.SystemCaptureMode ?? "idle",
                     _capture.MicrophoneAvailable,
                     _capture.SystemAvailable,
-                    CurrentHealthWarnings().ToArray(),
+                    _healthWarnings.Concat(IsRecording ? _currentWarnings.Active : []).Distinct(StringComparer.Ordinal).ToArray(),
                     State == MeetingSessionState.RecoverableInterruption,
                     _journal?.RecoveredFromInterruption ?? false);
             }
@@ -138,6 +148,8 @@ public sealed class MeetingRecordingCoordinator : IDisposable
             {
                 _healthWarnings.Clear();
             }
+            _currentWarnings.Clear();
+            _suspendWarning = null;
 
             _journal = _persistence.Create(
                 _meetingId,
@@ -223,6 +235,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
             Transition(State == MeetingSessionState.RecoverableInterruption
                 ? MeetingSessionTrigger.FinalizeInterrupted : MeetingSessionTrigger.Stop, "user requested stop");
             StopHealthLoop();
+            SettleSuspendWarning();
             SaveJournalState(MeetingSessionState.Stopping);
             await _capture.CheckpointAllAsync().ConfigureAwait(false);
             Transition(MeetingSessionTrigger.TracksFinalized, "capture tracks checkpointed");
@@ -236,7 +249,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
         }
         catch (Exception exception) when (State is MeetingSessionState.Stopping or MeetingSessionState.Finalizing)
         {
-            if (MeetingPersistenceBoundary.HasAudio(_journal))
+            if (_persistence.HasRecoverableAudio(_journal))
             {
                 _recovery.PreserveRecoverable(RecoveryHost, exception.GetType().Name);
                 throw new MeetingSessionRecoverableException(
@@ -311,7 +324,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
         SuspendAsync(
             "Windows power suspend",
             "Recording paused because Windows suspended. Capture will resume when the system returns.",
-            "power-suspend",
+            PowerSuspendCategory,
             cancellationToken);
 
     public async Task SuspendAsync(
@@ -328,6 +341,8 @@ public sealed class MeetingRecordingCoordinator : IDisposable
                 return;
             }
             StopHealthLoop();
+            _suspendWarning = warning;
+            _suspendedForPower = failureCategory == PowerSuspendCategory;
             await CheckpointForInterruptionUnderGateAsync(reason, warning, failureCategory).ConfigureAwait(false);
             LogSessionDiagnostic("suspended");
         }
@@ -373,7 +388,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
                     ? MeetingSessionTrigger.Prepared
                     : MeetingSessionTrigger.PreparedDegraded,
                 "capture resumed after Windows power transition");
-            AddHealthWarning("Recording resumed after a Windows power interruption.");
+            SettleSuspendWarning();
             SaveJournalState(State);
             _capture.StartHealthLoop(_lifecycleCancellation.Token);
             LogSessionDiagnostic("resumed");
@@ -462,6 +477,24 @@ public sealed class MeetingRecordingCoordinator : IDisposable
                 MeetingAudioCleanupReason.DurableMeetingPersisted,
                 "Completed meeting journal cleanup failed.");
             _journal = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void KeepUnpersisted(string meetingId, Exception failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        _gate.Wait();
+        try
+        {
+            if (!meetingId.Equals(_meetingId, StringComparison.Ordinal) || State != MeetingSessionState.Finalizing)
+            {
+                return;
+            }
+            _recovery.PreserveRecoverable(RecoveryHost, failure.GetType().Name);
         }
         finally
         {
@@ -618,7 +651,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
                 $"Meeting interruption checkpoint was partial. category={exception.GetType().Name}; audioRetained={MeetingPersistenceBoundary.HasAudio(_journal)}");
         }
 
-        if (MeetingPersistenceBoundary.HasAudio(_journal))
+        if (_persistence.HasRecoverableAudio(_journal))
         {
             _recovery.PreserveInterrupted(RecoveryHost, reason, warning, failureCategory);
         }
@@ -647,6 +680,31 @@ public sealed class MeetingRecordingCoordinator : IDisposable
         }
     }
 
+    private void ObserveCurrentWarnings(IReadOnlyList<string> warnings, DateTimeOffset now)
+    {
+        foreach (var lasting in _currentWarnings.Observe(warnings, now))
+        {
+            AddHealthWarning(lasting);
+        }
+    }
+
+    private void SettleSuspendWarning()
+    {
+        if (_suspendWarning is not { } warning)
+        {
+            return;
+        }
+        _suspendWarning = null;
+        lock (_warningGate)
+        {
+            _healthWarnings.Remove(warning);
+        }
+        if (_suspendedForPower)
+        {
+            AddHealthWarning(SleptWarning);
+        }
+    }
+
     private List<string> CurrentHealthWarnings()
     {
         lock (_warningGate)
@@ -662,7 +720,14 @@ public sealed class MeetingRecordingCoordinator : IDisposable
             return;
         }
         _journal = _persistence.ApplyState(_journal, state, CurrentHealthWarnings(), failureCategory);
-        _persistence.Save(_journal);
+        try
+        {
+            _persistence.Save(_journal);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logService?.Info($"Meeting journal state could not be saved. state={state}; category={exception.GetType().Name}");
+        }
     }
 
     private bool StateAllowsCancellation() => State is

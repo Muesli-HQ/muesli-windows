@@ -51,9 +51,9 @@
                 <SolidColorBrush x:Key="MuesliControlPressedBrush" Color="#232528" />
                 <SolidColorBrush x:Key="MuesliControlDisabledBrush" Color="#1C1D20" />
                 <SolidColorBrush x:Key="MuesliBorderStrongBrush" Color="#6BA3F7" />
-                <SolidColorBrush x:Key="MuesliFocusOuterBrush" Color="#FFFFFFFF" />
+                <SolidColorBrush x:Key="MuesliFocusOuterBrush" Color="#B2CFFB" />
                 <SolidColorBrush x:Key="MuesliFocusInnerBrush" Color="#B2CFFB" />
-                <SolidColorBrush x:Key="MuesliOverlayBrush" Color="#99000000" />
+                <SolidColorBrush x:Key="MuesliOverlayBrush" Color="#B8000000" />
 
                 <!-- platform text -->
                 <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#EBFFFFFF" />
@@ -84,8 +84,8 @@
                 <!-- platform strokes -->
                 <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush" Color="#1CFFFFFF" />
                 <SolidColorBrush x:Key="ControlStrokeColorSecondaryBrush" Color="#26FFFFFF" />
-                <SolidColorBrush x:Key="ControlStrongStrokeColorDefaultBrush" Color="#6BA3F7" />
-                <SolidColorBrush x:Key="FocusStrokeColorOuterBrush" Color="#FFFFFFFF" />
+                <SolidColorBrush x:Key="ControlStrongStrokeColorDefaultBrush" Color="#8FFFFFFF" />
+                <SolidColorBrush x:Key="FocusStrokeColorOuterBrush" Color="#B2CFFB" />
                 <SolidColorBrush x:Key="FocusStrokeColorInnerBrush" Color="#B2CFFB" />
                 <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#1CFFFFFF" />
                 <SolidColorBrush x:Key="CardStrokeColorDefaultSolidBrush" Color="#2B2D33" />
@@ -147,7 +147,7 @@
                         <GradientStop Offset="1.0" Color="#12FFFFFF" />
                     </LinearGradientBrush.GradientStops>
                 </LinearGradientBrush>
-                <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="TextControlElevationBorderFocusedBrush" />
+                <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentFillColorDefaultBrush" />
                 <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#6BA3F7" />
                 <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="AccentFillColorSelectedTextBackgroundBrush" />
                 <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#76AAF8" />
@@ -187,6 +187,7 @@
                 <SolidColorBrush x:Key="MuesliAccentTintHoverBrush" Color="#366BA3F7" />
                 <SolidColorBrush x:Key="MuesliAccentTintPressedBrush" Color="#456BA3F7" />
                 <SolidColorBrush x:Key="MuesliBadgeFillBrush" Color="#4D75B2" />
+                <SolidColorBrush x:Key="MuesliOnBadgeBrush" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="MuesliRecordingBrush" Color="#EF4444" />
                 <SolidColorBrush x:Key="MuesliRecordingFillBrush" Color="#DC2626" />
                 <SolidColorBrush x:Key="MuesliTranscribingBrush" Color="#F59E0B" />
@@ -227,6 +228,189 @@
                 <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#EBFFFFFF" />
                 <!-- macOS stat-card hover border: accent at 38%. -->
                 <SolidColorBrush x:Key="MuesliAccentBorderHoverBrush" Color="#616BA3F7" />
+                <SolidColorBrush x:Key="MuesliFieldBorderBrush" Color="#24FFFFFF" />
+                <SolidColorBrush x:Key="MuesliFlyoutBackgroundBrush" Color="#202226" />
+                <SolidColorBrush x:Key="MuesliFlyoutBorderBrush" Color="#24FFFFFF" />
+                <SolidColorBrush x:Key="MuesliMenuHoverBrush" Color="#17FFFFFF" />
+                <SolidColorBrush x:Key="MuesliRowPressedBrush" Color="#2C2E31" />
+                <SolidColorBrush x:Key="MuesliAccentShadeHoverBrush" Color="#14FFFFFF" />
+                <SolidColorBrush x:Key="MuesliAccentShadePressedBrush" Color="#29FFFFFF" />
+                <SolidColorBrush x:Key="MuesliAccentRimBrush" Color="#1AFFFFFF" />
+                <SolidColorBrush x:Key="MuesliAccentTintRimBrush" Color="#246BA3F7" />
+                <SolidColorBrush x:Key="MuesliAccentTintHoverOverlayBrush" Color="#126BA3F7" />
+                <SolidColorBrush x:Key="MuesliAccentTintPressedOverlayBrush" Color="#246BA3F7" />
+                <SolidColorBrush x:Key="MuesliControlLipLiftedBrush" Color="#42000000" />
+                <SolidColorBrush x:Key="MuesliControlLipEdgeBrush" Color="#33000000" />
+                <SolidColorBrush x:Key="MuesliToggleOffBrush" Color="#29FFFFFF" />
+                <SolidColorBrush x:Key="MuesliToggleOffBorderBrush" Color="#3DFFFFFF" />
+                <SolidColorBrush x:Key="MuesliToggleOffKnobBrush" Color="#EBFFFFFF" />
+                <SolidColorBrush x:Key="MuesliDarkenHoverBrush" Color="#14000000" />
+                <SolidColorBrush x:Key="MuesliDarkenPressedBrush" Color="#29000000" />
+                <SolidColorBrush x:Key="MuesliDarkenRimBrush" Color="#1A000000" />
+                <SolidColorBrush x:Key="MuesliLightenHoverBrush" Color="#14FFFFFF" />
+                <SolidColorBrush x:Key="MuesliLightenPressedBrush" Color="#29FFFFFF" />
+                <SolidColorBrush x:Key="MuesliLightenRimBrush" Color="#1AFFFFFF" />
+                <SolidColorBrush x:Key="MuesliDestructiveTintHoverOverlayBrush" Color="#08EF4444" />
+                <SolidColorBrush x:Key="MuesliDestructiveTintPressedOverlayBrush" Color="#11EF4444" />
+                <SolidColorBrush x:Key="MuesliDestructiveBorderBrush" Color="#33EF4444" />
+                <SolidColorBrush x:Key="MuesliOnRecordingBrush" Color="#FFFFFF" />
+                <SolidColorBrush x:Key="MuesliOnSuccessBrush" Color="#000000" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminate" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminatePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminateDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminateDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminate" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminatePointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminatePressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminateDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUnchecked" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUncheckedPointerOver" ResourceKey="MuesliControlHoverBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUncheckedPressed" ResourceKey="MuesliControlPressedBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUnchecked" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUncheckedPointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUncheckedPressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFill" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStroke" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokeDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFill" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFillPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFillPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStroke" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStrokePointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStrokePressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseFill" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseFillPointerOver" ResourceKey="MuesliControlHoverBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="ToggleSwitchFillOn" />
+                <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="ToggleSwitchFillOnPointerOver" />
+                <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="ToggleSwitchFillOnPressed" />
+                <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOff" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOffPointerOver" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOffPressed" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="SliderThumbBackground" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SliderThumbBackgroundPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SliderTrackValueFill" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SliderTrackValueFillPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SliderTrackValueFillPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SliderTrackFill" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="SliderTrackFillPointerOver" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="SliderTrackFillPressed" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SplitButtonForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ProgressRingForegroundThemeBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="HyperlinkButtonForeground" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkButtonForegroundPointerOver" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkButtonForegroundPressed" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForeground" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForegroundPointerOver" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForegroundPressed" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="TextControlBorderBrush" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="TextControlBackground" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="ComboBoxBackground" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundFocused" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="ButtonBackgroundPointerOver" />
+                <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="ButtonBackgroundPressed" />
+                <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedUnfocused" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushPointerOver" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushPressed" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelected" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedUnfocused" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedPointerOver" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedPressed" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemPillFillBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSeparatorBackground" ResourceKey="MuesliBorderBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="FlyoutBorderThemeBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ToolTipBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ToolTipBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ContentDialogBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ContentDialogSeparatorBorderBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="MuesliHoverBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="MuesliRowPressedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedPointerOverBrush" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedPressedBrush" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="ListViewItemCheckBrush" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="SystemControlFocusVisualSecondaryBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ListViewItemFocusVisualPrimaryBrush" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="ListViewItemFocusVisualSecondaryBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="MuesliBorderBrush" />
+                <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="AccentButtonForegroundDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <Thickness x:Key="TextControlBorderThemeThicknessFocused">2</Thickness>
+                <Thickness x:Key="TextControlThemePadding">9,5,9,4</Thickness>
+                <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
             </ResourceDictionary>
 
             <ResourceDictionary x:Key="Dark">
@@ -262,9 +446,9 @@
                 <SolidColorBrush x:Key="MuesliControlPressedBrush" Color="#232528" />
                 <SolidColorBrush x:Key="MuesliControlDisabledBrush" Color="#1C1D20" />
                 <SolidColorBrush x:Key="MuesliBorderStrongBrush" Color="#6BA3F7" />
-                <SolidColorBrush x:Key="MuesliFocusOuterBrush" Color="#FFFFFFFF" />
+                <SolidColorBrush x:Key="MuesliFocusOuterBrush" Color="#B2CFFB" />
                 <SolidColorBrush x:Key="MuesliFocusInnerBrush" Color="#B2CFFB" />
-                <SolidColorBrush x:Key="MuesliOverlayBrush" Color="#99000000" />
+                <SolidColorBrush x:Key="MuesliOverlayBrush" Color="#B8000000" />
 
                 <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#EBFFFFFF" />
                 <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#BDFFFFFF" />
@@ -292,8 +476,8 @@
 
                 <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush" Color="#1CFFFFFF" />
                 <SolidColorBrush x:Key="ControlStrokeColorSecondaryBrush" Color="#26FFFFFF" />
-                <SolidColorBrush x:Key="ControlStrongStrokeColorDefaultBrush" Color="#6BA3F7" />
-                <SolidColorBrush x:Key="FocusStrokeColorOuterBrush" Color="#FFFFFFFF" />
+                <SolidColorBrush x:Key="ControlStrongStrokeColorDefaultBrush" Color="#8FFFFFFF" />
+                <SolidColorBrush x:Key="FocusStrokeColorOuterBrush" Color="#B2CFFB" />
                 <SolidColorBrush x:Key="FocusStrokeColorInnerBrush" Color="#B2CFFB" />
                 <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#1CFFFFFF" />
                 <SolidColorBrush x:Key="CardStrokeColorDefaultSolidBrush" Color="#2B2D33" />
@@ -335,7 +519,7 @@
                         <GradientStop Offset="1.0" Color="#12FFFFFF" />
                     </LinearGradientBrush.GradientStops>
                 </LinearGradientBrush>
-                <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="TextControlElevationBorderFocusedBrush" />
+                <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentFillColorDefaultBrush" />
                 <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#6BA3F7" />
                 <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="AccentFillColorSelectedTextBackgroundBrush" />
                 <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#76AAF8" />
@@ -375,6 +559,7 @@
                 <SolidColorBrush x:Key="MuesliAccentTintHoverBrush" Color="#366BA3F7" />
                 <SolidColorBrush x:Key="MuesliAccentTintPressedBrush" Color="#456BA3F7" />
                 <SolidColorBrush x:Key="MuesliBadgeFillBrush" Color="#4D75B2" />
+                <SolidColorBrush x:Key="MuesliOnBadgeBrush" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="MuesliRecordingBrush" Color="#EF4444" />
                 <SolidColorBrush x:Key="MuesliRecordingFillBrush" Color="#DC2626" />
                 <SolidColorBrush x:Key="MuesliTranscribingBrush" Color="#F59E0B" />
@@ -415,6 +600,189 @@
                 <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#EBFFFFFF" />
                 <!-- macOS stat-card hover border: accent at 38%. -->
                 <SolidColorBrush x:Key="MuesliAccentBorderHoverBrush" Color="#616BA3F7" />
+                <SolidColorBrush x:Key="MuesliFieldBorderBrush" Color="#24FFFFFF" />
+                <SolidColorBrush x:Key="MuesliFlyoutBackgroundBrush" Color="#202226" />
+                <SolidColorBrush x:Key="MuesliFlyoutBorderBrush" Color="#24FFFFFF" />
+                <SolidColorBrush x:Key="MuesliMenuHoverBrush" Color="#17FFFFFF" />
+                <SolidColorBrush x:Key="MuesliRowPressedBrush" Color="#2C2E31" />
+                <SolidColorBrush x:Key="MuesliAccentShadeHoverBrush" Color="#14FFFFFF" />
+                <SolidColorBrush x:Key="MuesliAccentShadePressedBrush" Color="#29FFFFFF" />
+                <SolidColorBrush x:Key="MuesliAccentRimBrush" Color="#1AFFFFFF" />
+                <SolidColorBrush x:Key="MuesliAccentTintRimBrush" Color="#246BA3F7" />
+                <SolidColorBrush x:Key="MuesliAccentTintHoverOverlayBrush" Color="#126BA3F7" />
+                <SolidColorBrush x:Key="MuesliAccentTintPressedOverlayBrush" Color="#246BA3F7" />
+                <SolidColorBrush x:Key="MuesliControlLipLiftedBrush" Color="#42000000" />
+                <SolidColorBrush x:Key="MuesliControlLipEdgeBrush" Color="#33000000" />
+                <SolidColorBrush x:Key="MuesliToggleOffBrush" Color="#29FFFFFF" />
+                <SolidColorBrush x:Key="MuesliToggleOffBorderBrush" Color="#3DFFFFFF" />
+                <SolidColorBrush x:Key="MuesliToggleOffKnobBrush" Color="#EBFFFFFF" />
+                <SolidColorBrush x:Key="MuesliDarkenHoverBrush" Color="#14000000" />
+                <SolidColorBrush x:Key="MuesliDarkenPressedBrush" Color="#29000000" />
+                <SolidColorBrush x:Key="MuesliDarkenRimBrush" Color="#1A000000" />
+                <SolidColorBrush x:Key="MuesliLightenHoverBrush" Color="#14FFFFFF" />
+                <SolidColorBrush x:Key="MuesliLightenPressedBrush" Color="#29FFFFFF" />
+                <SolidColorBrush x:Key="MuesliLightenRimBrush" Color="#1AFFFFFF" />
+                <SolidColorBrush x:Key="MuesliDestructiveTintHoverOverlayBrush" Color="#08EF4444" />
+                <SolidColorBrush x:Key="MuesliDestructiveTintPressedOverlayBrush" Color="#11EF4444" />
+                <SolidColorBrush x:Key="MuesliDestructiveBorderBrush" Color="#33EF4444" />
+                <SolidColorBrush x:Key="MuesliOnRecordingBrush" Color="#FFFFFF" />
+                <SolidColorBrush x:Key="MuesliOnSuccessBrush" Color="#000000" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminate" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminatePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminateDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminateDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminate" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminatePointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminatePressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminateDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUnchecked" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUncheckedPointerOver" ResourceKey="MuesliControlHoverBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUncheckedPressed" ResourceKey="MuesliControlPressedBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUnchecked" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUncheckedPointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUncheckedPressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFill" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStroke" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokeDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFill" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFillPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFillPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStroke" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStrokePointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStrokePressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseFill" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseFillPointerOver" ResourceKey="MuesliControlHoverBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="ToggleSwitchFillOn" />
+                <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="ToggleSwitchFillOnPointerOver" />
+                <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="ToggleSwitchFillOnPressed" />
+                <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOff" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOffPointerOver" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOffPressed" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="SliderThumbBackground" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SliderThumbBackgroundPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SliderTrackValueFill" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SliderTrackValueFillPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SliderTrackValueFillPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SliderTrackFill" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="SliderTrackFillPointerOver" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="SliderTrackFillPressed" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SplitButtonForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ProgressRingForegroundThemeBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="HyperlinkButtonForeground" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkButtonForegroundPointerOver" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkButtonForegroundPressed" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForeground" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForegroundPointerOver" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForegroundPressed" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="TextControlBorderBrush" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="TextControlBackground" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="ComboBoxBackground" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundFocused" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="ButtonBackgroundPointerOver" />
+                <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="ButtonBackgroundPressed" />
+                <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedUnfocused" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushPointerOver" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushPressed" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelected" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedUnfocused" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedPointerOver" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedPressed" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemPillFillBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSeparatorBackground" ResourceKey="MuesliBorderBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="FlyoutBorderThemeBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ToolTipBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ToolTipBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ContentDialogBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ContentDialogSeparatorBorderBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="MuesliHoverBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="MuesliRowPressedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedPointerOverBrush" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedPressedBrush" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="ListViewItemCheckBrush" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="SystemControlFocusVisualSecondaryBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ListViewItemFocusVisualPrimaryBrush" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="ListViewItemFocusVisualSecondaryBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="MuesliBorderBrush" />
+                <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="AccentButtonForegroundDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <Thickness x:Key="TextControlBorderThemeThicknessFocused">2</Thickness>
+                <Thickness x:Key="TextControlThemePadding">9,5,9,4</Thickness>
+                <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
             </ResourceDictionary>
 
             <ResourceDictionary x:Key="Light">
@@ -450,9 +818,9 @@
                 <SolidColorBrush x:Key="MuesliControlPressedBrush" Color="#E8EBF0" />
                 <SolidColorBrush x:Key="MuesliControlDisabledBrush" Color="#F6F7F9" />
                 <SolidColorBrush x:Key="MuesliBorderStrongBrush" Color="#2563EB" />
-                <SolidColorBrush x:Key="MuesliFocusOuterBrush" Color="#000000" />
+                <SolidColorBrush x:Key="MuesliFocusOuterBrush" Color="#163B8D" />
                 <SolidColorBrush x:Key="MuesliFocusInnerBrush" Color="#163B8D" />
-                <SolidColorBrush x:Key="MuesliOverlayBrush" Color="#66000000" />
+                <SolidColorBrush x:Key="MuesliOverlayBrush" Color="#B8000000" />
 
                 <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#E0000000" />
                 <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#A8000000" />
@@ -480,8 +848,8 @@
 
                 <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush" Color="#1A000000" />
                 <SolidColorBrush x:Key="ControlStrokeColorSecondaryBrush" Color="#24000000" />
-                <SolidColorBrush x:Key="ControlStrongStrokeColorDefaultBrush" Color="#2563EB" />
-                <SolidColorBrush x:Key="FocusStrokeColorOuterBrush" Color="#000000" />
+                <SolidColorBrush x:Key="ControlStrongStrokeColorDefaultBrush" Color="#8C000000" />
+                <SolidColorBrush x:Key="FocusStrokeColorOuterBrush" Color="#163B8D" />
                 <SolidColorBrush x:Key="FocusStrokeColorInnerBrush" Color="#163B8D" />
                 <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#14000000" />
                 <SolidColorBrush x:Key="CardStrokeColorDefaultSolidBrush" Color="#DDE1E8" />
@@ -529,7 +897,7 @@
                         <GradientStop Offset="1.0" Color="#0F000000" />
                     </LinearGradientBrush.GradientStops>
                 </LinearGradientBrush>
-                <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="TextControlElevationBorderFocusedBrush" />
+                <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentFillColorDefaultBrush" />
                 <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#2563EB" />
                 <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="AccentFillColorSelectedTextBackgroundBrush" />
                 <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#225BD8" />
@@ -569,6 +937,7 @@
                 <SolidColorBrush x:Key="MuesliAccentTintHoverBrush" Color="#362563EB" />
                 <SolidColorBrush x:Key="MuesliAccentTintPressedBrush" Color="#452563EB" />
                 <SolidColorBrush x:Key="MuesliBadgeFillBrush" Color="#2563EB" />
+                <SolidColorBrush x:Key="MuesliOnBadgeBrush" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="MuesliRecordingBrush" Color="#EF4444" />
                 <SolidColorBrush x:Key="MuesliRecordingFillBrush" Color="#DC2626" />
                 <SolidColorBrush x:Key="MuesliTranscribingBrush" Color="#F59E0B" />
@@ -609,6 +978,189 @@
                 <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#E0000000" />
                 <!-- macOS stat-card hover border: accent at 38%. -->
                 <SolidColorBrush x:Key="MuesliAccentBorderHoverBrush" Color="#612563EB" />
+                <SolidColorBrush x:Key="MuesliFieldBorderBrush" Color="#24000000" />
+                <SolidColorBrush x:Key="MuesliFlyoutBackgroundBrush" Color="#FFFFFF" />
+                <SolidColorBrush x:Key="MuesliFlyoutBorderBrush" Color="#1F000000" />
+                <SolidColorBrush x:Key="MuesliMenuHoverBrush" Color="#0F000000" />
+                <SolidColorBrush x:Key="MuesliRowPressedBrush" Color="#DFDFE3" />
+                <SolidColorBrush x:Key="MuesliAccentShadeHoverBrush" Color="#14000000" />
+                <SolidColorBrush x:Key="MuesliAccentShadePressedBrush" Color="#29000000" />
+                <SolidColorBrush x:Key="MuesliAccentRimBrush" Color="#1A000000" />
+                <SolidColorBrush x:Key="MuesliAccentTintRimBrush" Color="#242563EB" />
+                <SolidColorBrush x:Key="MuesliAccentTintHoverOverlayBrush" Color="#122563EB" />
+                <SolidColorBrush x:Key="MuesliAccentTintPressedOverlayBrush" Color="#242563EB" />
+                <SolidColorBrush x:Key="MuesliControlLipLiftedBrush" Color="#24000000" />
+                <SolidColorBrush x:Key="MuesliControlLipEdgeBrush" Color="#0F000000" />
+                <SolidColorBrush x:Key="MuesliToggleOffBrush" Color="#24000000" />
+                <SolidColorBrush x:Key="MuesliToggleOffBorderBrush" Color="#33000000" />
+                <SolidColorBrush x:Key="MuesliToggleOffKnobBrush" Color="#FFFFFF" />
+                <SolidColorBrush x:Key="MuesliDarkenHoverBrush" Color="#14000000" />
+                <SolidColorBrush x:Key="MuesliDarkenPressedBrush" Color="#29000000" />
+                <SolidColorBrush x:Key="MuesliDarkenRimBrush" Color="#1A000000" />
+                <SolidColorBrush x:Key="MuesliLightenHoverBrush" Color="#14FFFFFF" />
+                <SolidColorBrush x:Key="MuesliLightenPressedBrush" Color="#29FFFFFF" />
+                <SolidColorBrush x:Key="MuesliLightenRimBrush" Color="#1AFFFFFF" />
+                <SolidColorBrush x:Key="MuesliDestructiveTintHoverOverlayBrush" Color="#08EF4444" />
+                <SolidColorBrush x:Key="MuesliDestructiveTintPressedOverlayBrush" Color="#11EF4444" />
+                <SolidColorBrush x:Key="MuesliDestructiveBorderBrush" Color="#33EF4444" />
+                <SolidColorBrush x:Key="MuesliOnRecordingBrush" Color="#FFFFFF" />
+                <SolidColorBrush x:Key="MuesliOnSuccessBrush" Color="#000000" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminate" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminatePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminateDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminateDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminate" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminatePointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminatePressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminateDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUnchecked" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUncheckedPointerOver" ResourceKey="MuesliControlHoverBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundFillUncheckedPressed" ResourceKey="MuesliControlPressedBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUnchecked" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUncheckedPointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUncheckedPressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFill" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStroke" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokeDisabled" ResourceKey="AccentFillColorDisabledBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFill" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFillPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonCheckGlyphFillPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStroke" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStrokePointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseStrokePressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseFill" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="RadioButtonOuterEllipseFillPointerOver" ResourceKey="MuesliControlHoverBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="ToggleSwitchFillOn" />
+                <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="ToggleSwitchFillOnPointerOver" />
+                <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="ToggleSwitchFillOnPressed" />
+                <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="MuesliToggleOffBorderBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOff" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOffPointerOver" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="ToggleSwitchKnobFillOffPressed" ResourceKey="MuesliToggleOffKnobBrush" />
+                <StaticResource x:Key="SliderThumbBackground" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SliderThumbBackgroundPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SliderTrackValueFill" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SliderTrackValueFillPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SliderTrackValueFillPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SliderTrackFill" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="SliderTrackFillPointerOver" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="SliderTrackFillPressed" ResourceKey="MuesliToggleOffBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundCheckedPointerOver" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="SplitButtonBackgroundCheckedPressed" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="SplitButtonForegroundChecked" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonForegroundCheckedPointerOver" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SplitButtonForegroundCheckedPressed" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="ProgressRingForegroundThemeBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="HyperlinkButtonForeground" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkButtonForegroundPointerOver" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkButtonForegroundPressed" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForeground" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForegroundPointerOver" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="HyperlinkForegroundPressed" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="TextControlBorderBrush" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="TextControlBackground" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="MuesliControlFillBrush" />
+                <StaticResource x:Key="ComboBoxBackground" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundFocused" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="ButtonBackgroundPointerOver" />
+                <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="ButtonBackgroundPressed" />
+                <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="MuesliFieldBorderBrush" />
+                <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedUnfocused" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushPointerOver" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushPressed" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelected" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedUnfocused" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedPointerOver" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemBorderBrushSelectedPressed" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ComboBoxItemPillFillBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundPointerOver" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundPressed" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" ResourceKey="MuesliMenuHoverBrush" />
+                <StaticResource x:Key="MenuFlyoutSeparatorBackground" ResourceKey="MuesliBorderBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPressed" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="FlyoutBorderThemeBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ToolTipBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ToolTipBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ContentDialogBackground" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="MuesliFlyoutBackgroundBrush" />
+                <StaticResource x:Key="ContentDialogSeparatorBorderBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="MuesliFlyoutBorderBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="MuesliHoverBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="MuesliRowPressedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="MuesliSelectedBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedPointerOverBrush" ResourceKey="AccentFillColorSecondaryBrush" />
+                <StaticResource x:Key="ListViewItemCheckBoxSelectedPressedBrush" ResourceKey="AccentFillColorTertiaryBrush" />
+                <StaticResource x:Key="ListViewItemCheckBrush" ResourceKey="MuesliOnAccentBrush" />
+                <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="SystemControlFocusVisualSecondaryBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ListViewItemFocusVisualPrimaryBrush" ResourceKey="MuesliAccentTextBrush" />
+                <StaticResource x:Key="ListViewItemFocusVisualSecondaryBrush" ResourceKey="ControlFillColorTransparentBrush" />
+                <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="MuesliBorderBrush" />
+                <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="MuesliSurfacePrimaryBrush" />
+                <StaticResource x:Key="AccentButtonForegroundDisabled" ResourceKey="MuesliTextTertiaryBrush" />
+                <Thickness x:Key="TextControlBorderThemeThicknessFocused">2</Thickness>
+                <Thickness x:Key="TextControlThemePadding">9,5,9,4</Thickness>
+                <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
             </ResourceDictionary>
 
             <!--
@@ -666,6 +1218,7 @@
                 <StaticResource x:Key="MuesliAccentTintHoverBrush" ResourceKey="SystemColorWindowColorBrush" />
                 <StaticResource x:Key="MuesliAccentTintPressedBrush" ResourceKey="SystemColorWindowColorBrush" />
                 <StaticResource x:Key="MuesliBadgeFillBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliOnBadgeBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
                 <StaticResource x:Key="MuesliRecordingBrush" ResourceKey="SystemColorWindowTextColorBrush" />
                 <StaticResource x:Key="MuesliRecordingFillBrush" ResourceKey="SystemColorHighlightColorBrush" />
                 <StaticResource x:Key="MuesliTranscribingBrush" ResourceKey="SystemColorWindowTextColorBrush" />
@@ -681,6 +1234,33 @@
                 <StaticResource x:Key="MuesliStatePressedOverlayBrush" ResourceKey="SystemColorWindowColorBrush" />
                 <!-- macOS stat-card hover border: accent at 38%. -->
                 <StaticResource x:Key="MuesliAccentBorderHoverBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliFieldBorderBrush" ResourceKey="SystemColorButtonTextColorBrush" />
+                <StaticResource x:Key="MuesliFlyoutBackgroundBrush" ResourceKey="SystemColorWindowColorBrush" />
+                <StaticResource x:Key="MuesliFlyoutBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                <StaticResource x:Key="MuesliMenuHoverBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliRowPressedBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliAccentShadeHoverBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliAccentShadePressedBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliAccentRimBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
+                <StaticResource x:Key="MuesliAccentTintRimBrush" ResourceKey="SystemColorButtonTextColorBrush" />
+                <StaticResource x:Key="MuesliAccentTintHoverOverlayBrush" ResourceKey="SystemColorWindowColorBrush" />
+                <StaticResource x:Key="MuesliAccentTintPressedOverlayBrush" ResourceKey="SystemColorWindowColorBrush" />
+                <StaticResource x:Key="MuesliControlLipLiftedBrush" ResourceKey="SystemColorButtonTextColorBrush" />
+                <StaticResource x:Key="MuesliControlLipEdgeBrush" ResourceKey="SystemColorButtonTextColorBrush" />
+                <StaticResource x:Key="MuesliToggleOffBrush" ResourceKey="SystemColorWindowColorBrush" />
+                <StaticResource x:Key="MuesliToggleOffBorderBrush" ResourceKey="SystemColorButtonTextColorBrush" />
+                <StaticResource x:Key="MuesliToggleOffKnobBrush" ResourceKey="SystemColorButtonTextColorBrush" />
+                <StaticResource x:Key="MuesliDarkenHoverBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliDarkenPressedBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliDarkenRimBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
+                <StaticResource x:Key="MuesliLightenHoverBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliLightenPressedBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliLightenRimBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
+                <StaticResource x:Key="MuesliDestructiveTintHoverOverlayBrush" ResourceKey="SystemColorWindowColorBrush" />
+                <StaticResource x:Key="MuesliDestructiveTintPressedOverlayBrush" ResourceKey="SystemColorWindowColorBrush" />
+                <StaticResource x:Key="MuesliDestructiveBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                <StaticResource x:Key="MuesliOnRecordingBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
+                <StaticResource x:Key="MuesliOnSuccessBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
             </ResourceDictionary>
         </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

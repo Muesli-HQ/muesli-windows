@@ -14,13 +14,16 @@ public sealed record ChatGptModelOption(string Id, string Label, string DefaultE
 public static class ChatGptResponsesClient
 {
     public const string Endpoint = "https://chatgpt.com/backend-api/codex/responses";
-    public const string DefaultModel = "gpt-6.1-sol";
+    public const string DefaultModel = "gpt-6.2-sol";
     private const int MaxResponseBytes = 256_000;
 
     /// <summary>The macOS model presets, in its order.</summary>
     public static IReadOnlyList<ChatGptModelOption> Models { get; } =
     [
-        new("gpt-6.1-sol", "GPT-6.1 Sol (default)", "medium"),
+        new("gpt-6.2-sol", "GPT-6.2 Sol (default)", "medium"),
+        new("gpt-6.2-astra", "GPT-6.2 Astra", "medium"),
+        new("gpt-6.1-terra", "GPT-6.1 Terra", "medium"),
+        new("gpt-6.1-sol", "GPT-6.1 Sol", "medium"),
         new("gpt-6-astra", "GPT-6 Astra", "high"),
         new("gpt-6-sol", "GPT-6 Sol", "medium"),
         new("gpt-6-luna", "GPT-6 Luna", "medium")

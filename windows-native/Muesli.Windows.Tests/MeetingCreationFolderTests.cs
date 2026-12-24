@@ -16,10 +16,11 @@ public sealed class MeetingCreationFolderTests
         var page = Read("ViewModels", "LibraryPageViewModels.cs");
         Assert.Contains("_meetingRuntime.StartQuickNoteAsync(cancellationToken, SelectedFolderId)", page, StringComparison.Ordinal);
         // The import captures the folder before transcription, so navigating away doesn't move it.
-        var import = page.IndexOf("private async Task ImportAudioAsync", StringComparison.Ordinal);
+        var import = page.IndexOf("public async Task<MeetingImportBatch?> ImportMediaAsync", StringComparison.Ordinal);
         var captured = page.IndexOf("var folderId = SelectedFolderId;", import, StringComparison.Ordinal);
-        var call = page.IndexOf("_meetingRuntime.ImportAsync(picked.Path, progress, cancellationToken, folderId)", import, StringComparison.Ordinal);
-        Assert.True(import < captured && captured < call);
+        var call = page.IndexOf("_imports.RunAsync(paths, folderId)", import, StringComparison.Ordinal);
+        Assert.True(import >= 0 && import < captured && captured < call);
+        Assert.Contains("_meetings.ImportAsync(item.Path, progress, cancellationToken, folderId)", Read("Services", "MeetingMediaImports.cs"), StringComparison.Ordinal);
     }
 
     [Fact]

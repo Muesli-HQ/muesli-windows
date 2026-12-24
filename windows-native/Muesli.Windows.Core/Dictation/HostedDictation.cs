@@ -16,14 +16,16 @@ public static class DictationProviders
     public const string Local = "local";
     public const string OpenAI = "openai";
     public const string OpenRouter = "openrouter";
+    public const string Gemini = "gemini";
 
-    public static IReadOnlyList<string> All { get; } = [Local, OpenAI, OpenRouter];
+    public static IReadOnlyList<string> All { get; } = [Local, OpenAI, OpenRouter, Gemini];
 
     /// <summary>Anything unknown or missing is local: no audio leaves the device by accident.</summary>
     public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
     {
         OpenAI => OpenAI,
         OpenRouter => OpenRouter,
+        Gemini => Gemini,
         _ => Local
     };
 
@@ -33,6 +35,7 @@ public static class DictationProviders
     {
         OpenAI => "OpenAI",
         OpenRouter => "OpenRouter",
+        Gemini => "Gemini",
         _ => "Local"
     };
 
@@ -47,12 +50,14 @@ public static class DictationProviders
                   FallbackNote("OpenAI", fallbackModelInstalled),
         OpenRouter => "Your dictation audio is sent to OpenRouter over the internet after you stop speaking, using your OpenRouter API key. " +
                       "OpenRouter passes it to the model you choose. " + FallbackNote("OpenRouter", fallbackModelInstalled),
+        Gemini => "Your dictation audio is sent to Google Gemini over the internet after you stop speaking, using your Gemini API key. " +
+                  "Long recordings are uploaded as a file and deleted after transcription. " + FallbackNote("Gemini", fallbackModelInstalled),
         _ => "Dictation is transcribed on this PC. No audio leaves your computer."
     };
 
     public static string FallbackNote(string providerLabel, bool fallbackModelInstalled) => fallbackModelInstalled
         ? $"If {providerLabel} fails, the recording is transcribed on this PC with the fallback model."
-        : $"The fallback model is not downloaded, so if {providerLabel} fails that dictation is lost. Download it in Models.";
+        : $"The fallback model is not downloaded, so if {providerLabel} fails, the recording is kept until you download the model and retry it.";
 }
 
 public sealed record HostedDictationResult(string Text, string Backend, string Model, string Endpoint);
@@ -87,7 +92,7 @@ public static class HostedDictationActivationPolicy
 {
     // "unavailable" is one of the words the floating pill shows as a warning.
     public static string? BlockingMessage(
-        string? provider, string? openAIApiKey, string? openRouterApiKey, string? openRouterModel) =>
+        string? provider, string? openAIApiKey, string? openRouterApiKey, string? openRouterModel, string? geminiApiKey = null) =>
         DictationProviders.Normalize(provider) switch
         {
             DictationProviders.OpenAI when string.IsNullOrWhiteSpace(openAIApiKey) =>
@@ -96,6 +101,8 @@ public static class HostedDictationActivationPolicy
                 "OpenRouter dictation unavailable: add an OpenRouter API key in Settings → Dictation",
             DictationProviders.OpenRouter when string.IsNullOrWhiteSpace(openRouterModel) =>
                 "OpenRouter dictation unavailable: choose a transcription model in Settings → Dictation",
+            DictationProviders.Gemini when string.IsNullOrWhiteSpace(geminiApiKey) =>
+                "Gemini dictation unavailable: add a Gemini API key in Settings → Dictation",
             _ => null
         };
 }
@@ -179,18 +186,22 @@ public static class HostedDictationSessions
             settings.DictationProvider,
             settings.ResolvedOpenAIApiKey,
             settings.ResolvedOpenRouterApiKey,
-            settings.OpenRouterDictationModel);
+            settings.OpenRouterDictationModel,
+            GeminiTextClient.ResolveApiKey(settings));
 
     public static IHostedDictationSession? Create(
         MuesliSettings settings,
         Func<IRealtimeSocket>? socketFactory = null,
-        OpenRouterTranscriptionClient? openRouterClient = null) =>
+        OpenRouterTranscriptionClient? openRouterClient = null,
+        GeminiTranscriptionClient? geminiClient = null) =>
         DictationProviders.Normalize(settings.DictationProvider) switch
         {
             DictationProviders.OpenAI => new OpenAIRealtimeDictationSession(
                 settings.ResolvedOpenAIApiKey, settings.OpenAIDictationModel, socketFactory),
             DictationProviders.OpenRouter => new OpenRouterHostedDictationSession(
                 settings.ResolvedOpenRouterApiKey, settings.OpenRouterDictationModel, openRouterClient),
+            DictationProviders.Gemini => new GeminiHostedDictationSession(
+                GeminiTextClient.ResolveApiKey(settings), settings.GeminiDictationModel, geminiClient),
             _ => null
         };
 }

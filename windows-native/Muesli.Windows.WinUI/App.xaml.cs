@@ -438,9 +438,21 @@ public partial class App : Application
         // fake meeting and never starts capture. Compiled out of Release so shipped builds can never
         // show a made-up meeting.
 #if DEBUG
-        if (TryGetMeetingNotificationPreview(out var previewState))
+        if (TryGetPreviewState("--preview-meeting-notification", "active", out var previewState))
         {
             UiDispatcher.TryEnqueue(() => ShowMeetingNotificationPreview(previewState));
+        }
+        if (TryGetPreviewState("--preview-meeting-recording", "recording", out var recordingState))
+        {
+            UiDispatcher.TryEnqueue(() => MeetingLivePreview.ShowRecordingPage(mainWindow, recordingState));
+        }
+        if (TryGetPreviewState("--preview-live-transcript", "recording", out var transcriptState))
+        {
+            UiDispatcher.TryEnqueue(() => MeetingLivePreview.ShowTranscriptWindow(LiveTranscript, transcriptState));
+        }
+        if (TryGetPreviewState("--preview-screen-picker", "windows", out _))
+        {
+            UiDispatcher.TryEnqueue(() => MeetingLivePreview.ShowScreenPicker(mainWindow));
         }
 #endif
     }
@@ -856,14 +868,15 @@ public partial class App : Application
         // pill appears. The live transcript is one hover or click away, not pushed over the call.
     }
 
-    private static bool TryGetMeetingNotificationPreview(out string state)
+#if DEBUG
+    private static bool TryGetPreviewState(string option, string fallback, out string state)
     {
-        state = "active";
+        state = fallback;
         var args = Environment.GetCommandLineArgs();
         for (var index = 0; index < args.Length; index++)
         {
             var argument = args[index];
-            if (!argument.StartsWith("--preview-meeting-notification", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!argument.StartsWith(option, StringComparison.OrdinalIgnoreCase)) continue;
             var separator = argument.IndexOf('=');
             if (separator >= 0 && separator < argument.Length - 1)
             {
@@ -891,4 +904,5 @@ public partial class App : Application
             OnAutoDismiss: () => { });
         _meetingNotifications.Present(requests[0], callbacks, bypassSuppression: true);
     }
+#endif
 }

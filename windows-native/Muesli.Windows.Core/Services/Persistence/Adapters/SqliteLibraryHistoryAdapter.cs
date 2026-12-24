@@ -84,20 +84,37 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
         transaction.Commit();
     }
 
-    public IReadOnlyList<PersistedMeeting> LoadMeetings()
+    public IReadOnlyList<PersistedMeeting> LoadMeetings() =>
+        _store.Meetings.ListAllDetails(HistorySort.OldestFirst)
+            .Select(LibraryHistoryMapper.ToPersisted)
+            .ToList();
+
+    public bool DeleteDictation(string id)
     {
-        var heads = _store.Meetings.List(UnboundedHistoryQuery.Meetings);
-        var meetings = new List<PersistedMeeting>(heads.Count);
-        foreach (var head in heads)
+        using var transaction = _store.BeginTransaction();
+        if (!_store.Dictations.Delete(id)) return false;
+        if (HasLeftoverJson(JsonHistorySnapshotReader.DictationsFileName))
         {
-            var detail = _store.Meetings.FindDetail(head.Id);
-            if (detail is not null)
-            {
-                meetings.Add(LibraryHistoryMapper.ToPersisted(detail));
-            }
+            PurgeLeftoverJson(JsonHistorySnapshotReader.DictationsFileName, LoadDictations());
         }
 
-        return meetings;
+        PersistenceCutoverState.MarkFirstPostCutoverWrite(_store.Database, "dictations");
+        transaction.Commit();
+        return true;
+    }
+
+    public bool DeleteMeeting(string id)
+    {
+        using var transaction = _store.BeginTransaction();
+        if (!_store.Meetings.Delete(id)) return false;
+        if (HasLeftoverJson(JsonHistorySnapshotReader.MeetingsFileName))
+        {
+            PurgeLeftoverJson(JsonHistorySnapshotReader.MeetingsFileName, LoadMeetings());
+        }
+
+        PersistenceCutoverState.MarkFirstPostCutoverWrite(_store.Database, "meetings");
+        transaction.Commit();
+        return true;
     }
 
     /// <summary>One meeting by id, without loading the whole library.</summary>
@@ -269,14 +286,15 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
         }
     }
 
+    private bool HasLeftoverJson(string fileName) => File.Exists(Path.Combine(_jsonDirectory, fileName));
+
     private void PurgeLeftoverJson<T>(string fileName, T value)
     {
-        var path = Path.Combine(_jsonDirectory, fileName);
-        if (!File.Exists(path))
+        if (!HasLeftoverJson(fileName))
         {
             return;
         }
 
-        new AtomicJsonFile().Save(path, value, AtomicJsonSaveMode.PrivacySensitive);
+        new AtomicJsonFile().Save(Path.Combine(_jsonDirectory, fileName), value, AtomicJsonSaveMode.PrivacySensitive);
     }
 }

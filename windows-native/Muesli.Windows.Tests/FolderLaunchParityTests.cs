@@ -59,14 +59,16 @@ public sealed class FolderLaunchParityTests
         var library = File.ReadAllText(TestRepositoryLayout.Combine(
             "windows-native", "Muesli.Windows.WinUI", "Services", "WinUiLibraryContext.cs"));
         var viewModel = File.ReadAllText(TestRepositoryLayout.Combine(
-            "windows-native", "Muesli.Windows.WinUI", "ViewModels", "LibraryPageViewModels.cs"));
+            "windows-native", "Muesli.Windows.WinUI", "ViewModels", "MainPageViewModel.cs"));
+        var sidebar = File.ReadAllText(TestRepositoryLayout.Combine(
+            "windows-native", "Muesli.Windows.WinUI", "MainPage.Folders.cs"));
         var adapter = File.ReadAllText(TestRepositoryLayout.Combine(
             "windows-native", "Muesli.Windows.Core", "Services", "Persistence", "Adapters", "ILibraryHistoryAdapter.cs"));
 
         Assert.Contains("public void MoveMeetingFolder(string id, string? parentId)", library, StringComparison.Ordinal);
-        Assert.Contains("_library.MoveMeetingFolder(", viewModel, StringComparison.Ordinal);
-        // A null parent id means "move to root"; the view model exposes the chosen parent.
-        Assert.Contains("SelectedParentFolderId", viewModel, StringComparison.Ordinal);
+        Assert.Contains("library.MoveMeetingFolder(folderId, parentId)", viewModel, StringComparison.Ordinal);
+        Assert.Contains("MenuItem(\"Move to Top Level\", () => MoveFolder(folderId, null))", sidebar, StringComparison.Ordinal);
+        Assert.Contains("() => MoveFolder(folderId, target.Id)", sidebar, StringComparison.Ordinal);
         Assert.Contains("void MoveMeetingFolder(string id, string? newParentId)", adapter, StringComparison.Ordinal);
     }
 

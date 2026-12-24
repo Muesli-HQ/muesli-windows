@@ -24,35 +24,41 @@ public static class MeetingChatNativeHarness
 
     private static readonly JsonSerializerOptions Unescaped = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public static JsonArray Tools
+    public static JsonArray Tools => ToolsFor(includesDictations: false);
+
+    public static JsonArray ToolsFor(bool includesDictations)
     {
-        get
+        static JsonObject Tool(string name, string description, JsonObject properties) => new()
         {
-            static JsonObject Tool(string name, string description, JsonObject properties) => new()
+            ["type"] = "function", ["name"] = name, ["description"] = description, ["strict"] = true,
+            ["parameters"] = new JsonObject
             {
-                ["type"] = "function", ["name"] = name, ["description"] = description, ["strict"] = true,
-                ["parameters"] = new JsonObject
+                ["type"] = "object", ["properties"] = properties,
+                ["required"] = new JsonArray(properties.Select(p => (JsonNode)p.Key).OrderBy(k => k.GetValue<string>(), StringComparer.Ordinal).ToArray()),
+                ["additionalProperties"] = false
+            }
+        };
+        JsonArray tools =
+        [
+            Tool("search_meeting_sources", "Search transcript, written notes, and generated summaries within the fixed meeting/folder/date scope. Use specific entities or synonyms. An empty lexical result does not prove absence; browse or read a full meeting when needed.",
+                new JsonObject { ["query"] = new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 300 } }),
+            Tool("browse_meeting_sources", "Get representative excerpts and meeting IDs within the current scope. Use for broad questions or to discover meetings before a full read. Coverage may be partial.", []),
+            Tool("read_meeting_source", "Expand a currently supplied source marker by up to two neighboring passages on either side from the same source kind and revision.",
+                new JsonObject { ["source"] = new JsonObject { ["type"] = "string", ["pattern"] = "^S[1-9][0-9]{0,5}$" } }),
+            Tool("read_full_meeting", "Read the full transcript, written notes, and generated summary of one in-scope meeting. Use meeting_id from supplied sources or the selected meeting IDs. Start with page 0 and follow next_page until null; only then is the full meeting read. Every passage has a citation marker. Never infer completeness while next_page is present. Cannot read removed or deleted sources.",
+                new JsonObject
                 {
-                    ["type"] = "object", ["properties"] = properties,
-                    ["required"] = new JsonArray(properties.Select(p => (JsonNode)p.Key).OrderBy(k => k.GetValue<string>(), StringComparer.Ordinal).ToArray()),
-                    ["additionalProperties"] = false
-                }
-            };
-            return
-            [
-                Tool("search_meeting_sources", "Search transcript, written notes, and generated summaries within the fixed meeting/folder/date scope. Use specific entities or synonyms. An empty lexical result does not prove absence; browse or read a full meeting when needed.",
-                    new JsonObject { ["query"] = new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 300 } }),
-                Tool("browse_meeting_sources", "Get representative excerpts and meeting IDs within the current scope. Use for broad questions or to discover meetings before a full read. Coverage may be partial.", []),
-                Tool("read_meeting_source", "Expand a currently supplied source marker by up to two neighboring passages on either side from the same source kind and revision.",
-                    new JsonObject { ["source"] = new JsonObject { ["type"] = "string", ["pattern"] = "^S[1-9][0-9]{0,5}$" } }),
-                Tool("read_full_meeting", "Read the full transcript, written notes, and generated summary of one in-scope meeting. Use meeting_id from supplied sources or the selected meeting IDs. Start with page 0 and follow next_page until null; only then is the full meeting read. Every passage has a citation marker. Never infer completeness while next_page is present. Cannot read removed or deleted sources.",
-                    new JsonObject
-                    {
-                        ["meeting_id"] = new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 64 },
-                        ["page"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 9999 }
-                    })
-            ];
+                    ["meeting_id"] = new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 64 },
+                    ["page"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 9999 }
+                })
+        ];
+        if (includesDictations)
+        {
+            static JsonObject Nullable(string type) => new() { ["type"] = new JsonArray(type, "null") };
+            tools.Add(Tool("search_dictations", "Search the user's saved dictations, best match first. Use query null to get the newest first. from is inclusive and until is exclusive; both are local YYYY-MM-DD dates or null. Results are bounded excerpts with citation markers.",
+                new JsonObject { ["query"] = Nullable("string"), ["from"] = Nullable("string"), ["until"] = Nullable("string") }));
         }
+        return tools;
     }
 
     public static MeetingChatToolCall Call(string name, string arguments)
@@ -88,7 +94,8 @@ public static class MeetingChatNativeHarness
         string question, MeetingChatEvidence initial, IReadOnlyList<MeetingChatTurn> history, IMeetingTextGenerator generator,
         Func<MeetingChatToolCall, MeetingChatEvidence, CancellationToken, Task<MeetingChatToolResult>> execute,
         Action<MeetingChatToolCall, bool>? activity, Action<string>? progress, string? rollingSummary,
-        MeetingChatContextBudget budget, CancellationToken cancellationToken, Func<int, string, Task>? reasoningSummary = null)
+        MeetingChatContextBudget budget, CancellationToken cancellationToken, Func<int, string, Task>? reasoningSummary = null,
+        Func<string, Task>? answerPreview = null)
     {
         var prompt = MeetingChatClient.MakePrompt(question, initial, history, rollingSummary, budget);
         var user = prompt.User;
@@ -107,7 +114,7 @@ public static class MeetingChatNativeHarness
         var budgetExhausted = false;
         var readPages = new Dictionary<string, HashSet<int>>();
         var fullyRead = new HashSet<string>();
-        var registeredTools = Tools;
+        var registeredTools = ToolsFor(initial.Scope.SearchesDictations);
         var toolsText = registeredTools.ToJsonString();
 
         bool Fits(IEnumerable<JsonNode?> items, int reserve = 0)
@@ -122,11 +129,11 @@ public static class MeetingChatNativeHarness
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!Fits(input)) throw MeetingChatException.PromptTooLarge();
-            var allowTools = !corrected && !budgetExhausted && calls < MaximumToolCalls && initial.Coverage.EligibleMeetingCount > 0;
+            var allowTools = !corrected && !budgetExhausted && calls < MaximumToolCalls && initial.Coverage.HasSources;
             progress?.Invoke(repairProgress ?? "Preparing answer");
             var response = await generator.GenerateNativeAsync(new MeetingNativeToolRequest(
                 new MeetingTextGenerationRequest(instructions, "", budget.MaximumOutputTokens, budget.MaximumOutputTokens,
-                    OnReasoningSummary(reasoningSummary, iteration)),
+                    OnReasoningSummary(reasoningSummary, iteration), answerPreview),
                 (JsonArray)input.DeepClone(), (JsonArray)registeredTools.DeepClone(), allowTools), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var output = response.OutputItems;

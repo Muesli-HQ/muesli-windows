@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Muesli.Windows.Core.Insights;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Shell;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.WinUI.Services;
 
@@ -9,12 +11,20 @@ namespace Muesli.Windows.WinUI.ViewModels;
 
 public partial class TimelinePageViewModel : ObservableObject
 {
+    private const string AllActivity = "All activity";
+    private const string MeetingActivity = "Meetings";
+    private const string DictationActivity = "Dictations";
+    private const string AutoTypeActivity = "AutoType";
+
     private readonly WinUiLibraryContext _library;
+    private IReadOnlyList<WinUiTimelineEntry> _autoType = [];
+    private bool _showsAutoType;
 
     public TimelinePageViewModel(WinUiLibraryContext library)
     {
         _library = library;
         Snapshot = library.ReadSnapshot();
+        UpdateApps();
         ApplyFilterAndSort();
     }
 
@@ -35,6 +45,39 @@ public partial class TimelinePageViewModel : ObservableObject
     [ObservableProperty]
     public partial int SortIndex { get; set; }
 
+    [ObservableProperty]
+    public partial IReadOnlyList<string> ActivityOptions { get; private set; } = [AllActivity, MeetingActivity, DictationActivity];
+
+    [ObservableProperty]
+    public partial int ActivityIndex { get; set; }
+
+    [ObservableProperty]
+    public partial IReadOnlyList<DictationTargetApp> AppOptions { get; private set; } = [];
+
+    [ObservableProperty]
+    public partial HistoryScope Scope { get; private set; } = new();
+
+    public IReadOnlyList<string> DateOptions => HistoryFormat.DateFilters;
+
+    public int DateIndex
+    {
+        get => Scope.DateIndex;
+        set => Scope = Scope with { DateIndex = Math.Clamp(value, 0, DateOptions.Count - 1) };
+    }
+
+    public DictationTargetApp? SelectedApp
+    {
+        get => Scope.App;
+        set => Scope = Scope with { App = value };
+    }
+
+    public bool HasAppOptions => AppOptions.Count > 0 || SelectedApp is not null;
+    public bool IsFiltered => Scope.IsActive || ActivityIndex > 0;
+    public string EmptyTitle => Scope.EmptyTitle("activity");
+    public string EmptyMessage => IsFiltered
+        ? "Try another activity, app, or time range"
+        : "Saved dictations and completed meetings will appear here.";
+
     public bool HasEntries => Entries.Count > 0;
 
     public string ResultCountLabel => $"{Entries.Count:N0} {(Entries.Count == 1 ? "item" : "items")}";
@@ -53,8 +96,61 @@ public partial class TimelinePageViewModel : ObservableObject
     private void Refresh()
     {
         Snapshot = _library.ReadSnapshot();
+        if (_showsAutoType) _autoType = _library.ReadAutoTypeEntries();
+        UpdateApps();
         ApplyFilterAndSort();
         NotifyDerived();
+    }
+
+    public void ShowAutoType()
+    {
+        _showsAutoType = true;
+        _autoType = _library.ReadAutoTypeEntries();
+        ActivityOptions = [AllActivity, MeetingActivity, DictationActivity, AutoTypeActivity];
+        UpdateApps();
+        ApplyFilterAndSort();
+    }
+
+    [RelayCommand]
+    private void RemoveAutoType(WinUiTimelineEntry? entry)
+    {
+        if (entry?.AutoType is not { } session) return;
+        _library.DeleteAutoTypeSession(session.Id);
+        Refresh();
+    }
+
+    [RelayCommand]
+    private void SelectApp(DictationTargetApp? app) => SelectedApp = app;
+
+    [RelayCommand]
+    private void ClearFilters()
+    {
+        ActivityIndex = 0;
+        Scope = new HistoryScope();
+    }
+
+    private void UpdateApps() =>
+        AppOptions = DictationTargetApps.Distinct(Snapshot.Timeline.Concat(_autoType).Select(entry => entry.TargetApp));
+
+    partial void OnAppOptionsChanged(IReadOnlyList<DictationTargetApp> value) => OnPropertyChanged(nameof(HasAppOptions));
+
+    partial void OnActivityIndexChanged(int value) => ShowFiltered();
+
+    partial void OnScopeChanged(HistoryScope value)
+    {
+        OnPropertyChanged(nameof(DateIndex));
+        OnPropertyChanged(nameof(SelectedApp));
+        OnPropertyChanged(nameof(HasAppOptions));
+        ShowFiltered();
+    }
+
+    private void ShowFiltered()
+    {
+        Groups = [];
+        ApplyFilterAndSort();
+        OnPropertyChanged(nameof(IsFiltered));
+        OnPropertyChanged(nameof(EmptyTitle));
+        OnPropertyChanged(nameof(EmptyMessage));
     }
 
     partial void OnSnapshotChanged(WinUiLibrarySnapshot value) => NotifyDerived();
@@ -74,13 +170,22 @@ public partial class TimelinePageViewModel : ObservableObject
     /// </summary>
     private void ApplyFilterAndSort()
     {
-        var query = Snapshot.Timeline.AsEnumerable();
+        var query = Scope.Apply(
+            Snapshot.Timeline.Concat(_autoType).Where(IsSelectedActivity), item => item.Timestamp, item => item.TargetApp, DateTime.Now);
         Entries = SortIndex == 1
             ? query.OrderBy(item => item.Timestamp).ToList()
             : query.OrderByDescending(item => item.Timestamp).ToList();
 
         DayGroups.Sync(Groups, DayGroups.Build(Entries, item => item.Timestamp, LibraryDayHeading.Relative));
     }
+
+    private bool IsSelectedActivity(WinUiTimelineEntry entry) => ActivityOptions.ElementAtOrDefault(ActivityIndex) switch
+    {
+        MeetingActivity => entry.IsMeeting,
+        DictationActivity => entry.IsDictation,
+        AutoTypeActivity => entry.IsAutoType,
+        _ => true
+    };
 
     private void NotifyDerived()
     {
@@ -129,6 +234,32 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial int SortIndex { get; set; }
+
+    [ObservableProperty]
+    public partial IReadOnlyList<string> DateOptions { get; private set; } = [HistoryFormat.DateFilters[0]];
+
+    [ObservableProperty]
+    public partial IReadOnlyList<DictationTargetApp> AppOptions { get; private set; } = [];
+
+    [ObservableProperty]
+    public partial HistoryScope Scope { get; private set; } = new();
+
+    public int DateIndex
+    {
+        get => Scope.DateIndex;
+        set => Scope = Scope with { DateIndex = Math.Clamp(value, 0, DateOptions.Count - 1) };
+    }
+
+    public DictationTargetApp? SelectedApp
+    {
+        get => Scope.App;
+        set => Scope = Scope with { App = value };
+    }
+
+    public bool HasAppOptions => AppOptions.Count > 0 || SelectedApp is not null;
+    public bool IsFiltered => Scope.IsActive;
+    public string EmptyTitle => Scope.EmptyTitle("dictations");
+    public string FilteredEmptyMessage => IsFiltered ? "Try another app or time range" : "";
 
     [ObservableProperty]
     public partial string StatusMessage { get; private set; } = "";
@@ -276,17 +407,36 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
         ApplyFilterAndSort();
     }
 
+    [RelayCommand]
+    private void SelectApp(DictationTargetApp? app) => SelectedApp = app;
+
+    [RelayCommand]
+    private void ClearFilters() => Scope = new HistoryScope();
+
+    partial void OnAppOptionsChanged(IReadOnlyList<DictationTargetApp> value) => OnPropertyChanged(nameof(HasAppOptions));
+
+    partial void OnScopeChanged(HistoryScope value)
+    {
+        OnPropertyChanged(nameof(DateIndex));
+        OnPropertyChanged(nameof(SelectedApp));
+        OnPropertyChanged(nameof(HasAppOptions));
+        Groups = [];
+        ApplyFilterAndSort();
+        OnPropertyChanged(nameof(IsFiltered));
+        OnPropertyChanged(nameof(EmptyTitle));
+        OnPropertyChanged(nameof(FilteredEmptyMessage));
+    }
+
     private void Reload()
     {
-        var snapshot = _library.ReadSnapshot();
-        _allItems = snapshot.Dictations.Select(DictationListItem.From).ToList();
-        DictationWordsLabel = snapshot.DictationWords.ToString("N0");
-        CurrentStreakLabel = snapshot.CurrentStreak.ToString("N0");
-        // P2-01: the pace is read from the shared snapshot calculation rather than recomputed
-        // here, which is how this page came to disagree with Timeline and Insights.
-        AveragePaceLabel = snapshot.AverageWordsPerMinute == 0
-            ? "—"
-            : snapshot.AverageWordsPerMinute.ToString("N0");
+        var history = _library.ReadDictations();
+        _allItems = history.Dictations
+            .Select(item => DictationListItem.From(item) with { TargetApp = history.TargetApps.GetValueOrDefault(item.Id) })
+            .ToList();
+        AppOptions = DictationTargetApps.Distinct(_allItems.Select(item => item.TargetApp));
+        var dates = HistoryFormat.AvailableDateFilters(_allItems.Count == 0 ? null : _allItems[^1].Timestamp.ToLocalTime(), DateTime.Now);
+        if (!dates.SequenceEqual(DateOptions)) DateOptions = dates;
+        if (DateIndex >= DateOptions.Count) DateIndex = 0;
         ApplyFilterAndSort();
     }
 
@@ -297,7 +447,12 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     /// </summary>
     private void ApplyFilterAndSort()
     {
-        IEnumerable<DictationListItem> query = _allItems;
+        var query = Scope.Apply(_allItems, item => item.Timestamp, item => item.TargetApp, DateTime.Now).ToList();
+
+        var totals = LibraryMetrics.Summarize(query.Select(item => (item.Timestamp, item.Words, item.DurationMs)), DateTime.Today);
+        DictationWordsLabel = totals.Words.ToString("N0");
+        CurrentStreakLabel = totals.CurrentStreakDays.ToString("N0");
+        AveragePaceLabel = totals.AverageWordsPerMinute == 0 ? "—" : totals.AverageWordsPerMinute.ToString("N0");
 
         Items = SortIndex == 1
             ? query.OrderBy(item => item.Timestamp).ToList()
@@ -336,13 +491,22 @@ public sealed record DictationListItem(
 {
     public string TimeLabel => Timestamp.ToLocalTime().ToString("hh:mm tt");
 
+    public DictationTargetApp? TargetApp { get; init; }
+    public bool HasTargetApp => TargetApp is not null;
+    public int DurationMs { get; init; }
+    public int Words { get; init; }
+
     public static DictationListItem From(PersistedDictation item) => new(
         item.Id,
         string.IsNullOrWhiteSpace(item.Text) ? "No text was saved" : item.Text.Trim(),
         item.Timestamp,
         item.Timestamp.ToLocalTime().ToString("MMM d, yyyy · hh:mm tt"),
         FormatDuration(item.DurationMs),
-        string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile);
+        string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile)
+    {
+        DurationMs = item.DurationMs,
+        Words = LibraryMetrics.CountWords(item.Text),
+    };
 
     private static string FormatDuration(int durationMs) => durationMs <= 0
         ? ""
@@ -353,10 +517,11 @@ public sealed record DictationListItem(
 
 public partial class MeetingsPageViewModel : ObservableObject, IDisposable
 {
+    private static (bool ShowsPeople, int Sort, int TimeRange) _lastView;
+
     private readonly WinUiLibraryContext _library;
     private readonly WinUiMeetingContext _meetingRuntime;
-    private readonly WinUiMeetingDetectionService _detection;
-    private readonly IFilePickerService _filePickers;
+    private readonly MeetingMediaImports _imports;
     private readonly IAppDialogService _dialogs;
     private readonly IUiDispatcher _dispatcher;
     private IReadOnlyList<MeetingListItem> _allItems = [];
@@ -364,71 +529,46 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     public MeetingsPageViewModel(
         WinUiLibraryContext library,
         WinUiMeetingContext meetingRuntime,
-        WinUiMeetingDetectionService detection,
-        IFilePickerService filePickers,
+        MeetingMediaImports imports,
         IAppDialogService dialogs,
         IUiDispatcher dispatcher)
     {
         _library = library;
         _meetingRuntime = meetingRuntime;
-        _detection = detection;
-        _filePickers = filePickers;
+        _imports = imports;
         _dialogs = dialogs;
         _dispatcher = dispatcher;
-        _meetingRuntime.Changed += OnMeetingChanged;
+        People = new MeetingPeopleViewModel(library.Profile.RootDirectory, dialogs);
+        SortIndex = _lastView.Sort;
+        TimeRangeIndex = _lastView.TimeRange;
+        ShowsPeople = _lastView.ShowsPeople;
+        _meetingRuntime.Changed += OnRuntimeChanged;
+        _imports.Changed += OnRuntimeChanged;
+        _imports.MeetingSaved += OnMeetingSaved;
         Reload();
         UpdateRuntimeState();
     }
 
-    private void OnMeetingChanged(object? sender, EventArgs args) => _dispatcher.TryEnqueue(UpdateRuntimeState);
-    public void Dispose() => _meetingRuntime.Changed -= OnMeetingChanged;
+    public event EventHandler? LibraryChanged;
 
-    [ObservableProperty]
-    public partial IReadOnlyList<MeetingListItem> Items { get; private set; } = [];
+    public MeetingPeopleViewModel People { get; }
 
-    [ObservableProperty]
-    public partial IReadOnlyList<MeetingFolderListItem> Folders { get; private set; } = [];
-    /// <summary>
-    /// The parent picker binds <c>SelectedItem</c>, not <c>SelectedValue</c>. A ComboBox resolves
-    /// <c>SelectedValue</c> against its items only while the item set is stable, and this list is
-    /// rebuilt on every reload and on every folder selection — which is why the control rendered
-    /// blank even though a valid parent was selected. The id stays the value the save path reads.
-    /// </summary>
-    [ObservableProperty] public partial MeetingFolderListItem? SelectedParentFolder { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<MeetingFolderListItem> ParentFolders { get; private set; } = [];
+    private void OnRuntimeChanged(object? sender, EventArgs args) => _dispatcher.TryEnqueue(UpdateRuntimeState);
 
-    public string SelectedParentFolderId => SelectedParentFolder?.Id ?? "";
+    private void OnMeetingSaved(object? sender, EventArgs args) => _dispatcher.TryEnqueue(ReloadAfterChange);
 
-    partial void OnSelectedParentFolderChanged(MeetingFolderListItem? value) =>
-        OnPropertyChanged(nameof(SelectedParentFolderId));
-
-    /// <summary>
-    /// P3-06. A ComboBox clears its own selection when <c>ItemsSource</c> is replaced, and it does
-    /// so during the same change notification that replaced the list — so restoring the value in
-    /// line is overwritten again, and the control renders blank with no value at all. Restoring on
-    /// the next dispatcher turn lands after the control has settled. The value is re-pushed with an
-    /// explicit change notification rather than an assignment, because the view model usually
-    /// already holds the right value and an equal assignment raises nothing.
-    /// </summary>
-    private void RepublishPickerSelections() => _dispatcher.TryEnqueue(() =>
+    public void Dispose()
     {
-        if (TimeRangeIndex < 0 && TimeRangeOptions.Count > 0)
-        {
-            TimeRangeIndex = 0;
-        }
-
-        OnPropertyChanged(nameof(TimeRangeIndex));
-        OnPropertyChanged(nameof(SelectedParentFolder));
-    });
-
-    /// <summary>Points the parent picker at <paramref name="folderId"/>, defaulting to top level.</summary>
-    private void SetParentSelection(string? folderId)
-    {
-        SelectedParentFolder =
-            ParentFolders.FirstOrDefault(folder => string.Equals(folder.Id, folderId ?? "", StringComparison.Ordinal))
-            ?? ParentFolders.FirstOrDefault(folder => folder.IsAllMeetings);
-        RepublishPickerSelections();
+        _meetingRuntime.Changed -= OnRuntimeChanged;
+        _imports.Changed -= OnRuntimeChanged;
+        _imports.MeetingSaved -= OnMeetingSaved;
     }
+
+    [ObservableProperty]
+    public partial ObservableCollection<object> Rows { get; private set; } = [];
+
+    [ObservableProperty]
+    public partial bool ShowsPeople { get; set; }
 
     [ObservableProperty]
     public partial bool IsRecording { get; private set; }
@@ -437,37 +577,22 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     public partial bool IsBusy { get; private set; }
 
     [ObservableProperty]
-    public partial bool IsImporting { get; private set; }
-
-    [ObservableProperty]
-    public partial string MeetingStatus { get; private set; } = "Ready";
-
-    [ObservableProperty]
-    public partial double ImportProgress { get; private set; }
-
-    [ObservableProperty]
     public partial bool IsPaused { get; private set; }
 
     [ObservableProperty]
-    public partial string DetectionStatus { get; private set; } = "";
+    public partial string Notice { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial bool IsNoticeError { get; private set; }
 
     [ObservableProperty]
     public partial IReadOnlyList<RecoverableMeetingListItem> RecoverableSessions { get; private set; } = [];
 
     [ObservableProperty]
-    public partial string SearchText { get; set; } = "";
-
-    [ObservableProperty]
     public partial int SortIndex { get; set; }
 
-    /// <summary>
-    /// Mirrors the macOS meeting browser's date filter (All time / Last 2 days / Last week /
-    /// Last 2 weeks / Last month / Last 3 months). The options are scoped to the history that
-    /// actually exists, exactly like the reference: a range is only offered once the oldest
-    /// meeting is old enough to make it meaningful.
-    /// </summary>
     [ObservableProperty]
-    public partial IReadOnlyList<string> TimeRangeOptions { get; private set; } = ["All time"];
+    public partial IReadOnlyList<string> TimeRangeOptions { get; private set; } = [HistoryFormat.DateFilters[0]];
 
     [ObservableProperty]
     public partial int TimeRangeIndex { get; set; }
@@ -475,118 +600,107 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string SelectedFolderId { get; private set; } = "";
 
-    [ObservableProperty]
-    public partial string FolderName { get; set; } = "";
+    public IReadOnlyList<PersistedMeetingFolder> Folders { get; private set; } = [];
 
-    /// <summary>
-    /// Validation and confirmation for the folder editor, rendered next to the editor's own
-    /// controls. Folder problems used to be written to <see cref="MeetingStatus"/>, which surfaces
-    /// in the recording InfoBar at the top of the page — a duplicate-name refusal appeared far away
-    /// from the field that caused it, or not at all.
-    /// </summary>
-    [ObservableProperty]
-    public partial string FolderEditorStatus { get; private set; } = "";
+    public PersistedMeetingFolder? SelectedFolder => Folders.FirstOrDefault(folder => folder.Id == SelectedFolderId);
 
-    public bool HasFolderEditorStatus => !string.IsNullOrWhiteSpace(FolderEditorStatus);
+    public bool HasSelectedFolder => SelectedFolder is not null;
 
-    partial void OnFolderEditorStatusChanged(string value) => OnPropertyChanged(nameof(HasFolderEditorStatus));
+    public string CurrentFolderLabel => SelectedFolder?.Name ?? MeetingFolderNames.WholeLibrary;
 
+    public bool ShowsMeetings => !ShowsPeople;
+    public bool IsImporting => _imports.IsRunning;
     public bool IsActive => IsRecording || IsBusy || IsPaused;
     public bool CanStart => !IsActive && !IsImporting;
     public bool CanStop => (IsRecording || IsPaused) && !IsBusy;
     public bool CanPause => IsRecording && !IsBusy;
     public bool CanResume => IsPaused && !IsBusy;
+
     /// <summary>A recording exists (live or paused) that the banner can open, pause or stop.</summary>
     public bool HasLiveMeeting => IsRecording || IsPaused;
 
-    /// <summary>The spinner shows for work without a recording dot: starting, saving, importing.</summary>
-    public bool ShowBannerProgress => IsImporting || (IsBusy && !CanPause && !CanResume);
+    public bool ShowsBanner => IsActive || IsImporting;
+    public bool ShowsBannerProgress => ShowsBanner && !CanPause && !CanResume;
+    public bool IsImportIndeterminate => _imports.IsIndeterminate;
+    public double ImportPercent => _imports.Percent;
+    public bool CanCancelImport => IsImporting && !_imports.IsCancelling;
+    public bool CanCancelStart => _meetingRuntime.IsStarting && StartQuickNoteCommand.IsRunning;
 
     /// <summary>macOS activeMeetingBanner: the meeting title, or what the list is busy with.</summary>
     public string BannerTitle =>
         HasLiveMeeting ? (string.IsNullOrWhiteSpace(_meetingRuntime.ActiveTitle) ? "Meeting" : _meetingRuntime.ActiveTitle)
+        : IsImporting ? _imports.Title
         : _meetingRuntime.IsStarting ? "Preparing transcription"
-        : IsImporting ? "Importing"
         : "Finalizing notes";
 
     public string BannerStatus =>
-        _meetingRuntime.ProcessingStage.Length > 0 ? $"{_meetingRuntime.ProcessingStage}…"
+        IsImporting ? _imports.Status
+        : _meetingRuntime.ProcessingStage.Length > 0 ? $"{_meetingRuntime.ProcessingStage}…"
         : IsBusy && HasLiveMeeting ? "Finalizing notes"
         : IsRecording ? "Recording now"
         : IsPaused ? (_meetingRuntime.FinalizationFailed ? "Saving failed. The recording is kept. Choose Stop to try again." : "Recording paused")
         : _meetingRuntime.IsStarting ? "Meeting transcription will start shortly."
-        : IsBusy && !IsImporting && string.Equals(MeetingStatus, "Ready", StringComparison.Ordinal) ? "Saving and transcribing…"
-        : MeetingStatus;
+        : "Saving and transcribing…";
 
     public bool HasRecoverable => RecoverableSessions.Count > 0;
 
-    public bool HasItems => Items.Count > 0;
+    public bool HasItems => Rows.Count > 0;
 
-    public bool HasIdleNotice =>
-        !IsActive &&
-        !IsImporting &&
-        !string.IsNullOrWhiteSpace(MeetingStatus) &&
-        !string.Equals(MeetingStatus, "Ready", StringComparison.Ordinal);
+    public bool HasNotice => Notice.Length > 0;
 
-    public string ResultCountHint =>
-        (Items.Count == 1 ? "1 meeting" : $"{Items.Count:N0} meetings");
+    public string ResultCountHint => Rows.Count == 1 ? "1 meeting" : $"{Rows.Count:N0} meetings";
 
-    /// <summary>Current sort, shown on the compact sort pill (MeetingsView.swift parity).</summary>
     public string SortLabel => SortIndex == 1 ? "Oldest first" : "Newest first";
 
-    /// <summary>Newest-first is the neutral default; a non-default sort gets the accent pill.</summary>
     public bool IsDefaultSort => SortIndex != 1;
 
-    public string TimeRangeLabel =>
-        TimeRangeIndex >= 0 && TimeRangeIndex < TimeRangeOptions.Count ? TimeRangeOptions[TimeRangeIndex] : "All time";
+    public string TimeRangeLabel => TimeRangeOptions.ElementAtOrDefault(TimeRangeIndex) ?? HistoryFormat.DateFilters[0];
 
     /// <summary>At All time the date pill is neutral (no label), matching macOS.</summary>
     public bool IsAllTimeRange => TimeRangeIndex <= 0;
 
-    private string _currentFolderLabel = "All Meetings";
+    public string EmptyStateTitle =>
+        !IsAllTimeRange ? "No meetings in this time range"
+        : HasSelectedFolder ? "No meetings in this folder"
+        : "No meetings yet";
 
-    /// <summary>
-    /// The subtitle is the current folder name. The page title stays "Meetings", matching the
-    /// macOS browser where the folder is the line under the page heading.
-    /// </summary>
-    public string CurrentFolderLabel => _currentFolderLabel;
+    public string EmptyStateInstruction =>
+        !IsAllTimeRange ? "Try another time range or folder."
+        : HasSelectedFolder ? "Choose another folder or move a meeting here from the browser."
+        : "Start a Quick Note or import audio to create your first meeting.";
 
-    public string EmptyStateTitle
-    {
-        get
-        {
-            if (!string.IsNullOrWhiteSpace(SelectedFolderId)) return "No meetings in this folder";
-            if (SearchText.Trim().Length > 0) return "No meetings match your search";
-            if (TimeRangeIndex != 0) return "No meetings in this time range";
-            return "No meetings yet";
-        }
-    }
-
-    public string EmptyStateInstruction
-    {
-        get
-        {
-            if (SearchText.Trim().Length > 0 || !string.IsNullOrWhiteSpace(SelectedFolderId) || TimeRangeIndex != 0)
-                return "Try another source, time range, or folder.";
-            return "Start a Quick Note or import audio to create your first meeting.";
-        }
-    }
+    public string EmptyStateGlyph => HasSelectedFolder ? "\uE8B7" : "\uE716";
 
     [RelayCommand]
     private void Refresh() => Reload();
 
-    [RelayCommand(CanExecute = nameof(CanStart))]
+    [RelayCommand]
+    private void DismissNotice()
+    {
+        _imports.ForgetFailure();
+        ShowNotice("");
+    }
+
+    private void ShowNotice(string message, bool isError = false)
+    {
+        IsNoticeError = isError;
+        Notice = message;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStart), IncludeCancelCommand = true)]
     private async Task StartQuickNoteAsync(CancellationToken cancellationToken)
     {
         try
         {
-            MeetingStatus = "Meeting transcription will start shortly.";
+            ShowNotice("");
             await _meetingRuntime.StartQuickNoteAsync(cancellationToken, SelectedFolderId);
-            MeetingStatus = "Ready";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
         }
         catch (Exception exception)
         {
-            MeetingStatus = $"Could not start recording: {exception.Message}";
+            ShowNotice($"Could not start recording: {exception.Message}", isError: true);
         }
         finally
         {
@@ -599,20 +713,19 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     {
         try
         {
-            MeetingStatus = "Finalizing transcript…";
+            ShowNotice("");
             var meeting = await _meetingRuntime.StopAndSaveAsync(cancellationToken);
-            Reload();
-            MeetingStatus = meeting.SessionState == MeetingSessionState.Failed || string.IsNullOrWhiteSpace(meeting.Transcript)
-                ? "Meeting saved without a transcript"
-                : "Meeting saved";
+            ReloadAfterChange();
+            if (meeting.SessionState == MeetingSessionState.Failed || string.IsNullOrWhiteSpace(meeting.Transcript))
+                ShowNotice("Meeting saved without a transcript");
         }
         catch (OperationCanceledException)
         {
-            MeetingStatus = "Finalization cancelled; captured audio is retained for recovery";
+            ShowNotice("Finalization cancelled; captured audio is retained for recovery");
         }
         catch (Exception exception)
         {
-            MeetingStatus = $"Could not finalize meeting: {exception.Message}";
+            ShowNotice($"Could not finalize meeting: {exception.Message}", isError: true);
         }
         finally
         {
@@ -626,11 +739,10 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         try
         {
             await _meetingRuntime.PauseAsync();
-            MeetingStatus = "Recording paused. Audio is retained.";
         }
         catch (Exception exception)
         {
-            MeetingStatus = $"Could not pause recording: {exception.Message}";
+            ShowNotice($"Could not pause recording: {exception.Message}", isError: true);
         }
         finally
         {
@@ -644,11 +756,10 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         try
         {
             await _meetingRuntime.ResumeAsync();
-            MeetingStatus = "Recording resumed";
         }
         catch (Exception exception)
         {
-            MeetingStatus = $"Could not resume recording: {exception.Message}";
+            ShowNotice($"Could not resume recording: {exception.Message}", isError: true);
         }
         finally
         {
@@ -662,115 +773,22 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         if (item is null) return;
         try
         {
-            MeetingStatus = "Finalizing recovered audio…";
+            ShowNotice("");
             await _meetingRuntime.FinalizeRecoverableAsync(item.Session, cancellationToken);
-            Reload();
-            MeetingStatus = "Recovered meeting saved";
+            ReloadAfterChange();
+            ShowNotice("Recovered meeting saved");
         }
         catch (OperationCanceledException)
         {
-            MeetingStatus = "Recovery cancelled; captured audio is still retained.";
+            ShowNotice("Recovery cancelled; captured audio is still retained.");
         }
         catch (Exception exception)
         {
-            MeetingStatus = $"Could not recover meeting: {exception.Message}";
+            ShowNotice($"Could not recover meeting: {exception.Message}", isError: true);
         }
         finally
         {
             UpdateRuntimeState();
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanStart))]
-    private async Task ImportAudioAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            var picked = await _filePickers.PickOpenFileAsync(
-                new FilePickerRequest(
-                    "Import meeting audio or video",
-                    MediaImportFormats.SupportedExtensions),
-                cancellationToken);
-            if (picked is null) return;
-            // macOS 7c3abb66: the folder open when the import starts, not when it ends.
-            var folderId = SelectedFolderId;
-            IsImporting = true;
-            ImportProgress = 0;
-            MeetingStatus = $"Transcribing {picked.DisplayName}…";
-            var progress = new Progress<TranscriptionProgress>(report =>
-            {
-                ImportProgress = report.Fraction is { } fraction ? fraction * 100 : 0;
-                MeetingStatus = report.Stage == TranscriptionStage.Decoding
-                    ? "Decoding imported media…"
-                    : "Transcribing imported media…";
-            });
-            await _meetingRuntime.ImportAsync(picked.Path, progress, cancellationToken, folderId);
-            Reload();
-            MeetingStatus = "Imported meeting saved";
-        }
-        catch (OperationCanceledException)
-        {
-            MeetingStatus = "Import cancelled; the original file was not changed";
-        }
-        catch (Exception exception)
-        {
-            MeetingStatus = $"Could not import meeting: {exception.Message}";
-        }
-        finally
-        {
-            IsImporting = false;
-            ImportProgress = 0;
-            NotifyCommandState();
-        }
-    }
-
-    /// <summary>macOS GranolaImportView (MAC-05): choose the export, review the preview, then import.</summary>
-    [RelayCommand(CanExecute = nameof(CanStart))]
-    private async Task ImportGranolaAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            var picked = await _filePickers.PickOpenFileAsync(
-                new FilePickerRequest("Import from Granola", [".zip", ".csv"]), cancellationToken);
-            if (picked is null) return;
-            IsImporting = true;
-            MeetingStatus = "Reading the Granola export…";
-            var records = await Task.Run(() => GranolaImport.Read([picked.Path]), cancellationToken);
-            var workspaces = records.Select(record => record.Workspace).Where(name => !string.IsNullOrWhiteSpace(name)).Distinct().ToList();
-            var preview = $"{records.Count} {(records.Count == 1 ? "meeting" : "meetings")}" +
-                (workspaces.Count > 0 ? $" from {string.Join(", ", workspaces)}" : "") +
-                $", newest first:\n{string.Join("\n", records.Take(5).Select(record => $"• {(string.IsNullOrWhiteSpace(record.Title) ? "Untitled" : record.Title)} ({record.CreatedAt.LocalDateTime:d MMM yyyy})"))}" +
-                (records.Count > 5 ? $"\n… and {records.Count - 5} more" : "") +
-                "\n\nNew meetings go into the \"Granola\" folder. Meetings you already imported are kept as they are. Summaries are not regenerated.";
-            var choice = await _dialogs.ConfirmAsync(preview, "Import from Granola", "Import", "Cancel", cancellationToken);
-            if (choice != AppDialogChoice.Primary)
-            {
-                MeetingStatus = "";
-                return;
-            }
-            MeetingStatus = "Importing from Granola…";
-            var report = await Task.Run(() => _library.ImportGranola(records), CancellationToken.None);
-            Reload();
-            MeetingStatus = report.Imported == 0
-                ? "These Granola meetings were already imported"
-                : $"Imported {report.Imported} {(report.Imported == 1 ? "meeting" : "meetings")} from Granola";
-        }
-        catch (OperationCanceledException)
-        {
-            MeetingStatus = "";
-        }
-        catch (GranolaImportException exception)
-        {
-            MeetingStatus = exception.Message;
-        }
-        catch (Exception exception)
-        {
-            MeetingStatus = $"Could not import from Granola: {exception.Message}";
-        }
-        finally
-        {
-            IsImporting = false;
-            NotifyCommandState();
         }
     }
 
@@ -784,261 +802,156 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         try
         {
             await _meetingRuntime.DiscardRecoveryAsync(item.Session);
-            Reload();
-            MeetingStatus = "Recovered audio discarded. Saved writing kept.";
+            ReloadAfterChange();
+            ShowNotice("Recovered audio discarded. Saved writing kept.");
         }
-        catch (Exception exception) { MeetingStatus = $"Could not discard recovered audio: {exception.Message}"; }
+        catch (Exception exception) { ShowNotice($"Could not discard recovered audio: {exception.Message}", isError: true); }
         finally { UpdateRuntimeState(); }
     }
 
-    partial void OnItemsChanged(IReadOnlyList<MeetingListItem> value)
+    public async Task<MeetingImportBatch?> ImportMediaAsync(IReadOnlyList<string> paths)
     {
-        OnPropertyChanged(nameof(HasItems));
-        OnPropertyChanged(nameof(ResultCountHint));
+        if (!CanStart) return null;
+        ShowNotice("");
+        var folderId = SelectedFolderId;
+        return await _imports.RunAsync(paths, folderId);
     }
 
-    partial void OnSearchTextChanged(string value)
+    [RelayCommand]
+    private void CancelImport() => _imports.Cancel();
+
+    public void AfterGranolaImport() => ReloadAfterChange();
+
+    [RelayCommand]
+    private async Task DeleteMeetingAsync(MeetingListItem? item)
     {
-        ApplyFilterAndSort();
-        OnPropertyChanged(nameof(EmptyStateTitle));
-        OnPropertyChanged(nameof(EmptyStateInstruction));
+        if (item is not { CanDelete: true }) return;
+        var choice = await _dialogs.ConfirmAsync(
+            "Are you sure you want to delete this meeting? Saved notes, transcript, and any retained recording will be removed.",
+            "Delete Meeting", "Delete", "Cancel");
+        if (choice != AppDialogChoice.Primary) return;
+        ChangeLibrary(() => _library.DeleteMeeting(item.Id), "Could not delete the meeting");
     }
 
-    partial void OnSortIndexChanged(int value)
+    public void MoveMeeting(MeetingListItem item, string? folderId) => ChangeLibrary(() =>
     {
-        ApplyFilterAndSort();
-        OnPropertyChanged(nameof(SortLabel));
-        OnPropertyChanged(nameof(IsDefaultSort));
-    }
+        if (_library.FindMeeting(item.Id) is { } meeting) _library.UpdateMeeting(meeting with { FolderId = folderId });
+    }, "Could not move the meeting");
 
-    /// <summary>
-    /// P3-06: an index of -1 is not a range the user can pick, so it is normalised back to
-    /// "All time" instead of leaving the date filter with no visible value.
-    /// </summary>
-    partial void OnTimeRangeIndexChanged(int value)
+    public void CreateFolderAndMoveMeeting(MeetingListItem item, string folderName) => ChangeLibrary(() =>
     {
-        if (value < 0 && TimeRangeOptions.Count > 0)
+        var folder = _library.SaveMeetingFolder(null, folderName);
+        if (_library.FindMeeting(item.Id) is { } meeting) _library.UpdateMeeting(meeting with { FolderId = folder.Id });
+    }, "Could not create the folder");
+
+    private void ChangeLibrary(Action change, string failure)
+    {
+        try
         {
-            TimeRangeIndex = 0;
-            return;
+            change();
+            ShowNotice("");
         }
-
-        ApplyFilterAndSort();
-        OnPropertyChanged(nameof(TimeRangeLabel));
-        OnPropertyChanged(nameof(IsAllTimeRange));
-        OnPropertyChanged(nameof(EmptyStateTitle));
-        OnPropertyChanged(nameof(EmptyStateInstruction));
+        catch (Exception exception)
+        {
+            ShowNotice($"{failure}: {exception.Message}", isError: true);
+        }
+        ReloadAfterChange();
     }
 
     public void SelectFolder(string? folderId)
     {
         SelectedFolderId = folderId ?? "";
-        FolderEditorStatus = "";
-        FolderName = Folders.FirstOrDefault(folder => folder.Id == SelectedFolderId)?.Name ?? "";
-        var folders = _library.History.LoadMeetingFolders();
-        var excluded = MeetingFolderHierarchy.Subtree(folders, SelectedFolderId);
-        // A folder may not be moved inside itself or one of its own descendants.
-        ParentFolders = Folders.Where(folder => folder.Id.Length == 0 || !excluded.Contains(folder.Id)).ToList();
-        SetParentSelection(folders.FirstOrDefault(folder => folder.Id == SelectedFolderId)?.ParentId);
-        UpdateFolderContext();
+        if (SelectedFolderId.Length > 0) ShowsPeople = false;
         ApplyFilterAndSort();
+        NotifyFolder();
     }
 
-    private void UpdateFolderContext()
+    private void NotifyFolder()
     {
-        _currentFolderLabel = Folders.FirstOrDefault(folder => folder.Id == SelectedFolderId)?.Name ?? "All Meetings";
+        OnPropertyChanged(nameof(SelectedFolder));
+        OnPropertyChanged(nameof(HasSelectedFolder));
         OnPropertyChanged(nameof(CurrentFolderLabel));
+        NotifyEmptyState();
+    }
+
+    private void NotifyEmptyState()
+    {
         OnPropertyChanged(nameof(EmptyStateTitle));
         OnPropertyChanged(nameof(EmptyStateInstruction));
+        OnPropertyChanged(nameof(EmptyStateGlyph));
     }
 
-    [RelayCommand]
-    private void NewFolder()
+    private void ReloadAfterChange()
     {
-        SelectedFolderId = "";
-        FolderName = "";
-        ParentFolders = Folders;
-        SetParentSelection(null);
-        FolderEditorStatus = "";
-        UpdateFolderContext();
-    }
-
-    /// <summary>
-    /// Abandons an in-progress rename or move. Nothing has been written yet — the editor is a
-    /// staging area — so this just puts the fields back to what is stored for the selected folder
-    /// and says so, which is what makes "cancel a rename" observable rather than implicit.
-    /// </summary>
-    [RelayCommand]
-    private void CancelFolderEdit()
-    {
-        if (string.IsNullOrWhiteSpace(SelectedFolderId))
-        {
-            NewFolder();
-            FolderEditorStatus = "Cleared.";
-            return;
-        }
-
-        SelectFolder(SelectedFolderId);
-        FolderEditorStatus = "Edit cancelled; the folder is unchanged.";
-    }
-
-    [RelayCommand]
-    private void SaveFolder()
-    {
-        var name = FolderName.Trim();
-        if (name.Length == 0)
-        {
-            FolderEditorStatus = "Enter a folder name.";
-            return;
-        }
-
-        if (string.Equals(name, "All Meetings", StringComparison.CurrentCultureIgnoreCase))
-        {
-            FolderEditorStatus = "“All Meetings” is the name of the whole library. Choose another name.";
-            return;
-        }
-
-        // Duplicate names are rejected among siblings only: two folders may both be called "Notes"
-        // as long as they sit under different parents, which is the point of nesting. A clash with
-        // a folder somewhere else in the tree is not a clash the user can see.
-        var stored = _library.History.LoadMeetingFolders();
-        var parentId = string.IsNullOrWhiteSpace(SelectedParentFolderId) ? null : SelectedParentFolderId;
-        var duplicate = stored.Any(folder =>
-            !string.Equals(folder.Id, SelectedFolderId, StringComparison.Ordinal) &&
-            string.Equals(folder.ParentId ?? "", parentId ?? "", StringComparison.Ordinal) &&
-            string.Equals(folder.Name, name, StringComparison.CurrentCultureIgnoreCase));
-        if (duplicate)
-        {
-            var where = parentId is null
-                ? "at the top level"
-                : $"inside “{stored.FirstOrDefault(folder => folder.Id == parentId)?.Name ?? "that folder"}”";
-            FolderEditorStatus = $"A folder called “{name}” already exists {where}.";
-            return;
-        }
-
-        try
-        {
-            var saved = _library.SaveMeetingFolder(
-                string.IsNullOrWhiteSpace(SelectedFolderId) ? null : SelectedFolderId,
-                name, parentId);
-            _library.MoveMeetingFolder(saved.Id, SelectedParentFolderId);
-            Reload();
-            SelectFolder(saved.Id);
-            FolderEditorStatus = $"Saved “{saved.Name}”.";
-        }
-        catch (Exception exception) { FolderEditorStatus = $"Could not save folder: {exception.Message}"; }
-    }
-
-    [RelayCommand]
-    private async Task DeleteFolderAsync(CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(SelectedFolderId)) return;
-        var folder = Folders.FirstOrDefault(item => item.Id == SelectedFolderId);
-        if (folder is null) return;
-        var choice = await _dialogs.ConfirmAsync(
-            $"Delete the folder “{folder.Name}”? Its meetings will remain in All Meetings.",
-            "Delete meeting folder", cancellationToken);
-        if (choice != AppDialogChoice.Primary) return;
-        if (_library.DeleteMeetingFolder(folder.Id))
-        {
-            Reload();
-            SelectFolder("");
-            FolderEditorStatus = $"Deleted “{folder.Name}”; its meetings remain in All Meetings.";
-        }
-        else FolderEditorStatus = $"“{folder.Name}” could not be deleted.";
+        Reload();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void Reload()
     {
-        var snapshot = _library.ReadSnapshot();
-        var folderNameById = snapshot.Folders
-            .GroupBy(folder => folder.Id)
-            .ToDictionary(group => group.Key, group => group.First().Name);
-        _allItems = snapshot.Meetings.Select(item => MeetingListItem.From(
-            item,
-            string.IsNullOrWhiteSpace(item.FolderId) || !folderNameById.TryGetValue(item.FolderId, out var name)
-                ? null
-                : name)).ToList();
-        Folders = MeetingFolderListItem.BuildTree(snapshot);
-
-        // P3-06: replacing a ComboBox's ItemsSource clears its selection, and the TwoWay binding
-        // writes that -1 straight back here. Capture the intent first and restore it after the new
-        // list has been published, so a refresh cannot leave the filter rendering blank.
-        var desiredTimeRange = TimeRangeIndex < 0 ? 0 : TimeRangeIndex;
-        var desiredParent = SelectedParentFolderId;
-
-        // Only republish the range options when they actually changed. Handing a ComboBox an equal
-        // but new list is what made it drop its selection on every refresh in the first place.
-        var options = BuildTimeRangeOptions(snapshot.Meetings);
-        if (!options.SequenceEqual(TimeRangeOptions, StringComparer.Ordinal))
+        var meetings = _library.History.LoadMeetings();
+        Folders = _library.History.LoadMeetingFolders();
+        if (!HasSelectedFolder) SelectedFolderId = "";
+        var (followUps, parents) = _library.ThreadLinks(meetings.Select(meeting => meeting.Id));
+        _allItems = meetings.Select(meeting => MeetingListItem.From(meeting, FolderPath(Folders, meeting.FolderId)) with
         {
-            TimeRangeOptions = options;
-        }
-
-        ParentFolders = Folders;
-        TimeRangeIndex = desiredTimeRange >= TimeRangeOptions.Count ? 0 : desiredTimeRange;
-        SetParentSelection(desiredParent);
+            IsFollowUp = followUps.Contains(meeting.Id),
+            HasFollowUps = parents.Contains(meeting.Id),
+            CanMove = Folders.Count > 0,
+            CanDelete = meeting.Id != _meetingRuntime.ActiveMeetingId
+        }).ToList();
+        TimeRangeOptions = HistoryFormat.AvailableDateFilters(
+            _allItems.Count == 0 ? null : _allItems.Min(item => item.Timestamp), DateTime.Now);
+        if (TimeRangeIndex >= TimeRangeOptions.Count) TimeRangeIndex = 0;
         ApplyFilterAndSort();
-        UpdateFolderContext();
+        NotifyFolder();
+        if (ShowsPeople) People.Load(_allItems);
     }
 
-    /// <summary>
-    /// The macOS browser only lists ranges the history can actually satisfy: "Last 2 days" needs
-    /// a meeting at least a day old, "Last week" needs three days, and so on. Reproducing that
-    /// keeps the filter truthful instead of offering ranges that are guaranteed empty.
-    /// </summary>
-    private static IReadOnlyList<string> BuildTimeRangeOptions(IReadOnlyList<PersistedMeeting> meetings)
-    {
-        var options = new List<string> { "All time" };
-        var oldest = meetings.Select(meeting => meeting.CreatedAt).DefaultIfEmpty().Min();
-        if (oldest == default)
-        {
-            return options;
-        }
-
-        var days = (DateTime.Now.Date - oldest.Date).Days;
-        if (days >= 1) options.Add("Last 2 days");
-        if (days >= 3) options.Add("Last week");
-        if (days >= 8) options.Add("Last 2 weeks");
-        if (days >= 15) options.Add("Last month");
-        if (days >= 31) options.Add("Last 3 months");
-        return options;
-    }
-
-    private void ApplyFilterAndSort()
+    private void ApplyFilterAndSort(bool rebuild = false)
     {
         IEnumerable<MeetingListItem> query = _allItems;
-        if (!string.IsNullOrWhiteSpace(SelectedFolderId))
+        if (SelectedFolder is { } folder)
         {
-            var subtree = MeetingFolderHierarchy.Subtree(_library.History.LoadMeetingFolders(), SelectedFolderId);
-            query = query.Where(item => item.FolderId is not null && subtree.Contains(item.FolderId));
+            var subtree = MeetingFolderHierarchy.Subtree(Folders, folder.Id);
+            query = query.Where(item => item.FolderId is not null && subtree.Contains(item.FolderId))
+                .Select(item => item.BrowsedIn(folder));
         }
-        var search = SearchText.Trim();
-        if (search.Length > 0)
-        {
-            query = query.Where(item =>
-                item.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-                item.Summary.Contains(search, StringComparison.CurrentCultureIgnoreCase));
-        }
-        var threshold = TimeRangeThreshold(TimeRangeIndex);
-        if (threshold is not null)
-        {
-            query = query.Where(item => item.Timestamp >= threshold);
-        }
-        Items = SortIndex == 1
-            ? query.OrderBy(item => item.Timestamp).ToList()
-            : query.OrderByDescending(item => item.Timestamp).ToList();
+        if (HistoryFormat.DateFilterStart(TimeRangeIndex, DateTime.Now) is { } start)
+            query = query.Where(item => item.Timestamp >= start);
+        var wanted = (SortIndex == 1
+            ? query.OrderBy(item => item.Timestamp)
+            : query.OrderByDescending(item => item.Timestamp)).ToList<object>();
+        if (rebuild || Rows.Count == 0) Rows = new ObservableCollection<object>(wanted);
+        else MeetingBrowser.Sync(Rows, wanted);
+        OnPropertyChanged(nameof(HasItems));
+        OnPropertyChanged(nameof(ResultCountHint));
     }
 
-    private static DateTime? TimeRangeThreshold(int index) => index switch
+    partial void OnShowsPeopleChanged(bool value)
     {
-        1 => DateTime.Now.AddDays(-2),
-        2 => DateTime.Now.AddDays(-7),
-        3 => DateTime.Now.AddDays(-14),
-        4 => DateTime.Now.AddMonths(-1),
-        5 => DateTime.Now.AddMonths(-3),
-        _ => null
-    };
+        _lastView.ShowsPeople = value;
+        if (value) People.Load(_allItems);
+        else People.ShowAll();
+        OnPropertyChanged(nameof(ShowsMeetings));
+    }
+
+    partial void OnSortIndexChanged(int value)
+    {
+        _lastView.Sort = value;
+        ApplyFilterAndSort(rebuild: true);
+        OnPropertyChanged(nameof(SortLabel));
+        OnPropertyChanged(nameof(IsDefaultSort));
+    }
+
+    partial void OnTimeRangeIndexChanged(int value)
+    {
+        _lastView.TimeRange = value;
+        ApplyFilterAndSort();
+        OnPropertyChanged(nameof(TimeRangeLabel));
+        OnPropertyChanged(nameof(IsAllTimeRange));
+        NotifyEmptyState();
+    }
 
     private void UpdateRuntimeState()
     {
@@ -1046,113 +959,83 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         IsRecording = _meetingRuntime.IsRecording;
         IsBusy = _meetingRuntime.IsBusy;
         IsPaused = _meetingRuntime.IsPaused;
-        DetectionStatus = _detection.Status;
         RecoverableSessions = _meetingRuntime.RecoverableSessions
             .Select(session => new RecoverableMeetingListItem(
                 session,
                 string.IsNullOrWhiteSpace(session.Journal.Title) ? "Recoverable recording" : session.Journal.Title,
-                $"{session.Journal.StartedAtUtc.ToLocalTime():g} · {session.MicrophonePartCount} mic part(s) · {session.SystemPartCount} system part(s)"))
+                MeetingBrowser.Timestamp(session.Journal.StartedAtUtc.ToLocalTime().DateTime, System.Globalization.CultureInfo.CurrentCulture)))
             .ToList();
-        if (wasActive && !IsActive) Reload();
-        NotifyCommandState();
-        OnPropertyChanged(nameof(IsActive));
-        OnPropertyChanged(nameof(CanStart));
-        OnPropertyChanged(nameof(CanStop));
-        OnPropertyChanged(nameof(CanPause));
-        OnPropertyChanged(nameof(CanResume));
-        OnPropertyChanged(nameof(HasRecoverable));
-        OnPropertyChanged(nameof(HasIdleNotice));
-        NotifyBanner();
-    }
-
-    private void NotifyBanner()
-    {
-        OnPropertyChanged(nameof(HasLiveMeeting));
-        OnPropertyChanged(nameof(ShowBannerProgress));
-        OnPropertyChanged(nameof(BannerTitle));
-        OnPropertyChanged(nameof(BannerStatus));
-    }
-
-    partial void OnMeetingStatusChanged(string value)
-    {
-        OnPropertyChanged(nameof(HasIdleNotice));
-        NotifyBanner();
-    }
-
-    partial void OnIsImportingChanged(bool value)
-    {
-        NotifyCommandState();
-        OnPropertyChanged(nameof(HasIdleNotice));
-        NotifyBanner();
-    }
-
-    private void NotifyCommandState()
-    {
+        if (_imports.UnreadFailure is { } failure) ShowNotice(failure, isError: true);
+        if (wasActive && !IsActive) ReloadAfterChange();
+        foreach (var name in RuntimeDependentProperties) OnPropertyChanged(name);
         StartQuickNoteCommand.NotifyCanExecuteChanged();
         DiscardRecoveryCommand.NotifyCanExecuteChanged();
-        ImportAudioCommand.NotifyCanExecuteChanged();
-        ImportGranolaCommand.NotifyCanExecuteChanged();
         StopRecordingCommand.NotifyCanExecuteChanged();
         PauseRecordingCommand.NotifyCanExecuteChanged();
         ResumeRecordingCommand.NotifyCanExecuteChanged();
     }
+
+    private static readonly string[] RuntimeDependentProperties =
+    [
+        nameof(IsImporting), nameof(IsActive), nameof(CanStart), nameof(CanStop), nameof(CanPause), nameof(CanResume),
+        nameof(HasLiveMeeting), nameof(ShowsBanner), nameof(ShowsBannerProgress), nameof(IsImportIndeterminate),
+        nameof(ImportPercent), nameof(CanCancelImport), nameof(CanCancelStart), nameof(BannerTitle), nameof(BannerStatus), nameof(HasRecoverable)
+    ];
+
+    partial void OnNoticeChanged(string value) => OnPropertyChanged(nameof(HasNotice));
 }
+
+public sealed record MeetingSourceBadge(string Label, string Glyph, string Help, bool IsImported);
 
 public sealed record MeetingListItem(
     string Id,
     string? FolderId,
     string Title,
-    string Summary,
-    string TimestampLabel,
+    string Preview,
+    string TimeLabel,
     string DurationLabel,
-    string StatusLabel,
-    string ModelLabel,
-    bool ShowStatusBadge,
-    string? FolderName,
-    string? SourceBadgeLabel,
-    string? SourceBadgeGlyph)
+    MeetingStatusBadge? Status,
+    MeetingSourceBadge? Source,
+    string? FolderPath)
 {
     public DateTime Timestamp { get; init; }
+    public bool IsFollowUp { get; init; }
+    public bool HasFollowUps { get; init; }
+    public bool CanMove { get; init; }
+    public bool CanDelete { get; init; }
 
-    /// <summary>The folder badge renders only when the meeting lives in a folder, like the macOS
-    /// browser's accent folder chip on each card.</summary>
-    public bool ShowFolderBadge => FolderName is not null;
+    public bool HasDuration => DurationLabel.Length > 0;
+    public bool ShowsStatus => Status is not null;
+    public bool ShowsSource => Source is not null;
+    public bool ShowsFolder => FolderPath is not null;
+    public string MoveLabel => $"Move {Title} to folder";
+    public string DeleteLabel => $"Delete {Title}";
 
-    public bool ShowSourceBadge => SourceBadgeLabel is not null;
-
-    public bool HasDuration => !string.IsNullOrEmpty(DurationLabel);
-
-    /// <summary>macOS formatMeta: "time  •  duration".</summary>
-    public string MetaLabel => HasDuration ? $"{TimestampLabel}  •  {DurationLabel}" : TimestampLabel;
-
-    /// <summary>
-    /// P3-01: what a screen reader announces for this row. Without it the ListView container peer
-    /// falls back to the record's generated <c>ToString()</c> and reads the whole debug dump
-    /// ("MeetingListItem { Id = ui-meeting-today, FolderId = … }"). The order matches the visual
-    /// row: title, then the metadata line, then the badges, then the folder.
-    /// </summary>
-    public string AccessibleName
+    public MeetingListItem BrowsedIn(PersistedMeetingFolder folder) => this with
     {
-        get
-        {
-            var parts = new List<string> { Title, TimestampLabel };
-            if (HasDuration) parts.Add(DurationLabel);
-            if (ShowStatusBadge) parts.Add(StatusLabel);
-            if (ShowSourceBadge && SourceBadgeLabel is not null) parts.Add(SourceBadgeLabel);
-            if (FolderName is not null) parts.Add($"in {FolderName}");
-            return string.Join(", ", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
-        }
-    }
+        FolderPath = FolderId == folder.Id ? null : FolderPath,
+        Source = folder.Name == GranolaImport.FolderName && Source?.Label == GranolaImport.OriginLabel ? null : Source
+    };
 
-    /// <summary>Belt and braces for any UIA path that still falls back to the record's text.</summary>
+    public string AccessibleName => string.Join(", ", new[]
+    {
+        Title,
+        TimeLabel,
+        DurationLabel,
+        Status?.Label,
+        Source?.Label,
+        FolderPath is null ? null : $"in {FolderPath}",
+        IsFollowUp ? "Follow-up meeting" : null,
+        HasFollowUps ? "Has follow-up meetings" : null
+    }.Where(part => !string.IsNullOrWhiteSpace(part)));
+
     public override string ToString() => AccessibleName;
 
-    public static MeetingListItem From(PersistedMeeting item, string? folderName)
+    public static MeetingListItem From(PersistedMeeting item, string? folderPath)
     {
-        var imported = item.SystemCaptureMode == "imported-media";
-        // macOS SyncOriginDisplay: Granola imports carry their own origin badge (MAC-05).
+        var started = item.CreatedAt.ToLocalTime();
+        var time = MeetingBrowser.Timestamp(started, System.Globalization.CultureInfo.CurrentCulture);
         var granola = GranolaImport.IsImported(item.Id);
-        var source = granola ? (GranolaImport.OriginLabel, "\uE8B5") : imported ? ("Imported", "\uE896") : RecordingBadge(item);
         return new(
             item.Id,
             item.FolderId,
@@ -1161,73 +1044,21 @@ public sealed record MeetingListItem(
             MeetingPreviewText.Snippet(
                 !string.IsNullOrWhiteSpace(item.ManualNotes) && item.SessionState != MeetingSessionState.Completed ? item.ManualNotes
                 : string.IsNullOrWhiteSpace(item.Summary) ? item.Transcript : item.Summary),
-            item.CreatedAt.ToLocalTime().ToString("MMM d, yyyy 'at' h:mm:ss tt", System.Globalization.CultureInfo.CurrentCulture),
-            FormatDuration(item.DurationMs),
-            SessionStateLabel(item.SessionState, item.RecoveredFromInterruption),
-            granola ? "Granola" : string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile,
-            item.RecoveredFromInterruption ||
-            item.SessionState is not (MeetingSessionState.Completed or MeetingSessionState.Idle),
-            folderName,
-            source?.Label,
-            source?.Glyph)
+            granola ? $"Created {time}" : time,
+            granola ? "" : MeetingBrowser.Duration(item.DurationMs),
+            MeetingBrowser.StatusBadge(item.SessionState, item.RecoveredFromInterruption),
+            SourceOf(item),
+            folderPath)
         {
-            Timestamp = item.CreatedAt
+            Timestamp = started
         };
     }
 
-    private static string FormatDuration(long durationMs)
-    {
-        if (durationMs <= 0)
-        {
-            return "";
-        }
-
-        var duration = TimeSpan.FromMilliseconds(durationMs);
-        if (duration.TotalHours >= 1)
-        {
-            return $"{(int)duration.TotalHours}h {duration.Minutes}m";
-        }
-
-        if (duration.TotalMinutes >= 1)
-        {
-            return duration.Seconds > 0
-                ? $"{duration.Minutes}m {duration.Seconds}s"
-                : $"{duration.Minutes}m";
-        }
-
-        return $"{duration.Seconds}s";
-    }
-
-    /// <summary>
-    /// A "Recording" chip mirrors the macOS source indicator for meetings that kept their capture
-    /// tracks. Imported media is not labelled here because the persisted schema cannot reliably
-    /// separate a user's imported file from a locally owned recording path without a source-kind
-    /// discriminator.
-    /// </summary>
-    private static (string Label, string Glyph)? RecordingBadge(PersistedMeeting item)
-    {
-        if (string.IsNullOrWhiteSpace(item.MicrophoneAudioPath) && string.IsNullOrWhiteSpace(item.SystemAudioPath))
-        {
-            return null;
-        }
-
-        return ("Recording", "\uE8D6"); // Audio, standing in for the macOS waveform symbol
-    }
-
-    /// <summary>
-    /// The status pill is only rendered when a meeting did not finish cleanly, matching the
-    /// macOS browser where a badge means something to notice (Recovered / Needs attention /
-    /// Cancelled) rather than labelling every completed item.
-    /// </summary>
-    private static string SessionStateLabel(MeetingSessionState state, bool recovered) => state switch
-    {
-        MeetingSessionState.Completed => recovered ? "Recovered" : "Completed",
-        MeetingSessionState.NoteOnly => "Notes only",
-        MeetingSessionState.Failed => "Needs attention",
-        MeetingSessionState.RecoverableInterruption => "Recoverable",
-        MeetingSessionState.Cancelled => "Cancelled",
-        _ => state.ToString()
-    };
+    private static MeetingSourceBadge? SourceOf(PersistedMeeting item) =>
+        GranolaImport.IsImported(item.Id) ? new(GranolaImport.OriginLabel, "\uE896", GranolaImport.OriginHelp, true)
+        : item.SystemCaptureMode == "imported-media" ? new("Imported", "\uE896", "Imported audio", true)
+        : string.IsNullOrWhiteSpace(item.MicrophoneAudioPath) && string.IsNullOrWhiteSpace(item.SystemAudioPath) ? null
+        : new("Recording", "\uE8D6", "Saved recording available", false);
 }
 
 public sealed record RecoverableMeetingListItem(RecoverableMeetingSession Session, string Title, string Detail);

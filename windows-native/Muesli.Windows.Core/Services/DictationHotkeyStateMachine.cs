@@ -4,6 +4,8 @@ public sealed class DictationHotkeyStateMachine
 {
     public DictationHotkeyState State { get; private set; } = DictationHotkeyState.Idle;
 
+    public bool EndedAsQuickTap { get; private set; }
+
     public bool IsHandsFree => State == DictationHotkeyState.HandsFree;
     public bool IsArmed => State is DictationHotkeyState.Armed or DictationHotkeyState.Preparing;
     public bool IsLive => State is DictationHotkeyState.Holding or DictationHotkeyState.HandsFree or DictationHotkeyState.Preparing or DictationHotkeyState.Armed;
@@ -39,7 +41,7 @@ public sealed class DictationHotkeyStateMachine
         {
             return doubleTapEnabled
                 ? Transition(DictationHotkeyState.AwaitingSecondTap, DictationHotkeyAction.StartDoubleTapTimer)
-                : Transition(DictationHotkeyState.Idle, DictationHotkeyAction.Cancel);
+                : Transition(DictationHotkeyState.Idle, DictationHotkeyAction.Cancel, quickTap: true);
         }
 
         return DictationHotkeyAction.None;
@@ -62,7 +64,7 @@ public sealed class DictationHotkeyStateMachine
     public DictationHotkeyAction DoubleTapWindowElapsed()
     {
         return State == DictationHotkeyState.AwaitingSecondTap
-            ? Transition(DictationHotkeyState.Idle, DictationHotkeyAction.Cancel)
+            ? Transition(DictationHotkeyState.Idle, DictationHotkeyAction.Cancel, quickTap: true)
             : DictationHotkeyAction.None;
     }
 
@@ -77,11 +79,12 @@ public sealed class DictationHotkeyStateMachine
         };
     }
 
-    public void Reset() => State = DictationHotkeyState.Idle;
+    public void Reset() => Transition(DictationHotkeyState.Idle, DictationHotkeyAction.None);
 
-    private DictationHotkeyAction Transition(DictationHotkeyState state, DictationHotkeyAction action)
+    private DictationHotkeyAction Transition(DictationHotkeyState state, DictationHotkeyAction action, bool quickTap = false)
     {
         State = state;
+        EndedAsQuickTap = quickTap;
         return action;
     }
 }

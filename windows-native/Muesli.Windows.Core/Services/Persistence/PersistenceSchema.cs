@@ -19,7 +19,7 @@ public sealed record SchemaMigration(int Version, string Description, Action<Sql
 public static class PersistenceSchema
 {
     /// <summary>The schema this build writes and expects.</summary>
-    public const int CurrentVersion = 5;
+    public const int CurrentVersion = 6;
 
     public const string DictationKind = "dictation";
     public const string MeetingKind = "meeting";
@@ -234,7 +234,11 @@ public static class PersistenceSchema
         new SchemaMigration(
             5,
             "Cotypist typeahead history: suggestions and per-app sessions (local only).",
-            connection => Execute(connection, CotypistSchema))
+            connection => Execute(connection, CotypistSchema)),
+        new SchemaMigration(
+            6,
+            "Chat answers that used dictations are invalidated when the dictation is edited or deleted.",
+            connection => Execute(connection, MeetingChatDictationSchema.Sql))
     ];
 
     /// <summary>

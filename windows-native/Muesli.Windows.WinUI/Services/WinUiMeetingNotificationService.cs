@@ -17,6 +17,11 @@ public sealed class WinUiMeetingNotificationService : IDisposable
     private readonly Func<bool> _isBusy;
     private readonly MeetingNotificationSuppressionState _state = new();
     private MeetingNotificationWindow? _window;
+    private (MeetingCompletionNotice Notice, Action<string> ViewNotes)? _pendingCompletion;
+    private IMeetingLiveSurface? _watched;
+    private Action<string>? _viewNotes;
+    private string? _watchedMeetingId;
+    private bool _sawProcessing;
     private int _disposed;
 
     public WinUiMeetingNotificationService(
@@ -55,10 +60,12 @@ public sealed class WinUiMeetingNotificationService : IDisposable
         var decision = bypassSuppression
             ? new MeetingNotificationDecision(
                 true,
-                request.IsScheduled
+                request.IsCompletion
+                    ? MeetingNotificationOutcome.MeetingCompleted
+                    : request.IsScheduled
                     ? MeetingNotificationOutcome.UpcomingScheduledMeeting
                     : MeetingNotificationOutcome.ActiveMeetingDetected,
-                "preview",
+                request.IsCompletion ? "meeting finished" : "preview",
                 request.PromptId)
             : _state.Evaluate(request, _detectionEnabled(), _isRecording(), _isBusy());
         LastOutcome = decision.Outcome;
@@ -119,6 +126,59 @@ public sealed class WinUiMeetingNotificationService : IDisposable
         return decision.Outcome;
     }
 
+    public void WatchCompletions(IMeetingLiveSurface meetings, Action<string> viewNotes)
+    {
+        if (_watched is not null) _watched.Changed -= OnWatchedMeetingChanged;
+        _watched = meetings;
+        _viewNotes = viewNotes;
+        _watched.Changed += OnWatchedMeetingChanged;
+    }
+
+    public void PresentCompletion(MeetingCompletionNotice notice, Action<string> viewNotes)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        if (IsVisible)
+        {
+            _pendingCompletion = (notice, viewNotes);
+            return;
+        }
+        Present(notice.ToRequest(), new MeetingNotificationCallbacks(
+            OnAction: _ => viewNotes(notice.MeetingId),
+            OnDismiss: () => { },
+            OnAutoDismiss: () => { }), bypassSuppression: true);
+    }
+
+    private void OnWatchedMeetingChanged(object? sender, EventArgs args) => _dispatcher.TryEnqueue(ObserveCompletion);
+
+    private void ObserveCompletion()
+    {
+        if (_watched is not { } meetings || _viewNotes is not { } viewNotes || Volatile.Read(ref _disposed) != 0) return;
+        if (meetings.MeetingId is { } id && id != _watchedMeetingId)
+        {
+            _watchedMeetingId = id;
+            _sawProcessing = false;
+        }
+        if (_watchedMeetingId is null) return;
+        var flags = meetings.Flags;
+        if (flags.IsBusy || flags.IsRecording || flags.IsPaused)
+        {
+            _sawProcessing |= meetings.ProcessingStage.Length > 0;
+            return;
+        }
+        var finished = _sawProcessing ? _watchedMeetingId : null;
+        _watchedMeetingId = null;
+        _sawProcessing = false;
+        if (finished is not null && MeetingCompletionNotice.From(meetings.FindMeeting(finished)) is { } notice)
+            PresentCompletion(notice, viewNotes);
+    }
+
+    private void ShowPendingCompletion()
+    {
+        if (_pendingCompletion is not { } pending || IsVisible) return;
+        _pendingCompletion = null;
+        PresentCompletion(pending.Notice, pending.ViewNotes);
+    }
+
     /// <summary>Clears suppression once a detected meeting genuinely ended.</summary>
     public void Forget(string promptId)
     {
@@ -135,6 +195,7 @@ public sealed class WinUiMeetingNotificationService : IDisposable
         _window = null;
         _state.MarkHidden();
         window?.SuppressCallbacks();
+        if (window is not null) _dispatcher.TryEnqueue(ShowPendingCompletion);
     }
 
     private void ClearWindow(MeetingNotificationWindow window)
@@ -142,6 +203,7 @@ public sealed class WinUiMeetingNotificationService : IDisposable
         if (ReferenceEquals(_window, window))
         {
             _window = null;
+            _dispatcher.TryEnqueue(ShowPendingCompletion);
         }
     }
 
@@ -164,6 +226,8 @@ public sealed class WinUiMeetingNotificationService : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (_watched is not null) _watched.Changed -= OnWatchedMeetingChanged;
+        _pendingCompletion = null;
         Close();
     }
 }

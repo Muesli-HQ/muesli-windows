@@ -180,6 +180,10 @@ public sealed class WinUiIndicatorHost : IDisposable
         {
             state = FloatingIndicatorState.Idle;
         }
+        else if (state == FloatingIndicatorState.Idle)
+        {
+            _dismissedOutcomeStatus = null;
+        }
 
         if (state != _state || owner != _owner || meetingPaused != _meetingPaused)
         {
@@ -269,9 +273,7 @@ public sealed class WinUiIndicatorHost : IDisposable
                 ? _status
                 : ComposeMessage(_state, _dictation.Status ?? "", _owner == IndicatorOwnerKind.Meeting ? _meetings.ProcessingStage : null),
             // macOS clears the reason outside recording and for meetings.
-            RecordingNotice = _state == FloatingIndicatorState.Recording && _owner == IndicatorOwnerKind.Dictation
-                ? BufferedDictationInsertionStops.FromStatus(_status)?.Title()
-                : null,
+            RecordingNotice = _owner == IndicatorOwnerKind.Dictation ? CaptureNotice(_state, _status) : null,
             RecordingColorHex = settings.RecordingColorHex,
             IndicatorStyle = settings.IndicatorStyle,
             MeetingPaused = _meetingPaused,
@@ -283,6 +285,14 @@ public sealed class WinUiIndicatorHost : IDisposable
             HighContrast = new AccessibilitySettings().HighContrast
         };
     }
+
+    private static string? CaptureNotice(FloatingIndicatorState state, string status) => state switch
+    {
+        FloatingIndicatorState.Recording or FloatingIndicatorState.Preparing when status == DictationCaptureHealth.StillConnecting =>
+            DictationCaptureHealth.StillConnectingTitle,
+        FloatingIndicatorState.Recording => BufferedDictationInsertionStops.FromStatus(status)?.Title(),
+        _ => null
+    };
 
     private static string ComposeMessage(FloatingIndicatorState state, string status, string? meetingStage) =>
         state switch

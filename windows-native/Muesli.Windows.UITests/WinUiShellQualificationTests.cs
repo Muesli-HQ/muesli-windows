@@ -215,7 +215,8 @@ public sealed class WinUiShellQualificationTests
 
             foreach (var automationId in new[]
                      {
-                         "ImportAudioButton",
+                         "MeetingsImportButton",
+                         "MeetingsEmptyState",
                          "ManageMeetingTemplatesButton",
                          "MeetingsSort",
                          "MeetingsTimeRange"
@@ -239,9 +240,6 @@ public sealed class WinUiShellQualificationTests
             session.RequireAbsentAutomationId(
                 "MeetingRecoveryPanel",
                 "an empty profile has no interrupted capture to recover.");
-            session.RequireAbsentAutomationId(
-                "MeetingHistoryList",
-                "an empty profile must show the empty state instead of a history list.");
         });
     });
 

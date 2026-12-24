@@ -16,6 +16,9 @@ namespace Muesli.Windows.Services;
 public sealed partial class MeetingChatStore(MuesliDatabase database)
 {
     private const int CandidateLimit = 256;
+    private const int DictationCandidateLimit = 60;
+    private const int DictationPassagesPerRecord = 2;
+    private const int DictationPacketBytes = 5_000;
 
     // ---- Threads ---------------------------------------------------------------------------------
 
@@ -89,7 +92,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
             foreach (var dependency in inherited)
             {
                 if (!revisions.TryGetValue(dependency.MeetingId, out var revision))
-                    revisions[dependency.MeetingId] = revision = Snapshots(connection, Single(dependency.MeetingId)).FirstOrDefault()?.Revision;
+                    revisions[dependency.MeetingId] = revision = CurrentRevision(connection, dependency);
                 if (revision != dependency.Revision) { current = false; break; }
             }
             if (!current || previous.OriginalAnswer is null) continue;
@@ -201,7 +204,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         // Persist every consulted source, including those supplied only at completion; otherwise deleting
         // that meeting could leave its derived answer behind.
         var all = TurnDependencies(connection, turnId).Concat(dependencies)
-            .Concat(citations.Select(citation => new MeetingChatDependency(citation.MeetingId, citation.Revision))).Distinct().ToList();
+            .Concat(citations.Select(citation => citation.Dependency)).Distinct().ToList();
         if (!SourcesMatch(connection, all)) return false;
         foreach (var dependency in all) SaveDependency(connection, turnId, dependency);
         turn.State = MeetingChatTurnState.Completed;
@@ -258,6 +261,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         turn.Coverage = null;
         turn.AttemptId = Guid.NewGuid();
         Sql.Execute(connection, "DELETE FROM meeting_chat_dependencies WHERE turn_id = $p0", Key(id));
+        Sql.Execute(connection, "DELETE FROM meeting_chat_dictation_dependencies WHERE turn_id = $p0", Key(id));
         SaveTurn(connection, turn);
         return turn;
     });
@@ -285,8 +289,12 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         });
     }
 
-    public void DeleteSession(Guid id) => database.Write(connection =>
-        Sql.Execute(connection, "DELETE FROM meeting_chat_threads WHERE id = $p0", Key(id)));
+    public void DeleteSession(Guid id) => DeleteSessions([id]);
+
+    public void DeleteSessions(IReadOnlyCollection<Guid> ids) => database.Write(connection =>
+    {
+        foreach (var id in ids) Sql.Execute(connection, "DELETE FROM meeting_chat_threads WHERE id = $p0", Key(id));
+    });
 
     /// <summary>Launch recovery: an answer in flight when the app quit can never publish.</summary>
     public void InterruptPendingTurns() => database.Write(connection => Sql.Execute(connection,
@@ -343,8 +351,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
             var (scopeCondition, scopeBindings) = ScopeFilter(scope);
             var eligible = Sql.Rows(connection, $"SELECT s.meeting_id, s.revision FROM meeting_chat_index_state s WHERE {scopeCondition}",
                 reader => (Id: reader.GetString(0), Revision: reader.GetString(1)), scopeBindings).ToDictionary(row => row.Id, row => row.Revision);
-            var tokens = Words().Matches((question + " " + string.Join(" ", (priorQuestions ?? []).TakeLast(2))).ToLowerInvariant())
-                .Select(match => match.Value).Where(token => !StopWords.Contains(token)).ToList();
+            var tokens = SearchTokens(question + " " + string.Join(" ", (priorQuestions ?? []).TakeLast(2)));
             const string originalsFirst = "CASE WHEN json_extract(p.body, '$.kind') = 'generatedNotes' THEN 1 ELSE 0 END";
             const string baseJoin = "JOIN meeting_chat_index_state s ON s.meeting_id = p.meeting_id AND s.revision = p.revision";
             var representativeOrder = "ORDER BY ROW_NUMBER() OVER (PARTITION BY p.meeting_id, json_extract(p.body, '$.kind') " +
@@ -364,7 +371,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
                 var offset = scopeBindings.Length;
                 var condition = terms.Count == 0 ? "0" : string.Join(" OR ", terms.Select((_, index) => $"p.text LIKE $p{offset + index} ESCAPE '\\'"));
                 var bindings = scopeBindings.Concat(terms.Select(term =>
-                    (object?)$"%{term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%")).ToArray();
+                    (object?)LikePattern(term))).ToArray();
                 candidates = ReadPassages(connection, $"SELECT p.body FROM meeting_chat_passages p {baseJoin} WHERE {scopeCondition} AND ({condition}) " +
                     $"ORDER BY {originalsFirst}, s.start_time_utc DESC, p.id LIMIT {CandidateLimit + 1}", bindings);
             }
@@ -409,6 +416,96 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
                 metrics);
         });
     }
+
+    public int EligibleDictationCount(MeetingChatScope scope) => !scope.SearchesDictations ? 0 : database.Read(connection =>
+    {
+        var (condition, bindings) = DictationFilter(scope.StartDate, scope.EndDateExclusive);
+        return Sql.Rows(connection, $"SELECT COUNT(*) FROM dictations d WHERE {condition}", reader => reader.GetInt32(0), bindings)[0];
+    });
+
+    public IReadOnlyList<MeetingChatPassage> SearchDictations(string query, MeetingChatScope scope, DateTimeOffset? from = null,
+        DateTimeOffset? until = null, CancellationToken cancellationToken = default)
+    {
+        if (!scope.SearchesDictations) return [];
+        return database.Read(connection =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (condition, bindings) = DictationFilter(Latest(scope.StartDate, from), Earliest(scope.EndDateExclusive, until));
+            var tokens = SearchTokens(query);
+            var dictations = MatchingDictations(connection, tokens, condition, bindings);
+            var passages = new List<MeetingChatPassage>();
+            var bytes = 0;
+            foreach (var dictation in dictations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var sections = MeetingChatPassages.ExtractDictation(dictation);
+                var matching = sections.Where(section => tokens.Any(token => section.Excerpt.Contains(token, StringComparison.CurrentCultureIgnoreCase))).ToList();
+                foreach (var passage in (matching.Count > 0 ? matching : sections).Take(DictationPassagesPerRecord))
+                {
+                    var size = MeetingChatPassages.PromptByteCount(passage);
+                    if (bytes + size > DictationPacketBytes) return passages;
+                    bytes += size;
+                    passages.Add(passage);
+                }
+            }
+            return passages;
+        });
+    }
+
+    public MeetingChatSourceSnapshot? Dictation(string id) => database.Read(connection => DictationSnapshot(connection, id));
+
+    private static List<MeetingChatSourceSnapshot> MatchingDictations(SqliteConnection connection, List<string> tokens, string condition, object?[] bindings)
+    {
+        if (tokens.Count == 0)
+            return Dictations(connection, $"FROM dictations d WHERE {condition} ORDER BY d.created_at_utc DESC, d.id", bindings);
+        var next = bindings.Length;
+        try
+        {
+            var match = "{title dictation_text} : (" + string.Join(" OR ", tokens.Select(token => $"\"{token}\"")) + ")";
+            var indexed = Dictations(connection, $"FROM search_index JOIN dictations d ON d.id = search_index.record_id " +
+                $"WHERE search_index.record_kind = '{PersistenceSchema.DictationKind}' AND {condition} AND search_index MATCH $p{next} " +
+                "ORDER BY bm25(search_index), d.created_at_utc DESC", [.. bindings, match]);
+            if (indexed.Count > 0) return indexed;
+        }
+        catch (SqliteException) { }
+        var contains = string.Join(" OR ", tokens.Select((_, index) => $"d.text LIKE $p{next + index} ESCAPE '\\'"));
+        return Dictations(connection, $"FROM dictations d WHERE {condition} AND ({contains}) ORDER BY d.created_at_utc DESC, d.id",
+            [.. bindings, .. tokens.Select(LikePattern)]);
+    }
+
+    private static List<MeetingChatSourceSnapshot> Dictations(SqliteConnection connection, string source, object?[] bindings) =>
+        Sql.Rows(connection, $"SELECT d.id, d.created_at_utc, d.title, d.text {source} LIMIT {DictationCandidateLimit}", ReadDictation, bindings);
+
+    private static MeetingChatSourceSnapshot? DictationSnapshot(SqliteConnection connection, string id) =>
+        Dictations(connection, "FROM dictations d WHERE d.id = $p0", [id]).FirstOrDefault();
+
+    private static MeetingChatSourceSnapshot ReadDictation(SqliteDataReader reader)
+    {
+        var fields = new[] { reader.GetInt64(1).ToString(CultureInfo.InvariantCulture), reader.GetString(2), reader.GetString(3) };
+        var title = string.IsNullOrWhiteSpace(fields[1]) ? "Dictation" : fields[1];
+        return new MeetingChatSourceSnapshot(reader.GetString(0), title, Utc(reader.GetInt64(1)), null, fields[2], "", "", [], Digest(fields));
+    }
+
+    private static (string Condition, object?[] Bindings) DictationFilter(DateTimeOffset? start, DateTimeOffset? end)
+    {
+        var conditions = new List<string> { "length(trim(d.text)) > 0" };
+        var bindings = new List<object?>();
+        if (start is { } from) { conditions.Add($"d.created_at_utc >= $p{bindings.Count}"); bindings.Add(from.UtcTicks); }
+        if (end is { } until) { conditions.Add($"d.created_at_utc < $p{bindings.Count}"); bindings.Add(until.UtcTicks); }
+        return (string.Join(" AND ", conditions), bindings.ToArray());
+    }
+
+    private static DateTimeOffset? Latest(DateTimeOffset? left, DateTimeOffset? right) => left is null || right > left ? right ?? left : left;
+
+    private static DateTimeOffset? Earliest(DateTimeOffset? left, DateTimeOffset? right) => left is null || right < left ? right ?? left : left;
+
+    private static List<string> SearchTokens(string text) =>
+        Words().Matches(text.ToLowerInvariant()).Select(match => match.Value).Where(token => !StopWords.Contains(token)).ToList();
+
+    private static string LikePattern(string term) =>
+        $"%{term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%";
+
+    private static string Digest(string[] fields) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fields)));
 
     private static List<MeetingChatPassage>? TryFts(SqliteConnection connection, List<string> tokens, string scopeCondition, object?[] scopeBindings,
         string baseJoin, string originalsFirst)
@@ -549,7 +646,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
                 reader.GetString(1), reader.GetInt64(2).ToString(CultureInfo.InvariantCulture), "", reader.GetString(4), reader.GetString(5),
                 generated, reader.GetString(7), reader.GetString(8), reader.GetString(9)
             };
-            var revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fields)));
+            var revision = Digest(fields);
             var notes = generated.StartsWith("## Summary failed", StringComparison.Ordinal) ||
                         generated.StartsWith("## Raw Transcript", StringComparison.Ordinal) ? "" : generated;
             return new MeetingChatSourceSnapshot(reader.GetString(0), fields[0], Utc(reader.GetInt64(2)), reader.Text(3), fields[3], fields[4], notes,
@@ -558,7 +655,11 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     }
 
     private static bool SourcesMatch(SqliteConnection connection, IEnumerable<MeetingChatDependency> dependencies) =>
-        dependencies.All(dependency => Snapshots(connection, Single(dependency.MeetingId)).FirstOrDefault()?.Revision == dependency.Revision);
+        dependencies.All(dependency => CurrentRevision(connection, dependency) == dependency.Revision);
+
+    private static string? CurrentRevision(SqliteConnection connection, MeetingChatDependency dependency) => dependency.IsDictation
+        ? DictationSnapshot(connection, dependency.MeetingId)?.Revision
+        : Snapshots(connection, Single(dependency.MeetingId)).FirstOrDefault()?.Revision;
 
     // ---- Rows ------------------------------------------------------------------------------------
 
@@ -579,8 +680,9 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
             reader => MeetingChatJson.Decode<MeetingChatTurn>(reader.GetString(0)), Key(id)).FirstOrDefault();
 
     private static List<MeetingChatDependency> TurnDependencies(SqliteConnection connection, Guid turnId) =>
-        Sql.Rows(connection, "SELECT meeting_id, revision FROM meeting_chat_dependencies WHERE turn_id = $p0",
-            reader => new MeetingChatDependency(reader.GetString(0), reader.GetString(1)), Key(turnId));
+        Sql.Rows(connection, "SELECT meeting_id, revision, 0 FROM meeting_chat_dependencies WHERE turn_id = $p0 " +
+            "UNION ALL SELECT dictation_id, revision, 1 FROM meeting_chat_dictation_dependencies WHERE turn_id = $p0",
+            reader => new MeetingChatDependency(reader.GetString(0), reader.GetString(1)) { IsDictation = reader.GetInt32(2) == 1 }, Key(turnId));
 
     private static HashSet<MeetingChatDependency> DependenciesFor(SqliteConnection connection, IEnumerable<MeetingChatTurn> turns) =>
         turns.SelectMany(turn => TurnDependencies(connection, turn.Id)).ToHashSet();
@@ -597,7 +699,8 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         left.Count == right.Count && left.All(pair => right.TryGetValue(pair.Key, out var value) && value == pair.Value);
 
     private static void SaveDependency(SqliteConnection connection, Guid turnId, MeetingChatDependency dependency) =>
-        Sql.Execute(connection, "INSERT OR REPLACE INTO meeting_chat_dependencies VALUES ($p0, $p1, $p2)", Key(turnId), dependency.MeetingId, dependency.Revision);
+        Sql.Execute(connection, $"INSERT OR REPLACE INTO {(dependency.IsDictation ? "meeting_chat_dictation_dependencies" : "meeting_chat_dependencies")} VALUES ($p0, $p1, $p2)",
+            Key(turnId), dependency.MeetingId, dependency.Revision);
 
     private static void LinkSession(SqliteConnection connection, Guid sessionId, string meetingId, string role) =>
         Sql.Execute(connection, "INSERT OR IGNORE INTO meeting_chat_thread_meetings SELECT $p0, id, $p1 FROM meetings WHERE id = $p2",
@@ -629,7 +732,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     {
         var label = scope.Selection.Kind switch
         {
-            MeetingChatSelectionKind.All => "All saved meetings",
+            MeetingChatSelectionKind.All => scope.IncludesDictations ? "Saved history" : "All saved meetings",
             MeetingChatSelectionKind.Folder => (Sql.Rows(connection, "SELECT name FROM folders WHERE id = $p0", reader => reader.GetString(0),
                 scope.Selection.FolderId).FirstOrDefault() ?? "Folder") + " · This folder only",
             _ => scope.Selection.Ids.Count == 1 ? "1 selected meeting" : $"{scope.Selection.Ids.Count} selected meetings"

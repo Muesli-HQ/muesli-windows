@@ -141,7 +141,8 @@ public sealed class DictionaryCorrectionDetectorTests
         var (accepted, words) = DictionarySuggestionBook.Accept(twice, [], seen);
         Assert.Empty(accepted.DictionarySuggestions);
         var word = Assert.Single(words);
-        Assert.Equal(("museli", "muesli", 0.92), (word.Phrase, word.Replacement, word.MatchingThreshold));
+        Assert.Equal(("muesli", "", 0.85), (word.Phrase, word.Replacement, word.MatchingThreshold));
+        Assert.Equal(["museli"], word.Aliases);
         Assert.Null(DictionarySuggestionBook.Add(accepted, words, seen).Prompt);
     }
 

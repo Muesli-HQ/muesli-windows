@@ -8,15 +8,12 @@ public static class DictionarySuggestionBook
 {
     public const int MaxSuggestions = 50;
     public const int MaxDismissedKeys = 200;
-    /// <summary>Learned from one observed edit, so stricter than a hand-made entry (macOS 0.92).</summary>
-    public const double AcceptedThreshold = 0.92;
-
     /// <summary>
     /// Records a detected correction. Returns the stored suggestion to prompt for, or null when the
     /// feature is off, the pair was ignored before, or it is already a dictionary entry.
     /// </summary>
     public static (MuesliSettings Settings, DictionarySuggestion? Prompt) Add(
-        MuesliSettings settings, IEnumerable<DictionaryEntryRecord> words, DictionarySuggestion suggestion)
+        MuesliSettings settings, IReadOnlyList<DictionaryEntryRecord> words, DictionarySuggestion suggestion)
     {
         var observed = suggestion.Observed.Trim();
         var replacement = suggestion.Replacement.Trim();
@@ -25,8 +22,8 @@ public static class DictionarySuggestionBook
             return (settings, null);
         }
 
-        var key = DictionarySuggestion.KeyFor(observed, replacement);
-        if (settings.DismissedDictionarySuggestionKeys.Contains(key) || words.Any(word => KeyOf(word) == key))
+        var key = suggestion.Key;
+        if (settings.DismissedDictionarySuggestionKeys.Contains(suggestion.DismissalKey) || IsSettled(words, observed, replacement))
         {
             return (settings, null);
         }
@@ -57,27 +54,18 @@ public static class DictionarySuggestionBook
         MuesliSettings settings, IReadOnlyList<DictionaryEntryRecord> words, DictionarySuggestion suggestion)
     {
         var key = suggestion.Key;
-        var updated = words.Any(word => KeyOf(word) == key)
-            ? words
-            : [.. words, new DictionaryEntryRecord
-            {
-                Id = $"dict_{Guid.NewGuid():N}",
-                Phrase = suggestion.Observed,
-                Replacement = suggestion.Replacement,
-                MatchingThreshold = AcceptedThreshold
-            }];
         return (settings with
         {
             DictionarySuggestions = settings.DictionarySuggestions.Where(item => item.Key != key).ToList(),
-            DismissedDictionarySuggestionKeys = settings.DismissedDictionarySuggestionKeys.Where(item => item != key).ToList()
-        }, updated);
+            DismissedDictionarySuggestionKeys = settings.DismissedDictionarySuggestionKeys.Where(item => item != suggestion.DismissalKey).ToList()
+        }, DictionaryBook.AcceptSpelling(words, suggestion.Observed.Trim(), suggestion.Replacement.Trim()));
     }
 
     /// <summary>Ignore: removes the suggestion and never offers the same pair again.</summary>
     public static MuesliSettings Dismiss(MuesliSettings settings, DictionarySuggestion suggestion)
     {
         var key = suggestion.Key;
-        var dismissed = settings.DismissedDictionarySuggestionKeys.Where(item => item != key).Append(key).TakeLast(MaxDismissedKeys).ToList();
+        var dismissed = settings.DismissedDictionarySuggestionKeys.Where(item => item != suggestion.DismissalKey).Append(suggestion.DismissalKey).TakeLast(MaxDismissedKeys).ToList();
         return settings with
         {
             DictionarySuggestions = settings.DictionarySuggestions.Where(item => item.Key != key).ToList(),
@@ -86,12 +74,17 @@ public static class DictionarySuggestionBook
     }
 
     /// <summary>Whether a queued prompt is still worth showing.</summary>
-    public static DictionarySuggestion? Pending(MuesliSettings settings, IEnumerable<DictionaryEntryRecord> words, string key) =>
-        !settings.EnableDictionaryCorrectionPrompts || settings.DismissedDictionarySuggestionKeys.Contains(key) || words.Any(word => KeyOf(word) == key)
+    public static DictionarySuggestion? Pending(MuesliSettings settings, IReadOnlyList<DictionaryEntryRecord> words, string key) =>
+        !settings.EnableDictionaryCorrectionPrompts
             ? null
-            : settings.DictionarySuggestions.FirstOrDefault(item => item.Key == key);
+            : settings.DictionarySuggestions.FirstOrDefault(item =>
+                item.Key == key &&
+                !settings.DismissedDictionarySuggestionKeys.Contains(item.DismissalKey) &&
+                !IsSettled(words, item.Observed, item.Replacement));
 
-    /// <summary>macOS keys an entry by its word and target (the replacement, or the word itself).</summary>
-    private static string KeyOf(DictionaryEntryRecord word) =>
-        DictionarySuggestion.KeyFor(word.Phrase, string.IsNullOrWhiteSpace(word.Replacement) ? word.Phrase : word.Replacement);
+    public static IReadOnlyList<DictionarySuggestion> Offered(MuesliSettings settings, IReadOnlyList<DictionaryEntryRecord> words) =>
+        (settings.DictionarySuggestions ?? []).Where(item => !IsSettled(words, item.Observed, item.Replacement)).ToList();
+
+    private static bool IsSettled(IReadOnlyList<DictionaryEntryRecord> words, string observed, string replacement) =>
+        DictionaryBook.IsPreferredWord(words, observed) || DictionaryBook.IsCovered(words, observed, replacement);
 }

@@ -10,6 +10,8 @@ namespace Muesli.Windows.Tests;
 /// </summary>
 public sealed class SettingsSnapshotTests
 {
+    private const int StoredProviderKeys = 5;
+
     [Fact]
     public void Reads_after_the_first_never_touch_disk_or_the_credential_store()
     {
@@ -23,7 +25,7 @@ public sealed class SettingsSnapshotTests
         File.WriteAllText(library.Profile.SettingsPath, "{ \"UserName\": \"edited outside the app\" }");
         for (var i = 0; i < 1000; i++) settings.Load();
 
-        Assert.Equal(4, readsAfterFirstLoad);
+        Assert.Equal(StoredProviderKeys, readsAfterFirstLoad);
         Assert.Equal(readsAfterFirstLoad, secrets.Reads);
         Assert.Same(first, settings.Load());
         Assert.NotEqual("edited outside the app", settings.Load().UserName);
@@ -106,7 +108,7 @@ public sealed class SettingsSnapshotTests
         var results = Task.WhenAll(readers).GetAwaiter().GetResult();
 
         Assert.All(results, result => Assert.Same(results[0], result));
-        Assert.Equal(4, secrets.Reads);
+        Assert.Equal(StoredProviderKeys, secrets.Reads);
     }
 
     [Fact]

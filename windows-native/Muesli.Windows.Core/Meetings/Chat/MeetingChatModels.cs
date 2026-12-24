@@ -29,21 +29,50 @@ public sealed record MeetingChatSelection(MeetingChatSelectionKind Kind, string?
 public sealed record MeetingChatScope(MeetingChatSelection Selection, DateTimeOffset? StartDate = null, DateTimeOffset? EndDateExclusive = null)
 {
     public static MeetingChatScope All { get; } = new(MeetingChatSelection.All);
+    public static MeetingChatScope SavedHistory { get; } = All with { IncludesDictations = true };
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludesDictations { get; init; }
+
+    [JsonIgnore] public bool SearchesDictations => IncludesDictations && Selection.Kind == MeetingChatSelectionKind.All;
 }
 
 public enum MeetingChatTurnState { Finding, Writing, Completed, Failed, Stopped, Interrupted, SourceDeleted }
 
-public enum MeetingChatSourceKind { Transcript, ManualNotes, GeneratedNotes }
+public enum MeetingChatSourceKind { Transcript, ManualNotes, GeneratedNotes, Dictation }
 
 public sealed record MeetingChatTextRange(int Location, int Length);
 
-public sealed record MeetingChatDependency(string MeetingId, string Revision);
+public sealed record MeetingChatDependency(string MeetingId, string Revision)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsDictation { get; init; }
+}
 
 public sealed record MeetingChatCitation(
     string SourceKey, string MeetingId, string Title, DateTimeOffset StartDate, MeetingChatSourceKind Kind,
-    string Excerpt, MeetingChatTextRange Range, string? Timestamp, string Revision);
+    string Excerpt, MeetingChatTextRange Range, string? Timestamp, string Revision)
+{
+    [JsonIgnore] public bool IsDictation => Kind == MeetingChatSourceKind.Dictation;
+    [JsonIgnore] public MeetingChatDependency Dependency => new(MeetingId, Revision) { IsDictation = IsDictation };
+}
 
-public sealed record MeetingChatCoverage(int EligibleMeetingCount, int EvidenceMeetingCount, bool IsPartialRecap);
+public sealed record MeetingChatCoverage(int EligibleMeetingCount, int EvidenceMeetingCount, bool IsPartialRecap)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int EligibleDictationCount { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int EvidenceDictationCount { get; init; }
+
+    [JsonIgnore] public bool HasSources => EligibleMeetingCount + EligibleDictationCount > 0;
+
+    public MeetingChatCoverage Representing(IReadOnlyList<MeetingChatPassage> passages) => this with
+    {
+        EvidenceMeetingCount = passages.Where(passage => !passage.IsDictation).Select(passage => passage.MeetingId).Distinct().Count(),
+        EvidenceDictationCount = passages.Where(passage => passage.IsDictation).Select(passage => passage.MeetingId).Distinct().Count()
+    };
+}
 
 /// <summary>Derived conversation memory bound to the exact completed prefix it summarizes.</summary>
 public sealed record MeetingChatRollingSummary(
@@ -107,6 +136,8 @@ public sealed record MeetingChatPassage
     public string? Timestamp { get; init; }
     public required string Revision { get; init; }
 
+    [JsonIgnore] public bool IsDictation => Kind == MeetingChatSourceKind.Dictation;
+    [JsonIgnore] public MeetingChatDependency Dependency => new(MeetingId, Revision) { IsDictation = IsDictation };
     [JsonIgnore] public MeetingChatCitation Citation => new(SourceKey, MeetingId, Title, StartDate, Kind, Excerpt, Range, Timestamp, Revision);
 }
 
@@ -148,6 +179,7 @@ public static class MeetingChatJson
     {
         MeetingChatSourceKind.Transcript => "Transcript",
         MeetingChatSourceKind.ManualNotes => "Written notes",
+        MeetingChatSourceKind.Dictation => "Dictation",
         _ => "Generated notes"
     };
 }
@@ -175,7 +207,7 @@ public static partial class MeetingChatPassages
     /// <summary>One prompt source object, sorted keys as macOS JSONSerialization(.sortedKeys).</summary>
     internal static SortedDictionary<string, string> PromptSource(MeetingChatPassage passage) => new(StringComparer.Ordinal)
     {
-        ["id"] = passage.SourceKey, ["meeting_id"] = passage.MeetingId, ["title"] = Utf8Prefix(passage.Title, 300),
+        ["id"] = passage.SourceKey, [passage.IsDictation ? "dictation_id" : "meeting_id"] = passage.MeetingId, ["title"] = Utf8Prefix(passage.Title, 300),
         ["date"] = passage.StartDate.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         ["kind"] = passage.Kind.Label(), ["timestamp"] = passage.Timestamp ?? "", ["excerpt"] = passage.Excerpt
     };
@@ -196,14 +228,17 @@ public static partial class MeetingChatPassages
     }
 
     /// <summary>Transcripts split by line, notes by paragraph; each trimmed and cut at 1,500 UTF-8 bytes on grapheme boundaries.</summary>
-    public static List<MeetingChatPassage> Extract(MeetingChatSourceSnapshot source)
+    public static List<MeetingChatPassage> Extract(MeetingChatSourceSnapshot source) => Split(source,
+        (MeetingChatSourceKind.Transcript, source.Transcript), (MeetingChatSourceKind.ManualNotes, source.ManualNotes),
+        (MeetingChatSourceKind.GeneratedNotes, source.GeneratedNotes));
+
+    public static List<MeetingChatPassage> ExtractDictation(MeetingChatSourceSnapshot dictation) =>
+        Split(dictation, (MeetingChatSourceKind.Dictation, dictation.Transcript));
+
+    private static List<MeetingChatPassage> Split(MeetingChatSourceSnapshot source, params (MeetingChatSourceKind Kind, string Text)[] sections)
     {
         var passages = new List<MeetingChatPassage>();
-        foreach (var (kind, text) in new[]
-                 {
-                     (MeetingChatSourceKind.Transcript, source.Transcript), (MeetingChatSourceKind.ManualNotes, source.ManualNotes),
-                     (MeetingChatSourceKind.GeneratedNotes, source.GeneratedNotes)
-                 })
+        foreach (var (kind, text) in sections)
         {
             foreach (var (lineStart, lineEnd) in Lines(text))
             {

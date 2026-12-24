@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.SpeakerRenamePanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
+    Width="276">
+    <StackPanel Spacing="12">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="CurrentName"
+                       Style="{StaticResource MuesliHeadlineStyle}"
+                       TextTrimming="CharacterEllipsis"
+                       MaxLines="1" />
+            <Border x:Name="RenamedBadge" Grid.Column="1" Style="{StaticResource MuesliBadgeStyle}" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource MuesliBadgeTextStyle}" Text="Renamed" />
+            </Border>
+        </Grid>
+        <StackPanel Spacing="6">
+            <TextBox x:Name="NameBox"
+                     MaxLength="200"
+                     TextChanged="NameBox_TextChanged"
+                     KeyDown="NameBox_KeyDown"
+                     AutomationProperties.Name="Speaker name"
+                     AutomationProperties.AutomationId="SpeakerAliasReplacement" />
+            <TextBlock x:Name="ErrorText"
+                       Style="{StaticResource MuesliCaptionStyle}"
+                       Foreground="{ThemeResource MuesliDestructiveTextBrush}"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed"
+                       AutomationProperties.LiveSetting="Assertive" />
+        </StackPanel>
+        <StackPanel x:Name="SuggestionSection" Spacing="4" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource MuesliSectionLabelStyle}" Text="Suggested people" />
+            <ScrollViewer MaxHeight="172" VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="Suggestions" AutomationProperties.AutomationId="SpeakerAliasList" AutomationProperties.Name="Suggested people">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="controls:SpeakerSuggestionRow">
+                            <Button Style="{StaticResource MuesliGhostButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
+                                    Padding="6,4"
+                                    IsEnabled="{x:Bind IsAvailable}"
+                                    Tag="{x:Bind Name}"
+                                    Click="Suggestion_Click"
+                                    AutomationProperties.Name="{x:Bind AccessibleName}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <FontIcon Glyph="&#xE77B;" FontSize="14" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{x:Bind Name}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{x:Bind Email}"
+                                                   Style="{StaticResource MuesliMetadataStyle}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Visibility="{x:Bind HasEmail}" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="2"
+                                               Text="{x:Bind Badge}"
+                                               Style="{StaticResource MuesliMetadataStyle}"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </StackPanel>
+        <CheckBox x:Name="AddToPeople"
+                  MinHeight="0"
+                  Padding="8,0,0,0"
+                  FontSize="12"
+                  Visibility="Collapsed"
+                  AutomationProperties.AutomationId="SpeakerAddToPeople" />
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+            <Button Content="Cancel"
+                    Style="{StaticResource MuesliSecondaryButtonStyle}"
+                    HorizontalAlignment="Stretch"
+                    Click="Cancel_Click" />
+            <Button x:Name="ApplyButton"
+                    Grid.Column="1"
+                    Content="Apply"
+                    Style="{StaticResource MuesliPrimaryButtonStyle}"
+                    HorizontalAlignment="Stretch"
+                    Click="Apply_Click"
+                    AutomationProperties.AutomationId="AddSpeakerAliasButton" />
+        </Grid>
+        <StackPanel x:Name="RevertSection" Spacing="8" Visibility="Collapsed">
+            <Border Height="1" Background="{ThemeResource MuesliBorderBrush}" />
+            <Button x:Name="RevertButton"
+                    Style="{StaticResource MuesliGhostButtonStyle}"
+                    Foreground="{ThemeResource MuesliDestructiveTextBrush}"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Click="Revert_Click"
+                    AutomationProperties.AutomationId="RevertSpeakerAliasButton">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE7A7;" FontSize="11" />
+                    <TextBlock x:Name="RevertLabel" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

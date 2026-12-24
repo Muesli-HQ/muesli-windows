@@ -168,7 +168,7 @@ public sealed class MeetingDetectionService : IDisposable
         var visibleWindowCount = 0;
         EnumWindows((handle, _) =>
         {
-            if (!IsWindowVisible(handle) || IsIconic(handle) || IsWindowCloaked(handle) || handle == IntPtr.Zero)
+            if (!IsWindowVisible(handle) || IsWindowCloaked(handle) || handle == IntPtr.Zero)
             {
                 return true;
             }
@@ -198,7 +198,7 @@ public sealed class MeetingDetectionService : IDisposable
                 break;
             }
 
-            if (!IsPlausibleForUiAutomation(observation, isForeground: false)) continue;
+            if (!observation.IsBrowser && !IsPlausibleForUiAutomation(observation, isForeground: false)) continue;
             candidates++;
             if (TryDetectMeeting(observation, isForeground: false, out var meeting))
             {
@@ -305,7 +305,7 @@ public sealed class MeetingDetectionService : IDisposable
         {
             if (observation.IsBrowser)
             {
-                var browserKey = $"meeting|{observation.ProcessName}|{observation.ProcessId}".ToLowerInvariant();
+                var browserKey = MeetingSourceKey.For(MeetingSourceKey.UnknownPlatform, observation.ProcessName, observation.ProcessId.ToString());
                 var browserPresence = _signals.Capture(MeetingEvidenceStrength.Strong, browserKey, observation.ProcessId,
                     isForeground, requiresMediaActivity: true);
                 // macOS can recognize an unknown browser meeting from attributed input, including a renderer process.
@@ -330,7 +330,7 @@ public sealed class MeetingDetectionService : IDisposable
         var meetingTitle = urlMatch?.DisplayName ?? CleanMeetingTitle(observation.Title, platform, browserUrl);
         var joinUrl = urlMatch?.JoinUrl ?? "";
         var identity = urlMatch is null ? observation.ProcessId.ToString() : joinUrl;
-        var key = $"{platform}|{observation.ProcessName}|{identity}".ToLowerInvariant();
+        var key = MeetingSourceKey.For(platform, observation.ProcessName, identity);
         var presence = _signals.Capture(evidence, key, observation.ProcessId, isForeground,
             requiresMediaActivity: urlMatch is null || !isForeground,
             requiresDuplexAudio: urlMatch is null && !observation.IsBrowser);
@@ -508,13 +508,14 @@ public sealed class MeetingDetectionService : IDisposable
         return null;
     }
 
+    private static readonly HashSet<string> BrowserProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "arc", "chromium", "zen", "librewolf"
+    };
+
     private static bool IsBrowserProcess(string processName)
     {
-        return processName.Equals("chrome", StringComparison.OrdinalIgnoreCase) ||
-               processName.Equals("msedge", StringComparison.OrdinalIgnoreCase) ||
-               processName.Equals("brave", StringComparison.OrdinalIgnoreCase) ||
-               processName.Equals("firefox", StringComparison.OrdinalIgnoreCase) ||
-               processName.Equals("opera", StringComparison.OrdinalIgnoreCase);
+        return BrowserProcesses.Contains(processName);
     }
 
     private static bool IsSelfProcess(string processName)
@@ -599,10 +600,8 @@ public sealed class MeetingDetectionService : IDisposable
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool IsIconic(IntPtr hWnd);
-
     private const int DwmwaCloaked = 14;
+    private const int DwmCloakedByApp = 1;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out int value, int size);
@@ -612,7 +611,7 @@ public sealed class MeetingDetectionService : IDisposable
     {
         try
         {
-            return DwmGetWindowAttribute(hWnd, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && cloaked != 0;
+            return DwmGetWindowAttribute(hWnd, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && (cloaked & DwmCloakedByApp) != 0;
         }
         catch
         {

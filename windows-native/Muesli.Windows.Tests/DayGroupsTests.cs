@@ -51,6 +51,7 @@ public sealed class DayGroupsTests
     [Theory]
     [InlineData("DictationsPage.xaml", "DictationHistoryList")]
     [InlineData("TimelinePage.xaml", "TimelineList")]
+    [InlineData("MeetingsPage.xaml", "MeetingHistoryList")]
     public void The_history_list_owns_the_page_scrolling_so_only_visible_rows_are_built(string page, string listId)
     {
         var root = XDocument.Load(TestRepositoryLayout.Combine("windows-native", "Muesli.Windows.WinUI", "Pages", page)).Root!;

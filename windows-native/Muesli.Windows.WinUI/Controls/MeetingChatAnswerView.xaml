@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.MeetingChatAnswerView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style x:Key="AnswerTextStyle" TargetType="RichTextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="LineHeight" Value="24" />
+            <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="IsTextSelectionEnabled" Value="True" />
+        </Style>
+        <Style x:Key="AnswerSmallTextStyle" TargetType="RichTextBlock" BasedOn="{StaticResource AnswerTextStyle}">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="LineHeight" Value="20" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+        </Style>
+        <Style x:Key="AnswerTitleStyle" TargetType="RichTextBlock" BasedOn="{StaticResource AnswerTextStyle}">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="LineHeight" Value="26" />
+        </Style>
+        <Style x:Key="AnswerSectionStyle" TargetType="RichTextBlock" BasedOn="{StaticResource AnswerTitleStyle}">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="LineHeight" Value="24" />
+        </Style>
+        <Style x:Key="AnswerCodeBoxStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource MuesliSurfacePrimaryBrush}" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12,10" />
+        </Style>
+        <Style x:Key="AnswerCodeStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliMonoFontFamily}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="IsTextSelectionEnabled" Value="True" />
+        </Style>
+        <Style x:Key="AnswerQuoteStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{ThemeResource MuesliBorderStrongBrush}" />
+            <Setter Property="BorderThickness" Value="2,0,0,0" />
+            <Setter Property="Padding" Value="12,0,0,0" />
+        </Style>
+        <Style x:Key="AnswerRuleStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource MuesliBorderBrush}" />
+            <Setter Property="Height" Value="1" />
+        </Style>
+        <Style x:Key="AnswerTableStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{ThemeResource MuesliBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style x:Key="AnswerCellStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{ThemeResource MuesliBorderBrush}" />
+            <Setter Property="Padding" Value="10,6" />
+        </Style>
+        <Style x:Key="AnswerHeaderCellStyle" TargetType="Border" BasedOn="{StaticResource AnswerCellStyle}">
+            <Setter Property="Background" Value="{ThemeResource MuesliSelectedBrush}" />
+        </Style>
+    </UserControl.Resources>
+    <StackPanel x:Name="Document" />
+</UserControl>

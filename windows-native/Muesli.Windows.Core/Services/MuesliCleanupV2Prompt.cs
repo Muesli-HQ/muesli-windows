@@ -42,10 +42,27 @@ public static class MuesliCleanupV2Prompt
     /// </summary>
     public static (string Text, bool DidFallback) Guard(string output, string input, bool generationCompleted)
     {
+        if (LeaksTrainingText(WithoutFinalEndOfTurn(output)) || LeaksTrainingText(input) || ReasoningTags.Any(input.Contains))
+            return (input, true);
         var cleaned = Tidy(CleanOutput(output, input));
         var rejected = !generationCompleted || cleaned.Length == 0 || cleaned.Length > input.Length * 3;
         return rejected ? (input, true) : (cleaned, false);
     }
+
+    private static readonly string[] ReasoningTags = ["<think>", "</think>"];
+
+    private static readonly string[] TrainingMarkers =
+        ["<APP-CONTEXT>", "</APP-CONTEXT>", "<|im_start|>", EndOfTurn, "<|startoftext|>", "<bos>", "<|turn>", "<turn|>"];
+
+    private static string WithoutFinalEndOfTurn(string output)
+    {
+        var trimmed = output.TrimEnd();
+        return trimmed.EndsWith(EndOfTurn, StringComparison.Ordinal) ? trimmed[..^EndOfTurn.Length] : output;
+    }
+
+    private static bool LeaksTrainingText(string text) =>
+        TrainingMarkers.Any(text.Contains) ||
+        SystemPrompt.Split("\n\n").Any(paragraph => paragraph.Length >= 30 && text.Contains(paragraph, StringComparison.Ordinal));
 
     /// <summary>macOS cleanOutput: strips only exact leading markers or verbatim training instructions.</summary>
     public static string CleanOutput(string output, string input = "")

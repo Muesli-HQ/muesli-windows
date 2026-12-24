@@ -130,6 +130,7 @@ public sealed partial class MeetingNotificationWindow : Window
         SecondaryActionButton.Click += (_, _) => PerformAction(MeetingNotificationAction.Ignore);
         PrimaryJoinButton.Click += (_, _) => PerformAction(ResolvedArmedAction());
         ChevronButton.Click += (_, _) => { /* Flyout opens automatically */ };
+        if (_request.OpensFromBody) Card.Tapped += OnCardTapped;
         DismissButton.Click += (_, _) => BeginClose(MeetingNotificationOutcome.Dismissed, invokeDismiss: true, invokeAutoDismiss: false);
 
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
@@ -139,6 +140,22 @@ public sealed partial class MeetingNotificationWindow : Window
             BeginClose(MeetingNotificationOutcome.Dismissed, invokeDismiss: true, invokeAutoDismiss: false);
         };
         Card.KeyboardAccelerators.Add(escape);
+    }
+
+    private void OnCardTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source && IsInsideButton(source)) return;
+        e.Handled = true;
+        PerformAction(_request.SingleAction);
+    }
+
+    private bool IsInsideButton(DependencyObject source)
+    {
+        for (DependencyObject? node = source; node is not null && !ReferenceEquals(node, Card); node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is Button) return true;
+        }
+        return false;
     }
 
     private void OnHoverEnter(object sender, PointerRoutedEventArgs e)
@@ -253,12 +270,12 @@ public sealed partial class MeetingNotificationWindow : Window
         TitleText.Text = _request.Title;
         SubtitleText.Text = _request.Subtitle;
         PlatformGlyph.Text = _request.Glyph;
-        PlatformShortLabel.Text = _request.ShortLabel;
         PlatformBadge.Background = AccentBrush(_request.AccentHex, 0x38);
         PlatformGlyph.Foreground = AccentBrush(_request.AccentHex, 0xFF);
-        PlatformShortLabel.Foreground = AccentBrush(_request.AccentHex, 0xFF);
 
         var hasIcon = !string.IsNullOrEmpty(_request.Glyph);
+        PlatformBadge.Visibility = hasIcon ? Visibility.Visible : Visibility.Collapsed;
+        ApplyTone();
         var textX = MeetingNotificationLayout.TextX(hasIcon);
 
         var titleWidth = MeasureTextDip(_request.Title, 13, semibold: true);
@@ -310,6 +327,16 @@ public sealed partial class MeetingNotificationWindow : Window
         CardCanvasLayout();
     }
 
+    private void ApplyTone()
+    {
+        if (_request.Tone != MeetingNotificationTone.Error) return;
+        Brush Resource(string key) => (Brush)Root.Resources[key];
+        SingleActionButton.Background = Resource("MeetingNotificationErrorActionBrush");
+        Card.BorderBrush = Resource("MeetingNotificationErrorBorderBrush");
+        CountdownBar.Background = Resource("MeetingNotificationErrorCountdownBrush");
+        SubtitleText.Foreground = Resource("MeetingNotificationErrorSubtitleBrush");
+    }
+
     private void CardCanvasLayout()
     {
         CountdownBar.Width = _cardWidth;
@@ -343,23 +370,22 @@ public sealed partial class MeetingNotificationWindow : Window
             AlternativesFlyout.Items.Add(item);
         }
 
-        AutomationProperties.SetName(
-            ChevronButton,
-            "More meeting actions: " + string.Join(", ", alternatives.Select(a => a.Label())));
+        AutomationProperties.SetName(ChevronButton, "More join options");
+        ToolTipService.SetToolTip(ChevronButton,
+            _request.DefaultAction.AlternativesTooltip(_request.HasJoinAndRecord, _request.HasJoinOnly));
     }
 
     private void ApplyAccessibility()
     {
         AutomationProperties.SetAutomationId(Root, "MeetingNotificationWindow");
-        AutomationProperties.SetName(Root, _request.Kind == MeetingNotificationKind.DictionarySuggestion
-            ? $"{_request.Title} {_request.Subtitle}"
-            : $"Meeting detected. {_request.Title}. {_request.Subtitle}");
+        AutomationProperties.SetName(Root, _request.AccessibleAnnouncement);
         AutomationProperties.SetAutomationId(SecondaryActionButton, "MeetingNotificationSecondaryAction");
         AutomationProperties.SetName(SecondaryActionButton, _request.SecondaryActionLabel ?? "");
         AutomationProperties.SetAutomationId(TitleText, "MeetingNotificationTitle");
         AutomationProperties.SetName(TitleText, _request.Title);
         AutomationProperties.SetAutomationId(SubtitleText, "MeetingNotificationSubtitle");
         AutomationProperties.SetName(SubtitleText, _request.Subtitle);
+        ToolTipService.SetToolTip(SubtitleText, _request.Subtitle);
         AutomationProperties.SetAutomationId(CountdownBar, "MeetingNotificationCountdown");
         AutomationProperties.SetName(CountdownBar, "Time before this notification closes");
         AutomationProperties.SetAutomationId(PlatformBadge, "MeetingNotificationPlatformBadge");
@@ -398,7 +424,6 @@ public sealed partial class MeetingNotificationWindow : Window
         ChevronGlyph.Foreground = highlightText;
         PlatformBadge.Background = highlight;
         PlatformGlyph.Foreground = highlightText;
-        PlatformShortLabel.Foreground = highlightText;
         DismissVisual.Background = window;
         DismissVisual.BorderBrush = text;
         DismissGlyph.Foreground = text;

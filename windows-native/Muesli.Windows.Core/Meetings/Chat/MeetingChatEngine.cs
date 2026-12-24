@@ -10,6 +10,7 @@ public sealed class MeetingChatProgress
     public Action<string>? ActivityOutput { get; init; }
     /// <summary>macOS reasoningSummary(iteration, text): transient display text, never saved.</summary>
     public Func<int, string, Task>? ReasoningSummary { get; init; }
+    public Func<string, Task>? AnswerPreview { get; init; }
 }
 
 /// <summary>
@@ -18,6 +19,8 @@ public sealed class MeetingChatProgress
 /// </summary>
 public sealed class MeetingChatEngine(MeetingChatStore store)
 {
+    private const int InitialPacketBytesWithDictations = 13_000;
+
     private (Guid TurnId, long SourceVersion)? _summaryValidation;
 
     public MeetingChatStore Store => store;
@@ -31,10 +34,12 @@ public sealed class MeetingChatEngine(MeetingChatStore store)
         // affects retrieval, not validated history.
         var selection = turn.Scope.Selection;
         var explicitlyEmpty = selection.Kind == MeetingChatSelectionKind.Meetings && selection.Ids.Count == 0;
+        var eligibleDictations = store.EligibleDictationCount(turn.Scope);
         if (history.Count > 0 || explicitlyEmpty)
         {
             var eligible = explicitlyEmpty ? 0 : store.SourceChoices().Count(source => InScope(source, turn.Scope));
-            var empty = new MeetingChatEvidence(turn.Scope, [], dependencies, new MeetingChatCoverage(eligible, 0, false), new MeetingChatRetrievalMetrics());
+            var empty = new MeetingChatEvidence(turn.Scope, [], dependencies,
+                new MeetingChatCoverage(eligible, 0, false) { EligibleDictationCount = eligibleDictations }, new MeetingChatRetrievalMetrics());
             store.AttachEvidence(turn.Id, dependencies, turn.AttemptId);
             return (empty, history);
         }
@@ -78,8 +83,28 @@ public sealed class MeetingChatEngine(MeetingChatStore store)
                     DecodedCandidateCount = evidence.Metrics.DecodedCandidateCount + representative.Metrics.DecodedCandidateCount
                 });
         }
+        if (turn.Scope.SearchesDictations) evidence = WithMatchingDictations(evidence, turn, eligibleDictations, cancellationToken);
         store.AttachEvidence(turn.Id, evidence.Dependencies, turn.AttemptId);
         return (evidence, history);
+    }
+
+    private MeetingChatEvidence WithMatchingDictations(MeetingChatEvidence evidence, MeetingChatTurn turn, int eligible, CancellationToken cancellationToken)
+    {
+        var passages = evidence.Passages.ToList();
+        var bytes = passages.Sum(MeetingChatPassages.PromptByteCount);
+        foreach (var dictation in store.SearchDictations(turn.Question, turn.Scope, cancellationToken: cancellationToken))
+        {
+            var keyed = dictation with { SourceKey = $"S{passages.Count + 1}" };
+            bytes += MeetingChatPassages.PromptByteCount(keyed);
+            if (bytes > InitialPacketBytesWithDictations) break;
+            passages.Add(keyed);
+        }
+        return evidence with
+        {
+            Passages = passages,
+            Dependencies = evidence.Dependencies.Concat(passages.Select(passage => passage.Dependency)).Distinct().ToList(),
+            Coverage = evidence.Coverage.Representing(passages) with { EligibleDictationCount = eligible }
+        };
     }
 
     public (MeetingChatEvidence Evidence, int NextSourceKey, int IncomingCount, int? NextPage) Execute(
@@ -106,13 +131,18 @@ public sealed class MeetingChatEngine(MeetingChatStore store)
             case MeetingChatToolKind.Read:
                 // The capability is an issued source marker, never a model-supplied meeting ID.
                 var passage = evidence.Passages.FirstOrDefault(p => p.SourceKey == call.Argument);
+                if (passage is { IsDictation: true })
+                {
+                    incoming = SurroundingDictationText(passage, turn.Scope);
+                    break;
+                }
                 if (passage is null || ScopedSource(passage.MeetingId, turn.Scope) is not { } snapshot || snapshot.Revision != passage.Revision)
                     throw MeetingChatException.SourceChanged();
-                var sameKind = MeetingChatPassages.Extract(snapshot).Where(p => p.Kind == passage.Kind).ToList();
-                var index = sameKind.FindIndex(p => p.Id == passage.Id);
-                if (index < 0) throw MeetingChatException.SourceChanged();
-                var from = Math.Max(0, index - 2);
-                incoming = sameKind.GetRange(from, Math.Min(sameKind.Count - 1, index + 2) - from + 1);
+                incoming = Neighbors(MeetingChatPassages.Extract(snapshot).Where(p => p.Kind == passage.Kind).ToList(), passage.Id);
+                break;
+            case MeetingChatToolKind.SearchDictations:
+                if (!turn.Scope.SearchesDictations) throw MeetingChatException.InvalidResponse();
+                incoming = store.SearchDictations(call.Argument, turn.Scope, LocalMidnight(call.From), LocalMidnight(call.Until), cancellationToken);
                 break;
             default:
                 if (!native) throw MeetingChatException.InvalidResponse();
@@ -148,18 +178,35 @@ public sealed class MeetingChatEngine(MeetingChatStore store)
         var result = evidence with
         {
             Passages = selected,
-            Dependencies = evidence.Dependencies.Concat(selected.Select(p => new MeetingChatDependency(p.MeetingId, p.Revision))).Distinct().ToList(),
+            Dependencies = evidence.Dependencies.Concat(selected.Select(p => p.Dependency)).Distinct().ToList(),
             // A focused search need not match every eligible meeting. Preserve the retriever's
             // completeness assessment and record actual packet eviction.
-            Coverage = evidence.Coverage with
+            Coverage = evidence.Coverage.Representing(selected) with
             {
-                EvidenceMeetingCount = selected.Select(p => p.MeetingId).Distinct().Count(),
                 IsPartialRecap = evidence.Coverage.IsPartialRecap || incomingIsPartialRecap || omittedForBudget
             }
         };
         // Attach before the next network call so deletion invalidates every source already disclosed.
         store.AttachEvidence(turn.Id, result.Dependencies, turn.AttemptId);
         return (result, nextKey, incoming.Count, nextPage);
+    }
+
+    private static DateTimeOffset? LocalMidnight(DateOnly? date) =>
+        date is { } day ? new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local)) : null;
+
+    private static IReadOnlyList<MeetingChatPassage> Neighbors(List<MeetingChatPassage> passages, string id)
+    {
+        var index = passages.FindIndex(passage => passage.Id == id);
+        if (index < 0) throw MeetingChatException.SourceChanged();
+        var from = Math.Max(0, index - 2);
+        return passages.GetRange(from, Math.Min(passages.Count - 1, index + 2) - from + 1);
+    }
+
+    private IReadOnlyList<MeetingChatPassage> SurroundingDictationText(MeetingChatPassage passage, MeetingChatScope scope)
+    {
+        if (!scope.SearchesDictations || store.Dictation(passage.MeetingId) is not { } dictation || dictation.Revision != passage.Revision)
+            throw MeetingChatException.SourceChanged();
+        return Neighbors(MeetingChatPassages.ExtractDictation(dictation), passage.Id);
     }
 
     private MeetingChatSourceSnapshot? ScopedSource(string id, MeetingChatScope scope)
@@ -229,7 +276,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store)
         progress?.Phase?.Invoke("Finding meeting context");
         var (evidence, history) = await Task.Run(() => Evidence(turn, cancellationToken), cancellationToken);
         var native = generator.SupportsNativeTools;
-        var budget = new MeetingChatContextBudget(generator.Provider, native, contextWindowTokens);
+        var budget = new MeetingChatContextBudget(generator.Provider, native, contextWindowTokens ?? generator.ContextWindowTokens);
         var saved = store.RollingSummary(turn);
         var plan = budget.PlanHistory(history, saved?.ThroughOrdinal);
         var rollingSummary = saved?.Text;
@@ -248,14 +295,14 @@ public sealed class MeetingChatEngine(MeetingChatStore store)
         // macOS MeetingChatClient.run: native function calling where the provider has it, else the
         // provider-neutral JSON tool loop.
         var run = native ? (RunLoop)MeetingChatNativeHarness.RunAsync : MeetingChatClient.RunAsync;
-        if (evidence.Coverage.EligibleMeetingCount == 0 && !MeetingChatClient.HasUsableConversation(plan.RecentTurns, rollingSummary))
+        if (!evidence.Coverage.HasSources && !MeetingChatClient.HasUsableConversation(plan.RecentTurns, rollingSummary))
             run = MeetingChatClient.RunAsync;
         var (answer, finalEvidence) = await run(turn.Question, evidence, plan.RecentTurns, generator,
             (call, current, ct) => Task.Run(() =>
             {
                 var (result, next, count, nextPage) = Execute(call, turn, current, nextSourceKey, native, ct);
                 nextSourceKey = next;
-                progress?.ActivityOutput?.Invoke($"{count} passages returned · {result.Coverage.EvidenceMeetingCount} meetings in the current source packet");
+                progress?.ActivityOutput?.Invoke(ActivityOutput(count, result.Coverage));
                 return new MeetingChatToolResult(result, count, nextPage);
             }, ct),
             (call, completed) =>
@@ -263,7 +310,7 @@ public sealed class MeetingChatEngine(MeetingChatStore store)
                 progress?.Activity?.Invoke(call, completed);
                 progress?.Phase?.Invoke(completed ? "Writing answer" : call.Title);
             },
-            progress?.Phase, rollingSummary, budget, cancellationToken, progress?.ReasoningSummary);
+            progress?.Phase, rollingSummary, budget, cancellationToken, progress?.ReasoningSummary, progress?.AnswerPreview);
         cancellationToken.ThrowIfCancellationRequested();
         if (!store.FinishTurn(turn.Id, answer.Markdown, answer.Citations, finalEvidence.Dependencies, answer.Coverage, isDraft, turn.AttemptId))
             throw MeetingChatException.SourceChanged();
@@ -286,19 +333,30 @@ public sealed class MeetingChatEngine(MeetingChatStore store)
         string question, MeetingChatEvidence initial, IReadOnlyList<MeetingChatTurn> history, IMeetingTextGenerator generator,
         Func<MeetingChatToolCall, MeetingChatEvidence, CancellationToken, Task<MeetingChatToolResult>> execute,
         Action<MeetingChatToolCall, bool>? activity, Action<string>? progress, string? rollingSummary,
-        MeetingChatContextBudget budget, CancellationToken cancellationToken, Func<int, string, Task>? reasoningSummary = null);
+        MeetingChatContextBudget budget, CancellationToken cancellationToken, Func<int, string, Task>? reasoningSummary = null,
+        Func<string, Task>? answerPreview = null);
+
+    private static string ActivityOutput(int passages, MeetingChatCoverage coverage) =>
+        $"{passages} passages returned · {coverage.EvidenceMeetingCount} meetings" +
+        (coverage.EvidenceDictationCount > 0 ? $" and {coverage.EvidenceDictationCount} dictations" : "") + " in the current source packet";
 
     public static string FailureMessage(Exception error) => error switch
     {
         MeetingChatException or MeetingChatHarnessException or MeetingNativeToolTransportException => error.Message,
         MeetingChatContextBudget.SummaryException => "Could not fit conversation memory into this model’s context budget. Try again or choose a model with a larger context window. Your conversation is still saved.",
-        SummaryProviderException { SafeReason: "missing-connection" or "missing-key" or "unsupported-provider" } => "Configure your meeting AI connection and model in Settings.",
-        SummaryProviderException { SafeReason: "not-signed-in" } => "Your ChatGPT connection needs attention. Sign in again in AI Settings, then retry.",
+        SummaryProviderException { SafeReason: "missing-connection" or "missing-key" or "missing-model" or "invalid-endpoint" or "unsupported-provider" } => "Configure your meeting AI connection and model in Settings.",
+        SummaryProviderException { SafeReason: "not-signed-in" or "http-401" or "http-403" } => "Your meeting AI connection needs attention. Sign in again or check your API key in Settings, then retry.",
+        SummaryProviderException { SafeReason: "http-429" } => "Your meeting AI provider’s usage limit was reached. Wait a while or choose another model, then retry.",
+        SummaryProviderException { SafeReason: "http-400" or "http-404" or "http-422" or "model-not-installed" } => "Your meeting AI provider did not accept this model or request. Choose another model, then retry.",
+        SummaryProviderException { SafeReason: "http-500" or "http-502" or "http-503" or "http-504" or "http-529" } => "Your meeting AI provider is having trouble right now. Please retry in a moment.",
+        SummaryProviderException { SafeReason: "output-limit-reached" } => "The answer was longer than the model allows. Ask for a shorter answer.",
+        SummaryProviderException { SafeReason: "context-window-exceeded" } => MeetingChatException.PromptTooLarge().Message,
+        SummaryProviderException { SafeReason: "refused" } => "The model declined to answer this question. Try rewording it.",
         SummaryProviderException { SafeReason: "empty-response" } => "Meeting AI returned an empty or incomplete response. Please retry.",
         SummaryProviderException { SafeReason: var reason } when reason.StartsWith("http-", StringComparison.Ordinal) =>
             $"Meeting AI returned HTTP {reason[5..]}. Retry or check your connection settings.",
         HttpRequestException => "Could not connect to meeting AI. Check your internet connection and retry.",
-        TimeoutException => "The meeting AI connection timed out. Please retry.",
+        TimeoutException or TaskCanceledException { InnerException: TimeoutException } => "The meeting AI connection timed out. Please retry.",
         _ => "Meeting AI request failed. Please retry or check your connection settings."
     };
 

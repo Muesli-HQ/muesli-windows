@@ -1138,6 +1138,24 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         _gate.Dispose();
     }
 
+    public bool RunsOnGpu => _recognizerProvider.Equals("cuda", StringComparison.OrdinalIgnoreCase);
+
+    public async Task UnloadAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var recognizer = _recognizer;
+            _recognizer = null;
+            _warmupCompleted = false;
+            if (recognizer is not null) await Task.Run(recognizer.Dispose);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

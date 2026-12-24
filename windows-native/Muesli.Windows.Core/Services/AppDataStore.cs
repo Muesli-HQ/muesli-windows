@@ -18,6 +18,10 @@ public sealed class AppDataStore
 
     public string? LastWarning { get; private set; }
 
+    internal string HistoryStamp() => string.Join('|', new[] { "windows-dictations.json", "windows-meetings.json", "windows-meeting-folders.json", LibraryMutationJournalFileName }
+        .Select(name => new FileInfo(Path.Combine(_dataDirectory, name)))
+        .Select(file => file.Exists ? $"{file.LastWriteTimeUtc.Ticks}:{file.Length}" : ""));
+
     public IReadOnlyList<PersistedDictation> LoadDictations()
     {
         return ReadJson("windows-dictations.json", new List<PersistedDictation>());
@@ -274,14 +278,6 @@ public sealed record PersistedMeetingFolder(
     string Id,
     string Name,
     string? ParentId = null);
-
-public sealed record DictionaryEntryRecord
-{
-    public string Id { get; init; } = "";
-    public string Phrase { get; init; } = "";
-    public string Replacement { get; init; } = "";
-    public double MatchingThreshold { get; init; } = 0.85;
-}
 
 public sealed record PersistedMeetingTemplate
 {

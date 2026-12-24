@@ -165,7 +165,7 @@ internal static class MeetingChatSchema
         END;
         """;
 
-    private const string BumpVersion = "UPDATE meeting_chat_source_version SET version = version + 1 WHERE id = 1;";
+    internal const string BumpVersion = "UPDATE meeting_chat_source_version SET version = version + 1 WHERE id = 1;";
 
     /// <summary>
     /// macOS: an outer UPSERT's conflict policy can override a trigger's OR IGNORE, so guard with NOT EXISTS.

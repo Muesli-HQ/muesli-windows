@@ -326,6 +326,10 @@ public sealed class MeetingChatClientTests : IDisposable
     {
         Assert.Equal("Configure your meeting AI connection and model in Settings.",
             MeetingChatEngine.FailureMessage(new SummaryProviderException("missing-connection")));
-        Assert.Contains("HTTP 429", MeetingChatEngine.FailureMessage(new SummaryProviderException("http-429")));
+        Assert.Contains("usage limit was reached", MeetingChatEngine.FailureMessage(new SummaryProviderException("http-429")));
+        Assert.Contains("check your API key", MeetingChatEngine.FailureMessage(new SummaryProviderException("http-401")));
+        Assert.Contains("Choose another model", MeetingChatEngine.FailureMessage(new SummaryProviderException("http-404")));
+        Assert.Contains("having trouble", MeetingChatEngine.FailureMessage(new SummaryProviderException("http-503")));
+        Assert.Contains("HTTP 418", MeetingChatEngine.FailureMessage(new SummaryProviderException("http-418")));
     }
 }

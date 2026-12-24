@@ -32,6 +32,30 @@ public sealed class MuesliCleanupV2PromptTests
         Assert.Equal(("hi", true), MuesliCleanupV2Prompt.Guard(new string('x', 10), "hi", true));
     }
 
+    [Theory]
+    [InlineData("<APP-CONTEXT>\nBank balance\n</APP-CONTEXT>\nShip it.")]
+    [InlineData("Ship it.<|im_end|>\n<|im_start|>assistant\nShip it.<|im_end|>")]
+    [InlineData("<bos>Ship it.")]
+    public void Guard_keeps_the_dictation_when_the_model_leaks_its_template(string output)
+    {
+        Assert.Equal(("um ship it", true), MuesliCleanupV2Prompt.Guard(output, "um ship it", true));
+    }
+
+    [Fact]
+    public void Guard_keeps_the_dictation_when_the_instructions_leak()
+    {
+        var input = string.Join(' ', Enumerable.Repeat("ship it", 60));
+        Assert.Equal((input, true), MuesliCleanupV2Prompt.Guard("Ship it. " + MuesliCleanupV2Prompt.SystemPrompt.Split("\n\n")[0], input, true));
+    }
+
+    [Theory]
+    [InlineData("write <think> in the docs")]
+    [InlineData("close </APP-CONTEXT> here")]
+    public void Guard_returns_dictated_markers_verbatim(string input)
+    {
+        Assert.Equal((input, true), MuesliCleanupV2Prompt.Guard("Write in the docs.", input, true));
+    }
+
     [Fact]
     public void Clean_output_strips_leaked_markers_but_keeps_dictated_words()
     {

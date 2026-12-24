@@ -2,6 +2,8 @@ namespace Muesli.Windows.Services;
 
 public enum MeetingChatActivityState { Running, Completed, Failed, Cancelled }
 
+public enum MeetingChatMutation { Renaming, Deleting }
+
 /// <summary>One retrieval operation the harness actually executed. Transient: never saved with the chat.</summary>
 public sealed class MeetingChatActivity(string title, string detail)
 {
@@ -36,7 +38,11 @@ public sealed class MeetingChatCoordinator
     private Guid _composerEditVersion = Guid.NewGuid();
     private Guid _selectionVersion = Guid.NewGuid();
     private Guid? _activeSessionId;
-    private MeetingChatScope _draftScope = MeetingChatScope.All;
+    private MeetingChatScope _draftScope = MeetingChatScope.SavedHistory;
+    private readonly Dictionary<Guid, MeetingChatMutation> _mutations = [];
+
+    public const string EmptyScopeMessage = "Attach a meeting or choose Saved history before sending. Your question is still in the composer.";
+    public const string InvalidDatesMessage = "Choose a valid date range ending today or earlier.";
 
     public MeetingChatCoordinator(MeetingChatStore store, Func<IMeetingTextGenerator> generator, Action<Action>? post = null)
     {
@@ -65,8 +71,13 @@ public sealed class MeetingChatCoordinator
     /// activity turn. Transient display text; never saved.</summary>
     public List<string> ReasoningSummaries { get; private set; } = [];
     public bool ReasoningIsStreaming { get; private set; }
+    public string AnswerPreview { get; private set; } = "";
+    public IReadOnlyDictionary<Guid, MeetingChatMutation> Mutations => _mutations;
     public long SourceMutationVersion { get; private set; }
     public IReadOnlyList<MeetingChatSourceChoice> SourceChoices { get; private set; } = [];
+    public int DictationCount { get; private set; }
+    public bool HasLoadedChoices { get; private set; }
+    public bool HasNothingSaved => HasLoadedChoices && SourceChoices.Count == 0 && DictationCount == 0;
     public bool IsUpdatingChat { get; private set; }
     public bool IsBusy => ActiveRequestId is not null;
 
@@ -99,7 +110,7 @@ public sealed class MeetingChatCoordinator
     {
         try { await Task.Run(_store.InterruptPendingTurns); Reload(); }
         catch { ErrorMessage = "Could not recover meeting chat history."; }
-        try { SourceChoices = await Task.Run(_store.SourceChoices); Notify(); }
+        try { await LoadChoicesAsync(); }
         catch { ErrorMessage = "Could not prepare meeting search. Retry by asking a question."; }
     }
 
@@ -120,7 +131,7 @@ public sealed class MeetingChatCoordinator
         _selectionVersion = Guid.NewGuid();
         SelectedSessionId = null;
         Turns = [];
-        _draftScope = scope ?? MeetingChatScope.All;
+        _draftScope = scope ?? MeetingChatScope.SavedHistory;
         _untitledComposerDraft = "";
         _composerEditVersion = Guid.NewGuid();
         _untitledComposerUndoIdentity = Guid.NewGuid();
@@ -198,6 +209,7 @@ public sealed class MeetingChatCoordinator
 
     public async Task<Guid?> SetScopeAsync(MeetingChatScope scope)
     {
+        if (!MeetingChatScopePresentation.HasValidDates(scope, DateTimeOffset.Now)) { ErrorMessage = InvalidDatesMessage; return null; }
         if (SelectedSessionId is null)
         {
             if (await CreateChatAsync(scope) is not { } created) return null;
@@ -297,9 +309,20 @@ public sealed class MeetingChatCoordinator
 
     public async Task RenameChatAsync(Guid id, string title)
     {
+        title = title.Trim();
+        if (title.Length == 0 || !TryBeginMutation([id], MeetingChatMutation.Renaming)) return;
         CancelTitle(id);
-        try { await Task.Run(() => _store.UpdateSession(id, title, null)); Reload(); }
-        catch (Exception error) { ErrorMessage = error.Message; }
+        try { await Task.Run(() => _store.UpdateSession(id, title, null)); }
+        catch (Exception error) { _errorMessage = error.Message; }
+        finally { _mutations.Remove(id); Reload(); }
+    }
+
+    private bool TryBeginMutation(IReadOnlyCollection<Guid> ids, MeetingChatMutation mutation)
+    {
+        if (ids.Count == 0 || ids.Any(_mutations.ContainsKey)) return false;
+        foreach (var id in ids) _mutations[id] = mutation;
+        Notify();
+        return true;
     }
 
     public async Task SendAsync(string question, bool isDraft = false, int? contextWindowTokens = null)
@@ -311,7 +334,7 @@ public sealed class MeetingChatCoordinator
         if (Scope.Selection.Kind == MeetingChatSelectionKind.Meetings && Scope.Selection.Ids.Count == 0
             && !Turns.Any(turn => turn.State == MeetingChatTurnState.Completed && turn.OriginalAnswer is not null))
         {
-            ErrorMessage = "Attach a meeting or choose All saved meetings before sending. Your question is still in the composer.";
+            ErrorMessage = EmptyScopeMessage;
             return;
         }
         var requestId = Guid.NewGuid();
@@ -394,7 +417,7 @@ public sealed class MeetingChatCoordinator
             && previous.Scope.Selection.Kind == MeetingChatSelectionKind.Meetings && previous.Scope.Selection.Ids.Count == 0
             && !Turns.Any(item => item.Ordinal < previous.Ordinal && item.State == MeetingChatTurnState.Completed && item.OriginalAnswer is not null))
         {
-            ErrorMessage = "This question had no meetings attached. Attach a meeting or choose All saved meetings, then send the question again.";
+            ErrorMessage = "This question had no meetings attached. Attach a meeting or choose Saved history, then send the question again.";
             return;
         }
         var reservation = Guid.NewGuid();
@@ -436,7 +459,7 @@ public sealed class MeetingChatCoordinator
         ActiveTurnId = turn.Id;
         _activeSessionId = turn.SessionId;
         Phase = "Finding meeting context";
-        Activities = []; ReasoningSummaries = []; ReasoningIsStreaming = false;
+        Activities = []; ReasoningSummaries = []; ReasoningIsStreaming = false; AnswerPreview = "";
         ActivityTurnId = turn.Id;
         var cancel = new CancellationTokenSource();
         var progress = new MeetingChatProgress
@@ -445,7 +468,7 @@ public sealed class MeetingChatCoordinator
             Activity = (call, completed) => _post(() =>
             {
                 if (ActiveRequestId != requestId) return;
-                ReasoningIsStreaming = false;
+                ReasoningIsStreaming = false; AnswerPreview = "";
                 if (completed) { if (Activities.Count > 0) Activities[^1].State = MeetingChatActivityState.Completed; }
                 else Activities.Add(new MeetingChatActivity(call.Title, call.Detail));
                 Notify();
@@ -463,11 +486,24 @@ public sealed class MeetingChatCoordinator
                 _post(() =>
                 {
                     if (ActiveRequestId != requestId || cancel.IsCancellationRequested) return;
-                    if (!valid) { ReasoningSummaries = []; Stop(); return; }
+                    if (!valid) { Stop(); return; }
                     while (ReasoningSummaries.Count <= iteration) ReasoningSummaries.Add("");
                     ReasoningIsStreaming = true;
                     ReasoningSummaries[iteration] = summary;
                     Phase = "Preparing answer";
+                    Notify();
+                });
+            },
+            AnswerPreview = async preview =>
+            {
+                if (cancel.IsCancellationRequested) return;
+                var valid = await Task.Run(() => Safe(() => _engine.CanPublishSummary(turn), false));
+                _post(() =>
+                {
+                    if (ActiveRequestId != requestId || cancel.IsCancellationRequested) return;
+                    if (!valid) { Stop(); return; }
+                    ReasoningIsStreaming = false;
+                    AnswerPreview = preview;
                     Notify();
                 });
             },
@@ -502,7 +538,7 @@ public sealed class MeetingChatCoordinator
             finally
             {
                 _tasks.Remove(requestId);
-                if (ActiveRequestId == requestId) { ActiveRequestId = null; ActiveTurnId = null; _activeSessionId = null; Phase = ""; ReasoningIsStreaming = false; }
+                if (ActiveRequestId == requestId) { ActiveRequestId = null; ActiveTurnId = null; _activeSessionId = null; Phase = ""; ReasoningIsStreaming = false; AnswerPreview = ""; }
                 cancel.Dispose();
                 Reload();
             }
@@ -548,7 +584,7 @@ public sealed class MeetingChatCoordinator
 
     public void Stop()
     {
-        ActivityTurnId = null; ReasoningSummaries = [];
+        ActivityTurnId = null; ReasoningSummaries = []; AnswerPreview = "";
         if (ActiveRequestId is not { } id) { Notify(); return; }
         if (_tasks.TryGetValue(id, out var task)) task.Cancel.Cancel();
         if (ActiveTurnId is { } turnId)
@@ -561,19 +597,33 @@ public sealed class MeetingChatCoordinator
         Notify();
     }
 
-    public async Task DeleteChatAsync(Guid id)
+    public Task DeleteChatAsync(Guid id) => DeleteChatsAsync([id]);
+
+    public async Task DeleteChatsAsync(IReadOnlyCollection<Guid> ids)
     {
-        CancelTitle(id);
-        if (ActivityTurnId is { } activity && Safe(() => _store.Turns(id).Any(turn => turn.Id == activity), false)) { ActivityTurnId = null; ReasoningSummaries = []; }
-        if (_activeSessionId == id) Stop();
+        var targets = ids.Distinct().ToList();
+        if (!TryBeginMutation(targets, MeetingChatMutation.Deleting)) return;
+        foreach (var id in targets)
+        {
+            CancelTitle(id);
+            if (ActivityTurnId is { } activity && Safe(() => _store.Turns(id).Any(turn => turn.Id == activity), false)) { ActivityTurnId = null; ReasoningSummaries = []; }
+            if (_activeSessionId == id) Stop();
+        }
         try
         {
-            await Task.Run(() => _store.DeleteSession(id));
-            _composerDrafts.Remove(id);
-            _composerUndoIdentities.Remove(id);
+            await Task.Run(() => _store.DeleteSessions(targets));
+            foreach (var id in targets)
+            {
+                _composerDrafts.Remove(id);
+                _composerUndoIdentities.Remove(id);
+            }
+        }
+        catch (Exception error) { _errorMessage = error.Message; }
+        finally
+        {
+            foreach (var id in targets) _mutations.Remove(id);
             Reload();
         }
-        catch (Exception error) { ErrorMessage = error.Message; }
     }
 
     public async Task SaveDraftAsync(Guid turnId, string text)
@@ -584,8 +634,22 @@ public sealed class MeetingChatCoordinator
 
     public async Task RefreshChoicesAsync()
     {
-        try { SourceChoices = await Task.Run(_store.SourceChoices); Notify(); }
+        try { await LoadChoicesAsync(); }
         catch (Exception error) { ErrorMessage = error.Message; }
+    }
+
+    private async Task LoadChoicesAsync()
+    {
+        (SourceChoices, DictationCount) = await Task.Run(() => (_store.SourceChoices(), _store.EligibleDictationCount(MeetingChatScope.SavedHistory)));
+        HasLoadedChoices = true;
+        Notify();
+    }
+
+    public async Task<MeetingChatSourceSnapshot?> SourceAsync(MeetingChatCitation citation)
+    {
+        if (!citation.IsDictation) return await SourceAsync(citation.MeetingId);
+        try { return await Task.Run(() => _store.Dictation(citation.MeetingId)); }
+        catch { return null; }
     }
 
     public async Task<MeetingChatSourceSnapshot?> SourceAsync(string meetingId)

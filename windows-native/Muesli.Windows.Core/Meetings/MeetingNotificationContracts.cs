@@ -12,7 +12,15 @@ public enum MeetingNotificationKind
     ScheduledUpcoming,
     SignalLost,
     /// <summary>macOS "Add correction?": a dictionary suggestion with Add and Ignore.</summary>
-    DictionarySuggestion
+    DictionarySuggestion,
+    MeetingCompleted,
+    SummaryFailed
+}
+
+public enum MeetingNotificationTone
+{
+    Standard,
+    Error
 }
 
 /// <summary>The three configurable scheduled-meeting actions, mirroring the macOS default action.</summary>
@@ -47,6 +55,9 @@ public static class MeetingJoinDefaultActions
             _ => MeetingJoinDefaultAction.TranscribeOnly
         };
 
+    public static string AlternativesTooltip(this MeetingJoinDefaultAction action, bool hasJoinAndRecord, bool hasJoinOnly) =>
+        string.Join(" · ", action.AvailableAlternatives(hasJoinAndRecord, hasJoinOnly).Select(Label));
+
     /// <summary>The other actions offered by the chevron menu, in menu order.</summary>
     public static IReadOnlyList<MeetingJoinDefaultAction> AvailableAlternatives(
         this MeetingJoinDefaultAction action, bool hasJoinAndRecord, bool hasJoinOnly)
@@ -80,7 +91,8 @@ public enum MeetingNotificationAction
     Dismiss,
     StopTranscribing,
     Accept,
-    Ignore
+    Ignore,
+    ViewNotes
 }
 
 /// <summary>
@@ -99,7 +111,8 @@ public enum MeetingNotificationOutcome
     SuppressedDuplicate,
     SuppressedBusy,
     SuppressedDisabled,
-    MeetingSignalLost
+    MeetingSignalLost,
+    MeetingCompleted
 }
 
 /// <summary>Everything the notification window needs to render one prompt.</summary>
@@ -124,8 +137,20 @@ public sealed record MeetingNotificationRequest(
     {
         MeetingNotificationKind.SignalLost => MeetingNotificationAction.StopTranscribing,
         MeetingNotificationKind.DictionarySuggestion => MeetingNotificationAction.Accept,
+        MeetingNotificationKind.MeetingCompleted or MeetingNotificationKind.SummaryFailed => MeetingNotificationAction.ViewNotes,
         _ => MeetingNotificationAction.StartTranscribing
     };
+
+    public bool IsCompletion => Kind is MeetingNotificationKind.MeetingCompleted or MeetingNotificationKind.SummaryFailed;
+
+    public MeetingNotificationTone Tone =>
+        Kind == MeetingNotificationKind.SummaryFailed ? MeetingNotificationTone.Error : MeetingNotificationTone.Standard;
+
+    public bool OpensFromBody => Kind == MeetingNotificationKind.SummaryFailed;
+
+    public string AccessibleAnnouncement => Kind == MeetingNotificationKind.DictionarySuggestion
+        ? $"{Title} {Subtitle}"
+        : $"{Title}. {Subtitle}";
 
     public bool HasSecondaryAction => !string.IsNullOrWhiteSpace(SecondaryActionLabel);
 
@@ -150,6 +175,8 @@ public sealed record MeetingNotificationCallbacks(
 
 public static class MeetingNotificationPolicy
 {
+    public const string ErrorTintHex = "#F0544F";
+
     /// <summary>Default auto-dismiss for an active detected meeting, in seconds.</summary>
     public const double ActiveAutoDismissSeconds = 15;
 

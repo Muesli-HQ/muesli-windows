@@ -59,6 +59,8 @@ public enum MeetingRecordingStartOrigin
 
 public sealed class MeetingAutoStopTracker
 {
+    public static readonly TimeSpan TranscriptQuietPeriod = TimeSpan.FromSeconds(45);
+
     private readonly MeetingRecordingStartOrigin _origin;
     private readonly string? _sourceKey;
     private readonly TimeSpan _gracePeriod;
@@ -84,7 +86,21 @@ public sealed class MeetingAutoStopTracker
 
     public bool IsArmed => _origin == MeetingRecordingStartOrigin.DetectedMeeting && _sourceKey is not null;
 
-    public void NoteTranscriptActivity(DateTimeOffset now) => _lastTranscriptActivity = now;
+    public bool PromptsAfterSilence => _origin == MeetingRecordingStartOrigin.Manual;
+
+    public void NoteTranscriptActivity(DateTimeOffset now)
+    {
+        _lastTranscriptActivity = now;
+        if (PromptsAfterSilence)
+        {
+            _warningSuppressed = false;
+        }
+    }
+
+    public bool ObserveSilence(DateTimeOffset now) =>
+        PromptsAfterSilence && !_dismissed && !_warningSuppressed &&
+        _lastTranscriptActivity is { } last && now - last >= TranscriptQuietPeriod;
+
     public void SuppressWarning() => _warningSuppressed = true;
     public void DismissWarning() => _dismissed = true;
 
@@ -95,7 +111,7 @@ public sealed class MeetingAutoStopTracker
             return false;
         }
 
-        if (string.Equals(visibleSourceKey, _sourceKey, StringComparison.OrdinalIgnoreCase))
+        if (MeetingSourceKey.IsSameMeeting(visibleSourceKey, _sourceKey))
         {
             _observedDuringRecording = true;
             _missingSince = null;
@@ -114,7 +130,7 @@ public sealed class MeetingAutoStopTracker
         // Losing the source is a warning, never authorization to stop capture. Match macOS's
         // 45-second speech quiet period and dismissal for the rest of this recording.
         return !_dismissed && !_warningSuppressed &&
-               (_lastTranscriptActivity is null || now - _lastTranscriptActivity >= TimeSpan.FromSeconds(45)) &&
+               (_lastTranscriptActivity is null || now - _lastTranscriptActivity >= TranscriptQuietPeriod) &&
                _missingObservations >= _minimumMissingObservations &&
                now - _missingSince >= _gracePeriod;
     }

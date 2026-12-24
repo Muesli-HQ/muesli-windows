@@ -23,19 +23,64 @@ public sealed class MeetingPresenceSignals : IDisposable
     private const string WebcamConsentStore =
         @"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam";
 
+    private static readonly TimeSpan ReadingLifetime = TimeSpan.FromSeconds(1);
+
     private readonly int _ownProcessId = Environment.ProcessId;
+    private readonly Dictionary<DataFlow, (long ReadAt, List<int>? ProcessIds)> _readings = [];
+    private (long ReadAt, MeetingAppProcesses Processes)? _processes;
     private MMDeviceEnumerator? _enumerator;
     private bool _disposed;
 
     /// <summary>True when a process other than Muesli is actively capturing audio input.</summary>
     public bool IsMicrophoneInUseByAnotherProcess() => ActiveInputProcessIds().Count > 0;
 
+    public MeetingCallActivity CallActivityOf(string appName)
+    {
+        if (ReadActiveAudioProcessIds(DataFlow.Capture) is not { } capturing ||
+            ReadActiveAudioProcessIds(DataFlow.Render) is not { } playing ||
+            Processes() is not { IsEmpty: false } processes)
+        {
+            return MeetingCallActivity.Unknown;
+        }
+        return ClassifyCall(capturing, playing, processId => processes.BelongsTo(processId, appName));
+    }
+
+    public static MeetingCallActivity ClassifyCall(
+        IEnumerable<int> capturingProcessIds, IEnumerable<int> playingProcessIds, Func<int, bool> belongsToApp) =>
+        capturingProcessIds.Any(belongsToApp) ? MeetingCallActivity.Active
+        : playingProcessIds.Any(belongsToApp) ? MeetingCallActivity.Listening
+        : MeetingCallActivity.Idle;
+
     private List<int> ActiveInputProcessIds() => ActiveAudioProcessIds(DataFlow.Capture);
 
-    private List<int> ActiveAudioProcessIds(DataFlow flow)
+    private List<int> ActiveAudioProcessIds(DataFlow flow) => ReadActiveAudioProcessIds(flow) ?? [];
+
+    private List<int>? ReadActiveAudioProcessIds(DataFlow flow)
+    {
+        if (_readings.TryGetValue(flow, out var reading) && Stopwatch.GetElapsedTime(reading.ReadAt) < ReadingLifetime)
+        {
+            return reading.ProcessIds;
+        }
+        var processIds = EnumerateActiveAudioProcessIds(flow);
+        _readings[flow] = (Stopwatch.GetTimestamp(), processIds);
+        return processIds;
+    }
+
+    private MeetingAppProcesses Processes()
+    {
+        if (_processes is { } known && Stopwatch.GetElapsedTime(known.ReadAt) < ReadingLifetime)
+        {
+            return known.Processes;
+        }
+        var processes = MeetingAppProcesses.Snapshot();
+        _processes = (Stopwatch.GetTimestamp(), processes);
+        return processes;
+    }
+
+    private List<int>? EnumerateActiveAudioProcessIds(DataFlow flow)
     {
         var active = new List<int>();
-        if (_disposed) return active;
+        if (_disposed) return null;
         try
         {
             _enumerator ??= new MMDeviceEnumerator();
@@ -60,6 +105,7 @@ public sealed class MeetingPresenceSignals : IDisposable
         {
             // Endpoint enumeration fails on locked-down or driver-restricted machines; the signal is
             // advisory, so an unreadable state is reported as "not observed" rather than assumed.
+            return null;
         }
         return active;
     }
@@ -100,17 +146,11 @@ public sealed class MeetingPresenceSignals : IDisposable
     public static bool HasSameProcessDuplex(IEnumerable<int> inputProcessIds, IEnumerable<int> renderProcessIds, Func<int, bool> belongsToApp) =>
         inputProcessIds.Intersect(renderProcessIds).Any(belongsToApp);
 
-    private static bool RefersToSameApp(int inputProcessId, int candidateProcessId)
+    private bool RefersToSameApp(int inputProcessId, int candidateProcessId)
     {
         if (inputProcessId == candidateProcessId) return true;
-        try
-        {
-            using var input = Process.GetProcessById(inputProcessId);
-            using var candidate = Process.GetProcessById(candidateProcessId);
-            // Browser and Teams renderer processes use the same executable as their UI process.
-            return string.Equals(input.ProcessName, candidate.ProcessName, StringComparison.OrdinalIgnoreCase);
-        }
-        catch { return false; }
+        var processes = Processes();
+        return processes.BelongsTo(inputProcessId, processes.NameOf(candidateProcessId));
     }
 
     private static bool HasOpenCameraHandle(RegistryKey key, int depth)

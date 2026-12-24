@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Muesli.Windows.Core.Insights;
 
 public sealed record InsightWordCount(string Word, int Count);
@@ -37,49 +39,42 @@ public sealed record InsightsSnapshot(
     IReadOnlyList<InsightWordCount> DictationWords,
     IReadOnlyList<InsightWordCount> MeetingWords);
 
-public static class InsightsWordAnalyzer
+public static partial class InsightsWordAnalyzer
 {
-    private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "a", "about", "actually", "all", "also", "an", "and", "are", "as", "at", "be", "been", "but", "by",
-        "can", "could", "did", "do", "does", "even", "for", "from", "get", "go", "got", "had", "has", "have",
-        "he", "her", "here", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "just", "like",
-        "me", "more", "my", "no", "not", "of", "okay", "on", "one", "or", "our", "really", "right", "she",
-        "so", "some", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this", "to",
-        "too", "up", "us", "very", "was", "we", "well", "were", "what", "when", "where", "which", "who", "why",
-        "will", "with", "would", "yeah", "yes", "you", "your"
-    };
+    public const int WordCloudSize = 32;
+    private const int LanguageSampleSize = 400;
 
-    public static IReadOnlyList<InsightWordCount> TopWords(IEnumerable<string> texts, int take = 8) =>
-        Rank(Accumulate(texts), take);
+    private static readonly IReadOnlyList<HashSet<string>> StopWords = new[]
+    {
+        "a about actually all also an and are as at basically be been but by can could did do does even for from get go gonna got had has have he her here hers him his hmm how i if in into is it its just kind let like literally me more my no not of okay on one or other our ours really right she should so some sort still than that the their them then there these they this to too uh um up us very wanna want was we well were what when where which who why will with would yeah yes you your yours i'm i've i'll i'd it's that's there's we're we've we'll you're you've they're don't doesn't didn't can't couldn't isn't wasn't aren't won't wouldn't shouldn't",
+        "a al algo como con de del el ella en es esta este la las lo los más no o para pero por que se sin su sus un una y ya",
+        "à au aux avec ce ces dans de des du elle en est et il je la le les mais ne nous on ou pas pour que qui se sur tu un une vous",
+        "aber als am an auch auf aus bei das der die ein eine er es für hat ich im in ist mit nicht oder sie sind und von war was wir zu",
+        "a al che con da del della di e è gli ha i il in la le lo ma non o per più se sono su un una",
+        "a as com como da das de do dos e é em essa este eu foi mais mas na não no o os ou para por que se um uma",
+        "और का की के को है हैं था थी में से पर यह वह एक नहीं भी तो"
+    }.Select(words => words.Split(' ').ToHashSet(StringComparer.OrdinalIgnoreCase)).ToList();
+
+    public static IReadOnlyList<InsightWordCount> TopWords(IEnumerable<string> texts, int take = WordCloudSize)
+    {
+        return texts.AsParallel()
+            .Aggregate(
+                () => new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
+                Accumulate,
+                Combine,
+                counts => counts)
+            .OrderByDescending(pair => pair.Value)
+            .ThenBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Take(take)
+            .Select(pair => new InsightWordCount(pair.Key.ToLowerInvariant(), pair.Value))
+            .ToList();
+    }
 
     public static InsightsSnapshot Build(
         IEnumerable<(DateTime Timestamp, string Text, int DurationMs)> dictations,
         IEnumerable<(DateTime CreatedAt, string Transcript)> meetings,
         InsightsRange range,
-        DateTime now)
-    {
-        var dictationList = dictations.ToList();
-        var meetingList = meetings.ToList();
-        var start = StartDate(range, now.Date);
-        var selectedDictations = dictationList.Where(item => start is null || item.Timestamp.Date >= start).ToList();
-        var selectedMeetings = meetingList.Where(item => start is null || item.CreatedAt.Date >= start).ToList();
-
-        return new InsightsSnapshot(
-            range,
-            now,
-            Totals(dictationList, meetingList),
-            Totals(selectedDictations, selectedMeetings),
-            DailyActivity(selectedDictations, selectedMeetings, start, now.Date),
-            LibraryMetrics.CurrentStreakDays(dictationList.Select(item => item.Timestamp.Date), now.Date),
-            LibraryMetrics.LongestStreakDays(dictationList.Select(item => item.Timestamp.Date)),
-            selectedDictations.Select(item => item.Timestamp.Date)
-                .Concat(selectedMeetings.Select(item => item.CreatedAt.Date))
-                .Distinct()
-                .Count(),
-            Rank(Accumulate(selectedDictations.Select(item => item.Text)), 24),
-            Rank(Accumulate(selectedMeetings.Select(item => CleanMeetingTranscript(item.Transcript))), 24));
-    }
+        DateTime now) => new InsightsLibrary(dictations, meetings).Snapshot(range, now);
 
     /// <summary>
     /// Dictation sessions and words in the range grouped by <c>Key</c> (a model or an app), most
@@ -128,104 +123,51 @@ public static class InsightsWordAnalyzer
         _ => null
     };
 
-    private static InsightsTotals Totals(
-        IReadOnlyList<(DateTime Timestamp, string Text, int DurationMs)> dictations,
-        IReadOnlyList<(DateTime CreatedAt, string Transcript)> meetings)
+    public static string CleanMeetingTranscript(string? transcript)
     {
-        var dictationWords = dictations.Sum(item => CountWords(item.Text));
-        var meetingWords = meetings.Sum(item => CountWords(CleanMeetingTranscript(item.Transcript)));
-        // P2-01: the pace figure comes from LibraryMetrics so Insights, Timeline and Dictations
-        // report the same number for the same rows. Insights still scopes its inputs to the
-        // selected range; the arithmetic is no longer re-derived here.
-        var durationMs = dictations.Sum(item => (long)Math.Max(0, item.DurationMs));
-        return new InsightsTotals(
-            dictationWords,
-            dictations.Count,
-            meetingWords,
-            meetings.Count,
-            LibraryMetrics.AverageWordsPerMinute(dictationWords, durationMs));
+        var text = TimestampedSpeaker().Replace(transcript ?? "", "");
+        text = SpeakerLabel().Replace(text, "");
+        return SoundLabel().Replace(text, " ");
     }
 
-    private static IReadOnlyList<InsightsDailyActivity> DailyActivity(
-        IReadOnlyList<(DateTime Timestamp, string Text, int DurationMs)> dictations,
-        IReadOnlyList<(DateTime CreatedAt, string Transcript)> meetings,
-        DateTime? start,
-        DateTime today)
+    private static Dictionary<string, int> Accumulate(Dictionary<string, int> counts, string? text)
     {
-        var wordsByDay = new Dictionary<DateTime, int>();
-        var meetingsByDay = new Dictionary<DateTime, int>();
-        foreach (var item in dictations)
+        if (string.IsNullOrEmpty(text)) return counts;
+        var words = new List<string>();
+        foreach (var match in Word().EnumerateMatches(text))
         {
-            var day = item.Timestamp.Date;
-            wordsByDay[day] = wordsByDay.GetValueOrDefault(day) + CountWords(item.Text);
+            words.Add(text.Substring(match.Index, match.Length).Replace('\u2019', '\''));
         }
 
-        foreach (var item in meetings)
+        var sample = words.Take(LanguageSampleSize).ToList();
+        var ignored = StopWords.MaxBy(stopWords => sample.Count(stopWords.Contains))!;
+        foreach (var word in words.Where(word => word.Length > 1 && !word.Any(char.IsDigit) && !ignored.Contains(word)))
         {
-            var day = item.CreatedAt.Date;
-            meetingsByDay[day] = meetingsByDay.GetValueOrDefault(day) + 1;
-            wordsByDay[day] = wordsByDay.GetValueOrDefault(day) + CountWords(CleanMeetingTranscript(item.Transcript));
-        }
-
-        var from = start ?? today.AddYears(-1);
-        if (from < today.AddDays(-365))
-        {
-            from = today.AddDays(-365);
-        }
-
-        var peak = Math.Max(1, wordsByDay.Values.DefaultIfEmpty(0).Max());
-        var days = new List<InsightsDailyActivity>();
-        for (var cursor = from; cursor <= today; cursor = cursor.AddDays(1))
-        {
-            var words = wordsByDay.GetValueOrDefault(cursor);
-            days.Add(new InsightsDailyActivity(
-                cursor,
-                words,
-                meetingsByDay.GetValueOrDefault(cursor),
-                words <= 0 ? 0.12 : 0.35 + (0.65 * words / peak)));
-        }
-
-        return days;
-    }
-
-    private static Dictionary<string, int> Accumulate(IEnumerable<string> texts)
-    {
-        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var text in texts)
-        {
-            foreach (var token in (text ?? "").Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-            {
-                var word = token.Trim('"', '\'', '.', ',', ';', ':', '!', '?', '(', ')', '[', ']');
-                if (word.Length < 3 || StopWords.Contains(word) || word.All(char.IsDigit) || !word.Any(char.IsLetter))
-                {
-                    continue;
-                }
-
-                counts[word] = counts.GetValueOrDefault(word) + 1;
-            }
+            counts[word] = counts.GetValueOrDefault(word) + 1;
         }
 
         return counts;
     }
 
-    private static IReadOnlyList<InsightWordCount> Rank(Dictionary<string, int> counts, int take) =>
-        counts
-            .OrderByDescending(pair => pair.Value)
-            .ThenBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-            .Take(take)
-            .Select(pair => new InsightWordCount(pair.Key, pair.Value))
-            .ToList();
-
-    public static string CleanMeetingTranscript(string transcript)
+    private static Dictionary<string, int> Combine(Dictionary<string, int> total, Dictionary<string, int> part)
     {
-        var lines = (transcript ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(' ', lines.Select(line =>
-        {
-            var trimmed = line.Trim();
-            var colon = trimmed.IndexOf(':');
-            return colon > 0 && colon < 28 ? trimmed[(colon + 1)..].Trim() : trimmed;
-        }));
+        foreach (var (word, count) in part) total[word] = total.GetValueOrDefault(word) + count;
+        return total;
     }
 
     private static int CountWords(string text) => LibraryMetrics.CountWords(text);
+
+    [GeneratedRegex(@"[\p{L}\p{M}\p{N}]+(?:['\u2019][\p{L}\p{M}]+)*")]
+    private static partial Regex Word();
+
+    [GeneratedRegex(@"^[^\S\r\n]*\[[0-9]{2}:[0-9]{2}(?::[0-9]{2})?\]\s+[^:\r\n]+:\s*", RegexOptions.Multiline)]
+    private static partial Regex TimestampedSpeaker();
+
+    [GeneratedRegex(
+        @"^[^\S\r\n]*(?:\[[^\]\r\n]+\]\s*)?(?:speaker\s*[0-9]+|local\s+speaker(?:\s+[0-9]+)?|multiple\s+speakers|unknown\s+speaker|you|others)\s*:\s*",
+        RegexOptions.Multiline | RegexOptions.IgnoreCase)]
+    private static partial Regex SpeakerLabel();
+
+    [GeneratedRegex(@"\[(?:blank_audio|music playing|audience laughing|applause|laughter|inaudible|silence)[^\]]*\]", RegexOptions.IgnoreCase)]
+    private static partial Regex SoundLabel();
 }

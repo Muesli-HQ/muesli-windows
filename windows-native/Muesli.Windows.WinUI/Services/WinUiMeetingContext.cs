@@ -24,6 +24,8 @@ public sealed class WinUiMeetingContext : IDisposable
     private int _operationBusy;
     private int _startingOperation;
     private int _disposed;
+    private MeetingAutoStopObserver? _callObserver;
+    private MeetingPresenceSignals? _callSignals;
 
     public WinUiMeetingContext(WinUiLibraryContext library, WinUiSettingsContext? settings = null, IUiDispatcher? dispatcher = null)
     {
@@ -42,6 +44,13 @@ public sealed class WinUiMeetingContext : IDisposable
             RaiseChanged();
         };
         _coordinator.ProcessingStageChanged += (_, _) => RaiseChanged();
+        _coordinator.HealthChanged += (_, _) =>
+        {
+            var status = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
+            if (status == CaptureStatus) return;
+            CaptureStatus = status;
+            RaiseChanged();
+        };
         _coordinator.LiveTranscriptChanged += (_, snapshot) =>
         {
             LatestLiveSnapshot = snapshot;
@@ -77,6 +86,8 @@ public sealed class WinUiMeetingContext : IDisposable
     public MeetingSessionState State => _coordinator.State;
 
     public bool IsRecording => _coordinator.IsRecording;
+
+    public bool HasObservedCall => _callObserver?.HasObservedCall == true;
 
     public bool IsBusy => _coordinator.IsBusy || Volatile.Read(ref _operationBusy) != 0;
 
@@ -315,6 +326,7 @@ public sealed class WinUiMeetingContext : IDisposable
     private async Task StartCoreAsync(int? processId, CancellationToken cancellationToken, PersistedMeeting? resumedMeeting = null)
     {
         ThrowIfDisposed();
+        StopWatchingCall();
         _suspendedForPower = false;
         CaptureSessionId = Guid.NewGuid();
         LiveTranscript = "";
@@ -345,8 +357,61 @@ public sealed class WinUiMeetingContext : IDisposable
             resumedMeeting: resumedMeeting);
         ActiveMeetingId = resumedMeeting?.Id ?? start.MeetingId;
         if (resumedMeeting is not null) ManualNotes = resumedMeeting.ManualNotes;
+        WatchCall(processId, ActiveMeetingId);
         CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
         RaiseChanged();
+    }
+
+    private void WatchCall(int? processId, string meetingId)
+    {
+        if (processId is not { } id || MeetingAppProcesses.Snapshot().NameOf(id) is not { } appName) return;
+        var signals = new MeetingPresenceSignals();
+        _callSignals = signals;
+        _callObserver = new MeetingAutoStopObserver(
+            () => signals.CallActivityOf(appName),
+            ReadConnectivity,
+            () => IsRecording && !IsBusy && ActiveMeetingId == meetingId && _settingsContext.Load().MeetingAutoStopEnabled,
+            () => StopBecauseCallEnded(meetingId));
+        _callObserver.Start();
+    }
+
+    private void StopWatchingCall()
+    {
+        _callObserver?.Dispose();
+        _callObserver = null;
+        _callSignals?.Dispose();
+        _callSignals = null;
+    }
+
+    private bool StopBecauseCallEnded(string meetingId)
+    {
+        if (!IsRecording || IsBusy || ActiveMeetingId != meetingId) return false;
+        _log.Info("The followed call ended; stopping the recording.");
+        if (_dispatcher is not null) return _dispatcher.TryEnqueue(() => _ = StopAfterCallAsync(meetingId));
+        _ = StopAfterCallAsync(meetingId);
+        return true;
+    }
+
+    private async Task StopAfterCallAsync(string meetingId)
+    {
+        if (!IsRecording || IsBusy || ActiveMeetingId != meetingId) return;
+        try { await StopAndSaveAsync(); }
+        catch (Exception exception) { _log.Error("The recording could not be saved after its call ended; captured audio remains recoverable.", exception); }
+    }
+
+    private static MeetingConnectivity ReadConnectivity()
+    {
+        try
+        {
+            return global::Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile()?.GetNetworkConnectivityLevel()
+                == global::Windows.Networking.Connectivity.NetworkConnectivityLevel.InternetAccess
+                ? MeetingConnectivity.Online
+                : MeetingConnectivity.Offline;
+        }
+        catch
+        {
+            return MeetingConnectivity.Unknown;
+        }
     }
 
     public Task<PersistedMeeting> StopAndSaveAsync(CancellationToken cancellationToken = default) =>
@@ -376,9 +441,10 @@ public sealed class WinUiMeetingContext : IDisposable
             throw;
         }
         FinalizationFailed = false;
-        var persisted = Persist(result);
+        var persisted = PersistOrKeepRecoverable(result, "meeting_stop_save");
         var unchangedSpeech = IsResumingFinishedMeeting && string.IsNullOrWhiteSpace(result.Transcript);
         _coordinator.AcknowledgePersisted(result.MeetingId);
+        StopWatchingCall();
         ActiveMeetingId = null;
         IsSourceMissing = false;
         var meeting = unchangedSpeech ? persisted : await FinalizeMeetingAsync(persisted, cancellationToken, template);
@@ -419,6 +485,7 @@ public sealed class WinUiMeetingContext : IDisposable
         var resumed = IsResumingFinishedMeeting;
         if (ScreenRecordingFinishing is { } finishScreen) await finishScreen(true);
         await _coordinator.CancelAsync();
+        StopWatchingCall();
         FinalizationFailed = false;
         if (ActiveMeetingId is { } id)
         {
@@ -494,7 +561,7 @@ public sealed class WinUiMeetingContext : IDisposable
     {
         ThrowIfDisposed();
         var result = await _coordinator.FinalizeRecoverableAsync(recovery, cancellationToken);
-        var persisted = Persist(result);
+        var persisted = PersistOrKeepRecoverable(result, "meeting_recovery_save");
         var unchangedSpeech = IsResumingFinishedMeeting && string.IsNullOrWhiteSpace(result.Transcript);
         _coordinator.AcknowledgePersisted(result.MeetingId);
         var meeting = unchangedSpeech ? persisted : await FinalizeMeetingAsync(persisted, cancellationToken);
@@ -588,9 +655,25 @@ public sealed class WinUiMeetingContext : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        StopWatchingCall();
         _coordinator.Dispose();
         _transcription.Dispose();
         _cleanup.Dispose();
+    }
+
+    private PersistedMeeting PersistOrKeepRecoverable(RecordedMeetingResult result, string operation)
+    {
+        try { return Persist(result); }
+        catch (Exception exception)
+        {
+            _log.Error("The finished meeting could not be saved; its audio is kept for another try.", exception);
+            _coordinator.KeepUnpersisted(result.MeetingId, exception);
+            _recoverable = null;
+            FinalizationFailed = true;
+            RaiseChanged();
+            DiagnosticIncidentPrompts.Record(DiagnosticIncident.MeetingProcessingFailed, operation, _settings.FinalMeetingModelId, exception);
+            throw;
+        }
     }
 
     private PersistedMeeting Persist(RecordedMeetingResult result)
@@ -663,9 +746,11 @@ public sealed class WinUiMeetingContext : IDisposable
         var transcript = await _pipeline.PrepareImportedTranscriptAsync(
             meeting.Transcript,
             _settings.EnableLocalCleanup && _settings.CleanupSource == "local",
-            _library.LoadDictionary(),
+            [],
             cancellationToken,
             removeFillerWords: _settings.RemoveFillerWords);
+        if (_settings.UseVocabularyInMeetings)
+            transcript = MeetingVocabularyMatcher.ApplyToTranscript(transcript, _library.LoadDictionary());
         meeting = meeting with { Transcript = transcript, WordCount = CountWords(transcript) };
         SaveMeeting(meeting);
         var summarySettings = _settings with { MeetingSummaryTemplate = templateName };

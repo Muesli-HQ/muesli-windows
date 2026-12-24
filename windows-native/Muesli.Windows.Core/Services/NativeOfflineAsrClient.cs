@@ -81,12 +81,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         await _recognizerGate.WaitAsync(cancellationToken);
         try
         {
-            _recognizer?.Dispose();
-            _recognizer = null;
-            _bodhan?.Dispose();
-            _bodhan = null;
-            _nano?.Dispose();
-            _nano = null;
+            DropRecognizer();
             await DownloadGate.WaitAsync(cancellationToken);
             FileStream? processLock = null;
             try
@@ -1100,13 +1095,32 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         }
 
         _disposed = true;
-        _recognizer?.Dispose();
-        _recognizer = null;
-        _bodhan?.Dispose();
-        _bodhan = null;
-        _nano?.Dispose();
-        _nano = null;
+        DropRecognizer();
         _recognizerGate.Dispose();
+    }
+
+    public bool RunsOnGpu => _provider.Equals("cuda", StringComparison.OrdinalIgnoreCase);
+
+    public async Task UnloadAsync()
+    {
+        await _recognizerGate.WaitAsync();
+        try
+        {
+            await Task.Run(DropRecognizer);
+        }
+        finally
+        {
+            _recognizerGate.Release();
+        }
+    }
+
+    private void DropRecognizer()
+    {
+        var (recognizer, bodhan, nano) = (_recognizer, _bodhan, _nano);
+        (_recognizer, _bodhan, _nano) = (null, null, null);
+        recognizer?.Dispose();
+        bodhan?.Dispose();
+        nano?.Dispose();
     }
 
     private sealed record ModelVerificationStamp(string ArchiveSha256, List<ModelVerificationFile> Files);

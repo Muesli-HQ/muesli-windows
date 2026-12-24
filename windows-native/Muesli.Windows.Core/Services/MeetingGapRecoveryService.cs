@@ -3,6 +3,14 @@ using System.IO;
 
 namespace Muesli.Windows.Services;
 
+internal sealed record MeetingTrackTimelines(
+    IReadOnlyList<MeetingTrackPart> Microphone,
+    IReadOnlyList<MeetingTrackPart> System)
+{
+    public IReadOnlyList<MeetingTrackPart> For(LiveTranscriptChannel channel) =>
+        channel == LiveTranscriptChannel.Microphone ? Microphone : System;
+}
+
 internal static class MeetingGapRecoveryService
 {
     /// <summary>Live sample indices are produced by <see cref="StreamingPcmNormalizer"/> at this rate.</summary>
@@ -12,23 +20,26 @@ internal static class MeetingGapRecoveryService
         MeetingLiveTranscriptionResult live,
         MeetingAudioPaths tracks,
         NativeTranscriptionClient recoveryClient,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        MeetingTrackTimelines? timelines = null) =>
         BuildUnifiedOwnerResultsAsync(
             live,
             tracks,
             recoveryClient.ModelId,
             (title, path) => recoveryClient.TranscribeFileAsync(title, path),
-            cancellationToken);
+            cancellationToken,
+            timelines);
 
     internal static async Task<(TranscriptionResult Microphone, TranscriptionResult System)> BuildUnifiedOwnerResultsAsync(
         MeetingLiveTranscriptionResult live,
         MeetingAudioPaths tracks,
         string recoveryModelId,
         Func<string, string, Task<TranscriptionResult>> transcribe,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MeetingTrackTimelines? timelines = null)
     {
-        var mic = await BuildChannelAsync(LiveTranscriptChannel.Microphone, tracks.MicrophonePath, live, recoveryModelId, transcribe, cancellationToken).ConfigureAwait(false);
-        var system = await BuildChannelAsync(LiveTranscriptChannel.System, tracks.SystemPath, live, recoveryModelId, transcribe, cancellationToken).ConfigureAwait(false);
+        var mic = await BuildChannelAsync(LiveTranscriptChannel.Microphone, tracks.MicrophonePath, live, recoveryModelId, transcribe, cancellationToken, timelines).ConfigureAwait(false);
+        var system = await BuildChannelAsync(LiveTranscriptChannel.System, tracks.SystemPath, live, recoveryModelId, transcribe, cancellationToken, timelines).ConfigureAwait(false);
         return (mic, system);
     }
 
@@ -38,8 +49,10 @@ internal static class MeetingGapRecoveryService
         MeetingLiveTranscriptionResult live,
         string recoveryModelId,
         Func<string, string, Task<TranscriptionResult>> transcribe,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MeetingTrackTimelines? timelines)
     {
+        var timeline = live.OnMeetingClock ? timelines?.For(channel) : null;
         var segments = live.Committed
             .Where(segment => segment.Channel == channel)
             .Select(segment => new TranscriptSegment(
@@ -54,7 +67,8 @@ internal static class MeetingGapRecoveryService
             foreach (var gap in live.Gaps.Where(gap => gap.Channel == channel))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var clip = CreateClip(audioPath, gap);
+                if (ToTrackGap(gap, timeline) is not { } trackGap) continue;
+                using var clip = CreateClip(audioPath, trackGap);
                 if (clip.Path is null) continue;
                 var recovered = await transcribe("Meeting gap recovery", clip.Path).ConfigureAwait(false);
                 foreach (var segment in recovered.Segments ?? [])
@@ -63,8 +77,8 @@ internal static class MeetingGapRecoveryService
                     {
                         Id = $"gap_{channel}_{segments.Count + 1}_{segment.Id}",
                         Speaker = channel == LiveTranscriptChannel.Microphone ? "You" : "System audio",
-                        StartMs = segment.StartMs + clip.StartMs,
-                        EndMs = segment.EndMs + clip.StartMs
+                        StartMs = ToMeetingMs(segment.StartMs + clip.StartMs, timeline),
+                        EndMs = ToMeetingMs(segment.EndMs + clip.StartMs, timeline)
                     };
                     if (!segments.Any(existing => Overlaps(existing, shifted) && MeetingLiveTranscriptionSession.SameText(existing.Text, shifted.Text)))
                         segments.Add(shifted);
@@ -78,6 +92,20 @@ internal static class MeetingGapRecoveryService
             segments.Count == 0 ? 0 : segments.Max(segment => segment.EndMs),
             segments);
     }
+
+    private static LiveTranscriptGap? ToTrackGap(LiveTranscriptGap gap, IReadOnlyList<MeetingTrackPart>? timeline)
+    {
+        if (timeline is null) return gap;
+        var start = ToTrackSample(gap.StartSample, timeline);
+        var end = gap.EndSample == long.MaxValue ? long.MaxValue : ToTrackSample(gap.EndSample, timeline);
+        return end <= start ? null : gap with { StartSample = start, EndSample = end };
+    }
+
+    private static long ToTrackSample(long meetingSample, IReadOnlyList<MeetingTrackPart> timeline) =>
+        MeetingTranscriptTimeline.ToTrackMs(meetingSample * 1000 / LiveSampleRate, timeline) * LiveSampleRate / 1000;
+
+    private static int ToMeetingMs(int trackMs, IReadOnlyList<MeetingTrackPart>? timeline) =>
+        timeline is null ? trackMs : (int)Math.Clamp(MeetingTranscriptTimeline.ToMeetingMs(trackMs, timeline), 0, int.MaxValue);
 
     private static GapClip CreateClip(string sourcePath, LiveTranscriptGap gap)
     {

@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Muesli.Windows.Services;
 
 /// <summary>One person added to a meeting (macOS MeetingContactIdentity without Apple Contacts).</summary>
@@ -18,13 +16,13 @@ public static class MeetingParticipants
 {
     public const int PromptNameCharacterLimit = 200;
     public const int PromptCharacterLimit = 4_000;
-    private static readonly object Gate = new();
+    internal static readonly object Gate = new();
 
     public static string PathFor(string profileRoot) => Path.Combine(profileRoot, "meeting-participants.json");
 
     public static IReadOnlyList<MeetingParticipant> Load(string profileRoot, string meetingId)
     {
-        lock (Gate) return Read(profileRoot).TryGetValue(meetingId, out var people) ? people : [];
+        lock (Gate) return ReadAll(profileRoot).TryGetValue(meetingId, out var people) ? people : [];
     }
 
     /// <summary>Adds a person; an email (or name, without one) already on the meeting is not added twice.</summary>
@@ -35,13 +33,13 @@ public static class MeetingParticipants
         if (trimmedName.Length == 0) trimmedName = trimmedEmail ?? throw new ArgumentException("Enter a name or email.", nameof(name));
         lock (Gate)
         {
-            var all = Read(profileRoot);
+            var all = ReadAllForChange(profileRoot);
             var people = all.TryGetValue(meetingId, out var existing) ? existing.ToList() : [];
             var key = trimmedEmail ?? trimmedName;
             if (!people.Any(person => string.Equals(person.Email ?? person.Name, key, StringComparison.OrdinalIgnoreCase)))
                 people.Add(new MeetingParticipant(Guid.NewGuid().ToString("N"), trimmedName, trimmedEmail));
             all[meetingId] = people;
-            Write(profileRoot, all);
+            WriteAll(profileRoot, all);
             return people;
         }
     }
@@ -50,12 +48,13 @@ public static class MeetingParticipants
     {
         lock (Gate)
         {
-            var all = Read(profileRoot);
+            var all = ReadAllForChange(profileRoot);
             if (!all.TryGetValue(meetingId, out var existing)) return [];
             var people = existing.Where(person => person.Id != participantId).ToList();
             if (people.Count == 0) all.Remove(meetingId);
             else all[meetingId] = people;
-            Write(profileRoot, all);
+            WriteAll(profileRoot, all);
+            MeetingPeople.ForgetUnused(profileRoot, all);
             return people;
         }
     }
@@ -65,8 +64,13 @@ public static class MeetingParticipants
     {
         lock (Gate)
         {
-            var all = Read(profileRoot);
-            try { if (all.Remove(meetingId)) Write(profileRoot, all); }
+            try
+            {
+                var all = ReadAllForChange(profileRoot);
+                if (!all.Remove(meetingId)) return;
+                WriteAll(profileRoot, all);
+                MeetingPeople.ForgetUnused(profileRoot, all);
+            }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
         }
     }
@@ -74,7 +78,11 @@ public static class MeetingParticipants
     /// <summary>Deletes the whole file when all meeting history is cleared.</summary>
     public static void Clear(string profileRoot)
     {
-        lock (Gate) File.Delete(PathFor(profileRoot));
+        lock (Gate)
+        {
+            LocalJsonFile.Delete(PathFor(profileRoot));
+            MeetingPeople.Clear(profileRoot);
+        }
     }
 
     /// <summary>macOS participantNamesForPrompt: unique, letter-bearing names, each and all bounded.</summary>
@@ -99,26 +107,21 @@ public static class MeetingParticipants
     public static string PromptLine(string name) =>
         $"- <participant_name>{name.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;")}</participant_name>";
 
-    private static Dictionary<string, List<MeetingParticipant>> Read(string profileRoot)
+    internal static Dictionary<string, List<MeetingParticipant>> ReadAll(string profileRoot)
     {
         try
         {
-            var path = PathFor(profileRoot);
-            return File.Exists(path)
-                ? JsonSerializer.Deserialize<Dictionary<string, List<MeetingParticipant>>>(File.ReadAllText(path)) ?? []
-                : [];
+            return ReadAllForChange(profileRoot);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return [];
         }
     }
 
-    private static void Write(string profileRoot, Dictionary<string, List<MeetingParticipant>> all)
-    {
-        var path = PathFor(profileRoot);
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(all));
-        File.Move(temporary, path, overwrite: true);
-    }
+    internal static Dictionary<string, List<MeetingParticipant>> ReadAllForChange(string profileRoot) =>
+        LocalJsonFile.ReadForChange<Dictionary<string, List<MeetingParticipant>>>(PathFor(profileRoot));
+
+    internal static void WriteAll(string profileRoot, Dictionary<string, List<MeetingParticipant>> all) =>
+        LocalJsonFile.Write(PathFor(profileRoot), all);
 }

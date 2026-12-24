@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Core.Services;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Persistence;
 
 namespace Muesli.Windows.WinUI.Services;
 
@@ -20,12 +21,14 @@ public sealed class WinUiDictationContext : IDisposable
     private readonly ActiveAppPasteService _paste;
     private readonly GlobalHotkeyService _hotkey = new();
     private readonly DictationHotkeyStateMachine _hotkeyState = new();
+    private readonly HoldHintThrottle _holdHint = new();
     private CancellationTokenSource? _timerCancellation;
     private CancellationTokenSource? _operationCancellation;
     private IntPtr _pasteTarget;
     /// <summary>MAC-15: per-app formatting rules, snapshotted at recording start for the whole session.</summary>
     private IReadOnlyList<DictationAppFormattingRule> _formattingRules = [];
     private WinUiLiveDictation? _live;
+    private TaskCompletionSource? _firstAudio;
     private string? _captureTraceId;
     private volatile bool _auxiliarySession;
     private volatile bool _delivering;
@@ -59,6 +62,7 @@ public sealed class WinUiDictationContext : IDisposable
         _transcription = new NativeTranscriptionClient(current.DictationModelId);
         _coordinator = new DictationCoordinator(_transcription);
         _coordinator.LevelChanged += OnRecordingLevelChanged;
+        _coordinator.CaptureLost += OnCaptureLost;
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
         _paste = new ActiveAppPasteService(
@@ -66,6 +70,13 @@ public sealed class WinUiDictationContext : IDisposable
             new NativeWindowActivationAdapter(),
             new NativeKeyboardInputAdapter(() => _settings.Load().PasteShortcut));
         _media = new DictationMediaControl(_log);
+        _coordinator.RecoveryStore = new DictationRecoveryStore(
+            Path.Combine(library.Profile.RootDirectory, DictationRecoveryStore.DirectoryName));
+        Recovery = new DictationRecoveryQueue(
+            _coordinator.RecoveryStore, TranscribeSavedRecordingAsync, SaveRecoveredDictation, () => _coordinator.ModelDisplayName);
+        Recovery.Changed += RaiseChanged;
+        Recordings = new DictationAudioArchive(Path.Combine(library.Profile.RootDirectory, DictationAudioArchive.DirectoryName));
+        _ = Task.Run(() => { RefreshRecovery(); DiscardOrphanedRecordings(); });
         Status = "Ready";
     }
 
@@ -78,6 +89,140 @@ public sealed class WinUiDictationContext : IDisposable
     public event EventHandler<float>? RecordingLevelChanged;
 
     public bool IsRecording => _coordinator.IsRecording && !_delivering;
+
+    public DictationRecoveryQueue Recovery { get; }
+
+    public DictationAudioArchive Recordings { get; }
+
+    public bool CanRetranscribe => CanRetryRecovery && _library.History is SqliteLibraryHistoryAdapter;
+
+    public string RetranscribeLabel => $"Retranscribe with {TranscriptionModelCatalog.GetRequired(_settings.Load().DictationModelId).DisplayName}";
+
+    public async Task<string> RetranscribeAsync(string dictationId, CancellationToken cancellationToken = default)
+    {
+        if (!CanRetranscribe) throw new InvalidOperationException("Finish the current dictation or meeting, then try again.");
+        var recording = Recordings.Find(dictationId) ?? throw new DictationRecoveryException(DictationRecoveryFailure.InvalidRecording);
+        var before = FindDictation(dictationId);
+        var text = await TranscribeSavedRecordingAsync(recording, cancellationToken);
+        if (text.Length == 0) throw new DictationRecoveryException(DictationRecoveryFailure.EmptyTranscript);
+        if (FindDictation(dictationId).Text != before.Text)
+            throw new InvalidOperationException("The transcript has changed, so it was not replaced.");
+        _library.History.AppendDictation(before with { Text = text, ModelProfile = _coordinator.ModelId });
+        RaiseChanged();
+        return text;
+    }
+
+    private PersistedDictation FindDictation(string id) =>
+        _library.History.LoadDictations().FirstOrDefault(dictation => dictation.Id == id)
+        ?? throw new InvalidOperationException("That dictation was removed.");
+
+    private void DiscardOrphanedRecordings()
+    {
+        try
+        {
+            if (_library.History is not SqliteLibraryHistoryAdapter || Recordings.KeptIds().Count == 0) return;
+            var removed = Recordings.DiscardExcept(_library.History.LoadDictations().Select(dictation => dictation.Id).ToHashSet(StringComparer.Ordinal));
+            if (removed > 0) _log.Info($"Removed {removed} dictation recordings whose dictation was deleted.");
+        }
+        catch (Exception exception)
+        {
+            _log.Error("Dictation recordings could not be checked against History.", exception);
+        }
+    }
+
+    private void KeepLongRecording(MuesliSettings settings, string dictationId, CapturedAudio audio)
+    {
+        if (!DictationAudioArchive.ShouldKeep(settings, audio.HeldMs)) return;
+        try { Recordings.Keep(dictationId, audio.TranscriptionPath); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DictationRecoveryException)
+        {
+            _log.Error("The long dictation's recording could not be kept.", exception);
+        }
+    }
+
+    private void DiscardRecording(string dictationId)
+    {
+        try { Recordings.Discard(dictationId); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _log.Error("The dictation's recording could not be removed.", exception);
+        }
+    }
+
+    public bool CanRetryRecovery =>
+        !_coordinator.IsRecording && !IsBusy && !IsTranscribing && Recovery.RetryingId is null && App.Meetings?.IsRecording != true;
+
+    public async Task<DictationRetryResult> RetryFailedDictationAsync(Guid id)
+    {
+        if (!CanRetryRecovery)
+            return new DictationRetryResult(DictationRetryOutcome.Refused, "Finish the current dictation or meeting, then retry this recording.");
+        _log.Info("Failed dictation retry started.");
+        var result = await Recovery.RetryAsync(id);
+        _log.Info($"Failed dictation retry finished. outcome={result.Outcome}");
+        return result;
+    }
+
+    private void RefreshRecovery()
+    {
+        try { Recovery.Refresh(); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _log.Error("The saved recordings of failed dictations could not be listed.", exception);
+        }
+    }
+
+    private async Task<string> TranscribeSavedRecordingAsync(string wavPath, CancellationToken cancellationToken)
+    {
+        var settings = _settings.Load();
+        await _coordinator.SwitchModelAsync(settings.DictationModelId, cancellationToken);
+        if (!_coordinator.IsModelReady)
+            throw new InvalidOperationException($"Download {_coordinator.ModelDisplayName} in Models, then retry this recording.");
+        var result = await _transcription.TranscribeFileAsync("Dictation", wavPath, null, cancellationToken);
+        var recognized = TranscriptionEngineArtifactsFilter.Apply(result.Text ?? "");
+        return string.IsNullOrWhiteSpace(recognized)
+            ? ""
+            : await PrepareLocalTextAsync(recognized, settings, null, () => { }, cancellationToken);
+    }
+
+    private void SaveRecoveredDictation(FailedDictation record, string text)
+    {
+        var alreadySaved = _library.History is not SqliteLibraryHistoryAdapter &&
+            _library.History.LoadDictations().Any(dictation => dictation.Id == record.HistoryId);
+        if (alreadySaved) return;
+        _library.History.AppendDictation(new PersistedDictation(
+            record.HistoryId,
+            record.StartedAt.LocalDateTime,
+            text,
+            (int)Math.Round(record.DurationSeconds * 1000),
+            _coordinator.ModelId));
+    }
+
+    private async Task<string> PrepareLocalTextAsync(
+        string recognized,
+        MuesliSettings settings,
+        Task<string?>? appContext,
+        Action onHostedCleanup,
+        CancellationToken cancellationToken)
+    {
+        var hostedCleanup = settings.EnableLocalCleanup && MeetingSummaryService.IsHostedProvider(settings.CleanupSource);
+        if (hostedCleanup)
+        {
+            onHostedCleanup();
+            recognized = await HostedTranscriptCleanup.CleanAsync(
+                recognized,
+                appContext is null ? null : await appContext,
+                (system, user, token) => MeetingSummaryService.CompleteAsync(settings.CleanupSource, system, user, settings, null, token),
+                (message, exception) => _log.Error(message, exception),
+                cancellationToken,
+                CleanupPrompts.Resolve(settings.ActiveCleanupPromptId, settings.CustomCleanupPrompts).Prompt);
+        }
+
+        return await _pipeline.PrepareDictationTextAsync(
+            recognized,
+            settings.EnableLocalCleanup && !hostedCleanup,
+            settings.RemoveFillerWords,
+            _library.LoadDictionary());
+    }
 
     /// <summary>
     /// macOS DictationContextCapture.capture: Accessibility text, plus OCR of the target window when
@@ -343,6 +488,7 @@ public sealed class WinUiDictationContext : IDisposable
         StopTimers();
         RequestCancellation();
         ReleaseHostedSession();
+        EndStartWatch();
         await _coordinator.CancelAsync();
         await _media.RestoreAsync();
         _hotkeyState.Reset();
@@ -376,6 +522,7 @@ public sealed class WinUiDictationContext : IDisposable
         Task.Run(_media.RestoreAsync).Wait(TimeSpan.FromSeconds(2));
         _hotkey.Dispose();
         _coordinator.LevelChanged -= OnRecordingLevelChanged;
+        _coordinator.CaptureLost -= OnCaptureLost;
         _coordinator.Dispose();
         _cleanup.Dispose();
         _operationCancellation?.Dispose();
@@ -443,7 +590,7 @@ public sealed class WinUiDictationContext : IDisposable
         }
         catch (Exception exception)
         {
-            Status = $"Dictation failed: {exception.Message}";
+            Status = $"Dictation failed. {DictationFailureText.Reason(exception, _coordinator.ModelDisplayName)}";
             _log.Error("WinUI dictation hotkey action failed.", exception);
             DiagnosticIncidentPrompts.Record(DiagnosticIncident.DictationTranscriptionFailed, "standard_dictation_transcribe", _coordinator.ModelId, exception);
             ResetHotkeyDictationState();
@@ -460,6 +607,11 @@ public sealed class WinUiDictationContext : IDisposable
         StopTimers();
         _hotkeyState.Reset();
     }
+
+    private bool CanShowHoldHint =>
+        !_coordinator.IsRecording && !IsBusy && !IsTranscribing && Recovery.RetryingId is null &&
+        App.Meetings is not { IsRecording: true } and not { IsStarting: true } and not { IsBusy: true } &&
+        App.Quill?.IsRunning != true && App.ComputerUse is not { IsRunning: true } and not { IsListening: true };
 
     private async Task ExecuteActionAsync(DictationHotkeyAction action)
     {
@@ -504,8 +656,14 @@ public sealed class WinUiDictationContext : IDisposable
                 break;
 
             case DictationHotkeyAction.Cancel:
+                var quickTap = _hotkeyState.EndedAsQuickTap;
                 StopTimers();
                 await CancelCoreAsync();
+                if (quickTap && CanShowHoldHint && _holdHint.TryShow())
+                {
+                    Status = DictationFeedback.HoldHint(_settings.Load().Hotkey);
+                    RaiseChanged();
+                }
                 break;
 
             case DictationHotkeyAction.StartDoubleTapTimer:
@@ -590,8 +748,15 @@ public sealed class WinUiDictationContext : IDisposable
             DictationAppFormattingRule.ShouldBufferStreaming(DictationTargetApps.Capture(_pasteTarget)?.AppId, _formattingRules);
         _coordinator.SoundFeedback.Enabled = current.SoundEnabled;
         Starting?.Invoke();
-        Status = "Listening";
+        Status = "Preparing microphone…";
         RaiseChanged();
+        var firstAudio = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EndStartWatch();
+        _firstAudio = firstAudio;
+        _ = DictationCaptureHealth.WatchStartAsync(
+            firstAudio.Task,
+            () => ReportSlowMicrophone(firstAudio),
+            () => ReplaceStatus(DictationCaptureHealth.StillConnecting, ListeningStatus(provider, current)));
         // macOS beginBufferedDictationIfNeeded: only hands-free local dictation into another app opts in.
         var trace = _captureTraceId;
         var live = handsFree && provider == DictationProviders.Local && current.EnableBufferedLiveDictation && _pasteTarget != IntPtr.Zero && !formatsStartApp &&
@@ -637,19 +802,48 @@ public sealed class WinUiDictationContext : IDisposable
             ReleaseHostedSession();
             Interlocked.Exchange(ref _live, null)?.Cancel();
             _pasteTarget = IntPtr.Zero;
+            EndStartWatch();
             RaiseChanged();
             return;
         }
 
+        if (!_coordinator.IsRecording) EndStartWatch();
         _log.Info($"Dictation capture start result. trace={_captureTraceId}; recording={_coordinator.IsRecording}; model={_coordinator.ModelId}; provider={provider}");
         if (!_coordinator.IsRecording) ReleaseHostedSession();
         else _media.Apply(current.PauseMediaDuringDictation, current.MuteAudioDuringDictation);
-        Status = !_coordinator.IsRecording ? "Ready" :
-            _hostedSession is not null ? $"Listening · audio goes to {DictationProviders.Label(provider)}" :
-            _coordinator.ModelId == current.DictationModelId ? "Listening" : "Listening with Parakeet (low memory)";
+        if (!_coordinator.IsRecording) Status = "Ready";
+        else if (Status != DictationCaptureHealth.StillConnecting || firstAudio.Task.IsCompleted) Status = ListeningStatus(provider, current);
         RaiseChanged();
         if (live is not null && _coordinator.IsRecording) live.BeginCapture(_pasteTarget, _transcription, _coordinator.BeginRollingTranscription);
         else if (live is not null) Interlocked.Exchange(ref _live, null)?.Cancel();
+    }
+
+    private string ListeningStatus(string provider, MuesliSettings settings) =>
+        _hostedSession is not null ? $"Listening · audio goes to {DictationProviders.Label(provider)}" :
+        _coordinator.ModelId == settings.DictationModelId ? "Listening" : "Listening with Parakeet (low memory)";
+
+    private void EndStartWatch() => Interlocked.Exchange(ref _firstAudio, null)?.TrySetCanceled();
+
+    private void ReportSlowMicrophone(TaskCompletionSource attempt)
+    {
+        if (!ReferenceEquals(_firstAudio, attempt) || _delivering) return;
+        _log.Info($"Dictation microphone is slow to start. trace={_captureTraceId}; opened={_coordinator.IsRecording}");
+        Status = DictationCaptureHealth.StillConnecting;
+        RaiseChanged();
+    }
+
+    private void ReplaceStatus(string expected, string replacement)
+    {
+        if (Status != expected) return;
+        Status = replacement;
+        RaiseChanged();
+    }
+
+    private void OnCaptureLost(object? sender, EventArgs args)
+    {
+        if (_auxiliarySession) return;
+        _log.Info($"Dictation ends because the microphone was lost. trace={_captureTraceId}");
+        EnqueueHotkeyWork(StopAsync, "capture-lost");
     }
 
     private async Task StopAsync()
@@ -682,7 +876,10 @@ public sealed class WinUiDictationContext : IDisposable
         var audioDurationMs = 0L;
         // What the latency log records when the status shown to the user carries provider text.
         string? loggedOutcome = null;
+        string? partialCapture = null;
         DictationLatencyMetrics? latency = null;
+        EndStartWatch();
+        var dictationId = $"dict_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}";
         _hotkeyState.Reset();
         var liveActive = live?.Stop() == true;
         // Paste where the user is now (macOS behavior): a text box clicked after the hotkey wins.
@@ -702,12 +899,14 @@ public sealed class WinUiDictationContext : IDisposable
         try
         {
             var stopToken = _operationCancellation.Token;
-            var recoveryDirectory = Path.Combine(_library.Profile.RootDirectory, BufferedDictationRecovery.DirectoryName);
+            var settings = _settings.Load();
             var stop = await _coordinator.StopAsync(
                 _captureTraceId ?? Guid.NewGuid().ToString("N")[..12],
                 stopToken,
-                liveActive ? path => live!.TranscribeAsync(path, recoveryDirectory, stopToken) : null);
+                liveActive ? path => live!.TranscribeAsync(path, stopToken) : null,
+                audio => KeepLongRecording(settings, dictationId, audio));
             latency = stop.Latency;
+            partialCapture = DictationCaptureHealth.CapturedPartway(stop.CaptureFault);
             var result = stop.Transcription;
             audioDurationMs = result.DurationMs;
             asrPath = result.Diagnostic?.Split('\n')[0].TrimEnd('\r') ?? "";
@@ -728,35 +927,36 @@ public sealed class WinUiDictationContext : IDisposable
             var recognized = TranscriptionEngineArtifactsFilter.Apply(result.Text ?? "");
             if (string.IsNullOrWhiteSpace(recognized))
             {
+                if (live?.Target?.HasAttemptedWrite != true && Recordings.Find(dictationId) is { } longRecording)
+                {
+                    throw DictationFailurePolicy.Preserve(
+                        new DictationRecoveryException(DictationRecoveryFailure.EmptyTranscript),
+                        Recovery.Store,
+                        longRecording,
+                        DateTimeOffset.Now.AddMilliseconds(-result.DurationMs),
+                        result.DurationMs / 1000d,
+                        _coordinator.ModelDisplayName,
+                        _log.Error);
+                }
+
                 // Empty final recognition is not permission to erase visible provisional text.
                 Status = result.DurationMs < HotkeyTriggerTiming.ShortDiscardMilliseconds
                     ? "Ready"
                     : live?.Target?.HasAttemptedWrite == true ? "No final transcript; provisional text remains"
-                    : "No speech detected";
+                    : stop.CaptureFault is { } fault ? DictationCaptureHealth.NothingCaptured(fault)
+                    : DictationFeedback.NothingHeard;
                 return;
             }
 
-            var settings = _settings.Load();
             var stageStarted = Stopwatch.StartNew();
-            var hostedCleanup = !hostedText && settings.EnableLocalCleanup && MeetingSummaryService.IsHostedProvider(settings.CleanupSource);
-            if (hostedCleanup)
-            {
-                Status = "Cleaning up…";
-                RaiseChanged();
-                var appContext = _appContext is { } pending ? await pending : null;
-                recognized = await HostedTranscriptCleanup.CleanAsync(recognized, appContext,
-                    (system, user, token) => MeetingSummaryService.CompleteAsync(settings.CleanupSource, system, user, settings, null, token),
-                    (message, exception) => _log.Error(message, exception),
-                    _operationCancellation.Token,
-                    CleanupPrompts.Resolve(settings.ActiveCleanupPromptId, settings.CustomCleanupPrompts).Prompt);
-            }
             var text = hostedText
                 ? recognized.Trim()
-                : await _pipeline.PrepareDictationTextAsync(
+                : await PrepareLocalTextAsync(
                     recognized,
-                    settings.EnableLocalCleanup && !hostedCleanup,
-                    settings.RemoveFillerWords,
-                    _library.LoadDictionary());
+                    settings,
+                    _appContext,
+                    () => { Status = "Cleaning up…"; RaiseChanged(); },
+                    _operationCancellation.Token);
             pipelineMs = stageStarted.ElapsedMilliseconds;
             _operationCancellation.Token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(text))
@@ -774,7 +974,6 @@ public sealed class WinUiDictationContext : IDisposable
                 text = DictationAppFormattingRule.Apply(text, targetApp?.AppId, _formattingRules);
 
             stageStarted.Restart();
-            var dictationId = $"dict_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}";
             try
             {
                 _library.History.AppendDictation(new PersistedDictation(
@@ -848,11 +1047,14 @@ public sealed class WinUiDictationContext : IDisposable
                 {
                     await _paste.CopyTextAsync(text, CancellationToken.None);
                     deliveryMs = stageStarted.ElapsedMilliseconds;
-                    Status = DictationPersistenceOutcome.Status(persisted, pasted: false) ??
-                        (pasteException is PasteBlockedByElevationException
-                            ? "Can't type into an administrator app; transcript copied"
-                            : "Paste failed; transcript saved and copied");
-                    _log.Error("WinUI active-app paste failed after dictation persistence.", pasteException);
+                    Status = DictationPersistenceOutcome.Status(persisted, pasted: false) ?? pasteException switch
+                    {
+                        PasteBlockedByElevationException => "Can't type into an administrator app; transcript copied",
+                        NoPasteTargetException => "Copied. Press Ctrl+V where you want it.",
+                        _ => "Paste failed; transcript saved and copied"
+                    };
+                    if (pasteException is NoPasteTargetException) _log.Info($"Dictation copied because nothing that accepts text had focus. trace={_captureTraceId}");
+                    else _log.Error("WinUI active-app paste failed after dictation persistence.", pasteException);
                 }
             }
             else
@@ -865,22 +1067,24 @@ public sealed class WinUiDictationContext : IDisposable
         {
             Status = persisted ? "Dictation saved; insertion cancelled" : "Dictation cancelled";
         }
-        catch (HostedDictationException exception)
+        catch (DictationCaptureException failure)
         {
-            // The hosted provider failed and no local model is installed to fall back to. The
-            // message can quote the provider, so the user sees it and the log gets only its category.
-            Status = $"Dictation failed: {exception.Message}";
-            loggedOutcome = $"Dictation failed: hosted provider error ({exception.Category})";
+            Status = failure.Message;
+            _log.Error("Dictation captured no audio.", failure);
+            if (!failure.DiskIsFull)
+                DiagnosticIncidentPrompts.Record(DiagnosticIncident.DictationAudioFailed, "dictation_audio_session", _coordinator.ModelId, failure);
         }
-        catch (LiveDictationRecoveryException recovery)
+        catch (DictationFailedException failure)
         {
-            Status = "Live transcription could not finish";
-            _log.Error($"Live dictation could not finish; recording preserved at {recovery.Outcome.ShowPath}.", recovery.InnerException);
-            WinUiLiveDictation.ShowRecovery(recovery.Outcome);
+            Status = DictationFailureText.PillStatus(failure);
+            loggedOutcome = LogFailedDictation(failure);
+            RefreshRecovery();
+            DictationRecoveryPrompts.ShowFailure(failure, live?.Target?.HasAttemptedWrite == true);
         }
         finally
         {
             live?.Cancel();
+            if (!persisted) DiscardRecording(dictationId);
             // Only a dictation that was delivered normally gets the explanation; a failure or a
             // cancellation keeps its own status. A hosted provider's wait is the network's, not
             // this PC's memory, so it never gets one either.
@@ -911,7 +1115,8 @@ public sealed class WinUiDictationContext : IDisposable
                 $"outcome={loggedOutcome ?? Status}");
             // After the log, so the recorded outcome stays the real one. The text has already
             // been delivered; this only replaces the status the pill and dashboard show.
-            if (slowNotice is not null) Status = slowNotice;
+            if (partialCapture is not null && Status is "Dictation inserted" or "Dictation saved") Status = partialCapture;
+            else if (slowNotice is not null) Status = slowNotice;
             ReleaseHostedSession();
             _pasteTarget = IntPtr.Zero;
             _delivering = false;
@@ -922,6 +1127,21 @@ public sealed class WinUiDictationContext : IDisposable
             finished?.Dispose();
             RaiseChanged();
         }
+    }
+
+    private string LogFailedDictation(DictationFailedException failure)
+    {
+        var saved = $"recordingSaved={failure.RecordingIsSaved}";
+        if (failure.InnerException is HostedDictationException hosted)
+        {
+            _log.Info($"Dictation failed at the hosted provider. category={hosted.Category}; {saved}");
+            return $"Dictation failed: hosted provider error ({hosted.Category}); {saved}";
+        }
+
+        _log.Error($"Dictation could not be transcribed. model={_coordinator.ModelId}; {saved}", failure.InnerException);
+        if (!failure.RecordingIsSaved)
+            DiagnosticIncidentPrompts.Record(DiagnosticIncident.DictationTranscriptionFailed, "standard_dictation_transcribe", _coordinator.ModelId, failure.InnerException);
+        return $"Dictation failed; {saved}";
     }
 
     /// <summary>Ends the hosted session of the dictation that just finished, failed to start or was cancelled.</summary>
@@ -986,8 +1206,11 @@ public sealed class WinUiDictationContext : IDisposable
 
     // Raised on the audio thread, once per capture buffer. Subscribers must be thread-safe and cheap;
     // marshalling every buffer to the UI thread flooded the dispatcher during dictation.
-    private void OnRecordingLevelChanged(object? sender, AudioLevelEventArgs e) =>
+    private void OnRecordingLevelChanged(object? sender, AudioLevelEventArgs e)
+    {
+        _firstAudio?.TrySetResult();
         RecordingLevelChanged?.Invoke(this, e.Rms);
+    }
 
     private void ThrowIfDisposed() =>
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);

@@ -71,8 +71,24 @@ public static class MeetingNotificationRequestFactory
             "Join & Transcribe", "https://teams.microsoft.com/l/meetup-join/preview",
             MeetingJoinDefaultActions.Fallback, MeetingNotificationPolicy.ScheduledStartingNowSeconds);
 
+        var signalLost = new MeetingNotificationRequest(
+            "preview:signal-lost", MeetingNotificationKind.SignalLost,
+            "Meeting signal lost", "Recording continues. Stop if the meeting ended.", "Meeting",
+            "\uE7BA", "#3380FF", "", "Stop Transcribing", null, DismissAfterSeconds: 30);
+        var completed = new MeetingCompletionNotice("preview", "Preview: weekly planning", null).ToRequest();
+        var summaryFailed = new MeetingCompletionNotice("preview", "Preview: weekly planning",
+            "OpenAI summary failed (request timed out).").ToRequest();
+        var suggestion = new MeetingNotificationRequest(
+            "preview:suggestion", MeetingNotificationKind.DictionarySuggestion,
+            "Add correction?", "\u201Cmoosely\u201D \u2192 \u201CMuesli\u201D", "Dictionary", "\U0001F4D6", "8E8E93", "",
+            "Add", null, SecondaryActionLabel: "Ignore");
+
         return normalized switch
         {
+            "signal-lost" => new[] { signalLost },
+            "completed" => new[] { completed },
+            "summary-failed" or "error" => new[] { summaryFailed },
+            "suggestion" => new[] { suggestion },
             "zoom" => new[] { zoom },
             "long-title" => new[] { longTitle },
             "no-platform" or "fallback" => new[] { fallback },

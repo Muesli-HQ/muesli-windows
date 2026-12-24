@@ -10,6 +10,7 @@ public sealed class SettingsStore
     public const string OpenRouterSecretKey = "openrouter-api-key";
     public const string CustomLlmSecretKey = "custom-llm-api-key";
     public const string AnthropicSecretKey = "anthropic-api-key";
+    public const string GeminiSecretKey = "gemini-api-key";
 
     private readonly string _settingsPath;
     private readonly AtomicJsonFile _json;
@@ -106,7 +107,8 @@ public sealed class SettingsStore
                 ResolvedOpenAIApiKey = _secretStore.Read(OpenAISecretKey) ?? "",
                 ResolvedOpenRouterApiKey = _secretStore.Read(OpenRouterSecretKey) ?? "",
                 ResolvedCustomLlmApiKey = _secretStore.Read(CustomLlmSecretKey) ?? "",
-                ResolvedAnthropicApiKey = _secretStore.Read(AnthropicSecretKey) ?? ""
+                ResolvedAnthropicApiKey = _secretStore.Read(AnthropicSecretKey) ?? "",
+                ResolvedGeminiApiKey = _secretStore.Read(GeminiSecretKey) ?? ""
             };
             if (migrated)
             {
@@ -173,7 +175,8 @@ public sealed class SettingsStore
             ResolvedOpenAIApiKey = "",
             ResolvedOpenRouterApiKey = "",
             ResolvedCustomLlmApiKey = "",
-            ResolvedAnthropicApiKey = ""
+            ResolvedAnthropicApiKey = "",
+            ResolvedGeminiApiKey = ""
         };
         _json.Save(_settingsPath, sanitized, saveMode);
         return sanitized;
@@ -255,13 +258,15 @@ public sealed class SettingsStore
             BodhanOutputMode = BodhanModels.NormalizeOutputMode(settings.BodhanOutputMode),
             ExecutionProvider = NormalizeExecutionProvider(settings.ExecutionProvider),
             CleanupModelId = CleanupModelCatalog.Normalize(settings.CleanupModelId),
-            OpenAIModel = DefaultIfBlank(settings.OpenAIModel, "gpt-5.4-mini").Trim(),
+            OpenAIModel = DefaultIfBlank(settings.OpenAIModel, SummaryModelPreset.OpenAIModels[0].Id).Trim(),
             ChatGptModel = (settings.ChatGptModel ?? "").Trim(),
             ClaudeCodeModel = (settings.ClaudeCodeModel ?? "").Trim(),
             AnthropicModel = (settings.AnthropicModel ?? "").Trim(),
             DictationProvider = DictationProviders.Normalize(settings.DictationProvider),
             OpenAIDictationModel = (settings.OpenAIDictationModel ?? "").Trim(),
             OpenRouterDictationModel = (settings.OpenRouterDictationModel ?? "").Trim(),
+            GeminiDictationModel = (settings.GeminiDictationModel ?? "").Trim(),
+            DictationAudioThresholdMinutes = Math.Clamp(settings.DictationAudioThresholdMinutes, 1, 24 * 60),
             ClaudeCodeExecutablePath = (settings.ClaudeCodeExecutablePath ?? "").Trim(),
             ChatGptSummaryModel = settings.ChatGptSummaryModel?.Trim() ?? "",
             MeetingSummaryReasoningEffort = settings.MeetingSummaryReasoningEffort?.Trim().ToLowerInvariant() ?? "",
@@ -279,10 +284,15 @@ public sealed class SettingsStore
             UpdateSignatureUrl = NormalizeOptionalHttpUrl(settings.UpdateSignatureUrl),
             UpdatePublisherPublicKeySha256 = NormalizeOptionalSha256(settings.UpdatePublisherPublicKeySha256),
             Theme = DefaultIfBlank(settings.Theme, "dark").Trim(),
+            SidebarOrder = settings.SidebarOrder ?? "",
+            MeetingFolderOrder = settings.MeetingFolderOrder ?? [],
+            SeenNewFeatures = settings.SeenNewFeatures ?? [],
             ResolvedOpenAIApiKey = settings.ResolvedOpenAIApiKey ?? "",
             ResolvedOpenRouterApiKey = settings.ResolvedOpenRouterApiKey ?? "",
             ResolvedCustomLlmApiKey = settings.ResolvedCustomLlmApiKey ?? "",
             ResolvedAnthropicApiKey = settings.ResolvedAnthropicApiKey ?? "",
+            GeminiModel = (settings.GeminiModel ?? "").Trim(),
+            ResolvedGeminiApiKey = settings.ResolvedGeminiApiKey ?? "",
         };
     }
 
@@ -495,6 +505,9 @@ public sealed record MuesliSettings
 
     /// <summary>OpenRouter transcription model id (provider/model). There is no default.</summary>
     public string OpenRouterDictationModel { get; init; } = "";
+    public string GeminiDictationModel { get; init; } = "";
+    public bool RetainLongDictationAudio { get; init; }
+    public int DictationAudioThresholdMinutes { get; init; } = 1;
     public string FinalMeetingModelId { get; init; } = TranscriptionModelCatalog.DefaultModelId;
     public string? LiveMeetingModelId { get; init; }
     public string LiveTranscriptOwnership { get; init; } = LiveTranscriptOwnershipDescriptor.UnifiedSettingValue;
@@ -528,6 +541,10 @@ public sealed record MuesliSettings
     public string? FeatureTourLastLaunchedVersion { get; init; }
     /// <summary>macOS featureTour.lastPresentedVersion: the newest What's New tour already offered.</summary>
     public string? FeatureTourLastPresentedVersion { get; init; }
+    public string SidebarOrder { get; init; } = "";
+    public double SidebarWidth { get; init; } = Shell.SidebarPresentation.DefaultExpandedWidth;
+    public IReadOnlyList<string> MeetingFolderOrder { get; init; } = [];
+    public IReadOnlyList<string> SeenNewFeatures { get; init; } = [];
     /// <summary>macOS push_to_talk: off releases the dictation shortcut entirely.</summary>
     public bool PushToTalkEnabled { get; init; } = true;
     public bool EnableDoubleTapDictation { get; init; }
@@ -571,6 +588,8 @@ public sealed record MuesliSettings
     public IReadOnlyList<CleanupPromptPreset> CustomCleanupPrompts { get; init; } = [];
     public bool StartAtLogin { get; init; }
     public bool AutoMeetingDetectionEnabled { get; init; } = true;
+    public bool MeetingAutoStopEnabled { get; init; }
+    public bool UseVocabularyInMeetings { get; init; } = true;
     public string MeetingSummaryProvider { get; init; } = "local";
     public string MeetingSummaryTemplate { get; init; } = "standard";
     public int MeetingSummaryRetryCount { get; init; } = MeetingSummaryRetryPolicy.DefaultRetryCount;
@@ -651,7 +670,7 @@ public sealed record MuesliSettings
     public string? PlaintextOpenAIApiKeyForMigration { get; init; }
     [JsonIgnore]
     public string ResolvedOpenAIApiKey { get; init; } = "";
-    public string OpenAIModel { get; init; } = "gpt-5.4-mini";
+    public string OpenAIModel { get; init; } = SummaryModelPreset.OpenAIModels[0].Id;
 
     /// <summary>Model used with "Sign in with ChatGPT"; blank means the default preset.</summary>
     public string ChatGptModel { get; init; } = "";
@@ -666,6 +685,9 @@ public sealed record MuesliSettings
     public string AnthropicModel { get; init; } = "";
     [JsonIgnore]
     public string ResolvedAnthropicApiKey { get; init; } = "";
+    public string GeminiModel { get; init; } = "";
+    [JsonIgnore]
+    public string ResolvedGeminiApiKey { get; init; } = "";
     /// <summary>macOS chatGPTModel: the ChatGPT-account summary and Ask Meetings model; empty means the first preset.</summary>
     public string ChatGptSummaryModel { get; init; } = "";
     /// <summary>macOS meetingSummaryReasoningEffort, shared by summaries and Ask Meetings; empty means the model default.</summary>

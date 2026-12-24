@@ -6,44 +6,134 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Muesli.Windows.WinUI.Pages"
     xmlns:controls="using:Muesli.Windows.WinUI.Controls"
+    xmlns:services="using:Muesli.Windows.Services"
+    xmlns:vm="using:Muesli.Windows.WinUI.ViewModels"
     UseSystemFocusVisuals="True">
     <Page.Resources>
-        <!-- MeetingDetailView.swift recording controls: 12pt semibold, 12x7 padding, small corner. -->
-        <Style x:Key="RecordingPillButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-            <Setter Property="FontSize" Value="12" />
+        <Style x:Key="RecordingPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliPrimaryButtonStyle}">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Padding" Value="12,6" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="MinWidth" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style x:Key="RecordingAccentPillButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliPrimaryButtonStyle}">
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="12,6" />
-            <Setter Property="MinWidth" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style x:Key="RecordingSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliSecondaryButtonStyle}">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style x:Key="RecordingStopButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliRecordingButtonStyle}">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style x:Key="RecordingIconButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliIconButtonStyle}">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+        </Style>
+        <Style x:Key="RecordingButtonTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="NoWrap" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
-        <Style x:Key="RecordingIconButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliGhostButtonStyle}">
-            <Setter Property="Width" Value="28" />
+        <Style x:Key="RecordingStatusTextStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliCaptionStyle}">
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        </Style>
+        <Style x:Key="RecordingChipStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource MuesliSurfacePrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource MuesliBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="Padding" Value="10,0,12,0" />
             <Setter Property="Height" Value="28" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="RecordingBannerTextStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliCalloutStyle}">
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="RecordingBannerButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliSecondaryButtonStyle}">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style x:Key="RecordingTabStyle" TargetType="RadioButton">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilyMedium}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Padding" Value="0,8,0,8" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-4,0,-4,0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid Background="Transparent">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Label.Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed" />
+                                    <VisualState x:Name="Disabled" />
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CheckStates">
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="Selected.Opacity" Value="1" />
+                                            <Setter Target="Label.Opacity" Value="0" />
+                                            <Setter Target="Underline.Visibility" Value="Visible" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Unchecked" />
+                                    <VisualState x:Name="Indeterminate" />
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <ContentPresenter x:Name="Label"
+                                              Margin="{TemplateBinding Padding}"
+                                              Content="{TemplateBinding Content}"
+                                              Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+                            <TextBlock x:Name="Selected"
+                                       Margin="{TemplateBinding Padding}"
+                                       Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}"
+                                       FontFamily="{TemplateBinding FontFamily}"
+                                       FontSize="{TemplateBinding FontSize}"
+                                       FontWeight="{TemplateBinding FontWeight}"
+                                       Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                       Opacity="0"
+                                       AutomationProperties.AccessibilityView="Raw" />
+                            <Rectangle x:Name="Underline"
+                                       Height="2"
+                                       VerticalAlignment="Bottom"
+                                       Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                       Visibility="Collapsed" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Page.Resources>
 
-    <!--
-        The in-progress meeting's own page, as on macOS (MeetingsView .document → MeetingDetailView
-        while isInProgress): back link, title, start time, then the recording controls — a dot with
-        the elapsed time, Pause/Resume, Stop, Discard — and the Notes | Live content filling the page.
-        Windows adds one plain line saying what is being recorded, because capture must be disclosed.
-    -->
     <Grid x:Name="RootGrid" Background="{ThemeResource MuesliBackgroundBrush}">
-        <Grid x:Name="ContentGrid" Padding="{StaticResource MuesliPageContentPadding}" RowSpacing="12">
+        <Grid x:Name="ContentGrid"
+              Padding="{StaticResource MuesliPageContentPadding}"
+              MaxWidth="{StaticResource MuesliPageContentMaxWidth}"
+              HorizontalAlignment="Stretch">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -54,18 +144,22 @@
 
             <Button Style="{StaticResource MuesliGhostButtonStyle}"
                     HorizontalAlignment="Left"
-                    Padding="8,4"
-                    Margin="-8,0,0,0"
+                    Padding="6,0"
+                    Margin="-6,0,0,0"
+                    Height="28"
+                    FontFamily="{StaticResource MuesliFontFamily}"
+                    FontWeight="Normal"
                     Click="Back_Click"
                     AutomationProperties.Name="Back to meetings"
                     AutomationProperties.AutomationId="MeetingRecordingBackButton">
-                <StackPanel Orientation="Horizontal" Spacing="7">
-                    <FontIcon Glyph="&#xE76B;" FontSize="12" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
-                    <TextBlock Text="Back to Meetings" />
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE76B;" FontSize="10" VerticalAlignment="Center" />
+                    <TextBlock Text="Back to Meetings" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
 
-            <Grid x:Name="HeaderGrid" Grid.Row="1" ColumnSpacing="16" RowSpacing="10" AutomationProperties.AutomationId="ActiveMeetingPanel">
+            <Grid x:Name="HeaderGrid" Grid.Row="1" Margin="0,12,0,0" ColumnSpacing="24" RowSpacing="12"
+                  AutomationProperties.AutomationId="ActiveMeetingPanel">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -74,96 +168,164 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <StackPanel Spacing="4" MinWidth="0" VerticalAlignment="Center">
-                    <TextBlock Text="{x:Bind ViewModel.Title, Mode=OneWay}"
-                               FontFamily="{StaticResource MuesliFontFamilySemiBold}"
-                               FontSize="26"
-                               FontWeight="SemiBold"
-                               Foreground="{ThemeResource MuesliTextPrimaryBrush}"
-                               TextWrapping="Wrap"
-                               MaxLines="2"
-                               TextTrimming="CharacterEllipsis"
-                               AutomationProperties.HeadingLevel="Level1"
-                               AutomationProperties.AutomationId="MeetingRecordingTitle" />
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE787;" FontSize="11" Foreground="{ThemeResource MuesliTextTertiaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock x:Name="StartedLabel" FontSize="12" Foreground="{ThemeResource MuesliTextSecondaryBrush}" VerticalAlignment="Center" />
+                <StackPanel Spacing="4" MinWidth="0" VerticalAlignment="Top">
+                    <Grid>
+                        <TextBox x:Name="TitleEditor"
+                                 Text="{x:Bind ViewModel.Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.CanEditTitle, Mode=OneWay}"
+                                 PlaceholderText="Meeting title"
+                                 FontFamily="{StaticResource MuesliFontFamilyBold}"
+                                 FontSize="30"
+                                 FontWeight="Bold"
+                                 Padding="7,1,7,3"
+                                 Margin="-8,-2,0,-2"
+                                 MinHeight="0"
+                                 Opacity="0"
+                                 GotFocus="Title_GotFocus"
+                                 LostFocus="Title_LostFocus"
+                                 KeyDown="Title_KeyDown"
+                                 ToolTipService.ToolTip="{x:Bind ViewModel.Title, Mode=OneWay}"
+                                 AutomationProperties.Name="Meeting title"
+                                 AutomationProperties.HeadingLevel="Level1"
+                                 AutomationProperties.AutomationId="MeetingRecordingTitle" />
+                        <TextBlock x:Name="TitleText"
+                                   Text="{x:Bind ViewModel.Title, Mode=OneWay}"
+                                   FontFamily="{StaticResource MuesliFontFamilyBold}"
+                                   FontSize="30"
+                                   FontWeight="Bold"
+                                   Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False"
+                                   AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE787;" FontSize="11" Foreground="{ThemeResource MuesliTextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="StartedLabel" Style="{StaticResource MuesliCalloutStyle}" VerticalAlignment="Center" />
                     </StackPanel>
                 </StackPanel>
 
                 <StackPanel x:Name="RecordingControls"
                             Grid.Column="1"
                             Orientation="Horizontal"
-                            Spacing="6"
-                            VerticalAlignment="Center"
+                            Spacing="8"
+                            Margin="0,6,0,0"
+                            VerticalAlignment="Top"
                             HorizontalAlignment="Right">
-                    <ProgressRing Width="14" Height="14"
-                                  IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
-                                  Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
-                    <Ellipse Width="7" Height="7" Fill="#EF4444" VerticalAlignment="Center"
-                             Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.CanPause), Mode=OneWay}" />
-                    <Ellipse Width="7" Height="7" Fill="#F59E0B" VerticalAlignment="Center"
-                             Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.CanResume), Mode=OneWay}" />
-                    <TextBlock x:Name="ElapsedLabel"
-                               FontFamily="{StaticResource MuesliFontFamilySemiBold}"
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               Foreground="{ThemeResource MuesliTextSecondaryBrush}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,6,0"
-                               AutomationProperties.LiveSetting="Off"
-                               AutomationProperties.AutomationId="MeetingRecordingElapsed" />
-                    <Button Style="{StaticResource RecordingPillButtonStyle}"
-                            Background="{ThemeResource MuesliSurfacePrimaryBrush}"
+                    <StackPanel x:Name="StatusReadout"
+                                Orientation="Horizontal"
+                                Spacing="6"
+                                Margin="0,0,4,0"
+                                VerticalAlignment="Center"
+                                Visibility="{x:Bind local:MeetingRecordingPage.Either(ViewModel.IsRecording, ViewModel.IsPaused), Mode=OneWay}">
+                        <Grid Width="7" Height="7" VerticalAlignment="Center">
+                            <Ellipse Fill="{ThemeResource MuesliRecordingBrush}"
+                                     Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.IsRecording), Mode=OneWay}" />
+                            <Ellipse Fill="{ThemeResource MuesliTranscribingBrush}"
+                                     Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.IsPaused), Mode=OneWay}" />
+                        </Grid>
+                        <TextBlock x:Name="ElapsedLabel"
+                                   Style="{StaticResource RecordingStatusTextStyle}"
+                                   AutomationProperties.LiveSetting="Off"
+                                   AutomationProperties.AutomationId="MeetingRecordingElapsed" />
+                    </StackPanel>
+
+                    <Border Style="{StaticResource RecordingChipStyle}"
+                            Visibility="{x:Bind local:MeetingRecordingPage.NeitherRecordingNorPaused(ViewModel.IsRecording, ViewModel.IsPaused), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <ProgressRing Width="12" Height="12" MinWidth="12" MinHeight="12" VerticalAlignment="Center"
+                                          IsActive="{x:Bind ViewModel.IsProcessing, Mode=OneWay}"
+                                          Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.IsProcessing), Mode=OneWay}"
+                                          AutomationProperties.AccessibilityView="Raw" />
+                            <Ellipse Width="7" Height="7" Fill="{ThemeResource MuesliTranscribingBrush}" VerticalAlignment="Center"
+                                     Visibility="{x:Bind local:MeetingsPage.NotToVisibility(ViewModel.IsProcessing), Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ViewModel.StatusLabel, Mode=OneWay}"
+                                       FontFamily="{StaticResource MuesliFontFamilySemiBold}"
+                                       FontWeight="SemiBold"
+                                       Style="{StaticResource RecordingStatusTextStyle}"
+                                       AutomationProperties.LiveSetting="Polite"
+                                       AutomationProperties.Name="{x:Bind ViewModel.AccessibleStatus, Mode=OneWay}"
+                                       AutomationProperties.AutomationId="MeetingRecordingStatusChip" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="{ThemeResource MuesliBackgroundRaisedBrush}"
                             BorderBrush="{ThemeResource MuesliBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,0"
+                            Height="30"
+                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.IsPreparing), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ProgressRing Width="14" Height="14" MinWidth="14" MinHeight="14" VerticalAlignment="Center"
+                                          IsActive="{x:Bind ViewModel.IsPreparing, Mode=OneWay}"
+                                          AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock Text="Meeting transcription will start shortly."
+                                       FontFamily="{StaticResource MuesliFontFamilySemiBold}"
+                                       FontWeight="SemiBold"
+                                       Style="{StaticResource RecordingStatusTextStyle}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Button Style="{StaticResource RecordingSecondaryButtonStyle}"
                             Command="{x:Bind ViewModel.PauseRecordingCommand}"
-                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.CanPause), Mode=OneWay}"
+                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.IsRecording), Mode=OneWay}"
                             ToolTipService.ToolTip="Pause recording"
                             AutomationProperties.Name="Pause recording"
                             AutomationProperties.AutomationId="PauseMeetingButton">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE769;" FontSize="10" />
-                            <TextBlock Text="Pause" />
+                            <FontIcon Glyph="&#xF8AE;" FontSize="10" />
+                            <TextBlock Text="Pause" Style="{StaticResource RecordingButtonTextStyle}" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource RecordingAccentPillButtonStyle}"
+                    <Button Style="{StaticResource RecordingPrimaryButtonStyle}"
+                            Command="{x:Bind ViewModel.StopRecordingCommand}"
+                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.NeedsAttention), Mode=OneWay}"
+                            ToolTipService.ToolTip="Save the recording again"
+                            AutomationProperties.Name="Save the recording again"
+                            AutomationProperties.AutomationId="RetrySaveMeetingButton">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE72C;" FontSize="10" />
+                            <TextBlock Text="Save again" Style="{StaticResource RecordingButtonTextStyle}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource RecordingPrimaryButtonStyle}"
                             Command="{x:Bind ViewModel.ResumeRecordingCommand}"
-                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.CanResume), Mode=OneWay}"
+                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.IsPaused), Mode=OneWay}"
                             ToolTipService.ToolTip="Resume recording"
                             AutomationProperties.Name="Resume recording"
                             AutomationProperties.AutomationId="ResumeMeetingButton">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE768;" FontSize="10" />
-                            <TextBlock Text="Resume" />
+                            <FontIcon Glyph="&#xF5B0;" FontSize="10" />
+                            <TextBlock Text="Resume" Style="{StaticResource RecordingButtonTextStyle}" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource RecordingAccentPillButtonStyle}"
-                            Background="#EF4444"
-                            BorderBrush="#EF4444"
+                    <Button Style="{StaticResource RecordingSecondaryButtonStyle}"
+                            Command="{x:Bind ViewModel.ResumeRecordingCommand}"
+                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.NeedsAttention), Mode=OneWay}"
+                            ToolTipService.ToolTip="Keep recording this meeting"
+                            AutomationProperties.Name="Resume recording"
+                            AutomationProperties.AutomationId="ResumeUnsavedMeetingButton">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xF5B0;" FontSize="10" />
+                            <TextBlock Text="Resume" Style="{StaticResource RecordingButtonTextStyle}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource RecordingStopButtonStyle}"
                             Command="{x:Bind ViewModel.StopRecordingCommand}"
+                            Visibility="{x:Bind local:MeetingRecordingPage.Either(ViewModel.IsRecording, ViewModel.IsPaused), Mode=OneWay}"
                             ToolTipService.ToolTip="Stop recording"
                             AutomationProperties.Name="Stop recording"
                             AutomationProperties.AutomationId="StopMeetingButton">
-                        <Button.Resources>
-                            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#DC2626" />
-                            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#B91C1C" />
-                            <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#DC2626" />
-                            <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#B91C1C" />
-                        </Button.Resources>
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE71A;" FontSize="10" />
-                            <TextBlock Text="Stop" />
+                            <Rectangle Width="9" Height="9" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource MuesliOnRecordingBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="Stop" Style="{StaticResource RecordingButtonTextStyle}" />
                         </StackPanel>
                     </Button>
                     <Button Style="{StaticResource RecordingIconButtonStyle}"
-                            Command="{x:Bind ViewModel.ShowLiveTranscriptCommand}"
-                            ToolTipService.ToolTip="Open the live transcript in its own window"
-                            AutomationProperties.Name="Open live transcript window"
-                            AutomationProperties.AutomationId="ShowLiveTranscriptButton">
-                        <FontIcon Glyph="&#xE8A7;" FontSize="12" />
-                    </Button>
-                    <Button Style="{StaticResource RecordingIconButtonStyle}"
                             Command="{x:Bind ViewModel.DiscardRecordingCommand}"
+                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowsControls), Mode=OneWay}"
                             ToolTipService.ToolTip="Discard recording"
                             AutomationProperties.Name="Discard recording"
                             AutomationProperties.AutomationId="DiscardMeetingButton">
@@ -172,68 +334,285 @@
                 </StackPanel>
             </Grid>
 
-            <!-- The capture disclosure: one plain sentence naming what is being recorded. -->
             <TextBlock Grid.Row="2"
-                       Text="{x:Bind ViewModel.CaptureStatus, Mode=OneWay}"
-                       FontSize="12"
-                       TextWrapping="Wrap"
+                       Margin="0,6,0,0"
+                       Text="{x:Bind ViewModel.Disclosure, Mode=OneWay}"
+                       Style="{StaticResource MuesliCaptionStyle}"
                        Foreground="{ThemeResource MuesliTextTertiaryBrush}"
                        AutomationProperties.LiveSetting="Polite"
                        AutomationProperties.AutomationId="MeetingCaptureStatusLabel" />
 
-            <StackPanel Grid.Row="3" Spacing="8">
-                <InfoBar IsOpen="{x:Bind ViewModel.HasNotice, Mode=OneWay}" IsClosable="False" Severity="Warning"
-                         Message="{x:Bind ViewModel.Notice, Mode=OneWay}"
-                         AutomationProperties.AutomationId="MeetingRecordingNotice" />
-                <InfoBar IsOpen="{x:Bind ViewModel.IsSourceMissing, Mode=OneWay}" IsClosable="False" Severity="Warning"
-                         Title="Meeting signal lost" Message="Recording continues. Stop if the meeting ended."
-                         AutomationProperties.AutomationId="MeetingSignalLostNotice">
-                    <InfoBar.ActionButton>
-                        <Button Content="Keep recording" Command="{x:Bind ViewModel.KeepRecordingCommand}"
+            <StackPanel x:Name="Banners" Grid.Row="3" Spacing="8">
+                <Grid x:Name="NoticeBanner" Margin="0,12,0,0"
+                      Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.HasNotice), Mode=OneWay}"
+                      AutomationProperties.AutomationId="MeetingRecordingNotice">
+                    <Rectangle RadiusX="6" RadiusY="6" Fill="{ThemeResource MuesliErrorMutedBrush}" />
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Padding="12,8,8,8">
+                        <FontIcon Glyph="&#xE783;" FontSize="14" Foreground="{ThemeResource MuesliDestructiveTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.Notice, Mode=OneWay}" Style="{StaticResource RecordingBannerTextStyle}"
+                                   AutomationProperties.LiveSetting="Assertive" />
+                        <Button Grid.Column="2" Style="{StaticResource MuesliIconButtonStyle}" Command="{x:Bind ViewModel.DismissNoticeCommand}"
+                                ToolTipService.ToolTip="Dismiss" AutomationProperties.Name="Dismiss message">
+                            <FontIcon Glyph="&#xE711;" FontSize="10" />
+                        </Button>
+                    </Grid>
+                </Grid>
+
+                <Grid Margin="0,12,0,0"
+                      Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowsSourceMissing), Mode=OneWay}"
+                      AutomationProperties.AutomationId="MeetingSignalLostNotice">
+                    <Rectangle RadiusX="6" RadiusY="6" Fill="{ThemeResource MuesliWarningBrush}" Opacity="0.12" />
+                    <Rectangle RadiusX="6" RadiusY="6" Stroke="{ThemeResource MuesliWarningBrush}" StrokeThickness="1" Opacity="0.35" />
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Padding="12,8">
+                        <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="{ThemeResource MuesliWarningTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Meeting signal lost. Recording continues, so stop if the meeting ended."
+                                   Style="{StaticResource RecordingBannerTextStyle}" AutomationProperties.LiveSetting="Polite" />
+                        <Button Grid.Column="2" Style="{StaticResource RecordingBannerButtonStyle}" Content="Keep recording"
+                                Command="{x:Bind ViewModel.KeepRecordingCommand}"
                                 AutomationProperties.AutomationId="KeepMeetingRecordingButton" />
-                    </InfoBar.ActionButton>
-                </InfoBar>
+                    </Grid>
+                </Grid>
+
+                <Grid x:Name="AudioWarningBanner" Margin="0,12,0,0"
+                      Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowsAudioWarning), Mode=OneWay}"
+                      AutomationProperties.AutomationId="MeetingAudioWarning">
+                    <Rectangle RadiusX="6" RadiusY="6" Fill="{ThemeResource MuesliWarningBrush}" Opacity="0.12" />
+                    <Rectangle RadiusX="6" RadiusY="6" Stroke="{ThemeResource MuesliWarningBrush}" StrokeThickness="1" Opacity="0.35" />
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" Padding="12,8,8,8">
+                        <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="{ThemeResource MuesliWarningTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.AudioWarningText, Mode=OneWay}"
+                                   Style="{StaticResource RecordingBannerTextStyle}" AutomationProperties.LiveSetting="Polite" />
+                        <Button Grid.Column="2" Style="{StaticResource RecordingBannerButtonStyle}"
+                                Content="{x:Bind ViewModel.ReconnectLabel, Mode=OneWay}"
+                                Command="{x:Bind ViewModel.ReconnectAudioCommand}"
+                                Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowsReconnect), Mode=OneWay}"
+                                AutomationProperties.AutomationId="ReconnectMeetingAudioButton" />
+                        <Button Grid.Column="3" Style="{StaticResource MuesliIconButtonStyle}"
+                                Command="{x:Bind ViewModel.DismissAudioWarningCommand}"
+                                ToolTipService.ToolTip="Dismiss warning"
+                                AutomationProperties.Name="Dismiss warning"
+                                AutomationProperties.AutomationId="DismissMeetingAudioWarningButton">
+                            <FontIcon Glyph="&#xE711;" FontSize="10" />
+                        </Button>
+                    </Grid>
+                </Grid>
+
+                <Grid x:Name="ScreenRow" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,12,0,0" Visibility="Collapsed"
+                      AutomationProperties.AutomationId="MeetingScreenRecordingRow">
+                    <Grid Width="14" Height="14" VerticalAlignment="Center">
+                        <Ellipse x:Name="ScreenRecordingDot" Width="7" Height="7" Fill="{ThemeResource MuesliRecordingBrush}" />
+                        <Ellipse x:Name="ScreenPausedDot" Width="7" Height="7" Fill="{ThemeResource MuesliTranscribingBrush}" />
+                        <ProgressRing x:Name="ScreenProgress" Width="14" Height="14" MinWidth="14" MinHeight="14" IsActive="False" />
+                    </Grid>
+                    <TextBlock x:Name="ScreenStatusText" Grid.Column="1" Style="{StaticResource MuesliCalloutStyle}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                    <Button x:Name="ScreenPauseButton" Grid.Column="2" Style="{StaticResource RecordingBannerButtonStyle}" Click="ScreenPause_Click"
+                            AutomationProperties.AutomationId="PauseScreenRecordingButton" />
+                    <Button x:Name="ScreenStopButton" Grid.Column="3" Style="{StaticResource RecordingBannerButtonStyle}" Click="ScreenStop_Click"
+                            AutomationProperties.AutomationId="StopScreenRecordingButton" />
+                </Grid>
             </StackPanel>
 
-            <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <SelectorBar x:Name="RecordingModeBar" SelectionChanged="RecordingMode_SelectionChanged"
-                             SelectedItem="{x:Bind RecordingNotesTab}" AutomationProperties.AutomationId="MeetingRecordingTabs"
-                             AutomationProperties.Name="Meeting recording content">
-                    <SelectorBarItem x:Name="RecordingNotesTab" Text="Notes" AutomationProperties.AutomationId="MeetingRecordingNotesTab" />
-                    <SelectorBarItem x:Name="RecordingLiveTab" Text="Live" AutomationProperties.AutomationId="MeetingRecordingLiveTab" />
-                </SelectorBar>
-                <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.NotesSaveStatus, Mode=OneWay}" FontSize="12"
-                           Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center" HorizontalAlignment="Right"
-                           Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowRecordingNotes), Mode=OneWay}"
-                           AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="MeetingNotesSaveStatus" />
-                <controls:NotesFormattingBar Grid.Column="2" Editor="{x:Bind RecordingNotesEditor}" VerticalAlignment="Center"
-                                             Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowRecordingNotes), Mode=OneWay}" />
-                <Button x:Name="LiveCopyButton" Grid.Column="2" Content="Copy" Click="CopyLive_Click"
-                        Style="{StaticResource MuesliSecondaryButtonStyle}" VerticalAlignment="Center"
-                        Height="30" MinHeight="30" Padding="12,0"
-                        Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowLiveTab), Mode=OneWay}"
-                        AutomationProperties.Name="Copy live transcript" AutomationProperties.AutomationId="MeetingLiveCopyButton" />
+            <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="16" Margin="0,16,0,0">
+                <Button x:Name="TemplateButton"
+                        Style="{StaticResource RecordingSecondaryButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanChooseTemplate, Mode=OneWay}"
+                        MaxWidth="320"
+                        Padding="10,0"
+                        ToolTipService.ToolTip="Choose how this meeting is summarized"
+                        AutomationProperties.Name="{x:Bind ViewModel.TemplateLabel, Mode=OneWay}"
+                        AutomationProperties.AutomationId="MeetingRecordingTemplate">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{x:Bind ViewModel.TemplateLabel, Mode=OneWay}" Style="{StaticResource RecordingButtonTextStyle}"
+                                   MaxWidth="268" TextTrimming="CharacterEllipsis" />
+                        <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="TemplateMenu" Placement="BottomEdgeAlignedLeft" Opening="TemplateMenu_Opening" />
+                    </Button.Flyout>
+                </Button>
+                <Button x:Name="DetailsButton"
+                        Style="{StaticResource MuesliGhostButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanEditNotes, Mode=OneWay}"
+                        Padding="6,0"
+                        Height="30"
+                        AutomationProperties.Name="Meeting details"
+                        AutomationProperties.AutomationId="MeetingRecordingDetailsButton">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <TextBlock Text="Details" VerticalAlignment="Center" />
+                        <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button.Flyout>
+                        <Flyout x:Name="DetailsFlyout" Placement="BottomEdgeAlignedLeft" Opening="Details_Opening" Closed="Details_Closed">
+                            <Flyout.FlyoutPresenterStyle>
+                                <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                                    <Setter Property="Padding" Value="20" />
+                                    <Setter Property="MaxWidth" Value="320" />
+                                </Style>
+                            </Flyout.FlyoutPresenterStyle>
+                            <StackPanel Width="260" Spacing="16">
+                                <ComboBox Header="Folder"
+                                          ItemsSource="{x:Bind ViewModel.FolderOptions, Mode=OneWay}"
+                                          SelectedItem="{x:Bind ViewModel.SelectedFolder, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch"
+                                          AutomationProperties.Name="Folder"
+                                          AutomationProperties.AutomationId="MeetingRecordingFolder">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:RecordingFolderOption">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" AutomationProperties.Name="{x:Bind AccessibleName}">
+                                                <TextBlock Text="{x:Bind DisplayName}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{x:Bind ParentSuffix}" Style="{StaticResource MuesliRowSecondaryStyle}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="People" Style="{StaticResource MuesliCaptionMediumStyle}" />
+                                    <ItemsControl ItemsSource="{x:Bind ViewModel.People, Mode=OneWay}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="services:MeetingParticipant">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <TextBlock Text="{x:Bind DisplayName}" Style="{StaticResource MuesliCalloutStyle}"
+                                                               Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    <Button Grid.Column="1" Style="{StaticResource MuesliIconButtonStyle}" Width="24" Height="24" MinHeight="24"
+                                                            Tag="{x:Bind Id}" Click="RemovePerson_Click"
+                                                            ToolTipService.ToolTip="{x:Bind local:MeetingRecordingPage.RemoveLabel(DisplayName)}"
+                                                            AutomationProperties.Name="{x:Bind local:MeetingRecordingPage.RemoveLabel(DisplayName)}">
+                                                        <FontIcon Glyph="&#xE711;" FontSize="9" />
+                                                    </Button>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <TextBox x:Name="PersonBox" PlaceholderText="Name or email" KeyDown="PersonBox_KeyDown"
+                                                 AutomationProperties.Name="Person name or email"
+                                                 AutomationProperties.AutomationId="MeetingRecordingPersonBox" />
+                                        <Button Grid.Column="1" Content="Add" Style="{StaticResource RecordingSecondaryButtonStyle}" Click="AddPerson_Click"
+                                                AutomationProperties.Name="Add person"
+                                                AutomationProperties.AutomationId="MeetingRecordingAddPerson" />
+                                    </Grid>
+                                </StackPanel>
+                                <StackPanel x:Name="RecordScreenSection" Spacing="16">
+                                    <Rectangle Height="1" Fill="{ThemeResource MuesliBorderBrush}" />
+                                    <Button x:Name="RecordScreenButton" Style="{StaticResource RecordingSecondaryButtonStyle}"
+                                            HorizontalAlignment="Stretch" Click="RecordScreen_Click"
+                                            AutomationProperties.Name="Record screen"
+                                            AutomationProperties.AutomationId="RecordMeetingScreenButton">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE7C8;" FontSize="13" />
+                                            <TextBlock Text="Record Screen…" Style="{StaticResource RecordingButtonTextStyle}" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+
+            <Grid Grid.Row="5" Margin="0,8,0,0">
+                <Rectangle Height="1" VerticalAlignment="Bottom" Fill="{ThemeResource MuesliBorderBrush}" />
+                <StackPanel Orientation="Horizontal" Spacing="24"
+                            AutomationProperties.Name="Meeting recording content"
+                            AutomationProperties.AutomationId="MeetingRecordingTabs">
+                    <RadioButton x:Name="RecordingNotesTab" Content="Notes" GroupName="MeetingRecordingContent"
+                                 Style="{StaticResource RecordingTabStyle}" IsChecked="True" Checked="RecordingTab_Checked"
+                                 AutomationProperties.AutomationId="MeetingRecordingNotesTab" />
+                    <RadioButton x:Name="RecordingLiveTab" Content="Live" GroupName="MeetingRecordingContent"
+                                 Style="{StaticResource RecordingTabStyle}" Checked="RecordingTab_Checked"
+                                 AutomationProperties.AutomationId="MeetingRecordingLiveTab" />
+                </StackPanel>
             </Grid>
 
-            <Grid Grid.Row="5" RowDefinitions="Auto,*" RowSpacing="8"
-                  Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowRecordingNotes), Mode=OneWay}">
-                <controls:MarkdownNotesEditor x:Name="PreviousNotes" IsReadOnly="True" MaxHeight="200" Padding="16"
-                                              Visibility="Collapsed" BorderThickness="1" AutomationProperties.Name="Previous meeting notes" />
-                <controls:MarkdownNotesEditor x:Name="RecordingNotesEditor" Grid.Row="1"
-                                              Markdown="{x:Bind ViewModel.ManualNotes, Mode=TwoWay}"
-                                              IsEnabled="{x:Bind ViewModel.CanEditRecordingNotes, Mode=OneWay}"
-                                              AcceptsReturn="True" TextWrapping="Wrap"
-                                              VerticalAlignment="Stretch" VerticalContentAlignment="Top"
-                                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                              PlaceholderText="Write notes here…"
-                                              AutomationProperties.Name="My meeting notes"
-                                              AutomationProperties.AutomationId="MeetingRecordingNotesEditor" />
+            <Grid x:Name="NotesArea" Grid.Row="6" Margin="0,12,0,0" RowSpacing="12"
+                  Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowsNotes), Mode=OneWay}">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="PreviousNotesRow" Height="Auto" />
+                    <RowDefinition x:Name="NotesRow" Height="*" />
+                </Grid.RowDefinitions>
+                <controls:MarkdownNotesEditor x:Name="PreviousNotes" IsReadOnly="True"
+                                              BorderThickness="1" CornerRadius="6"
+                                              VerticalAlignment="Stretch"
+                                              Visibility="Collapsed"
+                                              AutomationProperties.Name="Previous meeting notes"
+                                              AutomationProperties.AutomationId="MeetingRecordingPreviousNotes" />
+                <Grid Grid.Row="1">
+                    <controls:MarkdownNotesEditor x:Name="RecordingNotesEditor"
+                                                  Markdown="{x:Bind ViewModel.ManualNotes, Mode=TwoWay}"
+                                                  IsEnabled="{x:Bind ViewModel.CanEditNotes, Mode=OneWay}"
+                                                  AcceptsReturn="True" TextWrapping="Wrap"
+                                                  BorderThickness="1" CornerRadius="6"
+                                                  VerticalAlignment="Stretch" VerticalContentAlignment="Top"
+                                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                                  PlaceholderText="Write notes here…"
+                                                  SelectionChanged="RecordingNotes_SelectionChanged"
+                                                  AutomationProperties.Name="My meeting notes"
+                                                  AutomationProperties.AutomationId="MeetingRecordingNotesEditor" />
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="6" Padding="6,3"
+                            Background="{ThemeResource MuesliBackgroundRaisedBrush}"
+                            CornerRadius="8"
+                            Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.CanEditNotes), Mode=OneWay}">
+                        <Grid>
+                            <StackPanel x:Name="NotesStatusBar" Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="{x:Bind ViewModel.NotesSaveStatus, Mode=OneWay}"
+                                           Style="{StaticResource MuesliCaptionMediumStyle}"
+                                           Foreground="{ThemeResource MuesliTextTertiaryBrush}"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="320"
+                                           Margin="4,0,0,0" VerticalAlignment="Center"
+                                           AutomationProperties.LiveSetting="Polite"
+                                           AutomationProperties.AutomationId="MeetingNotesSaveStatus" />
+                                <Button Style="{StaticResource MuesliIconButtonStyle}"
+                                        ToolTipService.ToolTip="Format notes"
+                                        AutomationProperties.Name="Format notes"
+                                        AutomationProperties.AutomationId="MeetingRecordingFormatNotes">
+                                    <FontIcon Glyph="&#xE8D2;" FontSize="13" />
+                                    <Button.Flyout>
+                                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                            <MenuFlyoutItem Text="Heading" Tag="# " Click="FormatNotes_Click" />
+                                            <MenuFlyoutItem Text="Bold" Tag="**" Click="FormatNotes_Click" KeyboardAcceleratorTextOverride="Ctrl+B" />
+                                            <MenuFlyoutItem Text="Bullet" Tag="- " Click="FormatNotes_Click" />
+                                            <MenuFlyoutItem Text="Checkbox" Tag="- [ ] " Click="FormatNotes_Click" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </StackPanel>
+                            <controls:NotesFormattingBar x:Name="NotesToolbar" Editor="{x:Bind RecordingNotesEditor}" Visibility="Collapsed" />
+                        </Grid>
+                    </Border>
+                </Grid>
             </Grid>
-            <controls:LiveTranscriptFeed x:Name="LiveFeed" Grid.Row="5"
-                                         Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowLiveTab), Mode=OneWay}"
-                                         AutomationProperties.AutomationId="MeetingLiveCaptionList"
-                                         AutomationProperties.Name="Live meeting captions" />
+
+            <Grid x:Name="LiveArea" Grid.Row="6"
+                  Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowLiveTab), Mode=OneWay}">
+                <controls:LiveTranscriptFeed x:Name="LiveFeed"
+                                             NewestFirst="True"
+                                             FeedPadding="0,44,0,8"
+                                             AutomationProperties.AutomationId="MeetingLiveCaptionList"
+                                             AutomationProperties.Name="Live meeting captions" />
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,0,0">
+                    <Button x:Name="LiveCopyButton" Click="CopyLive_Click"
+                            Style="{StaticResource RecordingSecondaryButtonStyle}"
+                            Height="30" Padding="12,0"
+                            AutomationProperties.Name="Copy live transcript"
+                            AutomationProperties.AutomationId="MeetingLiveCopyButton">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon x:Name="LiveCopyIcon" Glyph="&#xE8C8;" FontSize="11" />
+                            <TextBlock x:Name="LiveCopyText" Text="Copy" Style="{StaticResource RecordingButtonTextStyle}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{x:Bind ViewModel.ShowLiveTranscriptCommand}"
+                            Style="{StaticResource RecordingSecondaryButtonStyle}"
+                            Width="30" Height="30" Padding="0"
+                            ToolTipService.ToolTip="Open the live transcript in its own window"
+                            AutomationProperties.Name="Open live transcript window"
+                            AutomationProperties.AutomationId="ShowLiveTranscriptButton">
+                        <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+                    </Button>
+                </StackPanel>
+            </Grid>
         </Grid>
     </Grid>
 </Page>

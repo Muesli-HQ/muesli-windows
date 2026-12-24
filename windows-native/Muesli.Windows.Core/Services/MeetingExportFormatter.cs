@@ -8,11 +8,11 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public static class MeetingExportFormatter
 {
-    public static string BuildMarkdown(MeetingItem meeting, MeetingExportMode mode, Dictionary<string, string>? aliases = null)
+    public static string BuildMarkdown(MeetingItem meeting, MeetingExportMode mode, Dictionary<string, string>? aliases = null, string? notesOnly = null)
     {
         ArgumentNullException.ThrowIfNull(meeting);
-        var summary = ApplyAliasesToNotes(meeting.Summary ?? "", aliases);
-        var transcript = ApplyAliases(meeting.Transcript ?? "", aliases);
+        var summary = aliases is null ? meeting.Summary ?? "" : SpeakerAliasService.ApplyToNotes(meeting.Summary ?? "", aliases);
+        var transcript = aliases is null ? meeting.Transcript ?? "" : SpeakerAliasService.Apply(meeting.Transcript ?? "", aliases);
 
         var parts = new List<string>
         {
@@ -32,6 +32,11 @@ public static class MeetingExportFormatter
         parts.Add("");
         parts.Add("---");
         parts.Add("");
+        if (notesOnly is not null)
+        {
+            parts.Add(notesOnly);
+            return string.Join(Environment.NewLine, parts);
+        }
 
         switch (mode)
         {
@@ -105,47 +110,6 @@ public static class MeetingExportFormatter
         parts.Add(MeetingNotesDocument.ManualHeading);
         parts.Add("");
         parts.Add(meeting.ManualNotes.Trim());
-    }
-
-    private static string ApplyAliases(string text, Dictionary<string, string>? aliases)
-    {
-        if (string.IsNullOrWhiteSpace(text) || aliases is null || aliases.Count == 0)
-        {
-            return text;
-        }
-
-        var result = text;
-        foreach (var pair in aliases.OrderByDescending(p => p.Key.Length))
-        {
-            if (!string.IsNullOrWhiteSpace(pair.Value) && pair.Key != pair.Value)
-            {
-                result = result.Replace(pair.Key, pair.Value);
-            }
-        }
-
-        return result;
-    }
-
-    private static string ApplyAliasesToNotes(string text, Dictionary<string, string>? aliases)
-    {
-        if (string.IsNullOrWhiteSpace(text) || aliases is null || aliases.Count == 0)
-        {
-            return text;
-        }
-
-        var result = text;
-        foreach (var pair in aliases.OrderByDescending(p => p.Key.Length))
-        {
-            if (string.IsNullOrWhiteSpace(pair.Value) || pair.Key == pair.Value)
-            {
-                continue;
-            }
-
-            var escaped = Regex.Escape(pair.Key);
-            result = new Regex($@"(?<!\w){escaped}(?!\w)").Replace(result, pair.Value);
-        }
-
-        return result;
     }
 
     private static string SanitizeFilename(string title)

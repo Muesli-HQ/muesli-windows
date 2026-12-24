@@ -62,6 +62,20 @@ public static class LibraryMetrics
         return (int)Math.Round(dictatedWords / (dictationDurationMs / 60_000d));
     }
 
+    public static DictationTotals Summarize(
+        IEnumerable<(DateTime Timestamp, int Words, int DurationMs)> dictations, DateTime today)
+    {
+        var rows = dictations.ToList();
+        var timed = rows.Where(row => row.DurationMs > 0).ToList();
+        var days = rows.Select(row => row.Timestamp.ToLocalTime().Date).Distinct().ToList();
+        return new DictationTotals(
+            rows.Count,
+            rows.Sum(row => row.Words),
+            AverageWordsPerMinute(timed.Sum(row => row.Words), timed.Sum(row => (long)row.DurationMs)),
+            CurrentStreakDays(days, today),
+            LongestStreakDays(days));
+    }
+
     /// <summary>
     /// Consecutive days with at least one dictation, ending today or yesterday; 0 otherwise.
     /// </summary>
@@ -119,3 +133,10 @@ public static class LibraryMetrics
         return longest;
     }
 }
+
+public sealed record DictationTotals(
+    int Sessions,
+    int Words,
+    int AverageWordsPerMinute,
+    int CurrentStreakDays,
+    int LongestStreakDays);

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentDialog
+    x:Class="Muesli.Windows.WinUI.Pages.GranolaImportDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Muesli.Windows.WinUI.Pages"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    Title="Import from Granola"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    PrimaryButtonClick="Import_Click"
+    Closing="Dialog_Closing"
+    AutomationProperties.Name="Import from Granola"
+    mc:Ignorable="d">
+    <StackPanel Spacing="16" MinWidth="440">
+        <TextBlock x:Name="Guide"
+                   Text="In Granola: Settings → Profile → Export historical data → Generate CSV. Granola emails you the export; choose that file here."
+                   Style="{StaticResource MuesliBodyStyle}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" />
+        <Button x:Name="ChooseButton" Style="{StaticResource MuesliSecondaryButtonStyle}" Content="Choose ZIP or CSV…" Click="Choose_Click"
+                AutomationProperties.AutomationId="GranolaChooseFilesButton" />
+        <StackPanel x:Name="PreviewPanel" Spacing="8" Visibility="Collapsed">
+            <ListView x:Name="PreviewList" MaxHeight="300" SelectionMode="None" Background="Transparent"
+                      AutomationProperties.Name="Meetings in the export" AutomationProperties.AutomationId="GranolaPreviewList">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:GranolaPreviewItem">
+                        <Grid Padding="0,8">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{x:Bind Title}" Style="{StaticResource MuesliBodyStyle}" FontWeight="Medium" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Detail}" Style="{StaticResource MuesliCaptionStyle}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <Rectangle Height="1" Margin="0,0,0,-8" VerticalAlignment="Bottom" Fill="{ThemeResource MuesliBorderBrush}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <TextBlock x:Name="PreviewNote" Style="{StaticResource MuesliCaptionStyle}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" />
+        </StackPanel>
+        <StackPanel x:Name="BusyPanel" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+            <ProgressRing Width="16" Height="16" MinWidth="0" MinHeight="0" />
+            <TextBlock Text="Processing export…" Style="{StaticResource MuesliCalloutStyle}" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel x:Name="ResultPanel" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+            <FontIcon Glyph="&#xE930;" FontSize="16" Foreground="{ThemeResource MuesliSuccessTextBrush}" />
+            <TextBlock x:Name="ResultText" Style="{StaticResource MuesliHeadlineStyle}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+        <TextBlock x:Name="ErrorText" Visibility="Collapsed" Style="{StaticResource MuesliCalloutStyle}"
+                   Foreground="{ThemeResource MuesliDestructiveTextBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                   AutomationProperties.LiveSetting="Assertive" />
+    </StackPanel>
+</ContentDialog>

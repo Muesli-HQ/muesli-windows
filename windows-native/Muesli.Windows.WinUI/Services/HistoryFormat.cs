@@ -32,6 +32,26 @@ public sealed class ExpandableText(string full) : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
+public sealed record HistoryScope(int DateIndex = 0, DictationTargetApp? App = null)
+{
+    public bool IsActive => DateIndex > 0 || App is not null;
+
+    public string DateLabel => HistoryFormat.DateFilters.ElementAtOrDefault(DateIndex) ?? HistoryFormat.DateFilters[0];
+
+    public string AppLabel => App?.Name ?? "All apps";
+
+    public IEnumerable<T> Apply<T>(
+        IEnumerable<T> items, Func<T, DateTime> timestamp, Func<T, DictationTargetApp?> app, DateTime now)
+    {
+        var start = HistoryFormat.DateFilterStart(DateIndex, now)?.ToUniversalTime();
+        return items.Where(item =>
+            (start is null || timestamp(item).ToUniversalTime() >= start) &&
+            (App is null || DictationTargetApps.Same(App, app(item))));
+    }
+
+    public string EmptyTitle(string noun) => App is null ? $"No {noun} yet" : $"No {noun} for {App.Name}";
+}
+
 /// <summary>
 /// macOS history rules shared by Timeline, Dictations and Meetings: <c>HistoryDateFilter</c>, the
 /// day headings, and <c>DictationRowView</c>'s "Show more" text.
