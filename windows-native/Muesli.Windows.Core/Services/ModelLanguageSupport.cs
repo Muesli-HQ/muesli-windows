@@ -59,11 +59,16 @@ public static class ModelLanguageSupport
         new("ko", "Korean")
     ];
 
+    // Version 2 also detects the language itself.
+    private static readonly IReadOnlyList<ModelLanguageOption> Cohere2Languages =
+        [new(AutomaticCode, "Automatic"), .. CohereLanguages];
+
     /// <summary>The selectable options for a model, in menu order.</summary>
     public static IReadOnlyList<ModelLanguageOption> OptionsFor(TranscriptionModelDefinition model) => model.Kind switch
     {
         NativeAsrModelKind.Whisper => IsEnglishOnly(model) ? EnglishOnly : WhisperMultilingual,
         NativeAsrModelKind.CohereTranscribe => CohereLanguages,
+        NativeAsrModelKind.CohereTranscribe2 => Cohere2Languages,
         NativeAsrModelKind.SenseVoice => AutomaticMultilingual,
         NativeAsrModelKind.Parakeet or NativeAsrModelKind.ParakeetTransducer =>
             IsEnglishOnly(model) ? EnglishOnly : AutomaticMultilingual,

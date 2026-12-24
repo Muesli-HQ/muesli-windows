@@ -59,7 +59,8 @@ does not replace the applicable license texts in `licenses/` or upstream terms.
 - Copyright: Microsoft Corporation and contributors.
 - Source: https://github.com/microsoft/onnxruntime
 - License: MIT.
-- Use: native ONNX model execution redistributed through sherpa-onnx runtime assets.
+- Use: native ONNX model execution redistributed through sherpa-onnx runtime assets, called
+  directly through `Microsoft.ML.OnnxRuntime.Managed` 1.24.4 for Cohere Transcribe 2 Nano.
 - Included text: `licenses/MIT.txt`.
 
 ### Microsoft.Data.Sqlite 10.0.11 and SQLitePCLRaw 2.1.12
@@ -190,10 +191,13 @@ download.
 
 ### Cohere Transcribe
 
-- Creator and attribution: Cohere Labs, `CohereLabs/cohere-transcribe-03-2026`.
-- Model card: https://huggingface.co/CohereLabs/cohere-transcribe-03-2026
+- Creator and attribution: Cohere Labs, `CohereLabs/cohere-transcribe-03-2026` and
+  `CohereLabs/cohere-transcribe-2.0-nano`.
+- Model cards: https://huggingface.co/CohereLabs/cohere-transcribe-03-2026 and
+  https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
 - License: Apache License 2.0.
-- Use: 14-language recognition via sherpa-onnx-converted artifacts.
+- Use: 14-language recognition via sherpa-onnx-converted artifacts, and for 2.0 Nano the 4-bit ONNX
+  conversion published at https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX.
 - Included text: `licenses/Apache-2.0.txt`.
 
 ### Local cleanup models (opt-in)

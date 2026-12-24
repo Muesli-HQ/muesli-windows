@@ -40,6 +40,12 @@ internal sealed class MeetingRollingTranscriber
     private bool _finished;
     private bool _cancelled;
 
+    /// <summary>Asks the model for word times, because speakers are matched to sentences by time.</summary>
+    public MeetingRollingTranscriber(NativeTranscriptionClient client,
+        IReadOnlyList<LiveTranscriptSegment>? prior = null, ILiveVad? vad = null,
+        IReadOnlyList<LiveTranscriptGap>? priorGaps = null)
+        : this(audio => client.TranscribeAsync(audio, timeWords: true), prior, vad, priorGaps) { }
+
     public MeetingRollingTranscriber(Func<byte[], Task<TranscriptionResult>> decode,
         IReadOnlyList<LiveTranscriptSegment>? prior = null, ILiveVad? vad = null,
         IReadOnlyList<LiveTranscriptGap>? priorGaps = null)

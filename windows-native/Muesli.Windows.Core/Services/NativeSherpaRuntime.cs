@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.ML.OnnxRuntime;
 using SherpaOnnx;
 
 namespace Muesli.Windows.Services;
@@ -40,6 +41,8 @@ internal static class NativeSherpaRuntime
     private static bool _checked;
     private static bool _isAvailable;
     private static IntPtr _sherpaHandle;
+    private static IntPtr _onnxRuntimeHandle;
+    private static bool _onnxRuntimeResolverRegistered;
     private static bool _resolverRegistered;
     private static string _selectedRuntime = "not initialized";
     private static string _diagnostic = "Sherpa native runtime selection has not run.";
@@ -185,10 +188,11 @@ internal static class NativeSherpaRuntime
 
         foreach (var directory in CpuRuntimeDirectories())
         {
-            TryLoadDependency(Path.Combine(directory, "onnxruntime.dll"));
+            TryLoadPath(Path.Combine(directory, "onnxruntime.dll"), out var onnxRuntimeHandle);
             if (TryLoadPath(Path.Combine(directory, "sherpa-onnx-c-api.dll"), out var cpuHandle))
             {
                 _sherpaHandle = cpuHandle;
+                _onnxRuntimeHandle = onnxRuntimeHandle;
                 RegisterDllImportResolver();
                 _selectedRuntime = "cpu";
                 _diagnostic = BuildCpuDiagnostic(
@@ -251,7 +255,7 @@ internal static class NativeSherpaRuntime
         // of them dynamically and owns their initialization order. Making every
         // dependency directory visible before loading the CUDA execution provider
         // matches ONNX Runtime's supported Windows loading path.
-        if (!TryLoadPath(Path.Combine(directory, "onnxruntime.dll"), out _) ||
+        if (!TryLoadPath(Path.Combine(directory, "onnxruntime.dll"), out var onnxRuntimeHandle) ||
             !TryLoadPath(Path.Combine(directory, "onnxruntime_providers_shared.dll"), out _) ||
             !TryLoadPath(Path.Combine(directory, "sherpa-onnx-c-api.dll"), out var sherpaHandle))
         {
@@ -265,6 +269,7 @@ internal static class NativeSherpaRuntime
         // valid capability test and can fail even though an actual CUDA recognizer
         // initializes successfully.
         _sherpaHandle = sherpaHandle;
+        _onnxRuntimeHandle = onnxRuntimeHandle;
         RegisterDllImportResolver();
         diagnostic = string.Join(
             Environment.NewLine,
@@ -524,6 +529,36 @@ internal static class NativeSherpaRuntime
         }
     }
 
+    /// <summary>
+    /// Points the managed ONNX Runtime API at the library sherpa-onnx already loaded, so the process
+    /// holds one copy and never picks up the older onnxruntime.dll that Windows keeps in System32.
+    /// </summary>
+    public static void UseLoadedOnnxRuntime()
+    {
+        EnsureLoaded();
+        lock (Gate)
+        {
+            if (_onnxRuntimeHandle == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("The packaged ONNX Runtime library is unavailable.");
+            }
+
+            if (_onnxRuntimeResolverRegistered)
+            {
+                return;
+            }
+
+            // Must come before the first use of any ONNX Runtime type: its own resolver steps aside when
+            // one is already registered.
+            NativeLibrary.SetDllImportResolver(
+                typeof(InferenceSession).Assembly,
+                (libraryName, _, _) => libraryName.Equals("onnxruntime", StringComparison.OrdinalIgnoreCase)
+                    ? _onnxRuntimeHandle
+                    : IntPtr.Zero);
+            _onnxRuntimeResolverRegistered = true;
+        }
+    }
+
     private static IntPtr ResolveSherpaImport(
         string libraryName,
         Assembly assembly,
@@ -532,14 +567,6 @@ internal static class NativeSherpaRuntime
         return libraryName.Contains("sherpa-onnx-c-api", StringComparison.OrdinalIgnoreCase)
             ? _sherpaHandle
             : IntPtr.Zero;
-    }
-
-    private static void TryLoadDependency(string path)
-    {
-        if (File.Exists(path))
-        {
-            TryLoadPath(path, out _);
-        }
     }
 
     private static bool TryLoadPath(string path, out IntPtr handle)

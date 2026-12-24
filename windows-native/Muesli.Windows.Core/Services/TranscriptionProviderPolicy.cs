@@ -27,6 +27,8 @@ public static class TranscriptionProviderPolicy
         NativeAsrModelKind.SenseVoice => false,
         // Cohere measured a tie (RTF 0.174 vs 0.179) with a 4.4 s slower model load.
         NativeAsrModelKind.CohereTranscribe => false,
+        // Cohere Transcribe 2 only has a CPU path.
+        NativeAsrModelKind.CohereTranscribe2 => false,
         // Qwen3-ASR measured 1.8x slower on CUDA, and the CUDA transcript differed from CPU.
         NativeAsrModelKind.Qwen3Asr => false,
         _ => false
@@ -51,6 +53,8 @@ public static class TranscriptionProviderPolicy
             "Measured: SenseVoice is a CPU/CUDA tie, so Automatic keeps CPU and avoids the slower CUDA model load.",
         NativeAsrModelKind.CohereTranscribe =>
             "Measured: Cohere Transcribe is a CPU/CUDA tie, so Automatic keeps CPU and avoids the slower CUDA model load.",
+        NativeAsrModelKind.CohereTranscribe2 =>
+            "Cohere Transcribe 2 runs on CPU only.",
         NativeAsrModelKind.Qwen3Asr =>
             "Measured: Qwen3-ASR is 1.8x slower on CUDA and its CUDA transcript differed from CPU, so Automatic keeps CPU.",
         _ => ""
