@@ -13,6 +13,8 @@ public static partial class DictionaryCorrectionService
     public static string Apply(string text, IEnumerable<DictionaryEntryRecord> entries) =>
         CustomWordMatcher.Apply(text ?? "", entries);
 
+    public static Func<string, string> Prepare(IEnumerable<DictionaryEntryRecord> entries) => CustomWordMatcher.Prepare(entries);
+
     private static IReadOnlyList<string> TokenizePhrase(string phrase) =>
         WordToken().Matches(phrase.Trim()).Select(match => match.Value).ToList();
 

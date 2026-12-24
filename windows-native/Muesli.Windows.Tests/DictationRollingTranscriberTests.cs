@@ -145,6 +145,39 @@ public sealed class DictationRollingTranscriberTests
     }
 
     [Theory]
+    [InlineData(NativeAsrModelKind.Whisper, 31)]
+    [InlineData(NativeAsrModelKind.CohereTranscribe, 25)]
+    [InlineData(NativeAsrModelKind.ParakeetTransducer, 50)]
+    public async Task OfflineWindowIsDecodedBeforeReleaseWithoutSplittingTheTail(
+        NativeAsrModelKind kind, int seconds)
+    {
+        using var directory = new TestDirectory();
+        var recording = SilentRecording(directory, seconds);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lengths = new List<int>();
+        var rolling = new DictationRollingTranscriber(
+            wav =>
+            {
+                lengths.Add(DurationMs(wav));
+                started.TrySetResult();
+                return Task.FromResult(new TranscriptionResult("part"));
+            },
+            _ => throw new InvalidOperationException("Unexpected full-file decode"),
+            modelKind: kind);
+
+        FeedSeconds(rolling, 0, 25);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        FeedSeconds(rolling, 25, seconds - 25);
+        var result = await rolling.FinishAsync(recording);
+
+        Assert.Equal(seconds * 1000, result.DurationMs);
+        Assert.Equal(seconds * 1000, lengths.Sum());
+        Assert.All(lengths, length => Assert.InRange(length, 1, 25_000));
+        Assert.Equal((seconds + 24) / 25, lengths.Count);
+        Assert.StartsWith($"ASR during capture: {seconds / 25} chunks;", result.Diagnostic);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task SpeechWithoutAPauseIsCutAtThirtySeconds(bool detectorAvailable)

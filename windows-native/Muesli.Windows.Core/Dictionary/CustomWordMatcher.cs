@@ -6,17 +6,24 @@ internal static class CustomWordMatcher
     private const string StraightPossessive = "'s";
     private const string CurlyPossessive = "\u2019s";
 
-    public static string Apply(string text, IEnumerable<DictionaryEntryRecord> dictionary)
+    public static string Apply(string text, IEnumerable<DictionaryEntryRecord> dictionary) =>
+        text.Length == 0 ? text : Prepare(dictionary)(text);
+
+    public static Func<string, string> Prepare(IEnumerable<DictionaryEntryRecord> dictionary)
     {
-        if (text.Length == 0) return text;
         var entries = Entries(dictionary);
-        if (entries.Count == 0) return text;
+        if (entries.Count == 0) return static text => text;
 
         var byTokenCount = entries.GroupBy(entry => entry.Tokens.Length)
             .OrderByDescending(group => group.Key)
             .Select(group => (Count: group.Key, Entries: group.ToList()))
             .ToList();
         var checksOverlap = entries.Any(entry => entry.ExtraWords > 0);
+        return text => Correct(text, byTokenCount, checksOverlap);
+    }
+
+    private static string Correct(string text, List<(int Count, List<Entry> Entries)> byTokenCount, bool checksOverlap)
+    {
         var output = new System.Text.StringBuilder(text.Length + 16);
         var position = 0;
         while (position < text.Length)

@@ -27,7 +27,7 @@ internal static class ResampledAudio
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (total == samples.Length) Array.Resize(ref samples, checked(samples.Length * 2));
-            var read = provider.Read(samples, total, Math.Min(samples.Length - total, SampleRate * 4));
+            var read = provider.Read(samples, total, Math.Min(samples.Length - total, SampleRate));
             if (read <= 0) break;
             total += read;
             if (expectedSamples > 0) throttle.Report(TranscriptionStage.Decoding, total / (double)expectedSamples);

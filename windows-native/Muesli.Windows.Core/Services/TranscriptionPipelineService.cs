@@ -128,7 +128,7 @@ public sealed class TranscriptionPipelineService
             return text;
         }
 
-        return MapLineBodies(text, body => DictionaryCorrectionService.Apply(body, entries));
+        return MapLineBodies(text, DictionaryCorrectionService.Prepare(entries));
     }
 
     /// <summary>

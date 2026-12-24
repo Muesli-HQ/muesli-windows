@@ -93,7 +93,7 @@ public sealed class TranscriptionBenchmarkService
         // The final run is the steady-state measurement after provider/JIT warmup.
         // All runs still participate in transcript and segment determinism checks.
         var warmWallMs = (int)wallTimes[^1];
-        var warmInferenceMs = results[^1].DurationMs;
+        var warmInferenceMs = checked((int)warmMetrics.InferenceMs);
         var segments = results[^1].Segments ?? [];
         var normalized = results.Select(result => NormalizeQualityText(result.Text)).ToList();
         var transcriptHashes = normalized.Select(Sha256).ToList();

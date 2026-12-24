@@ -125,6 +125,9 @@ if (-not $result.Success) {
 if ([int]$result.AudioDurationMs -le 0) {
     $failures.Add("decoded audio duration was not positive")
 }
+if ($result.WarmInferenceMs -le 0 -or $result.WarmInferenceMs -gt $result.WarmWallMs) {
+    $failures.Add("warm inference $($result.WarmInferenceMs) ms was outside the measured warm wall time $($result.WarmWallMs) ms")
+}
 if ([double]::IsNaN([double]$result.RealtimeFactor) -or
     [double]::IsInfinity([double]$result.RealtimeFactor) -or
     [double]$result.RealtimeFactor -lt 0) {

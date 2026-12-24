@@ -16,6 +16,7 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 {
+    internal const int MaxChunkSeconds = 25;
     // MAC-28: one gate per model, so different models download in parallel (macOS
     // ModelDownloadCoordinator keys jobs per model); the per-model file lock covers other processes.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> DownloadGates =
@@ -250,9 +251,10 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     {
         return Task.Run(async () =>
         {
+            var started = Stopwatch.GetTimestamp();
             await using var stream = new MemoryStream(audioBytes);
             var samples = ReadMonoWavSamples(stream, out var durationMs);
-            return await TranscribeSamplesAsync("Dictation", samples, durationMs, "memory WAV");
+            return await TranscribeSamplesAsync("Dictation", samples, durationMs, "memory WAV", started);
         });
     }
 
@@ -264,14 +266,14 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     {
         return Task.Run(async () =>
         {
-            var preprocessing = Stopwatch.StartNew();
+            var started = Stopwatch.GetTimestamp();
             var samples = ResampledAudio.ReadMono16k(filePath, out var durationMs, progress, cancellationToken);
-            preprocessing.Stop();
             return await TranscribeSamplesAsync(
                 title,
                 samples,
                 durationMs,
-                $"in-memory 16 kHz mono conversion ({preprocessing.ElapsedMilliseconds} ms)",
+                "in-memory 16 kHz mono conversion",
+                started,
                 progress,
                 cancellationToken);
         }, cancellationToken);
@@ -282,9 +284,11 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         float[] samples,
         int durationMs,
         string preprocessing,
+        long started,
         IProgress<TranscriptionProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        var preprocessingMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if (!IsModelVerified)
         {
             throw new InvalidOperationException($"{_model.DisplayName} is not downloaded and verified. Prepare it from Models first.");
@@ -314,7 +318,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 // Bodhan matches macOS: 28 s windows overlapping by 1 s, so no word is cut at a boundary.
                 var bodhan = _bodhan is not null;
                 var chunkSamples = sampleRate * (bodhan ? BodhanTranscriptMerger.WindowSeconds
-                    : _nano is not null ? CohereNanoChunker.MaximumSeconds : 25);
+                    : _nano is not null ? CohereNanoChunker.MaximumSeconds : MaxChunkSeconds);
                 var strideSamples = bodhan ? sampleRate * BodhanTranscriptMerger.StrideSeconds : chunkSamples;
                 var chunks = _nano is not null
                     ? CohereNanoChunker.Split(samples)
@@ -331,7 +335,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     // end of the file. Partial work is discarded: the caller gets no transcript at all.
                     cancellationToken.ThrowIfCancellationRequested();
                     throttle.Report(TranscriptionStage.Transcribing, offset / (double)samples.Length);
-                    var chunk = samples.AsSpan(offset, length).ToArray();
+                    var chunk = length == samples.Length ? samples : samples.AsSpan(offset, length).ToArray();
                     OfflineRecognizerResult? result = null;
                     string chunkText;
                     if (bodhan)
@@ -394,8 +398,10 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                         $"Language mode: {_model.Language}",
                         $"Model instance reused: {reused}",
                         $"Audio preprocessing: {preprocessing}",
+                        $"Audio preprocessing duration ms: {preprocessingMs}",
                         $"Audio duration ms: {durationMs}",
                         $"Inference duration ms: {inferenceMs}",
+                        $"Transcription wall duration ms: {(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}",
                         $"Decode chunks: {chunkCount} ({chunkSamples / sampleRate} second maximum, {(chunkSamples - strideSamples) / sampleRate} second overlap)",
                         $"Segments: {segments.Count}",
                         $"Timestamp segmentation: {string.Join(", ", timestampModes)}"),
