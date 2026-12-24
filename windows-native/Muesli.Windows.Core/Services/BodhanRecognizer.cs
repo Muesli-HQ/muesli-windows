@@ -154,7 +154,7 @@ public sealed class BodhanRecognizer : IDisposable
             ["logits", "new_k", "new_v"]);
     }
 
-    private static int ArgMax(ReadOnlySpan<float> values)
+    internal static int ArgMax(ReadOnlySpan<float> values)
     {
         var best = 0;
         for (var i = 1; i < values.Length; i++)
@@ -171,9 +171,14 @@ public sealed class BodhanRecognizer : IDisposable
     /// </summary>
     public static void UseCuda(SessionOptions options)
     {
+        AppendCuda(options);
         // ORT 1.24's extended (level 2) fusions corrupt the fp16 encoder on CUDA: its cross-attention
         // keys come out ~95% wrong and decoding loops. Basic optimizations match the CPU output.
         options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC;
+    }
+
+    internal static void AppendCuda(SessionOptions options)
+    {
         using var cuda = new OrtCUDAProviderOptions();
         cuda.UpdateOptions(new Dictionary<string, string> { ["device_id"] = "0" });
         options.AppendExecutionProvider_CUDA(cuda);
@@ -283,10 +288,10 @@ public static class BodhanModels
 
     /// <summary>FP16 graphs run on CUDA only; 8-bit graphs run on the CPU only.</summary>
     public static bool NeedsGpu(TranscriptionModelDefinition model) =>
-        model.Id.EndsWith("-fp16", StringComparison.OrdinalIgnoreCase);
+        model.NeedsGpu;
 
     /// <summary>Graph file suffix: FP16 for CUDA, weight-only 8-bit (MatMulNBits, 32-wide blocks) for the CPU.</summary>
-    public static string Precision(TranscriptionModelDefinition model) => NeedsGpu(model) ? "fp16" : "int8";
+    public static string Precision(TranscriptionModelDefinition model) => model.GraphPrecision;
 
     // One list per model, like the other models' static lists: a fresh list on every read makes the
     // Models page language picker reset its items and drop the selection.

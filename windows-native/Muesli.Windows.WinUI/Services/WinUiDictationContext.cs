@@ -678,6 +678,7 @@ public sealed class WinUiDictationContext : IDisposable
         var deliveryClipboardMs = 0L;
         var persisted = false;
         var asrPath = "unavailable";
+        var asrInferenceMs = "unknown";
         var audioDurationMs = 0L;
         // What the latency log records when the status shown to the user carries provider text.
         string? loggedOutcome = null;
@@ -710,6 +711,9 @@ public sealed class WinUiDictationContext : IDisposable
             var result = stop.Transcription;
             audioDurationMs = result.DurationMs;
             asrPath = result.Diagnostic?.Split('\n')[0].TrimEnd('\r') ?? "";
+            const string inferencePrefix = "Inference duration ms: ";
+            asrInferenceMs = result.Diagnostic?.Split('\n').Select(line => line.Trim())
+                .FirstOrDefault(line => line.StartsWith(inferencePrefix, StringComparison.Ordinal))?[inferencePrefix.Length..] ?? "unknown";
             if (!asrPath.StartsWith("ASR during capture:", StringComparison.Ordinal) &&
                 !asrPath.StartsWith("Rolling fallback:", StringComparison.Ordinal))
                 asrPath = "whole-file";
@@ -891,8 +895,11 @@ public sealed class WinUiDictationContext : IDisposable
             _log.Info(
                 $"Dictation delivery latency. trace={latency?.TraceId ?? "unavailable"}; model={_coordinator.ModelId}; " +
                 $"captureStopMs={latency?.CaptureTotalMs ?? 0}; " +
+                $"captureDisposeMs={latency?.CaptureStopDisposeMs ?? 0}; " +
+                $"captureFlushMs={latency?.CaptureFlushWaitMs ?? 0}; " +
                 $"capturePreparationMs={latency?.CapturePreparationMs ?? 0}; " +
                 $"asrWallMs={latency?.TranscriptionWallMs ?? 0}; " +
+                $"asrInferenceMs={asrInferenceMs}; " +
                 $"asrPath={asrPath}; " +
                 $"textPipelineMs={pipelineMs}; persistenceMs={persistenceMs}; " +
                 $"deliveryMs={deliveryMs}; deliveryFocusMs={deliveryFocusMs}; " +

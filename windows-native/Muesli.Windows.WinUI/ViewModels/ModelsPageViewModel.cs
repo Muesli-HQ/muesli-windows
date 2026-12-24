@@ -59,9 +59,9 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         var settings = _settings.Load();
         // A Bodhan language applies to both precisions of that model, like its output setting, so
         // switching INT8/FP16 keeps it.
-        var ids = model.Kind == NativeAsrModelKind.Bodhan
+        var ids = model.Kind is NativeAsrModelKind.Bodhan or NativeAsrModelKind.CohereNano
             ? TranscriptionModelCatalog.Models
-                .Where(other => other.Kind == NativeAsrModelKind.Bodhan && BodhanModels.IsFlex(other) == BodhanModels.IsFlex(model))
+                .Where(other => ModelFamilyCatalog.KeyFor(other) == ModelFamilyCatalog.KeyFor(model))
                 .Select(other => other.Id)
                 .ToArray()
             : [model.Id];
@@ -326,6 +326,7 @@ internal static class ModelFamilyCatalog
         NativeAsrModelKind.SenseVoice => "sensevoice",
         NativeAsrModelKind.Qwen3Asr => "qwen3-asr",
         NativeAsrModelKind.CohereTranscribe => "cohere-transcribe",
+        NativeAsrModelKind.CohereNano => "cohere-nano",
         NativeAsrModelKind.Bodhan => BodhanModels.IsFlex(model) ? "bodhan-flex" : "bodhan-core",
         _ => model.Id.ToLowerInvariant()
     };
@@ -353,6 +354,15 @@ internal static class ModelFamilyCatalog
         "sensevoice" => new ModelFamilyDescriptor(key, "SenseVoice", "Alibaba", "", "", "", first.Id, "qwen-logo"),
         "qwen3-asr" => new ModelFamilyDescriptor(key, "Qwen3-ASR", "Alibaba", "", "", "", first.Id, "qwen-logo"),
         "cohere-transcribe" => new ModelFamilyDescriptor(key, "Cohere Transcribe", "Cohere", "", "", "", first.Id, "cohere-logo"),
+        "cohere-nano" => new ModelFamilyDescriptor(
+            key,
+            "Cohere Nano",
+            "Cohere",
+            "",
+            "Cohere Transcribe 2.0 Nano: a small, fast model for 14 languages that leaves out filler words. Pick the language you speak, or Auto-detect.",
+            "",
+            "cohere-nano-int8",
+            "cohere-logo"),
         // macOS bodhanCard uses bodhan-logo; the glyph is only the fallback.
         "bodhan-core" => new ModelFamilyDescriptor(
             key,

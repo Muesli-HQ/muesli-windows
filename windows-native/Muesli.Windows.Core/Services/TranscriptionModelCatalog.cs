@@ -10,7 +10,8 @@ public enum NativeAsrModelKind
     SenseVoice,
     Qwen3Asr,
     CohereTranscribe,
-    Bodhan
+    Bodhan,
+    CohereNano
 }
 
 /// <summary>
@@ -61,6 +62,8 @@ public sealed record TranscriptionModelDefinition(
 {
     public IReadOnlyList<string> RequiredFiles => RequiredFileSha256.Keys.ToArray();
     public string PickerLabel => $"{DisplayName} · {SizeLabel}";
+    public bool NeedsGpu => Id.EndsWith("-fp16", StringComparison.OrdinalIgnoreCase);
+    public string GraphPrecision => NeedsGpu ? "fp16" : "int8";
     public bool IsQualificationComplete =>
         string.Equals(QualificationStatus, "qualified", StringComparison.OrdinalIgnoreCase);
     public string ModelPath => Kind == NativeAsrModelKind.Parakeet
@@ -292,6 +295,42 @@ public static class TranscriptionModelCatalog
                 ["tokens.txt"] = "013EDE043AE2480E3A9205CC34550D9686100CC682BACC90F702FACDFBB93035"
             },
             "en"),
+        new(
+            "cohere-nano-int8",
+            "Cohere Nano Lite",
+            "Runs on the CPU on any PC.",
+            "14 languages · automatic",
+            "692 MB download · ~692 MB installed",
+            NativeAsrModelKind.CohereNano,
+            "cohere-transcribe-2.0-nano-int8",
+            "https://huggingface.co/Mvkd2k06/cohere-transcribe-2.0-nano-onnx/resolve/main/variants/int8/cohere-transcribe-2.0-nano-int8.tar",
+            "DD1967A929A004BA09F4737CC23D28819F2BDAAFD41F0D55DB01AB161531AD85",
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["encoder.int8.onnx"] = "05E61C5E44FFEFF4760D98B57C9E64CBA347188EE8419CC638EE33C3FB9783B3",
+                ["encoder.int8.onnx.data"] = "22BE3CE741BA3273447D14A76FAB62D7F682ACB1FB9A38459AABD50234A59F6F",
+                ["decoder.int8.onnx"] = "E81D53E55D8E7C3A748FA4FCD8BC68FEA24C5645CE9D1C33237D3180798BD494",
+                ["decoder.int8.onnx.data"] = "8ED89221BBCB0975F52B4631B3E1D02A0D4C8EB63818CB977AEDD032EEF3F575",
+                ["tokenizer.json"] = "68E4279F6018DCCB9771EE38A818B6984C8CD8E17F234575E869B3AC721E3C67"
+            }),
+        new(
+            "cohere-nano-fp16",
+            "Cohere Nano Pro",
+            "Faster; needs an NVIDIA GPU with the CUDA pack.",
+            "14 languages · automatic",
+            "921 MB download · ~921 MB installed",
+            NativeAsrModelKind.CohereNano,
+            "cohere-transcribe-2.0-nano-fp16",
+            "https://huggingface.co/Mvkd2k06/cohere-transcribe-2.0-nano-onnx/resolve/main/cohere-transcribe-2.0-nano-fp16.tar",
+            "EE31305922A30E4EDCEEB2DBA341D68B88E9C3FD4145F707164CD5626158D3B5",
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["encoder.fp16.onnx"] = "07E39F140F21E891FCFA51551E45D47160DB4BBE3432EC78FDF251715710EC3C",
+                ["encoder.fp16.onnx.data"] = "BBE39E97FCED800163CB85C8C6F3CFB92009CD679FD568800DBCF88A7F21A707",
+                ["decoder.fp16.onnx"] = "B1D5C22D701F46D911D457BC0642D17B973C40A7529BEE2797276874BBE68403",
+                ["decoder.fp16.onnx.data"] = "238C4B484F687E7F2A255DC442676EFFBBC196BED2EE895F0F73FE33007CD22C",
+                ["tokenizer.json"] = "68E4279F6018DCCB9771EE38A818B6984C8CD8E17F234575E869B3AC721E3C67"
+            }),
         // Bodhan (Indic-Transcribe) ONNX ports, exported from the official PyTorch models by
         // muesli-bodhan tools; FP16 at the repo root runs on CUDA, the 8-bit variant on the CPU.
         new(
@@ -374,7 +413,7 @@ public static class TranscriptionModelCatalog
 
     /// <summary>The CPU-runnable models: the qualification inventory. Bodhan FP16 needs CUDA.</summary>
     public static IReadOnlyList<TranscriptionModelDefinition> CpuModels { get; } =
-        Models.Where(model => !(model.Kind == NativeAsrModelKind.Bodhan && BodhanModels.NeedsGpu(model))).ToArray();
+        Models.Where(model => !model.NeedsGpu).ToArray();
 
     public static TranscriptionModelDefinition Get(string? modelId)
     {
@@ -394,7 +433,7 @@ public static class TranscriptionModelCatalog
     /// (FP16) runs only on CUDA, so it can't be activated when the provider policy offers no GPU.
     /// </summary>
     public static bool IsSupportedOnThisPc(TranscriptionModelDefinition model) =>
-        model.Kind != NativeAsrModelKind.Bodhan || !BodhanModels.NeedsGpu(model) ||
+        !model.NeedsGpu ||
         ExecutionProviderService.PreferredProviders(ExecutionProviderRole.OfflineTranscription, model.Kind).Any(request => request.IsGpu);
 
     public const string UnsupportedOnThisPcMessage =

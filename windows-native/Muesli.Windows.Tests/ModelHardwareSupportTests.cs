@@ -14,7 +14,7 @@ public sealed class ModelHardwareSupportTests
             .Any(request => request.IsGpu);
         foreach (var model in TranscriptionModelCatalog.Models)
         {
-            var expected = !(model.Kind == NativeAsrModelKind.Bodhan && model.Id.EndsWith("-fp16")) || gpu;
+            var expected = !model.Id.EndsWith("-fp16") || gpu;
             Assert.Equal(expected, TranscriptionModelCatalog.IsSupportedOnThisPc(model));
         }
         Assert.True(TranscriptionModelCatalog.IsSupportedOnThisPc(TranscriptionModelCatalog.GetRequired(TranscriptionModelCatalog.DefaultModelId)));

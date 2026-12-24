@@ -7,7 +7,7 @@ namespace Muesli.Windows.Services;
 /// <summary>
 /// macOS WhisperKitTranscriber.transcribePreview and previewWindow (WhisperCppBackend.swift, 2f10b23d) on
 /// whisper.cpp. Sherpa Whisper reports no word timings, so live Whisper previews decode here with DTW token
-/// timestamps and token probabilities. Normal dictation, files and the model picker stay on sherpa.
+/// timestamps and token probabilities.
 /// </summary>
 public static class WhisperCppPreviewDecoder
 {
@@ -21,6 +21,54 @@ public static class WhisperCppPreviewDecoder
     // ponytail: loaded once and kept (~0.8 GB VRAM) so every preview skips a 2.5 s load; release it on
     // model switch if GPU memory becomes a problem.
     private static WhisperFactory? s_factory;
+    private static WhisperFactory? s_finalFactory;
+    private static bool s_finalUnavailable;
+    private const string DiscreteVulkanDevice = "ggml_vulkan: 0 = ";
+    private const string DiscreteMemoryMarker = "uma: 0";
+
+    public static bool CanTranscribeFinal => IsReady && !s_finalUnavailable;
+
+    public static async Task<IReadOnlyList<(string Text, TimeSpan Start, TimeSpan End)>> TranscribeAsync(
+        float[] samples, string language, CancellationToken cancellationToken)
+    {
+        await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (s_finalUnavailable) throw new NotSupportedException("whisper.cpp found no discrete GPU.");
+            s_finalFactory ??= CreateFinalFactory();
+            await using var processor = s_finalFactory.CreateBuilder()
+                .WithLanguage(string.IsNullOrEmpty(language) ? ModelLanguageSupport.AutomaticCode : language)
+                .WithNoContext()
+                .Build();
+            var segments = new List<(string Text, TimeSpan Start, TimeSpan End)>();
+            await foreach (var segment in processor.ProcessAsync(samples, cancellationToken).ConfigureAwait(false))
+                segments.Add((segment.Text.Trim(), segment.Start, segment.End));
+            return segments;
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    private static volatile bool s_discreteGpuSeen;
+    private static readonly IDisposable s_deviceProbe = Whisper.net.Logger.LogProvider.AddLogger((_, message) =>
+    {
+        if (message is not null && message.Contains(DiscreteVulkanDevice, StringComparison.Ordinal) &&
+            message.Contains(DiscreteMemoryMarker, StringComparison.Ordinal)) s_discreteGpuSeen = true;
+    });
+
+    static WhisperCppPreviewDecoder() { }
+
+    private static WhisperFactory CreateFinalFactory()
+    {
+        GC.KeepAlive(s_deviceProbe);
+        var factory = WhisperFactory.FromPath(ModelPath, new WhisperFactoryOptions { UseGpu = true, UseFlashAttention = true });
+        if (s_discreteGpuSeen) return factory;
+        factory.Dispose();
+        s_finalUnavailable = true;
+        throw new NotSupportedException("whisper.cpp found no discrete GPU.");
+    }
 
     public static string ModelPath => Path.Combine(TranscriptionModelCatalog.ModelCacheDirectory, "whisper-cpp", FileName);
     public static bool Supports(TranscriptionModelDefinition model) => model.Id == "whisper-large-turbo-multilingual";
