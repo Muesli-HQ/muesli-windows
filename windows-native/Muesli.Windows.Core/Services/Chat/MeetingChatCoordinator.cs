@@ -59,6 +59,11 @@ public sealed class MeetingChatCoordinator
     private int _historyGeneration;
     private Task _historyLoad = Task.CompletedTask;
 
+    // A stop shows at once but is saved in the background. History read before that save still calls the
+    // attempt pending, and must not bring it back on screen.
+    private readonly HashSet<Guid> _stoppedAttempts = [];
+    private Task _stopSave = Task.CompletedTask;
+
     // A submitted attachment is kept for recovery but not shown as an unsent selection.
     private (Guid RequestId, Guid Key)? _submittedFiles;
     private (Guid RequestId, CancellationTokenSource Cancel)? _filePreparation;
@@ -295,6 +300,8 @@ public sealed class MeetingChatCoordinator
     {
         Sessions = history.Sessions;
         HasChatHistory = history.HasHistory;
+        foreach (var turn in history.Turns.Where(turn => turn.IsPending && turn.AttemptId is { } attempt && _stoppedAttempts.Contains(attempt)))
+            turn.State = MeetingChatTurnState.Stopped;
         var ids = Sessions.Select(item => item.Id).Append(Untitled).ToHashSet();
         foreach (var key in _composerDrafts.Keys.Where(key => !ids.Contains(key)).ToList()) _composerDrafts.Remove(key);
         foreach (var key in _mcpDrafts.Keys.Where(key => !ids.Contains(key)).ToList()) _mcpDrafts.Remove(key);
@@ -769,11 +776,12 @@ public sealed class MeetingChatCoordinator
         ReasoningSummaries = [];
         if (ActiveRequestId is { } id)
         {
+            _stoppedAttempts.Add(id);
             if (_tasks.TryGetValue(id, out var task)) task.Cancel.Cancel();
             if (ActiveTurnId is { } turnId)
             {
                 if (Turns.FirstOrDefault(item => item.Id == turnId && item.IsPending) is { } turn) turn.State = MeetingChatTurnState.Stopped;
-                _ = SaveStoppedAsync(turnId, id);
+                _stopSave = Task.WhenAll(_stopSave, SaveStoppedAsync(turnId, id));
             }
             ClearActive();
         }
@@ -841,6 +849,7 @@ public sealed class MeetingChatCoordinator
     {
         await _initialization;
         while (_tasks.Values.FirstOrDefault().Task is { } task) await task;
+        await _stopSave;
         for (Task? load = null; load != _historyLoad;) await (load = _historyLoad);
     }
 
