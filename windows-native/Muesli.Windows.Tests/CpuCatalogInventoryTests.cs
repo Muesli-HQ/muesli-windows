@@ -42,7 +42,7 @@ public sealed class CpuCatalogInventoryTests
 
         var advertised = root.GetProperty("models").EnumerateArray().ToArray();
         var runtime = TranscriptionModelCatalog.Models;
-        Assert.Equal(12, runtime.Count);
+        Assert.Equal(13, runtime.Count);
         Assert.Equal(runtime.Count, advertised.Length);
 
         for (var index = 0; index < runtime.Count; index++)

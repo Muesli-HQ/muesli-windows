@@ -52,7 +52,7 @@ Live meeting transcription is **off by default**. Nemotron 3.5 is an explicit op
 | Feature | What you can do |
 |---|---|
 | **Dictation** | Speak with a global shortcut and paste the transcript into the active app. |
-| **On-device transcription** | Choose seven pinned offline models across Parakeet, Whisper, SenseVoice, Qwen3-ASR, and Cohere. Select dictation and final meeting/import models independently. |
+| **On-device transcription** | Choose pinned offline models across Parakeet, Whisper, SenseVoice, Qwen3-ASR, and Cohere. Select dictation and final meeting/import models independently. |
 | **Local cleanup** | Use optional Qwen/GGUF models through LLamaSharp to clean up transcripts locally. |
 | **Meeting recording** | Capture microphone and meeting audio separately, recover interrupted sessions, and play retained audio. |
 | **Live meeting transcript** | Explicitly enable Nemotron 3.5 with native Silero VAD after preparing the model. |

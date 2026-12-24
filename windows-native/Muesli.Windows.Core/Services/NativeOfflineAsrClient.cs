@@ -10,8 +10,9 @@ using SherpaOnnx;
 namespace Muesli.Windows.Services;
 
 /// <summary>
-/// Runs the non-Parakeet models in <see cref="TranscriptionModelCatalog"/> through
-/// the same native sherpa-onnx runtime used by the rest of the Windows app.
+/// Runs every model except Parakeet v3 in <see cref="TranscriptionModelCatalog"/> through
+/// the same native sherpa-onnx runtime used by the rest of the Windows app. Cohere Transcribe 2 uses
+/// only that runtime's ONNX Runtime library, see <see cref="CohereTranscribe2Recognizer"/>.
 /// </summary>
 public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 {
@@ -19,6 +20,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     private readonly TranscriptionModelDefinition _model;
     private readonly SemaphoreSlim _recognizerGate = new(1, 1);
     private OfflineRecognizer? _recognizer;
+    private CohereTranscribe2Recognizer? _cohere2;
     private string _provider = "not initialized";
     private long _modelLoadMs;
     private bool _disposed;
@@ -35,6 +37,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 
     public bool IsModelVerified => _model.IsCached && TryUseVerificationStamp(VerificationPath);
     private string VerificationPath => Path.Combine(_model.ModelPath, ".muesli-verified.json");
+    private bool IsLoaded => _recognizer is not null || _cohere2 is not null;
 
     public async Task<ModelOperationResult> PrepareModelAsync(
         IProgress<ModelDownloadProgress>? progress = null,
@@ -71,8 +74,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         await _recognizerGate.WaitAsync(cancellationToken);
         try
         {
-            _recognizer?.Dispose();
-            _recognizer = null;
+            ReleaseRecognizer();
             await DownloadGate.WaitAsync(cancellationToken);
             FileStream? processLock = null;
             try
@@ -131,7 +133,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
             return await Task.Run(() =>
             {
                 ThrowIfDisposed();
-                var reused = _recognizer is not null;
+                var reused = IsLoaded;
                 EnsureRecognizer();
                 return new ModelOperationResult(
                     $"{_model.DisplayName} is ready on {_provider}.",
@@ -202,7 +204,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
             return await Task.Run(() =>
             {
                 ThrowIfDisposed();
-                var reused = _recognizer is not null;
+                var reused = IsLoaded;
                 EnsureRecognizer();
                 var inference = Stopwatch.StartNew();
                 const int sampleRate = 16000;
@@ -212,19 +214,26 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 var timestampModes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var chunkCount = 0;
                 var throttle = new ThrottledTranscriptionProgress(progress);
-                for (var offset = 0; offset < samples.Length; offset += chunkSamples)
+                int length;
+                for (var offset = 0; offset < samples.Length; offset += length)
                 {
                     // Decoding is chunked, so cancellation lands within one chunk rather than at the
                     // end of the file. Partial work is discarded: the caller gets no transcript at all.
                     cancellationToken.ThrowIfCancellationRequested();
                     throttle.Report(TranscriptionStage.Transcribing, offset / (double)samples.Length);
-                    var length = Math.Min(chunkSamples, samples.Length - offset);
+                    length = _cohere2 is null
+                        ? Math.Min(chunkSamples, samples.Length - offset)
+                        : QuietChunkLength(samples.AsSpan(offset), chunkSamples);
                     var chunk = samples.AsSpan(offset, length).ToArray();
-                    using var stream = _recognizer!.CreateStream();
-                    stream.AcceptWaveform(sampleRate, chunk);
-                    _recognizer.Decode(stream);
-                    var result = stream.Result;
-                    var chunkText = result.Text?.Trim() ?? "";
+                    using var stream = _recognizer?.CreateStream();
+                    stream?.AcceptWaveform(sampleRate, chunk);
+                    if (stream is not null)
+                    {
+                        _recognizer!.Decode(stream);
+                    }
+
+                    var result = stream?.Result;
+                    var chunkText = (result is null ? _cohere2!.Transcribe(chunk) : result.Text)?.Trim() ?? "";
                     if (!string.IsNullOrWhiteSpace(chunkText))
                     {
                         texts.Add(chunkText);
@@ -235,9 +244,9 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     var chunkSegmentation = ParakeetTimestampSegmenter.Build(
                         title,
                         chunkText,
-                        result.Tokens,
-                        result.Timestamps,
-                        result.Durations,
+                        result?.Tokens,
+                        result?.Timestamps,
+                        result?.Durations,
                         chunkDurationMs);
                     timestampModes.Add(chunkSegmentation.Mode);
                     foreach (var segment in chunkSegmentation.Segments)
@@ -260,7 +269,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     text,
                     string.Join(
                         Environment.NewLine,
-                        "ASR engine: native-sherpa-onnx",
+                        $"ASR engine: {(_cohere2 is null ? "native-sherpa-onnx" : "native-onnxruntime")}",
                         $"Model: {_model.DisplayName}",
                         $"Model ID: {_model.Id}",
                         $"Model directory: {_model.ModelPath}",
@@ -286,12 +295,18 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 
     private void EnsureRecognizer()
     {
-        if (_recognizer is not null)
+        if (IsLoaded)
         {
             return;
         }
 
         const ExecutionProviderRole role = ExecutionProviderRole.OfflineTranscription;
+        if (_model.Kind == NativeAsrModelKind.CohereTranscribe2)
+        {
+            LoadCohere2(role);
+            return;
+        }
+
         var candidates = ExecutionProviderService.PreferredProviders(role, _model.Kind);
         Exception? lastError = null;
         for (var index = 0; index < candidates.Count; index++)
@@ -365,6 +380,60 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         }
 
         throw new InvalidOperationException($"{_model.DisplayName} could not initialize on an available execution provider.", lastError);
+    }
+
+    /// <summary>Cohere Transcribe 2 has only a CPU path, so a CUDA preference does not apply to it.</summary>
+    private void LoadCohere2(ExecutionProviderRole role)
+    {
+        const string provider = ExecutionProviderService.CpuProvider;
+        string FilePath(string name) => Path.Combine(_model.ModelPath, name);
+
+        var started = Stopwatch.StartNew();
+        try
+        {
+            _cohere2 = new CohereTranscribe2Recognizer(
+                FilePath("onnx/encoder_model_q4.onnx"),
+                FilePath("onnx/decoder_model_merged_q4.onnx"),
+                FilePath("tokenizer.json"),
+                TranscriptionLanguageSelection.Resolve(_model),
+                ThreadCount(provider));
+        }
+        catch (Exception exception)
+        {
+            ExecutionProviderService.RecordFailure(role, provider, _model.Id, started.ElapsedMilliseconds, exception.Message);
+            throw new InvalidOperationException($"{_model.DisplayName} could not be loaded on the CPU.", exception);
+        }
+
+        _provider = provider;
+        _modelLoadMs = started.ElapsedMilliseconds;
+        ExecutionProviderService.RecordActive(role, provider, _model.Id, _modelLoadMs, null);
+    }
+
+    /// <summary>
+    /// Ends a chunk at the quietest tenth of a second in its last five seconds, so a long recording
+    /// is not cut through a word.
+    /// </summary>
+    internal static int QuietChunkLength(ReadOnlySpan<float> samples, int maximum)
+    {
+        if (samples.Length <= maximum)
+        {
+            return samples.Length;
+        }
+
+        const int window = 1600;
+        var best = maximum;
+        var quietest = float.MaxValue;
+        for (var start = maximum - 80_000; start + window <= maximum; start += window)
+        {
+            var energy = System.Numerics.Tensors.TensorPrimitives.SumOfSquares(samples.Slice(start, window));
+            if (energy <= quietest)
+            {
+                quietest = energy;
+                best = start + window / 2;
+            }
+        }
+
+        return best;
     }
 
     /// <summary>
@@ -805,6 +874,14 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); } catch { }
     }
 
+    private void ReleaseRecognizer()
+    {
+        _recognizer?.Dispose();
+        _recognizer = null;
+        _cohere2?.Dispose();
+        _cohere2 = null;
+    }
+
     private void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -818,8 +895,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         }
 
         _disposed = true;
-        _recognizer?.Dispose();
-        _recognizer = null;
+        ReleaseRecognizer();
         _recognizerGate.Dispose();
     }
 

@@ -282,7 +282,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
 /// <summary>
 /// Family identity for the cards. Derived from the shipping catalog's
 /// <see cref="NativeAsrModelKind"/>, so a catalog edit cannot leave the page showing a family
-/// that no longer exists. The two multi-variant summaries are the macOS product's own copy for
+/// that no longer exists. The Parakeet and Whisper summaries are the macOS product's own copy for
 /// those two cards (<c>04-models.png</c>); single-variant families use the model's own summary
 /// exactly as the previous per-model cards did.
 /// </summary>
@@ -294,7 +294,7 @@ internal static class ModelFamilyCatalog
         NativeAsrModelKind.Whisper => "whisper",
         NativeAsrModelKind.SenseVoice => "sensevoice",
         NativeAsrModelKind.Qwen3Asr => "qwen3-asr",
-        NativeAsrModelKind.CohereTranscribe => "cohere-transcribe",
+        NativeAsrModelKind.CohereTranscribe or NativeAsrModelKind.CohereTranscribe2 => "cohere-transcribe",
         _ => model.Id.ToLowerInvariant()
     };
 
@@ -320,7 +320,15 @@ internal static class ModelFamilyCatalog
             "openai-logo"),
         "sensevoice" => new ModelFamilyDescriptor(key, "SenseVoice", "Alibaba", "", "", "", first.Id, "qwen-logo"),
         "qwen3-asr" => new ModelFamilyDescriptor(key, "Qwen3-ASR", "Alibaba", "", "", "", first.Id, "qwen-logo"),
-        "cohere-transcribe" => new ModelFamilyDescriptor(key, "Cohere Transcribe", "Cohere", "", "", "", first.Id, "cohere-logo"),
+        "cohere-transcribe" => new ModelFamilyDescriptor(
+            key,
+            "Cohere Transcribe",
+            "Cohere",
+            "",
+            "Punctuated multilingual transcription. Nano is smaller, uses less memory and can detect the language.",
+            "",
+            first.Id,
+            "cohere-logo"),
         _ => new ModelFamilyDescriptor(key, first.DisplayName, "Local model", "", "", "", first.Id, "")
     };
 }

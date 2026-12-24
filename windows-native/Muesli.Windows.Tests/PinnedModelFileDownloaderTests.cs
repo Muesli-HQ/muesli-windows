@@ -29,7 +29,8 @@ public sealed class PinnedModelFileDownloaderTests
         var files = new Dictionary<string, byte[]>
         {
             ["encoder.int8.onnx"] = Encoding.UTF8.GetBytes("encoder-bytes"),
-            ["tokens.txt"] = Encoding.UTF8.GetBytes("a 0\nb 1\n")
+            ["tokens.txt"] = Encoding.UTF8.GetBytes("a 0\nb 1\n"),
+            ["onnx/decoder.onnx"] = Encoding.UTF8.GetBytes("decoder-bytes")
         };
         using var client = new HttpClient(new FakeHub(files));
         var progress = new List<ModelDownloadProgress>();

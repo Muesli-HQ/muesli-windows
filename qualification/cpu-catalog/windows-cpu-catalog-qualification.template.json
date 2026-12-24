@@ -176,6 +176,20 @@
       "reviewedBy": "",
       "reviewedAt": "",
       "referenceProvenance": ""
+    },
+    {
+      "id": "cohere-transcribe-2-nano-q4-english-speech",
+      "modelId": "cohere-transcribe-2-nano-q4",
+      "role": "both",
+      "audio": "audio/english-speech.wav",
+      "reference": "references/english-speech.txt",
+      "languages": ["en"],
+      "expectedOutcome": "transcript",
+      "requiredProvider": "cpu",
+      "placeholder": true,
+      "reviewedBy": "",
+      "reviewedAt": "",
+      "referenceProvenance": ""
     }
   ],
   "missingLanguageFixtures": [
@@ -185,6 +199,7 @@
     "whisper-large-turbo-multilingual advertised multilingual support: no non-English reviewed WAV is checked in",
     "sensevoice-small-int8 advertised Chinese, Japanese, Korean, Cantonese: no reviewed WAVs are checked in",
     "qwen3-asr-0.6b-int8 advertised 30 languages plus Chinese dialects: no reviewed WAVs are checked in",
-    "cohere-transcribe-int8-en supports 14 languages but Windows selects English: no non-English reviewed WAV is checked in"
+    "cohere-transcribe-int8-en supports 14 languages but Windows selects English: no non-English reviewed WAV is checked in",
+    "cohere-transcribe-2-nano-q4 advertised 14 languages: no non-English reviewed WAV is checked in"
   ]
 }

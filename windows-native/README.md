@@ -5,12 +5,14 @@ environment, or embedded Python runtime.
 
 ## Transcription
 
-Muesli exposes seven pinned offline sherpa-onnx choices: Parakeet v3, Whisper
-Tiny/Small/Medium English, SenseVoice Small INT8, Qwen3-ASR 0.6B INT8, and
-Cohere Transcribe INT8. Dictation and final meeting/import transcription have
-separate persisted roles. Live meeting transcription is Off by default and can
-explicitly use the packaged-runtime-qualified multilingual Nemotron 3.5 560 ms
-INT8 model with native Silero VAD.
+Muesli exposes pinned offline choices: Parakeet v3, Whisper Tiny/Small/Medium
+English, SenseVoice Small INT8, Qwen3-ASR 0.6B INT8, Cohere Transcribe INT8, and
+Cohere Transcribe 2 Nano. The last runs on CPU only, directly on the ONNX Runtime
+library sherpa-onnx ships, because no released sherpa-onnx build can load it.
+Dictation and final meeting/import transcription have separate persisted roles.
+Live meeting transcription is Off by default and can explicitly use the
+packaged-runtime-qualified multilingual Nemotron 3.5 560 ms INT8 model with
+native Silero VAD.
 
 Selecting a role never downloads or activates a model. Models are prepared
 explicitly, and both the archive and every runtime-required file are checked
