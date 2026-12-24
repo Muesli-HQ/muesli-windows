@@ -40,7 +40,7 @@ internal sealed class FloatingIndicatorWindow : Window
     private readonly ArrowCursorGrid _root = new();
     private readonly Border _pill = new() { BorderThickness = new Thickness(1) };
     private readonly Grid _content = new();
-    private readonly List<Border> _waveBars = [];
+    private WaveformBars? _waveBars;
     private readonly IndicatorAmplitudeSmoother _smoother = new();
     private readonly FloatingIndicatorDragSession _drag = new();
     private readonly DispatcherQueueTimer _waveTimer;
@@ -370,13 +370,13 @@ internal sealed class FloatingIndicatorWindow : Window
         _transcribingWiggle?.Stop();
         _transcribingWiggle = null;
         _content.Children.Clear();
-        _waveBars.Clear();
+        _waveBars = null;
         var brush = ContentBrush();
 
         switch (_state)
         {
             case FloatingIndicatorState.Preparing:
-                _content.Children.Add(WaveformBars(brush));
+                _content.Children.Add(BuildWaveform(brush));
                 break;
             case FloatingIndicatorState.Recording:
                 BuildRecording(brush);
@@ -397,6 +397,9 @@ internal sealed class FloatingIndicatorWindow : Window
                 BuildIdle();
                 break;
         }
+
+        // Rebuilt while live (a setting or the display scale changed): carry on from the same level.
+        DrawWaveform(_smoother.Current);
     }
 
     private void BuildIdle()
@@ -439,28 +442,9 @@ internal sealed class FloatingIndicatorWindow : Window
         _content.Children.Add(stack);
     }
 
-    private StackPanel WaveformBars(Brush brush)
-    {
-        var stack = CenteredRow();
-        for (var index = 0; index < IndicatorWaveform.BarCount; index++)
-        {
-            var bar = new Border
-            {
-                Width = FloatingIndicatorLayout.WaveformBarWidth,
-                Height = FloatingIndicatorLayout.WaveformMinHeight,
-                Margin = new Thickness(FloatingIndicatorLayout.WaveformBarSpacing / 2, 0, FloatingIndicatorLayout.WaveformBarSpacing / 2, 0),
-                CornerRadius = new CornerRadius(FloatingIndicatorLayout.WaveformBarWidth / 2),
-                Background = brush,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _waveBars.Add(bar);
-            stack.Children.Add(bar);
-        }
+    private WaveformBars BuildWaveform(SolidColorBrush brush) => _waveBars = new WaveformBars(brush.Color, Scale());
 
-        return stack;
-    }
-
-    private void BuildRecording(Brush brush)
+    private void BuildRecording(SolidColorBrush brush)
     {
         // macOS layout: cancel glyph in a 10-point box at x=7, bars centred on the pill, stop square
         // 8 points from the right edge.
@@ -480,7 +464,7 @@ internal sealed class FloatingIndicatorWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center
         });
-        grid.Children.Add(WaveformBars(brush));
+        grid.Children.Add(BuildWaveform(brush));
         grid.Children.Add(new Border
         {
             Width = FloatingIndicatorLayout.StopSquareSize,
@@ -610,36 +594,29 @@ internal sealed class FloatingIndicatorWindow : Window
 
     private void AnimateWaveform()
     {
-        if (_closed || !_visible || _waveBars.Count == 0) return;
+        if (_closed || !_visible || _waveBars is null) return;
+        // Read the live level directly instead of receiving a UI-thread message per audio buffer.
+        DrawWaveform(_state == FloatingIndicatorState.Recording
+            ? _smoother.Next(IndicatorWaveform.AmplitudeFromRms(Math.Max(_snapshotLevel, Math.Clamp(_liveLevel(), 0f, 1f))))
+            : 0);
+    }
 
-        if (_state == FloatingIndicatorState.Recording)
+    private void DrawWaveform(double amplitude)
+    {
+        if (_waveBars is not { } bars) return;
+        var elapsed = (DateTime.UtcNow - _waveStart).TotalSeconds;
+        for (var index = 0; index < bars.Count; index++)
         {
-            // Read the live level directly instead of receiving a UI-thread message per audio buffer.
-            var level = Math.Max(_snapshotLevel, Math.Clamp(_liveLevel(), 0f, 1f));
-            var smoothed = _smoother.Next(IndicatorWaveform.AmplitudeFromRms(level));
-            for (var index = 0; index < _waveBars.Count; index++)
-            {
-                _waveBars[index].Height = IndicatorWaveform.LevelBarHeight(smoothed, index);
-                _waveBars[index].Opacity = IndicatorWaveform.LevelOpacity;
-            }
-            return;
-        }
-
-        if (_state == FloatingIndicatorState.Preparing)
-        {
-            var elapsed = (DateTime.UtcNow - _waveStart).TotalSeconds;
-            for (var index = 0; index < _waveBars.Count; index++)
-            {
-                var (height, opacity) = IndicatorWaveform.WaitingBar(elapsed, index);
-                _waveBars[index].Height = height;
-                _waveBars[index].Opacity = opacity;
-            }
+            var (height, opacity) = _state == FloatingIndicatorState.Preparing
+                ? IndicatorWaveform.WaitingBar(elapsed, index)
+                : (IndicatorWaveform.LevelBarHeight(amplitude, index), IndicatorWaveform.LevelOpacity);
+            bars.Draw(index, height, opacity);
         }
     }
 
     // ─── Colours ─────────────────────────────────────────────────────────────────────────────
 
-    private Brush ContentBrush() =>
+    private SolidColorBrush ContentBrush() =>
         _highContrast
             ? new SolidColorBrush(new UISettings().UIElementColor(UIElementType.WindowText))
             : Solid(0xD9, 0xFF, 0xFF, 0xFF);

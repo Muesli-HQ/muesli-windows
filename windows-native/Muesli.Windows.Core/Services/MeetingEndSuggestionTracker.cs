@@ -8,6 +8,12 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public sealed class MeetingEndSuggestionTracker
 {
+    /// <summary>How long a recording must be quiet before the user is asked about it, and asked again.</summary>
+    public static readonly TimeSpan SilenceNoticeAfter = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan SilenceNoticeRepeat = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan SoundWindow = TimeSpan.FromSeconds(10);
+    private const double SustainedSoundSeconds = 1;
+
     private readonly object _gate = new();
     private readonly HashSet<string> _seen = [];
     private readonly Queue<string> _seenOrder = new();
@@ -16,6 +22,11 @@ public sealed class MeetingEndSuggestionTracker
     private DateTimeOffset? _lastSound;
     private DateTimeOffset? _lastActivity;
     private DateTimeOffset? _lastMeetingActivity;
+    private DateTimeOffset? _lastConversation;
+    private DateTimeOffset? _silenceNotedAt;
+    private DateTimeOffset _soundWindowAt;
+    private double _soundSeconds;
+    private bool _declined;
     private DateTimeOffset? _closingAt;
     private ClosingCue _cues;
     private string _partialMicrophone = "";
@@ -44,16 +55,42 @@ public sealed class MeetingEndSuggestionTracker
     public DateTimeOffset? LastMeetingActivity { get { lock (_gate) return _lastMeetingActivity; } }
     public bool CanOffer { get { lock (_gate) return !_offered; } }
 
+    /// <summary>
+    /// How long nobody has spoken and nothing has played, or null when capture is not delivering
+    /// audio and so cannot say. Brief sounds such as a key press, a cough or a chime do not count.
+    /// </summary>
+    public TimeSpan? QuietFor(DateTimeOffset now)
+    {
+        lock (_gate)
+            return _lastAudio is { } audio && now - audio <= TimeSpan.FromSeconds(3) && _lastConversation is { } last
+                ? now - last : null;
+    }
+
+    /// <summary>
+    /// True after <see cref="SilenceNoticeAfter"/> of quiet, then every <see cref="SilenceNoticeRepeat"/>
+    /// while it lasts: whoever forgot the recording may be away when the first notice shows.
+    /// </summary>
+    public bool ShouldNoteSilence(DateTimeOffset now)
+    {
+        var quiet = QuietFor(now);
+        lock (_gate)
+            return !_declined && quiet >= SilenceNoticeAfter &&
+                (_silenceNotedAt is not { } noted || now - noted >= SilenceNoticeRepeat);
+    }
+
+    public void MarkSilenceNoted(DateTimeOffset now) { lock (_gate) _silenceNotedAt = now; }
+
     public void BeginCapture(DateTimeOffset now, bool newRecording)
     {
         lock (_gate)
         {
             _started = now;
-            _lastAudio = _lastSound = _lastActivity = _lastMeetingActivity = _closingAt = null;
+            _lastAudio = _lastSound = _lastActivity = _lastMeetingActivity = _lastConversation = _silenceNotedAt = _closingAt = null;
+            _soundSeconds = 0;
             _cues = ClosingCue.None;
             _partialMicrophone = _partialSystem = "";
             if (!newRecording) return;
-            _offered = false;
+            _offered = _declined = false;
             _dropped = 0;
             _seen.Clear();
             _seenOrder.Clear();
@@ -70,11 +107,22 @@ public sealed class MeetingEndSuggestionTracker
         lock (_gate)
         {
             // A stopped/recovering capture feed is not evidence of silence.
-            if (_lastAudio is null || now - _lastAudio > TimeSpan.FromSeconds(3)) _lastActivity = _lastMeetingActivity = now;
+            if (_lastAudio is null || now - _lastAudio > TimeSpan.FromSeconds(3))
+            {
+                _lastActivity = _lastMeetingActivity = now;
+                NoteConversation(now);
+            }
             _lastAudio = now;
             if (!audible) return;
             _lastSound = _lastActivity = now;
             if (channel == LiveTranscriptChannel.System) _lastMeetingActivity = now;
+            if (now - _soundWindowAt > SoundWindow)
+            {
+                _soundWindowAt = now;
+                _soundSeconds = 0;
+            }
+            _soundSeconds += samples.Length / 16000d;
+            if (_soundSeconds >= SustainedSoundSeconds) NoteConversation(now);
         }
     }
 
@@ -84,7 +132,10 @@ public sealed class MeetingEndSuggestionTracker
         {
             if ((!string.IsNullOrWhiteSpace(snapshot.PartialMicrophone) && snapshot.PartialMicrophone != _partialMicrophone) ||
                 (!string.IsNullOrWhiteSpace(snapshot.PartialSystem) && snapshot.PartialSystem != _partialSystem))
+            {
                 _lastActivity = _lastMeetingActivity = now;
+                NoteConversation(now);
+            }
             _partialMicrophone = snapshot.PartialMicrophone;
             _partialSystem = snapshot.PartialSystem;
             var dropped = snapshot.DroppedPackets != _dropped;
@@ -100,6 +151,7 @@ public sealed class MeetingEndSuggestionTracker
                 if (_seenOrder.Count > 128) _seen.Remove(_seenOrder.Dequeue());
                 if (string.IsNullOrWhiteSpace(segment.Text)) continue;
                 _lastActivity = _lastMeetingActivity = now;
+                NoteConversation(now);
                 if (_offered) continue;
                 var cues = Classify(segment.Text);
                 if (dropped || snapshot.QueuedPackets > 0 || cues == ClosingCue.None || _lastSound is null ||
@@ -132,6 +184,11 @@ public sealed class MeetingEndSuggestionTracker
     // Shared with the source-loss prompt: ignoring, dismissing or acting on either surface means
     // no more end suggestions for this recording, including after a pause or a brief reconnect.
     public void MarkOffered() { lock (_gate) _offered = true; }
+
+    /// <summary>The user chose to keep recording: nothing more is suggested for this recording.</summary>
+    public void Decline() { lock (_gate) _offered = _declined = true; }
+
+    private void NoteConversation(DateTimeOffset now) { _lastConversation = now; _silenceNotedAt = null; }
 
     private void ClearClosing() { _closingAt = null; _cues = ClosingCue.None; }
 
