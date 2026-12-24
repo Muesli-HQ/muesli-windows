@@ -423,7 +423,7 @@ public sealed class DictationCoordinator : IDisposable
                 transcriptionTask = DetachHostedSession() is { } hosted
                     ? TranscribeHostedAsync(hosted, capturedAudio.TranscriptionPath)
                     : rolling is null
-                    ? _transcriptionClient.TranscribeFileAsync("Dictation", capturedAudio.TranscriptionPath)
+                    ? _transcriptionClient.TranscribeFileAsync("Dictation", capturedAudio.TranscriptionPath, timeWords: false)
                     : rolling.FinishAsync(capturedAudio.TranscriptionPath);
                 _activeTranscriptionTask = transcriptionTask;
                 TranscriptionResult result;
@@ -616,7 +616,7 @@ public sealed class DictationCoordinator : IDisposable
         HostedDictationTranscriber.TranscribeAsync(
             hosted,
             wavPath,
-            IsModelReady ? () => _transcriptionClient.TranscribeFileAsync("Dictation", wavPath) : null,
+            IsModelReady ? () => _transcriptionClient.TranscribeFileAsync("Dictation", wavPath, timeWords: false) : null,
             _log.Info,
             _sessionCancellation?.Token ?? CancellationToken.None);
 

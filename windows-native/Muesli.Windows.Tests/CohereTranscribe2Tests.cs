@@ -27,7 +27,7 @@ public sealed class CohereTranscribe2Tests
         var missing = Model with { DirectoryName = $"missing-{Guid.NewGuid():N}" };
         using var client = new NativeOfflineAsrClient(missing);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => client.TranscribeAsync(SilentWav()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.TranscribeAsync(SilentWav(), timeWords: false));
     }
 
     [Theory]
@@ -212,8 +212,12 @@ public sealed class CohereTranscribe2Tests
         Assert.Matches(@"Warm-up inference ms: [1-9]\d*", warmed.Diagnostic);
         Assert.Contains("Model instance reused: True", (await client.InitializeAsync()).Diagnostic, StringComparison.Ordinal);
 
-        var first = await client.TranscribeAsync(await File.ReadAllBytesAsync(clip));
-        var second = await client.TranscribeFileAsync("Import", clip);
+        var audio = await File.ReadAllBytesAsync(clip);
+        var first = await client.TranscribeAsync(audio, timeWords: false);
+        // The title of an import is its file name, so it must not decide whether words are timed.
+        var second = await client.TranscribeFileAsync("Dictation", clip);
+        // A piece of a meeting, transcribed while it is recorded.
+        var meeting = await client.TranscribeAsync(audio, timeWords: true);
 
         Assert.Contains("FBI", first.Text, StringComparison.Ordinal);
         Assert.Contains("Backend: cpu", first.Diagnostic, StringComparison.Ordinal);
@@ -222,6 +226,8 @@ public sealed class CohereTranscribe2Tests
         // A recording's sentence starts with its first word (0.47 s in Cohere's reference), not at zero.
         Assert.Contains("token-aligned", second.Diagnostic, StringComparison.Ordinal);
         Assert.InRange(second.Segments![0].StartMs, 370, 570);
+        Assert.Contains("token-aligned", meeting.Diagnostic, StringComparison.Ordinal);
+        Assert.InRange(meeting.Segments![0].StartMs, 370, 570);
         Assert.Equal(first.Text, string.Join(" ", second.Segments!.Select(segment => segment.Text)));
         Assert.DoesNotContain("token-aligned", first.Diagnostic, StringComparison.Ordinal);
     }

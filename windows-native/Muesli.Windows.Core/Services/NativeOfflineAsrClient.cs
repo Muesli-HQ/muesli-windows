@@ -16,7 +16,6 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 {
-    private const string DictationTitle = "Dictation";
     private static readonly SemaphoreSlim DownloadGate = new(1, 1);
     private readonly TranscriptionModelDefinition _model;
     private readonly SemaphoreSlim _recognizerGate = new(1, 1);
@@ -161,13 +160,13 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         }
     }
 
-    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes)
+    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords)
     {
         return Task.Run(async () =>
         {
             await using var stream = new MemoryStream(audioBytes);
             var samples = ReadMonoWavSamples(stream, out var durationMs);
-            return await TranscribeSamplesAsync(DictationTitle, samples, durationMs, "memory WAV");
+            return await TranscribeSamplesAsync("Dictation", samples, durationMs, "memory WAV", timeWords);
         });
     }
 
@@ -175,7 +174,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         string title,
         string filePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool timeWords = true)
     {
         return Task.Run(async () =>
         {
@@ -187,6 +187,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 samples,
                 durationMs,
                 $"in-memory 16 kHz mono conversion ({preprocessing.ElapsedMilliseconds} ms)",
+                timeWords,
                 progress,
                 cancellationToken);
         }, cancellationToken);
@@ -197,6 +198,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         float[] samples,
         int durationMs,
         string preprocessing,
+        bool timeWords,
         IProgress<TranscriptionProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -220,8 +222,6 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 var segments = new List<TranscriptSegment>();
                 var timestampModes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var chunkCount = 0;
-                // Dictation is pasted as plain text, so only recordings and imports time their words.
-                var timeWords = title != DictationTitle;
                 var throttle = new ThrottledTranscriptionProgress(progress);
                 int length;
                 for (var offset = 0; offset < samples.Length; offset += length)

@@ -161,6 +161,25 @@ public sealed class AtomicJsonFile
                ?? throw new JsonException("The persisted JSON value was null.");
     }
 
+    /// <summary>
+    /// Whether a file was saved here before: it exists, or its backup or a set-aside unreadable copy does.
+    /// </summary>
+    internal static bool WasEverSaved(string path)
+    {
+        path = Path.GetFullPath(path);
+        if (File.Exists(path) || File.Exists(BackupPath(path)))
+        {
+            return true;
+        }
+
+        var directory = Path.GetDirectoryName(path)!;
+        var prefix = $"{Path.GetFileName(path)}.";
+        return Directory.Exists(directory) && Directory.EnumerateFiles(directory)
+            .Select(file => Path.GetFileName(file))
+            .Any(name => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                         name.Contains(".corrupt-", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string BackupPath(string path) => $"{path}.bak";
 
     private static T DeserializeWithRetry<T>(string path)

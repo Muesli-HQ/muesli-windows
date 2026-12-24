@@ -34,9 +34,10 @@ public sealed class SettingsStore
     public MuesliSettings Load()
     {
         _saveSuppressedToPreserveUnreadableOrFutureData = false;
-        // Only a profile with no settings file is a new install. Anyone else keeps their model, even
-        // when the file is damaged or from before a model was saved in it.
-        var defaults = File.Exists(_settingsPath)
+        // Only a profile that never had a settings file is a new install. Anyone else keeps their
+        // model, even when the file is from before a model was saved in it, or was damaged and set
+        // aside by an earlier launch.
+        var defaults = AtomicJsonFile.WasEverSaved(_settingsPath)
             ? new MuesliSettings()
             : new MuesliSettings
             {

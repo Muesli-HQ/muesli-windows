@@ -258,7 +258,8 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         }
     }
 
-    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes)
+    /// <remarks>Parakeet returns token times with every result, so <paramref name="timeWords"/> changes nothing.</remarks>
+    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords)
     {
         return Task.Run(() => TranscribeStreamAsync(
             "Dictation",
@@ -278,7 +279,8 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         string title,
         string filePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool timeWords = true)
     {
         // Media Foundation resampling and sherpa-onnx inference are synchronous.
         // Execute the complete native path away from the WPF dispatcher.

@@ -315,15 +315,17 @@ public sealed class WinUiDictationContext : IDisposable
         }
     }
 
-    /// <summary>The selected model may have finished downloading; warm it if nothing has yet.</summary>
+    /// <summary>The selected model may have finished downloading, for the first time or again; warm it then.</summary>
     public void OnModelFilesChanged(string modelId)
     {
         var settings = _settings.Load();
-        if (modelId.Equals(settings.DictationModelId, StringComparison.OrdinalIgnoreCase) &&
-            _modelPreparer.Current?.ModelId != settings.DictationModelId &&
+        if (Volatile.Read(ref _disposed) == 0 &&
+            modelId.Equals(settings.DictationModelId, StringComparison.OrdinalIgnoreCase) &&
             WantedModel(settings) is not null)
         {
-            PrepareSelectedModel(settings);
+            _modelPreparer.FilesChanged(
+                settings.DictationModelId,
+                TranscriptionModelReadiness.IsVerified(TranscriptionModelCatalog.Get(settings.DictationModelId)));
         }
     }
 

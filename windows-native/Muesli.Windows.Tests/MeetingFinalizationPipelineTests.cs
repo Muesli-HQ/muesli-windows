@@ -113,14 +113,15 @@ public sealed class MeetingFinalizationPipelineTests
         public Task<ModelOperationResult> InitializeAsync() =>
             Task.FromResult(new ModelOperationResult("stub"));
 
-        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes) =>
+        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords) =>
             Task.FromResult(new TranscriptionResult(""));
 
         public Task<TranscriptionResult> TranscribeFileAsync(
             string title,
             string filePath,
             IProgress<TranscriptionProgress>? progress = null,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            bool timeWords = true) =>
             Task.FromResult(new TranscriptionResult(""));
 
         public void Dispose()

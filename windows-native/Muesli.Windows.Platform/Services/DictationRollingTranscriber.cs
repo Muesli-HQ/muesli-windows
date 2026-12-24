@@ -56,7 +56,10 @@ internal sealed class DictationRollingTranscriber
     /// session until this one has finished or drained.
     /// </param>
     public DictationRollingTranscriber(NativeTranscriptionClient client, ILiveVad? vad = null)
-        : this(client.TranscribeAsync, path => client.TranscribeFileAsync("Dictation", path), vad) { }
+        : this(
+            audio => client.TranscribeAsync(audio, timeWords: false),
+            path => client.TranscribeFileAsync("Dictation", path, timeWords: false),
+            vad) { }
 
     internal DictationRollingTranscriber(
         Func<byte[], Task<TranscriptionResult>> decode,

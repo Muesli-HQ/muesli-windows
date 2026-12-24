@@ -5,7 +5,13 @@ namespace Muesli.Windows.Services;
 internal interface ITranscriptionModelSession : IDisposable
 {
     Task<ModelOperationResult> InitializeAsync();
-    Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes);
+
+    /// <param name="timeWords">
+    /// True when the caller uses segment times, such as a meeting matching speakers to sentences.
+    /// Dictation is pasted as plain text and skips the extra work. Models that always return times
+    /// ignore this.
+    /// </param>
+    Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords);
 
     /// <summary>
     /// Transcribes a media file. <paramref name="progress"/> and <paramref name="cancellationToken"/>
@@ -16,7 +22,8 @@ internal interface ITranscriptionModelSession : IDisposable
         string title,
         string filePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool timeWords = true);
 }
 
 internal interface ITranscriptionModelSessionFactory
@@ -117,15 +124,16 @@ internal sealed class NativeTranscriptionModelSessionFactory : ITranscriptionMod
 
         public Task<ModelOperationResult> InitializeAsync() => Session.InitializeAsync();
 
-        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes) =>
-            Session.TranscribeAsync(audioBytes);
+        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords) =>
+            Session.TranscribeAsync(audioBytes, timeWords);
 
         public Task<TranscriptionResult> TranscribeFileAsync(
             string title,
             string filePath,
             IProgress<TranscriptionProgress>? progress = null,
-            CancellationToken cancellationToken = default) =>
-            Session.TranscribeFileAsync(title, filePath, progress, cancellationToken);
+            CancellationToken cancellationToken = default,
+            bool timeWords = true) =>
+            Session.TranscribeFileAsync(title, filePath, progress, cancellationToken, timeWords);
 
         private ITranscriptionModelSession Session
         {
@@ -237,16 +245,18 @@ public sealed class NativeTranscriptionClient : IDisposable
 
     public Task<ModelOperationResult> InitializeAsync() => UseSessionAsync(session => session.InitializeAsync());
 
-    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes) =>
-        UseSessionAsync(session => session.TranscribeAsync(audioBytes));
+    /// <param name="timeWords">True when the caller uses segment times; dictation does not.</param>
+    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords) =>
+        UseSessionAsync(session => session.TranscribeAsync(audioBytes, timeWords));
 
     public Task<TranscriptionResult> TranscribeFileAsync(
         string title,
         string filePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        bool timeWords = true) =>
         UseSessionAsync(
-            session => session.TranscribeFileAsync(title, filePath, progress, cancellationToken),
+            session => session.TranscribeFileAsync(title, filePath, progress, cancellationToken, timeWords),
             cancellationToken);
 
     private async Task<T> UseSessionAsync<T>(

@@ -43,6 +43,36 @@ public sealed class SelectedModelPreparer(
         Resume();
     }
 
+    /// <summary>
+    /// The selected model's files may have changed. Files that went missing end what is known about
+    /// the model, so it is prepared again once they are back. A model whose files stayed in place is
+    /// not prepared twice, even after a failure: the app reports a finished preparation here too, so
+    /// that would retry without end.
+    /// </summary>
+    public void FilesChanged(string modelId, bool ready)
+    {
+        lock (_gate)
+        {
+            var known = _current?.ModelId == modelId;
+            if (!ready)
+            {
+                if (known && _current!.State != ModelPreparationState.Preparing)
+                {
+                    Volatile.Write(ref _current, null);
+                }
+
+                return;
+            }
+
+            if (known)
+            {
+                return;
+            }
+        }
+
+        Request(modelId);
+    }
+
     /// <summary>Starts a selection that was waiting for a dictation to finish. Cheap when there is none.</summary>
     public void Resume()
     {

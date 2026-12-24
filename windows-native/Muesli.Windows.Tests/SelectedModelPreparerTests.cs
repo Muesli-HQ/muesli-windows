@@ -74,6 +74,45 @@ public sealed class SelectedModelPreparerTests
         await host.Until(ModelPreparationState.Ready, "nano");
     }
 
+    [Theory]
+    [InlineData(false, ModelPreparationState.Ready)]
+    [InlineData(true, ModelPreparationState.Failed)]
+    public async Task A_model_downloaded_again_is_prepared_again(bool fails, ModelPreparationState first)
+    {
+        var host = new Host();
+        if (fails) host.Block("nano").SetException(new InvalidOperationException("damaged file"));
+        host.Preparer.FilesChanged("nano", ready: true);
+        await host.Until(first, "nano");
+        host.Unblock("nano");
+
+        // Its files went missing, then a new download finished.
+        host.Preparer.FilesChanged("nano", ready: false);
+        Assert.Null(host.Preparer.Current);
+        host.Preparer.FilesChanged("nano", ready: true);
+
+        await host.UntilCurrent(ModelPreparationState.Ready);
+        Assert.Equal(["nano", "nano"], host.Prepared);
+    }
+
+    [Fact]
+    public async Task A_finished_preparation_reported_as_a_file_change_does_not_start_another()
+    {
+        // The app raises the same event for a finished preparation as for changed files.
+        var host = new Host();
+        host.Preparer.Changed += preparation => host.Preparer.FilesChanged(preparation.ModelId, ready: true);
+        host.Block("broken").SetException(new InvalidOperationException("cannot load"));
+
+        host.Preparer.Request("broken");
+        await host.UntilCurrent(ModelPreparationState.Failed);
+        await Task.Delay(100);
+        Assert.Equal(["broken"], host.Prepared);
+
+        host.Preparer.Request("nano");
+        await host.Until(ModelPreparationState.Ready, "nano");
+        await Task.Delay(100);
+        Assert.Equal(["broken", "nano"], host.Prepared);
+    }
+
     [Fact]
     public async Task A_listener_that_throws_does_not_stop_later_preparations()
     {
@@ -126,6 +165,10 @@ public sealed class SelectedModelPreparerTests
         public List<(string, ModelPreparationState)> States { get { lock (_gate) return [.. _states]; } }
 
         public TaskCompletionSource Block(string id) => _blocks[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Unblock(string id) => _blocks.Remove(id);
+
+        public Task UntilCurrent(ModelPreparationState state) => WaitFor(() => Preparer.Current?.State == state);
 
         public Task Started(string id) => WaitFor(() => Prepared.Contains(id));
 
