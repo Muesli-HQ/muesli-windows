@@ -192,11 +192,12 @@ public sealed partial class ModelsPage
             Title = $"Delete {model.Label}?",
             Content = "Its files are removed from this PC. You can download it again later.",
             PrimaryButtonText = "Delete",
+            PrimaryButtonStyle = (Style)Application.Current.Resources["MuesliDestructiveButtonStyle"],
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
             RequestedTheme = ActualTheme
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) await cotypist.DeleteAsync(model);
+        if (await dialog.ShowInTurnAsync() == ContentDialogResult.Primary) await cotypist.DeleteAsync(model);
     }
 }

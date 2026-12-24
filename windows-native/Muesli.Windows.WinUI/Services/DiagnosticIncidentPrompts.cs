@@ -57,7 +57,7 @@ public static class DiagnosticIncidentPrompts
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dialog, Heading(incident));
         try
         {
-            var result = await dialog.ShowAsync();
+            var result = await dialog.ShowInTurnAsync();
             if (result == ContentDialogResult.Primary) await Launcher.LaunchUriAsync(incident.IssueUri);
             else if (result == ContentDialogResult.Secondary) onSecondary?.Invoke();
         }

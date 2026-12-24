@@ -8,6 +8,7 @@ using Muesli.Windows.Services.Shell;
 using Muesli.Windows.WinUI.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
+using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI;
 
@@ -499,7 +500,7 @@ public sealed partial class MainPage
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await dialog.ShowInTurnAsync() != ContentDialogResult.Primary) return;
 
         if (!ViewModel.DeleteFolder(folderId))
         {
@@ -522,7 +523,7 @@ public sealed partial class MainPage
         Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
         CloseButtonText = "OK",
         DefaultButton = ContentDialogButton.Close
-    }.ShowAsync();
+    }.ShowInTurnAsync();
 
     private async void RunFolderAction(Func<Task> action)
     {

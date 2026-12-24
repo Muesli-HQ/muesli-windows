@@ -125,7 +125,7 @@ public partial class MeetingPeopleViewModel(string profileRoot, IAppDialogServic
     private async Task DeleteAsync(MeetingPersonListItem? person)
     {
         if (person is null) return;
-        var choice = await dialogs.ConfirmAsync(
+        var choice = await dialogs.ConfirmDestructiveAsync(
             $"This removes {person.Name} from People and unlinks them from their meetings. Transcripts are not affected.",
             $"Delete {person.Name}?", "Delete Person", "Cancel");
         if (choice != AppDialogChoice.Primary) return;

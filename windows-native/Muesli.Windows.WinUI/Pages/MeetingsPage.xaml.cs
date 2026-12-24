@@ -292,7 +292,7 @@ public sealed partial class MeetingsPage : Page
     private async void ImportGranola_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new GranolaImportDialog(XamlRoot);
-        await dialog.ShowAsync();
+        await dialog.ShowInTurnAsync();
         if (dialog.ImportedMeetings) ViewModel.AfterGranolaImport();
     }
 

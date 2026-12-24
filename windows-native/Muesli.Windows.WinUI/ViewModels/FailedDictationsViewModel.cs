@@ -85,7 +85,7 @@ public partial class FailedDictationsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task DiscardAsync(FailedDictationRow row)
     {
-        var choice = await _dialogs.ConfirmAsync(
+        var choice = await _dialogs.ConfirmDestructiveAsync(
             "The recording and its available transcript will be deleted from this PC.",
             "Discard this failed recording?",
             "Discard recording",

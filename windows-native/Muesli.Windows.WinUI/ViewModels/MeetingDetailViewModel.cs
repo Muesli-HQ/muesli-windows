@@ -816,7 +816,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         // that the menu belonged to the meeting they meant. It names the record, the way the
         // dictation and meeting list confirmations do.
         var name = string.IsNullOrWhiteSpace(_meeting.Title) ? "Untitled meeting" : _meeting.Title.Trim();
-        var choice = await _dialogs.ConfirmAsync(
+        var choice = await _dialogs.ConfirmDestructiveAsync(
             $"Delete this meeting, its transcript, and its saved recording?\n\n“{name}”\n{MetadataDate}\n\n" +
             "Imported original files are not deleted.",
             "Delete Meeting", "Delete", "Cancel", cancellationToken);

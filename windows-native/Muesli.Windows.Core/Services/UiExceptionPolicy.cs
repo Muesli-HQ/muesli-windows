@@ -19,6 +19,8 @@ public sealed record UiExceptionClassification(UiExceptionDisposition Dispositio
 /// </summary>
 public static class UiExceptionClassifier
 {
+    private const int DialogAlreadyOpen = unchecked((int)0x80000019);
+
     // Explicit, evidence-backed recoverable HRESULTs for clipboard, picker, shell, notification and
     // transient device operations. Deliberately small; anything unknown is fatal.
     private static readonly HashSet<int> RecoverableHResults =
@@ -30,6 +32,7 @@ public static class UiExceptionClassifier
         unchecked((int)0x8007048F), // ERROR_DEVICE_NOT_CONNECTED
         unchecked((int)0x800704C7), // ERROR_CANCELLED (shell/picker cancel)
         unchecked((int)0x80004005), // E_FAIL (transient COM/shell)
+        DialogAlreadyOpen,
         unchecked((int)0x80263001), // WININET/notification transient
     ];
 

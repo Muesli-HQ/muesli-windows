@@ -239,7 +239,7 @@ public sealed class SettingsParityTests
         var viewModel = Source("ViewModels", "SettingsPageViewModel.cs");
         var clear = viewModel[viewModel.IndexOf("Task ClearDictationsAsync(", StringComparison.Ordinal)..];
         clear = clear[..clear.IndexOf("[RelayCommand]", StringComparison.Ordinal)];
-        var asks = clear.IndexOf("ConfirmAsync", StringComparison.Ordinal);
+        var asks = clear.IndexOf("ConfirmDestructiveAsync", StringComparison.Ordinal);
 
         Assert.All(
             new[] { "IsRecording", "IsBusy", "IsTranscribing", "Recovery.RetryingId", "RetranscribingId" },

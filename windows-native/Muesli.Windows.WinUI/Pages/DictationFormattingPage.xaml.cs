@@ -445,7 +445,7 @@ public sealed partial class DictationFormattingPage : Page
                 args.Cancel = true;
             }
         };
-        await dialog.ShowAsync();
+        await dialog.ShowInTurnAsync();
         Reload();
     }
 

@@ -108,7 +108,7 @@ public static class MeetingScreenSourcePicker
             dialog.IsPrimaryButtonEnabled = selected is not null;
         };
         Render();
-        var result = await dialog.ShowAsync();
+        var result = await dialog.ShowInTurnAsync();
         return result == ContentDialogResult.Primary && selected is not null ? (selected, announce.IsChecked == true) : null;
     }
 

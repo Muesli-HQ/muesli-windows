@@ -22,6 +22,14 @@ public interface IAppDialogService
         CancellationToken cancellationToken = default) =>
         ConfirmAsync(message, title, cancellationToken);
 
+    Task<AppDialogChoice> ConfirmDestructiveAsync(
+        string message,
+        string title,
+        string primaryLabel,
+        string cancelLabel = "Cancel",
+        CancellationToken cancellationToken = default) =>
+        ConfirmAsync(message, title, primaryLabel, cancelLabel, cancellationToken);
+
     Task<AppDialogChoice> ChooseAsync(string message, string title, string primaryLabel,
         string secondaryLabel, string cancelLabel, CancellationToken cancellationToken = default) =>
         ConfirmAsync(message, title, primaryLabel, cancelLabel, cancellationToken);

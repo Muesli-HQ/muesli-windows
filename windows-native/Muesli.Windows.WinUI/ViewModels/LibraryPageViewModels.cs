@@ -711,7 +711,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     private async Task DiscardRecoveryAsync(RecoverableMeetingListItem? item)
     {
         if (item is null) return;
-        var choice = await _dialogs.ConfirmAsync("Discard this recovered audio? Saved written notes and any original meeting will be kept.",
+        var choice = await _dialogs.ConfirmDestructiveAsync("Discard this recovered audio? Saved written notes and any original meeting will be kept.",
             "Discard recovered recording", "Discard audio", "Cancel");
         if (choice != AppDialogChoice.Primary) return;
         try
@@ -741,7 +741,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     private async Task DeleteMeetingAsync(MeetingListItem? item)
     {
         if (item is not { CanDelete: true }) return;
-        var choice = await _dialogs.ConfirmAsync(
+        var choice = await _dialogs.ConfirmDestructiveAsync(
             "Are you sure you want to delete this meeting? Saved notes, transcript, and any retained recording will be removed.",
             "Delete Meeting", "Delete", "Cancel");
         if (choice != AppDialogChoice.Primary) return;

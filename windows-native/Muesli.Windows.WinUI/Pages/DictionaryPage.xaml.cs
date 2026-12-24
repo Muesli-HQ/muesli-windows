@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.ViewModels;
+using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI.Pages;
 
@@ -64,7 +65,7 @@ public sealed partial class DictionaryPage : Page
         await ShowEditorAsync();
     }
 
-    private Task ShowEditorAsync() => new DictionaryEntryDialog(ViewModel, XamlRoot).ShowAsync().AsTask();
+    private Task ShowEditorAsync() => new DictionaryEntryDialog(ViewModel, XamlRoot).ShowInTurnAsync();
 
     private void ApplyResponsiveLayout(double width)
     {

@@ -92,7 +92,7 @@ public static class DictationRecoveryPrompts
         };
         try
         {
-            return await dialog.ShowAsync();
+            return await dialog.ShowInTurnAsync();
         }
         catch (Exception exception) when (exception is InvalidOperationException or COMException)
         {

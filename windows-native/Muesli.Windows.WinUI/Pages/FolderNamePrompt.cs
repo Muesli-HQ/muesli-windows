@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Shell;
+using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI.Pages;
 
@@ -48,7 +49,7 @@ internal static class FolderNamePrompt
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Folder name");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(box, "MeetingFolderRenameBox");
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        if (await dialog.ShowInTurnAsync() != ContentDialogResult.Primary) return null;
         var name = box.Text.Trim();
         return name.Length == 0 ? null : name;
     }

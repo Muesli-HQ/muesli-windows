@@ -68,21 +68,39 @@ public sealed class WinUiDialogService(Func<FrameworkElement?> xamlRootOwner) : 
         string message,
         string title,
         CancellationToken cancellationToken = default) =>
-        await ConfirmAsync(message, title, "Delete", "Cancel", cancellationToken);
+        await ConfirmDestructiveAsync(message, title, "Delete", "Cancel", cancellationToken);
 
-    public async Task<AppDialogChoice> ConfirmAsync(
+    public Task<AppDialogChoice> ConfirmAsync(
         string message,
         string title,
         string primaryLabel,
         string cancelLabel,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ConfirmAsync(message, title, primaryLabel, cancelLabel, "MuesliSecondaryButtonStyle", cancellationToken);
+
+    public Task<AppDialogChoice> ConfirmDestructiveAsync(
+        string message,
+        string title,
+        string primaryLabel,
+        string cancelLabel = "Cancel",
+        CancellationToken cancellationToken = default) =>
+        ConfirmAsync(message, title, primaryLabel, cancelLabel, "MuesliDestructiveButtonStyle", cancellationToken);
+
+    private async Task<AppDialogChoice> ConfirmAsync(
+        string message,
+        string title,
+        string primaryLabel,
+        string cancelLabel,
+        string primaryStyle,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var dialog = CreateDialog(message, title);
         dialog.PrimaryButtonText = string.IsNullOrWhiteSpace(primaryLabel) ? "OK" : primaryLabel;
+        dialog.PrimaryButtonStyle = (Style)Application.Current.Resources[primaryStyle];
         dialog.CloseButtonText = string.IsNullOrWhiteSpace(cancelLabel) ? "Cancel" : cancelLabel;
         dialog.DefaultButton = ContentDialogButton.Close;
-        var result = await dialog.ShowAsync();
+        var result = await dialog.ShowInTurnAsync(cancellationToken);
         return result == ContentDialogResult.Primary
             ? AppDialogChoice.Primary
             : AppDialogChoice.Cancel;
@@ -128,7 +146,7 @@ public sealed class WinUiDialogService(Func<FrameworkElement?> xamlRootOwner) : 
             DefaultButton = ContentDialogButton.Close
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dialog, title);
-        var result = await dialog.ShowAsync();
+        var result = await dialog.ShowInTurnAsync(cancellationToken);
         return result == ContentDialogResult.Primary
             ? AppDialogChoice.Primary
             : AppDialogChoice.Cancel;
@@ -139,7 +157,7 @@ public sealed class WinUiDialogService(Func<FrameworkElement?> xamlRootOwner) : 
         cancellationToken.ThrowIfCancellationRequested();
         var dialog = CreateDialog(message, title);
         dialog.CloseButtonText = "OK";
-        await dialog.ShowAsync();
+        await dialog.ShowInTurnAsync(cancellationToken);
     }
 
     public async Task<AppDialogChoice> ChooseAsync(string message, string title, string primaryLabel,
@@ -151,7 +169,7 @@ public sealed class WinUiDialogService(Func<FrameworkElement?> xamlRootOwner) : 
         dialog.SecondaryButtonText = secondaryLabel;
         dialog.CloseButtonText = cancelLabel;
         dialog.DefaultButton = ContentDialogButton.Close;
-        return await dialog.ShowAsync() switch
+        return await dialog.ShowInTurnAsync(cancellationToken) switch
         {
             ContentDialogResult.Primary => AppDialogChoice.Primary,
             ContentDialogResult.Secondary => AppDialogChoice.Secondary,

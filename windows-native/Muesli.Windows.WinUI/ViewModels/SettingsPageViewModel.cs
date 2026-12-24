@@ -964,7 +964,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
                 cancellationToken);
             return;
         }
-        var choice = await _dialogs.ConfirmAsync(
+        var choice = await _dialogs.ConfirmDestructiveAsync(
             "This will permanently remove all saved dictations and failed dictation recordings. This cannot be undone.",
             "Clear dictation history?",
             "Clear Dictations",
@@ -986,7 +986,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ClearMeetingsAsync(CancellationToken cancellationToken)
     {
-        var choice = await _dialogs.ConfirmAsync(
+        var choice = await _dialogs.ConfirmDestructiveAsync(
             "Permanently clear your meeting history? Saved recordings are not deleted.",
             "Clear meeting history",
             "Clear history",

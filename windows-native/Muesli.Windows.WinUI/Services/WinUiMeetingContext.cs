@@ -657,12 +657,12 @@ public sealed class WinUiMeetingContext : IDisposable
     {
         var resumed = IsResumingFinishedMeeting;
         var choice = resumed
-            ? await dialogs.ConfirmAsync("Discard only this resumed recording? The original meeting and your written notes will be kept.",
+            ? await dialogs.ConfirmDestructiveAsync("Discard only this resumed recording? The original meeting and your written notes will be kept.",
                 "Discard resumed recording", "Discard new recording", "Cancel")
             : hasNotes
             ? await dialogs.ChooseAsync("Discard the audio recording? You can keep your written notes as a note-only meeting.",
                 "Discard recording", "Keep notes", "Delete draft", "Cancel")
-            : await dialogs.ConfirmAsync("Discard this audio recording?", "Discard recording", "Discard", "Cancel");
+            : await dialogs.ConfirmDestructiveAsync("Discard this audio recording?", "Discard recording", "Discard", "Cancel");
         if (choice is not (AppDialogChoice.Primary or AppDialogChoice.Secondary)) return null;
         var keepNotes = resumed || hasNotes && choice == AppDialogChoice.Primary;
         await CancelAsync(keepNotes);

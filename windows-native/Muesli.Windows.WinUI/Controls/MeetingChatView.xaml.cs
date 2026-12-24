@@ -389,7 +389,7 @@ public sealed partial class MeetingChatView : UserControl
         };
         onChange?.Invoke(() => dialog.IsPrimaryButtonEnabled = isValid?.Invoke() ?? true);
         _overlays++;
-        try { return await dialog.ShowAsync() == ContentDialogResult.Primary; }
+        try { return await dialog.ShowInTurnAsync() == ContentDialogResult.Primary; }
         finally { Overlay_Closed(null, dialog); }
     }
 

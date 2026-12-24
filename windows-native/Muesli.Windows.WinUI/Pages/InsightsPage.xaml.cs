@@ -9,6 +9,7 @@ using Muesli.Windows.WinUI.ViewModels;
 using Windows.UI;
 using Windows.UI.Text;
 using Windows.UI.ViewManagement;
+using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI.Pages;
 
@@ -324,7 +325,7 @@ public sealed partial class InsightsPage : Page
     private async void Share_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel.ShareData is not { } card) return;
-        await new InsightsShareDialog(XamlRoot, card).ShowAsync();
+        await new InsightsShareDialog(XamlRoot, card).ShowInTurnAsync();
     }
 
     private void UpdateActivitySubtitle() =>

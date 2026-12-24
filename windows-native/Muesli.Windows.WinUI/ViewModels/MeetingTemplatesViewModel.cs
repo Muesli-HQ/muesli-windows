@@ -130,7 +130,7 @@ public partial class MeetingTemplatesViewModel(
     private async Task DeleteAsync(MeetingTemplateListItem? item)
     {
         if (item is null) return;
-        var choice = await dialogs.ConfirmAsync(
+        var choice = await dialogs.ConfirmDestructiveAsync(
             "This template will be permanently removed. Existing meeting notes will not change.",
             $"Delete “{item.Name}”?", "Delete", "Cancel");
         if (choice != AppDialogChoice.Primary) return;

@@ -9,6 +9,7 @@ using Muesli.Windows.Services;
 using Muesli.Windows.Services.Chat;
 using Muesli.Windows.Services.Mcp;
 using Muesli.Windows.WinUI.Themes;
+using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI.Controls;
 
@@ -231,7 +232,7 @@ public sealed partial class McpConnectionsView : UserControl
     }
 
     private static async Task<bool> ConfirmRemoveAsync(string name) =>
-        await App.Dialogs.ConfirmAsync("Chat can no longer use it, and its saved address, arguments and credentials are deleted from this PC.",
+        await App.Dialogs.ConfirmDestructiveAsync("Chat can no longer use it, and its saved address, arguments and credentials are deleted from this PC.",
             $"Remove {name}?", "Remove", "Cancel") == AppDialogChoice.Primary;
 
     private async Task AddFileAsync()
@@ -275,7 +276,7 @@ public sealed partial class McpConnectionsView : UserControl
             }
             finally { deferral.Complete(); }
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) await RefreshAsync(force: true);
+        if (await dialog.ShowInTurnAsync() == ContentDialogResult.Primary) await RefreshAsync(force: true);
     }
 
     /// <summary>macOS MCPImportSheet: the servers another app has set up, in its own settings or in one project.</summary>
@@ -372,7 +373,7 @@ public sealed partial class McpConnectionsView : UserControl
             await FindAsync();
         };
         dialog.Opened += async (_, _) => await FindAsync();
-        await dialog.ShowAsync();
+        await dialog.ShowInTurnAsync();
         work?.Cancel();
         await RefreshAsync(force: true);
     }
