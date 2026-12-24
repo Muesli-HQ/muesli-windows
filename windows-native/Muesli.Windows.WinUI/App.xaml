@@ -1002,20 +1002,22 @@
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
             </Style>
             <Style TargetType="Button" BasedOn="{StaticResource MuesliSecondaryButtonStyle}" />
-            <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+            <Style x:Key="MuesliTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="MinHeight" Value="28" />
             </Style>
+            <Style TargetType="TextBox" BasedOn="{StaticResource MuesliTextBoxStyle}" />
             <Style TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}">
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="MinHeight" Value="28" />
             </Style>
-            <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+            <Style x:Key="MuesliComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="MinHeight" Value="28" />
                 <Setter Property="Padding" Value="10,4,0,5" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
+            <Style TargetType="ComboBox" BasedOn="{StaticResource MuesliComboBoxStyle}" />
             <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DefaultComboBoxItemStyle}">
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="Padding" Value="10,4,10,5" />

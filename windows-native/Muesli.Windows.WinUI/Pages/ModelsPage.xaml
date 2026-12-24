@@ -64,7 +64,7 @@
             P6-02. The variant is a popup button (macOS ModelsView picker, menu style, 220 wide);
             the WinUI equivalent carries the chevron, pressed state, and UIA ExpandCollapse.
         -->
-        <Style x:Key="ModelPickerStyle" TargetType="ComboBox">
+        <Style x:Key="ModelPickerStyle" TargetType="ComboBox" BasedOn="{StaticResource MuesliComboBoxStyle}">
             <Setter Property="Width" Value="220" />
             <Setter Property="FontSize" Value="14" />
             <Setter Property="HorizontalAlignment" Value="Left" />

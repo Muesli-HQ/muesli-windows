@@ -274,7 +274,7 @@ public sealed partial class SettingsPage : Page
         ExportFolderHost.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
     }
 
-    private const double HeaderTopMargin = 22;
+    private const double HeaderTopMargin = 8;
     private const double HeaderBottomMargin = 14;
 
     /// <summary>

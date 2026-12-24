@@ -962,7 +962,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         }
         finally { _applying = false; }
         var created = meeting.CreatedAt.ToLocalTime();
-        MetadataDate = $"{created:d MMM yyyy} at {created:t}";
+        MetadataDate = MeetingBrowser.Timestamp(created, System.Globalization.CultureInfo.CurrentCulture);
         MetadataDuration = meeting.DurationMs > 0 ? FormatHeaderDuration(meeting.DurationMs) : "";
         if (GranolaImport.IsImported(meeting.Id))
         {

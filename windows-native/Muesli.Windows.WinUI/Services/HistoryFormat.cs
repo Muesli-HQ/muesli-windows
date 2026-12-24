@@ -91,6 +91,11 @@ public static class HistoryFormat
         : day.Date == today.Date.AddDays(-1) ? "YESTERDAY"
         : day.ToString("ddd, d MMM", CultureInfo.CurrentCulture).ToUpper(CultureInfo.CurrentCulture);
 
+    public static string Time(DateTime timestamp) => timestamp.ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
+
+    public static string DateAndTime(DateTime timestamp) =>
+        MeetingBrowser.Timestamp(timestamp.ToLocalTime(), CultureInfo.CurrentCulture);
+
     /// <summary>macOS <c>canExpandText</c>: over 160 characters or more than two line breaks.</summary>
     public static bool CanExpand(string text) => text.Length > 160 || text.Count(character => character == '\n') > 2;
 

@@ -47,14 +47,14 @@
             could not register a grid first realised while narrow. Auto columns remove that class of
             bug by construction; ApplyResponsiveLayout only retunes MinWidth/MaxWidth here.
         -->
-        <Style x:Key="PickerStyle" TargetType="ComboBox">
+        <Style x:Key="PickerStyle" TargetType="ComboBox" BasedOn="{StaticResource MuesliComboBoxStyle}">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="MinWidth" Value="280" />
             <Setter Property="MaxWidth" Value="360" />
             <Setter Property="HorizontalAlignment" Value="Right" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
-        <Style x:Key="ValueBoxStyle" TargetType="TextBox">
+        <Style x:Key="ValueBoxStyle" TargetType="TextBox" BasedOn="{StaticResource MuesliTextBoxStyle}">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="MinWidth" Value="280" />
             <Setter Property="MaxWidth" Value="360" />

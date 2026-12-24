@@ -114,7 +114,7 @@ public sealed partial class MeetingRecordingPage : Page
     private void UpdateClock()
     {
         var started = ViewModel.StartedAt;
-        StartedLabel.Text = started == default ? "" : $"{started:d MMM yyyy} at {started:t}";
+        StartedLabel.Text = started == default ? "" : MeetingBrowser.Timestamp(started, System.Globalization.CultureInfo.CurrentCulture);
         var elapsed = ViewModel.ShowsTimer && started != default ? MeetingRecordingClock.Format(DateTime.Now - started) : null;
         ElapsedLabel.Text = elapsed ?? ViewModel.StatusLabel;
         AutomationProperties.SetName(ElapsedLabel, elapsed is null ? ViewModel.AccessibleStatus : $"{ViewModel.AccessibleStatus}, {elapsed}");

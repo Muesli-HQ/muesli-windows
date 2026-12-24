@@ -18,7 +18,7 @@
         owns caption buttons, snapping, keyboard access, and accessibility semantics.
     -->
     <Grid x:Name="WindowRoot" Background="{ThemeResource MuesliBackgroundBrush}">
-        <Frame x:Name="RootFrame" />
+        <Frame x:Name="RootFrame" FontFamily="{StaticResource MuesliFontFamily}" />
         <!--
             The drag strip starts after the sidebar so brand, search, and nav remain clickable.
             Caption buttons stay OS-owned at the top-right of the window. Left inset is updated

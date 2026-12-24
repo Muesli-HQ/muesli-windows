@@ -550,7 +550,7 @@ public sealed record DictationListItem(
     string? AppId = null,
     string? AppName = null)
 {
-    public string TimeLabel => Timestamp.ToLocalTime().ToString("hh:mm tt");
+    public string TimeLabel => HistoryFormat.Time(Timestamp);
 
     public DictationApp? TargetApp => HistoryApps.Of(AppId, AppName);
     public int DurationMs { get; init; }
@@ -560,7 +560,7 @@ public sealed record DictationListItem(
         item.Id,
         item.Text,
         item.Timestamp,
-        item.Timestamp.ToLocalTime().ToString("MMM d, yyyy · hh:mm tt"),
+        HistoryFormat.DateAndTime(item.Timestamp),
         FormatDuration(item.DurationMs),
         string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile,
         item.AppId,

@@ -441,9 +441,9 @@ public sealed record SearchResultItem(
     public bool HasMatchedIn => MatchedIn.Length > 0;
     public bool HasAppName => AppName.Length > 0;
 
-    public string TimeLabel => Timestamp.ToLocalTime().ToString("hh:mm tt");
+    public string TimeLabel => HistoryFormat.Time(Timestamp);
 
-    public string TimestampLabel => Timestamp.ToLocalTime().ToString("MMM d, yyyy · h:mm tt");
+    public string TimestampLabel => HistoryFormat.DateAndTime(Timestamp);
 
     public static SearchResultItem From(LibrarySearchHit hit, string query)
     {
@@ -465,7 +465,7 @@ public sealed record SearchResultItem(
             hit.FullText,
             string.IsNullOrWhiteSpace(hit.ModelProfile) ? "Local model" : hit.ModelProfile,
             isMeeting
-                ? string.Join(" • ", new[] { hit.CreatedAt.LocalDateTime.ToString("d MMM yyyy 'at' h:mm:ss tt"), duration }.Where(part => part.Length > 0))
+                ? string.Join(" • ", new[] { HistoryFormat.DateAndTime(hit.CreatedAt.UtcDateTime), duration }.Where(part => part.Length > 0))
                 : duration,
             hit.CreatedAt.UtcDateTime)
         {

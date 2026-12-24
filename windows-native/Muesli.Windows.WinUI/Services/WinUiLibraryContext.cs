@@ -583,7 +583,7 @@ public sealed record WinUiTimelineEntry(
 
     public string KindLabel => IsMeeting ? "Meeting" : IsAutoType ? "AutoType" : "Dictation";
 
-    public string TimeLabel => Timestamp.ToLocalTime().ToString("hh:mm tt");
+    public string TimeLabel => HistoryFormat.Time(Timestamp);
 
     public string DateLabel => Timestamp.ToLocalTime().Date == DateTime.Today
         ? "Today"
