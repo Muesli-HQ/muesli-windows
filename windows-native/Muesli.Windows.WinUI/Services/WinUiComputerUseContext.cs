@@ -18,6 +18,9 @@ public sealed class WinUiComputerUseContext : IDisposable
     private readonly AppLogService _log = new();
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(3) };
     private readonly GlobalHotkeyService _voiceHotkey = new();
+
+    public bool ShortcutPaused { set => _voiceHotkey.Paused = value; }
+
     private CancellationTokenSource? _sessionCancellation;
     private bool _listening;
     private bool _running;
@@ -119,7 +122,7 @@ public sealed class WinUiComputerUseContext : IDisposable
         if (!settings.ComputerUseEnabled) { Report("Turn on Computer Use in Settings first."); return; }
         if (!ComputerUseConfiguration.TryValidate(settings, ChatGpt.IsSignedIn, out var error)) { Report(error); return; }
         if (_running) return;
-        if (_dictation.IsRecording || _dictation.IsBusy) { Report("Finish the active dictation first."); return; }
+        if (_dictation.IsRecording || _dictation.IsBusy || _dictation.IsTranscribing) { Report("Finish the active dictation first."); return; }
         try
         {
             await _dictation.StartAuxiliaryAsync(settings.MicrophoneName);
@@ -140,13 +143,21 @@ public sealed class WinUiComputerUseContext : IDisposable
     {
         _listening = false;
         _running = true;
+        var cancellation = NewSession();
         Report("Transcribing your command…");
-        string? command;
-        try { command = await _dictation.StopWithoutPersistingAsync(CancellationToken.None, reportResult: false); }
+        string? command = null;
+        try { command = await _dictation.StopWithoutPersistingAsync(cancellation.Token, reportResult: false); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception)
         {
             _running = false;
             Fail($"Could not transcribe the command ({exception.GetType().Name}).");
+            return;
+        }
+        if (cancellation.IsCancellationRequested)
+        {
+            _running = false;
+            Report("Computer Use stopped.");
             return;
         }
         if (string.IsNullOrWhiteSpace(command))
@@ -155,16 +166,19 @@ public sealed class WinUiComputerUseContext : IDisposable
             Fail("No command was heard; nothing was done.");
             return;
         }
-        await RunAsync(command.Trim(), (int)(_listenClock?.ElapsedMilliseconds ?? 0), _settings.Load());
+        await RunAsync(command.Trim(), (int)(_listenClock?.ElapsedMilliseconds ?? 0), _settings.Load(), cancellation);
     }
 
-    private async Task RunAsync(string command, int spokenMs, MuesliSettings settings)
+    private CancellationTokenSource NewSession()
+    {
+        _sessionCancellation?.Dispose();
+        return _sessionCancellation = new CancellationTokenSource();
+    }
+
+    private async Task RunAsync(string command, int spokenMs, MuesliSettings settings, CancellationTokenSource cancellation)
     {
         Outcome = null;
-        if (!ComputerUseConfiguration.TryValidate(settings, ChatGpt.IsSignedIn, out var error)) { Fail(error); return; }
-        _running = true;
-        _sessionCancellation?.Dispose();
-        var cancellation = _sessionCancellation = new CancellationTokenSource();
+        if (!ComputerUseConfiguration.TryValidate(settings, ChatGpt.IsSignedIn, out var error)) { _running = false; Fail(error); return; }
         _command = command;
         Report($"Working on: {command}");
         var model = ComputerUseConfiguration.Model(settings.ComputerUsePlannerModel);
@@ -235,6 +249,7 @@ public sealed class WinUiComputerUseContext : IDisposable
         catch (Exception exception)
         {
             _log.Info($"Computer Use run was not saved to history: {exception.GetType().Name}.");
+            ComputerUseRun.Delete(_library.Profile.RootDirectory, id);
         }
     }
 

@@ -30,7 +30,7 @@ public static class FeatureTourCatalog
     [
         new("ask-meetings", "CHAT", "Ask your meetings",
             "Chat with your saved meetings using the AI provider you choose. Attach meetings with @, and follow citations back to the passage they came from.",
-            "\uE8F2", "askmeetings", "NavAskMeetings", BesideSidebar),
+            "\uE8F2", SidebarOrder.Chat, "NavChat", BesideSidebar),
         new("global-search", "SEARCH", "One search across muesli",
             "Use Search in the sidebar or press Ctrl+F to find saved dictations and meetings, then open a result at its source.",
             "\uE721", "timeline", "HistorySearchBox", BesideSidebar),

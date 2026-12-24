@@ -4,6 +4,11 @@ using Muesli.Windows.Core.Insights;
 
 namespace Muesli.Windows.WinUI.Services;
 
+public sealed class MeetingModelNotReadyException(string modelName)
+    : InvalidOperationException($"Download and verify {modelName} in Models before starting transcription.")
+{
+}
+
 /// <summary>
 /// Owns the real meeting capture/transcription lifecycle for the shipping WinUI process. It uses
 /// the active profile and reuses the shared Platform coordinator and Core persistence records.
@@ -21,11 +26,22 @@ public sealed class WinUiMeetingContext : IDisposable
     private MuesliSettings _settings;
     private string _title = "";
     private DateTime _startedAt;
+    // The recording in progress, from capture start to its save, discard or failure.
+    private AnalyticsAttempt? _analytics;
     private int _operationBusy;
     private int _startingOperation;
     private int _disposed;
-    private MeetingAutoStopObserver? _callObserver;
-    private MeetingPresenceSignals? _callSignals;
+    // Notes (cleanup, title, summary, automation) are written after Stop has freed the app, one
+    // meeting at a time, and stop when the app closes.
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly object _notesGate = new();
+    private Task _notesQueue = Task.CompletedTask;
+    private readonly List<NotesRun> _writingNotes = new();
+    // A "Keep meeting audio?" answer given at a Stop that then failed; the retry or recovery of the
+    // same meeting uses it instead of asking twice.
+    private (string MeetingId, Task<bool> Answer)? _pendingKeepAnswer;
+    // Keep-audio choices waiting for their meeting's notes; quitting finishes the answered ones.
+    private readonly List<(Task<bool> Answer, Task Applied)> _recordingChoices = new();
 
     public WinUiMeetingContext(WinUiLibraryContext library, WinUiSettingsContext? settings = null, IUiDispatcher? dispatcher = null)
     {
@@ -43,7 +59,6 @@ public sealed class WinUiMeetingContext : IDisposable
             CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
             RaiseChanged();
         };
-        _coordinator.ProcessingStageChanged += (_, _) => RaiseChanged();
         _coordinator.HealthChanged += (_, _) =>
         {
             var status = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
@@ -81,13 +96,39 @@ public sealed class WinUiMeetingContext : IDisposable
         if (label.Length > 0) _log.Info($"Meeting processing stage. stage={stage}");
         RaiseChanged();
     }
+
+    /// <summary>
+    /// The step the notes written after a Stop are on ("Titling", "Summarizing", …), or empty
+    /// before the first step. Kept apart from <see cref="ProcessingStage"/> so a meeting started
+    /// meanwhile reports its own stages without overwriting these.
+    /// </summary>
+    public string NotesStage { get; private set; } = "";
+
+    private void SetNotesStage(MeetingProcessingStage? stage)
+    {
+        var label = stage is { } value ? MeetingProcessingStages.Label(value) : "";
+        if (label == NotesStage) return;
+        NotesStage = label;
+        RaiseChanged();
+    }
+
     public event EventHandler? SourceWarningDismissed;
 
     public MeetingSessionState State => _coordinator.State;
 
     public bool IsRecording => _coordinator.IsRecording;
 
-    public bool HasObservedCall => _callObserver?.HasObservedCall == true;
+    /// <summary>Whether this meeting's notes are being written after its Stop or recovery.</summary>
+    public bool IsWritingNotes(string meetingId)
+    {
+        lock (_notesGate) return _writingNotes.Exists(run => run.MeetingId == meetingId);
+    }
+
+    /// <summary>Whether any meeting's notes are still being written.</summary>
+    public bool HasNotesInProgress
+    {
+        get { lock (_notesGate) return _writingNotes.Count > 0; }
+    }
 
     public bool IsBusy => _coordinator.IsBusy || Volatile.Read(ref _operationBusy) != 0;
 
@@ -130,6 +171,7 @@ public sealed class WinUiMeetingContext : IDisposable
     public string ManualNotes { get; private set; } = "";
     public bool AreNotesSaved { get; private set; } = true;
     public bool IsSourceMissing { get; private set; }
+    public MeetingEndSuggestionTracker EndSuggestions => _coordinator.EndSuggestions;
     public bool IsRollingPreview => string.IsNullOrWhiteSpace(_settings.LiveMeetingModelId);
     public bool IsResumingFinishedMeeting => _coordinator.ResumedMeeting is not null;
     public string LiveTranscriptPrefix => _coordinator.ResumedMeeting?.Transcript ?? "";
@@ -170,7 +212,7 @@ public sealed class WinUiMeetingContext : IDisposable
 
     private PersistedMeeting DraftMeeting(string id) => _library.FindMeeting(id) ?? new PersistedMeeting
     {
-        SchemaVersion = AppDataStore.CurrentMeetingSchemaVersion,
+        SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
         Id = id, Title = _title, CreatedAt = _startedAt,
         ModelProfile = _settings.FinalMeetingModelId, SessionState = State
     };
@@ -291,6 +333,7 @@ public sealed class WinUiMeetingContext : IDisposable
         if (IsRecording || IsPaused) throw new InvalidOperationException("Finish the active meeting first.");
         var meeting = _library.FindMeeting(meetingId) ?? throw new InvalidOperationException("The meeting no longer exists.");
         if (!MeetingContinuation.CanContinue(meeting)) throw new InvalidOperationException("Only completed meetings can be resumed.");
+        if (IsWritingNotes(meetingId)) throw new InvalidOperationException("This meeting's notes are still being written. Try again when they are ready.");
         await RefreshSettingsAsync(cancellationToken);
         _title = meeting.Title;
         await StartCoreAsync(null, cancellationToken, meeting);
@@ -302,6 +345,7 @@ public sealed class WinUiMeetingContext : IDisposable
         if (IsRecording || IsPaused) throw new InvalidOperationException("Finish the active meeting first.");
         var predecessor = _library.FindMeeting(meetingId) ?? throw new InvalidOperationException("The meeting no longer exists.");
         if (!MeetingContinuation.CanContinue(predecessor)) throw new InvalidOperationException("Only completed meetings can have follow-ups.");
+        if (IsWritingNotes(meetingId)) throw new InvalidOperationException("This meeting's notes are still being written. Try again when they are ready.");
         if (!_library.SupportsMeetingThreads) throw new InvalidOperationException("Meeting threads require the SQLite library.");
         await RefreshSettingsAsync(cancellationToken);
         _title = MeetingContinuation.FollowUpTitle(predecessor.Title);
@@ -316,6 +360,7 @@ public sealed class WinUiMeetingContext : IDisposable
         catch
         {
             await _coordinator.CancelAsync();
+            _ = TakeRecordingAttempt()?.Finish(AnalyticsOutcome.Failed);
             if (ActiveMeetingId is { } id) _library.DeleteMeeting(id);
             ActiveMeetingId = null;
             throw;
@@ -326,9 +371,13 @@ public sealed class WinUiMeetingContext : IDisposable
     private async Task StartCoreAsync(int? processId, CancellationToken cancellationToken, PersistedMeeting? resumedMeeting = null)
     {
         ThrowIfDisposed();
-        StopWatchingCall();
+        // Fail before opening either audio channel. The final model writes the transcript, or fills
+        // the gaps a live model leaves, so a recording started without it could not be finished.
+        if (!_transcription.IsSelectedModelReady)
+            throw new MeetingModelNotReadyException(_transcription.ModelDisplayName);
         _suspendedForPower = false;
         CaptureSessionId = Guid.NewGuid();
+        _pendingKeepAnswer = null;
         LiveTranscript = "";
         LatestLiveSnapshot = null;
         ManualNotes = "";
@@ -348,74 +397,39 @@ public sealed class WinUiMeetingContext : IDisposable
         }
 
         var start = await _coordinator.StartAsync(
-            microphoneName: _settings.MicrophoneName,
+            microphoneName: MicrophoneChoices.Normalize(_settings.MeetingMicrophoneName),
             title: _title,
-            retainRecording: _settings.SaveMeetingRecordings,
+            retainRecording: MeetingRecordingSavePolicies.RetainsAtStop(MeetingRecordingSavePolicies.Resolve(_settings)),
             targetProcessId: processId,
             cancellationToken: cancellationToken,
             liveConfiguration: liveConfiguration,
             resumedMeeting: resumedMeeting);
         ActiveMeetingId = resumedMeeting?.Id ?? start.MeetingId;
         if (resumedMeeting is not null) ManualNotes = resumedMeeting.ManualNotes;
-        WatchCall(processId, ActiveMeetingId);
+        _ = TakeRecordingAttempt()?.Finish(AnalyticsOutcome.Cancelled);
+        _analytics = App.Telemetry?.Begin(AnalyticsFeature.Meeting);
         CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
         RaiseChanged();
     }
 
-    private void WatchCall(int? processId, string meetingId)
-    {
-        if (processId is not { } id || MeetingAppProcesses.Snapshot().NameOf(id) is not { } appName) return;
-        var signals = new MeetingPresenceSignals();
-        _callSignals = signals;
-        _callObserver = new MeetingAutoStopObserver(
-            () => signals.CallActivityOf(appName),
-            ReadConnectivity,
-            () => IsRecording && !IsBusy && ActiveMeetingId == meetingId && _settingsContext.Load().MeetingAutoStopEnabled,
-            () => StopBecauseCallEnded(meetingId));
-        _callObserver.Start();
-    }
-
-    private void StopWatchingCall()
-    {
-        _callObserver?.Dispose();
-        _callObserver = null;
-        _callSignals?.Dispose();
-        _callSignals = null;
-    }
-
-    private bool StopBecauseCallEnded(string meetingId)
-    {
-        if (!IsRecording || IsBusy || ActiveMeetingId != meetingId) return false;
-        _log.Info("The followed call ended; stopping the recording.");
-        if (_dispatcher is not null) return _dispatcher.TryEnqueue(() => _ = StopAfterCallAsync(meetingId));
-        _ = StopAfterCallAsync(meetingId);
-        return true;
-    }
-
-    private async Task StopAfterCallAsync(string meetingId)
-    {
-        if (!IsRecording || IsBusy || ActiveMeetingId != meetingId) return;
-        try { await StopAndSaveAsync(); }
-        catch (Exception exception) { _log.Error("The recording could not be saved after its call ended; captured audio remains recoverable.", exception); }
-    }
-
-    private static MeetingConnectivity ReadConnectivity()
-    {
-        try
-        {
-            return global::Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile()?.GetNetworkConnectivityLevel()
-                == global::Windows.Networking.Connectivity.NetworkConnectivityLevel.InternetAccess
-                ? MeetingConnectivity.Online
-                : MeetingConnectivity.Offline;
-        }
-        catch
-        {
-            return MeetingConnectivity.Unknown;
-        }
-    }
-
     public Task<PersistedMeeting> StopAndSaveAsync(CancellationToken cancellationToken = default) =>
-        RunOperationAsync(() => StopAndSaveCoreAsync(cancellationToken));
+        RunOperationAsync(async () =>
+        {
+            var attempt = TakeRecordingAttempt();
+            try
+            {
+                return await ReportAsync(
+                    attempt,
+                    () => StopAndSaveCoreAsync(cancellationToken),
+                    (AnalyticsField.Saved, AnalyticsValue.Yes));
+            }
+            catch (MeetingSessionRecoverableException)
+            {
+                // Not an outcome yet: the recording is kept and the user can stop it again.
+                _analytics = attempt;
+                throw;
+            }
+        });
 
     private async Task<PersistedMeeting> StopAndSaveCoreAsync(CancellationToken cancellationToken)
     {
@@ -426,34 +440,212 @@ public sealed class WinUiMeetingContext : IDisposable
         _coordinator.DiarizeMicrophoneAudio = _settings.DiarizeMicrophoneAudio;
         var template = ActiveMeetingId is { } activeId ? LockRecordingTemplate(activeId) : null;
         RecordedMeetingResult result;
+        var savePolicy = MeetingRecordingSavePolicies.Resolve(_settings);
+        // macOS asks "Keep meeting audio?" as the recording stops, not after transcription. If the
+        // stop fails and the session stays recoverable, the answer is kept for the retry or recovery.
+        var askedAtStop = savePolicy == MeetingRecordingSavePolicies.Prompt
+            ? TakePendingKeepAnswer(ActiveMeetingId) ?? (AskToKeepRecordingAsync is { } askNow ? askNow(_title) : null)
+            : null;
         try
         {
             result = await _coordinator.StopAsync(
                 _title,
-                _settings.SaveMeetingRecordings,
+                MeetingRecordingSavePolicies.RetainsAtStop(savePolicy),
                 cancellationToken);
         }
         catch (MeetingSessionRecoverableException exception)
         {
+            if (askedAtStop is not null && ActiveMeetingId is { } failedId) _pendingKeepAnswer = (failedId, askedAtStop);
             FinalizationFailed = true;
             RaiseChanged();
             DiagnosticIncidentPrompts.Record(DiagnosticIncident.MeetingProcessingFailed, "meeting_stop_processing", _settings.FinalMeetingModelId, exception);
             throw;
         }
         FinalizationFailed = false;
+        var prior = _coordinator.ResumedMeeting;
+        if (askedAtStop is not null && ActiveMeetingId is { } stoppedId) _pendingKeepAnswer = (stoppedId, askedAtStop);
         var persisted = PersistOrKeepRecoverable(result, "meeting_stop_save");
+        _pendingKeepAnswer = null;
         var unchangedSpeech = IsResumingFinishedMeeting && string.IsNullOrWhiteSpace(result.Transcript);
         _coordinator.AcknowledgePersisted(result.MeetingId);
-        StopWatchingCall();
         ActiveMeetingId = null;
         IsSourceMissing = false;
-        var meeting = unchangedSpeech ? persisted : await FinalizeMeetingAsync(persisted, cancellationToken, template);
-        meeting = await CompressSavedTracksAsync(meeting);
+        if (!unchangedSpeech && template is not null && persisted.TemplateName != template)
+        {
+            persisted = persisted with { TemplateName = template };
+            SaveMeeting(persisted);
+        }
+        // The transcript is saved: the app is free from here. Notes are written in the background.
+        WriteNotesWithRecordingChoice(persisted, prior, savePolicy, askedAtStop, unchangedSpeech);
         LiveTranscript = "";
         LatestLiveSnapshot = null;
         CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
         RaiseChanged();
-        return meeting;
+        return persisted;
+    }
+
+    private Task<bool>? TakePendingKeepAnswer(string? meetingId)
+    {
+        if (_pendingKeepAnswer is not { } pending || pending.MeetingId != meetingId) return null;
+        _pendingKeepAnswer = null;
+        return pending.Answer;
+    }
+
+    /// <summary>
+    /// Shows macOS's "Keep meeting audio?" question for the named meeting and returns true to keep
+    /// the audio. Set by the app; when unset (or the question cannot be shown) the audio is kept.
+    /// </summary>
+    public Func<string, Task<bool>>? AskToKeepRecordingAsync { get; set; }
+
+    /// <summary>
+    /// Queues the notes for a stopped or recovered recording and applies the recording policy to
+    /// this capture's audio: under "Ask every time" the "Keep meeting audio?" answer (the one asked
+    /// at Stop, or for a recovered recording one asked now); under "Never" the audio a recovered
+    /// recording kept from an earlier policy is removed. Nothing here holds up the app: the answer
+    /// is applied once the notes are saved or have failed.
+    /// </summary>
+    private void WriteNotesWithRecordingChoice(
+        PersistedMeeting persisted,
+        PersistedMeeting? prior,
+        string savePolicy,
+        Task<bool>? askedAtStop,
+        bool unchangedSpeech)
+    {
+        // The choice is about this capture's audio only: a resume keeps the earlier recording
+        // whatever the answer. It applies whenever audio was captured, even with no speech in it.
+        var captureFiles = MeetingRecordingCapture.CaptureFiles(persisted, prior);
+        var keepAudio = captureFiles.Count == 0 ? null
+            : savePolicy == MeetingRecordingSavePolicies.Never ? Task.FromResult(false)
+            : savePolicy == MeetingRecordingSavePolicies.Prompt
+                ? askedAtStop ?? (AskToKeepRecordingAsync is { } ask ? ask(persisted.Title) : null)
+                : null;
+        var notes = unchangedSpeech ? Task.FromResult(persisted) : QueueNotes(persisted);
+        Task finished = notes;
+        if (keepAudio is not null)
+        {
+            var applied = ApplyRecordingChoiceAsync(
+                persisted.Id, MeetingRecordingPaths.Of(persisted), MeetingRecordingPaths.Of(prior), captureFiles, keepAudio, notes,
+                savePolicy == MeetingRecordingSavePolicies.Never ? "the recording setting is Never" : "as answered");
+            lock (_notesGate)
+            {
+                _recordingChoices.RemoveAll(choice => choice.Applied.IsCompleted);
+                _recordingChoices.Add((keepAudio, applied));
+            }
+            finished = applied;
+        }
+        if (captureFiles.Count > 0 && _settings.MeetingRecordingFormat == "m4a")
+            _ = CompressInBackgroundAsync(persisted.Id, finished);
+    }
+
+    /// <summary>
+    /// Writes a meeting's notes after the ones already queued, with the settings of this moment.
+    /// Never faults: a failure is logged and the meeting keeps its saved transcript, so a new
+    /// meeting is never blocked by the notes of the last one.
+    /// </summary>
+    private Task<PersistedMeeting> QueueNotes(PersistedMeeting meeting, bool reportStages = false)
+    {
+        var settings = _settings;
+        var token = _lifetime.Token;
+        var run = new NotesRun(meeting.Id, reportStages);
+        Task<PersistedMeeting> notes;
+        lock (_notesGate)
+        {
+            _writingNotes.Add(run);
+            notes = WriteNotesAfterAsync(_notesQueue, meeting, settings, run, token);
+            _notesQueue = notes;
+        }
+        RaiseChanged();
+        return notes;
+    }
+
+    /// <summary>
+    /// One queued write of a meeting's notes. Tracked by run, not by meeting: a meeting resumed
+    /// while its last run's automation is finishing queues a second run of its own.
+    /// </summary>
+    private sealed class NotesRun(string meetingId, bool reportStages)
+    {
+        public string MeetingId { get; } = meetingId;
+        public bool ReportStages { get; } = reportStages;
+    }
+
+    private async Task<PersistedMeeting> WriteNotesAfterAsync(
+        Task previous,
+        PersistedMeeting meeting,
+        MuesliSettings settings,
+        NotesRun run,
+        CancellationToken cancellationToken)
+    {
+        // Return to the caller (and out of the queue lock) before any work runs.
+        await Task.Yield();
+        try { await previous; }
+        catch { /* the previous meeting's failure was logged there */ }
+        try
+        {
+            return await FinalizeMeetingAsync(meeting, settings, run, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _log.Info("Meeting notes stopped because Muesli is closing; the transcript is saved.");
+        }
+        catch (Exception exception)
+        {
+            _log.Error("Meeting notes could not be written; the transcript is saved.", exception);
+        }
+        finally
+        {
+            EndNotes(run);
+        }
+        return Volatile.Read(ref _disposed) == 0 ? _library.FindMeeting(meeting.Id) ?? meeting : meeting;
+    }
+
+    /// <summary>
+    /// The run's notes are saved (or will not be): the meeting page, the pill and quitting stop
+    /// waiting. Runs before post-meeting automation, which can take a minute and needs nothing from
+    /// them; the run stays in the queue until the automation is done.
+    /// </summary>
+    private void EndNotes(NotesRun run)
+    {
+        bool ended;
+        lock (_notesGate) ended = _writingNotes.Remove(run);
+        if (!ended) return;
+        if (!run.ReportStages) NotesStage = "";
+        if (Volatile.Read(ref _disposed) == 0) RaiseChanged();
+    }
+
+    private async Task ApplyRecordingChoiceAsync(
+        string meetingId,
+        MeetingRecordingPaths captured,
+        MeetingRecordingPaths earlier,
+        IReadOnlyCollection<string> captureFiles,
+        Task<bool> keepAudio,
+        Task finalizing,
+        string reason)
+    {
+        bool keep;
+        try { keep = await keepAudio; }
+        catch { keep = true; }
+        // The hook may still be handed the files; delete only after notes and automation are done.
+        try { await finalizing; }
+        catch { /* the notes failed; the answer still stands */ }
+        if (keep || Volatile.Read(ref _disposed) != 0) return;
+        try
+        {
+            // Only while the meeting still plays this capture: if it was deleted, or resumed again
+            // while the question was open, those files may now belong to newer audio.
+            if (_library.FindMeeting(meetingId) is not { } current || !captured.SameFilesAs(current) ||
+                (ActiveMeetingId == meetingId && (IsRecording || IsPaused || IsBusy)))
+            {
+                _log.Info("Meeting audio kept: the meeting changed before the keep-audio answer was applied.");
+                return;
+            }
+            var failed = _library.RemoveCaptureAudio(meetingId, earlier, captureFiles);
+            _log.Info($"Meeting audio not kept, {reason}. files={captureFiles.Count}; failedFiles={failed}; earlierKept={earlier.MicrophonePath is not null || earlier.SystemPath is not null}");
+            RaiseChanged();
+        }
+        catch (Exception exception)
+        {
+            _log.Error("Meeting audio could not be removed after the user chose not to keep it.", exception);
+        }
     }
 
     /// <summary>
@@ -485,7 +677,12 @@ public sealed class WinUiMeetingContext : IDisposable
         var resumed = IsResumingFinishedMeeting;
         if (ScreenRecordingFinishing is { } finishScreen) await finishScreen(true);
         await _coordinator.CancelAsync();
-        StopWatchingCall();
+        _pendingKeepAnswer = null;
+        // Saved when something of the meeting remains: its written notes, or the meeting a resumed
+        // recording was added to.
+        _ = TakeRecordingAttempt()?.Finish(
+            AnalyticsOutcome.Discarded,
+            (AnalyticsField.Saved, keepNotes || resumed ? AnalyticsValue.Yes : AnalyticsValue.No));
         FinalizationFailed = false;
         if (ActiveMeetingId is { } id)
         {
@@ -564,13 +761,16 @@ public sealed class WinUiMeetingContext : IDisposable
         var persisted = PersistOrKeepRecoverable(result, "meeting_recovery_save");
         var unchangedSpeech = IsResumingFinishedMeeting && string.IsNullOrWhiteSpace(result.Transcript);
         _coordinator.AcknowledgePersisted(result.MeetingId);
-        var meeting = unchangedSpeech ? persisted : await FinalizeMeetingAsync(persisted, cancellationToken);
-        meeting = await CompressSavedTracksAsync(meeting);
+        // A recovered recording gets the same recording choice as a stopped one: the answer given
+        // at a Stop that failed, or the question now. Its notes are written in the background.
+        WriteNotesWithRecordingChoice(
+            persisted, recovery.Journal.ResumedMeeting, MeetingRecordingSavePolicies.Resolve(_settings),
+            TakePendingKeepAnswer(persisted.Id), unchangedSpeech);
         LiveTranscript = "";
         LatestLiveSnapshot = null;
         CaptureStatus = MeetingCaptureStatusFormatter.Describe(_coordinator.CaptureSnapshot);
         RaiseChanged();
-        return meeting;
+        return persisted;
     }
 
     public Task DiscardRecoveryAsync(RecoverableMeetingSession recovery) => RunOperationAsync(() =>
@@ -578,6 +778,7 @@ public sealed class WinUiMeetingContext : IDisposable
         if (IsRecording || IsPaused) throw new InvalidOperationException("Finish the active meeting before discarding recovered audio.");
         var id = recovery.Journal.SessionId;
         _coordinator.DiscardRecoverable(id);
+        _pendingKeepAnswer = null;
         _recoverable = null;
         if (recovery.Journal.ResumedMeeting is null && _library.FindMeeting(id) is { } draft && string.IsNullOrWhiteSpace(draft.Transcript))
         {
@@ -597,8 +798,45 @@ public sealed class WinUiMeetingContext : IDisposable
         {
             if (IsRecording || IsPaused) throw new InvalidOperationException("Finish the active meeting before importing media.");
             await RefreshSettingsAsync(cancellationToken);
-            return await ImportCoreAsync(sourcePath, progress, cancellationToken, folderId);
+            return await ReportAsync(
+                App.Telemetry?.Begin(AnalyticsFeature.Workflow, (AnalyticsField.Feature, AnalyticsValue.Imported)),
+                () => ImportCoreAsync(sourcePath, progress, cancellationToken, folderId));
         });
+
+    /// <summary>Reports the one terminal outcome of a recording or an import. Never the content.</summary>
+    private static async Task<PersistedMeeting> ReportAsync(
+        AnalyticsAttempt? attempt,
+        Func<Task<PersistedMeeting>> operation,
+        params (AnalyticsField Field, AnalyticsValue Value)[] successFields)
+    {
+        try
+        {
+            var meeting = await operation();
+            _ = attempt?.Finish(AnalyticsOutcome.Success, successFields);
+            return meeting;
+        }
+        catch (MeetingSessionRecoverableException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            _ = attempt?.Finish(AnalyticsOutcome.Cancelled);
+            throw;
+        }
+        catch
+        {
+            _ = attempt?.Finish(AnalyticsOutcome.Failed);
+            throw;
+        }
+    }
+
+    private AnalyticsAttempt? TakeRecordingAttempt()
+    {
+        var attempt = _analytics;
+        _analytics = null;
+        return attempt;
+    }
 
     private async Task<PersistedMeeting> ImportCoreAsync(
         string sourcePath,
@@ -622,7 +860,7 @@ public sealed class WinUiMeetingContext : IDisposable
         var transcript = result.Text.Trim();
         var meeting = new PersistedMeeting
         {
-            SchemaVersion = AppDataStore.CurrentMeetingSchemaVersion,
+            SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
             Id = $"meet_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..8]}",
             Title = title,
             CreatedAt = DateTime.Now,
@@ -639,23 +877,39 @@ public sealed class WinUiMeetingContext : IDisposable
             FolderId = ExistingFolder(folderId)
         };
         SaveMeeting(meeting);
-        meeting = await FinalizeMeetingAsync(meeting, cancellationToken);
+        // An import still waits for its notes (the page opens the finished meeting), behind any
+        // stopped meeting's notes so the cleanup and notes models are used one meeting at a time.
+        meeting = await QueueNotes(meeting, reportStages: true);
         RaiseChanged();
         return meeting;
     }
 
     public async Task PreserveForShutdownAsync()
     {
-        if (Volatile.Read(ref _disposed) == 0)
+        if (Volatile.Read(ref _disposed) != 0) return;
+        await _coordinator.PreserveForShutdownAsync();
+
+        // Quitting stops the notes. Audio the user already declined (or the Never setting rejected)
+        // waits for those notes before it is removed, so it is removed here, while the library is
+        // still open; disposal would skip it. An unanswered question keeps the audio, as on macOS.
+        _lifetime.Cancel();
+        Task[] answered;
+        lock (_notesGate)
         {
-            await _coordinator.PreserveForShutdownAsync();
+            answered = _recordingChoices
+                .Where(choice => choice.Answer.IsCompleted && !choice.Applied.IsCompleted)
+                .Select(choice => choice.Applied)
+                .ToArray();
         }
+        if (answered.Length == 0) return;
+        // Cancelled notes end within moments; the bound only keeps a stuck file from holding Quit.
+        await Task.WhenAny(Task.WhenAll(answered), Task.Delay(TimeSpan.FromSeconds(10)));
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        StopWatchingCall();
+        _lifetime.Cancel();
         _coordinator.Dispose();
         _transcription.Dispose();
         _cleanup.Dispose();
@@ -672,7 +926,10 @@ public sealed class WinUiMeetingContext : IDisposable
             FinalizationFailed = true;
             RaiseChanged();
             DiagnosticIncidentPrompts.Record(DiagnosticIncident.MeetingProcessingFailed, operation, _settings.FinalMeetingModelId, exception);
-            throw;
+            throw new MeetingSessionRecoverableException(
+                $"{exception.Message} The recorded audio is kept on this PC, so you can try again.",
+                result.MeetingId,
+                exception);
         }
     }
 
@@ -681,7 +938,7 @@ public sealed class WinUiMeetingContext : IDisposable
         var transcript = result.Transcript?.Trim() ?? "";
         var meeting = new PersistedMeeting
         {
-            SchemaVersion = AppDataStore.CurrentMeetingSchemaVersion,
+            SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
             Id = result.MeetingId,
             Title = result.Title,
             CreatedAt = result.StartedAt,
@@ -713,54 +970,103 @@ public sealed class WinUiMeetingContext : IDisposable
 
     private void SaveMeeting(PersistedMeeting meeting) => _library.SaveMeeting(meeting);
 
-    /// <summary>Recording format M4A: compress the kept tracks once the transcript no longer needs them.</summary>
-    private async Task<PersistedMeeting> CompressSavedTracksAsync(PersistedMeeting meeting)
+    private async Task CompressInBackgroundAsync(string meetingId, Task recordingChoiceApplied)
     {
-        if (!_settings.SaveMeetingRecordings || _settings.MeetingRecordingFormat != "m4a") return meeting;
-        var microphone = await Task.Run(() => MeetingRecordingCompression.ToM4a(meeting.MicrophoneAudioPath, _log.Error));
-        var system = await Task.Run(() => MeetingRecordingCompression.ToM4a(meeting.SystemAudioPath, _log.Error));
-        if (microphone == meeting.MicrophoneAudioPath && system == meeting.SystemAudioPath) return meeting;
-        meeting = meeting with { MicrophoneAudioPath = microphone, SystemAudioPath = system };
-        SaveMeeting(meeting);
-        return meeting;
+        try { await CompressSavedTracksAsync(meetingId, recordingChoiceApplied); }
+        catch (Exception exception) { _log.Error("Saved meeting audio could not be compressed.", exception); }
+    }
+
+    private async Task CompressSavedTracksAsync(string meetingId, Task recordingChoiceApplied)
+    {
+        await recordingChoiceApplied;
+        if (Volatile.Read(ref _disposed) != 0 || ActiveMeetingId == meetingId ||
+            _library.FindMeeting(meetingId) is not { } before) return;
+        var microphone = await Task.Run(() => MeetingRecordingCompression.EncodeM4a(before.MicrophoneAudioPath, _log.Error));
+        var system = await Task.Run(() => MeetingRecordingCompression.EncodeM4a(before.SystemAudioPath, _log.Error));
+        if (microphone is null && system is null) return;
+        if (Volatile.Read(ref _disposed) != 0 || ActiveMeetingId == meetingId ||
+            _library.FindMeeting(meetingId) is not { } current || !MeetingRecordingPaths.Of(before).SameFilesAs(current))
+        {
+            MeetingRecordingCompression.Delete(microphone, _log.Error);
+            MeetingRecordingCompression.Delete(system, _log.Error);
+            return;
+        }
+        SaveMeeting(current with
+        {
+            MicrophoneAudioPath = microphone ?? current.MicrophoneAudioPath,
+            SystemAudioPath = system ?? current.SystemAudioPath
+        });
+        if (microphone is not null) MeetingRecordingCompression.Delete(before.MicrophoneAudioPath, _log.Error);
+        if (system is not null) MeetingRecordingCompression.Delete(before.SystemAudioPath, _log.Error);
+        RaiseChanged();
+    }
+
+    /// <summary>
+    /// Raised on the UI thread when a stopped, recovered or imported meeting has been transcribed
+    /// and its notes saved (macOS "Transcription complete" notification). It does not wait for
+    /// auto-export or the post-meeting program, which can take minutes.
+    /// </summary>
+    public event EventHandler<PersistedMeeting>? MeetingCompleted;
+
+    private void RaiseMeetingCompleted(PersistedMeeting meeting)
+    {
+        // "Transcription complete" is a success notice: a meeting that produced no transcript is
+        // marked Failed and gets no notice (macOS raises it only after a successful save too).
+        if (meeting.SessionState != MeetingSessionState.Completed) return;
+        if (_dispatcher is null) MeetingCompleted?.Invoke(this, meeting);
+        else _dispatcher.TryEnqueue(() => MeetingCompleted?.Invoke(this, meeting));
     }
 
     private async Task<PersistedMeeting> FinalizeMeetingAsync(
         PersistedMeeting meeting,
-        CancellationToken cancellationToken,
-        string? lockedTemplate = null)
+        MuesliSettings settings,
+        NotesRun run,
+        CancellationToken cancellationToken)
     {
-        // The template locked at Stop, else one the meeting already carries (recovery), else the default.
-        var templateName = MeetingSummaryService.NormalizeTemplateName(lockedTemplate
-            ?? (string.IsNullOrWhiteSpace(meeting.TemplateName) ? _settings.MeetingSummaryTemplate : meeting.TemplateName));
+        // An import waits for its notes, so they are its own stages; notes after a Stop have theirs.
+        void Stage(MeetingProcessingStage stage)
+        {
+            if (run.ReportStages) SetStage(stage);
+            else SetNotesStage(stage);
+        }
+
+        // The caller saved the transcript already. Notes run after Stop has freed the app, so the
+        // meeting page may be open: every save starts from the stored copy, keeping writing typed
+        // meanwhile, and a meeting deleted meanwhile is left deleted.
+        if (_library.FindMeeting(meeting.Id) is not { } stored)
+        {
+            _log.Info("Meeting notes skipped: the meeting was deleted before they were written.");
+            return meeting;
+        }
+        meeting = stored;
+        var templateName = MeetingSummaryService.NormalizeTemplateName(
+            string.IsNullOrWhiteSpace(meeting.TemplateName) ? settings.MeetingSummaryTemplate : meeting.TemplateName);
         if (string.IsNullOrWhiteSpace(meeting.Transcript))
         {
-            SaveMeeting(meeting);
+            RaiseMeetingCompleted(meeting);
             return meeting;
         }
 
-        // Persist the raw recognition result before optional cleanup or network-backed notes.
-        // Cancellation/failure of either must never discard a completed transcription.
-        SaveMeeting(meeting);
-        if (_settings.EnableLocalCleanup) SetStage(MeetingProcessingStage.Cleaning);
+        if (settings.EnableLocalCleanup) Stage(MeetingProcessingStage.Cleaning);
         var transcript = await _pipeline.PrepareImportedTranscriptAsync(
             meeting.Transcript,
-            _settings.EnableLocalCleanup && _settings.CleanupSource == "local",
+            settings.EnableLocalCleanup && settings.CleanupSource == "local",
             [],
             cancellationToken,
-            removeFillerWords: _settings.RemoveFillerWords);
-        if (_settings.UseVocabularyInMeetings)
+            removeFillerWords: settings.RemoveFillerWords);
+        if (settings.UseVocabularyInMeetings)
             transcript = MeetingVocabularyMatcher.ApplyToTranscript(transcript, _library.LoadDictionary());
-        meeting = meeting with { Transcript = transcript, WordCount = CountWords(transcript) };
+        if (_library.FindMeeting(meeting.Id) is not { } beforeCleanup) return meeting;
+        meeting = beforeCleanup with { Transcript = transcript, WordCount = CountWords(transcript) };
         SaveMeeting(meeting);
-        var summarySettings = _settings with { MeetingSummaryTemplate = templateName };
+        var summarySettings = settings with { MeetingSummaryTemplate = templateName };
         var template = _library.LoadMeetingTemplates().FirstOrDefault(item =>
             string.Equals(item.Name, templateName, StringComparison.OrdinalIgnoreCase));
         if (template is not null) summarySettings = summarySettings with { MeetingSummaryPromptOverride = template.Prompt };
 
-        SetStage(MeetingProcessingStage.Titling);
+        Stage(MeetingProcessingStage.Titling);
         var generatedTitle = await MeetingSummaryService.CreateTitleAsync(meeting, summarySettings, cancellationToken);
-        SetStage(MeetingProcessingStage.Summarizing);
+        Stage(MeetingProcessingStage.Summarizing);
         var result = await MeetingSummaryService.CreateSummaryResultAsync(
             meeting.Transcript,
             generatedTitle,
@@ -771,7 +1077,11 @@ public sealed class WinUiMeetingContext : IDisposable
             participantNames: MeetingParticipants.Load(_library.Profile.RootDirectory, meeting.Id).Select(person => person.Name));
         // Title/notes generation can take minutes; apply generated fields onto the latest saved copy
         // so a title, notes, or folder edited meanwhile in the detail page are not overwritten.
-        var latest = _library.FindMeeting(meeting.Id) ?? meeting;
+        if (_library.FindMeeting(meeting.Id) is not { } latest)
+        {
+            _log.Info("Meeting notes discarded: the meeting was deleted while they were written.");
+            return meeting;
+        }
         var notes = result is { UsedLocalFallback: true, SafeFailureReason: { } reason }
             ? MeetingSummaryService.SummaryFailureNotes(meeting.Transcript, generatedTitle, result.Provider, reason)
             : result.Summary;
@@ -781,8 +1091,12 @@ public sealed class WinUiMeetingContext : IDisposable
             templateName,
             generatedTitle);
         SaveMeeting(finalized);
+        // Ended before the notice, so View Notes opens a page that is no longer waiting.
+        EndNotes(run);
+        RaiseMeetingCompleted(finalized);
+        var automationOptions = PostMeetingAutomationOptions.FromSettings(settings);
         if (finalized.SessionState == MeetingSessionState.Completed &&
-            (_settings.PostMeetingHookEnabled || _settings.AutoExportMarkdownEnabled))
+            (automationOptions.HookEnabled || automationOptions.AutoExportEnabled || automationOptions.AutoExportPdfEnabled))
         {
             var item = new MeetingItem(finalized.Id, finalized.Title, finalized.CreatedAt, finalized.Transcript,
                 finalized.Summary, finalized.SourcePath, finalized.ModelProfile, finalized.DurationMs, finalized.FolderId,
@@ -791,10 +1105,11 @@ public sealed class WinUiMeetingContext : IDisposable
                 finalized.SystemCaptureMode, finalized.RecoveredFromInterruption,
                 ManualNotes: finalized.ManualNotes, TitleIsManual: finalized.TitleIsManual, AutomationResult: finalized.AutomationResult);
             var automation = await new PostMeetingAutomationService().RunAsync(item,
-                PostMeetingAutomationOptions.FromSettings(_settings),
+                automationOptions,
                 finalized.RecoveredFromInterruption ? PostMeetingCompletionEvent.RecoveryCompleted : PostMeetingCompletionEvent.RecordingCompleted,
                 cancellationToken);
-            finalized = (_library.FindMeeting(finalized.Id) ?? finalized) with { AutomationResult = automation };
+            if (_library.FindMeeting(finalized.Id) is not { } afterAutomation) return finalized;
+            finalized = afterAutomation with { AutomationResult = automation };
             SaveMeeting(finalized);
         }
         return finalized;

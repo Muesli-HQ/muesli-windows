@@ -158,6 +158,7 @@ public sealed class MeetingScreenRecording
         {
             meetings.ScreenAudioSink = null;
             _recorder = null; _recordingClip = null;
+            await recording.DisposeAsync();
             store.EndRecording(clip);
             try { store.Delete(new HashSet<string> { clip.Id }); } catch (Exception) { /* The durable cleanup retries. */ }
             throw;

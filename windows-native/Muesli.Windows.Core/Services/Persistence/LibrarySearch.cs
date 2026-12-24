@@ -19,8 +19,6 @@ public enum LibrarySearchPeriod
     PastMonth
 }
 
-public sealed record LibrarySearchApp(string Name, string AppId);
-
 public sealed record LibrarySearchRequest
 {
     public string Text { get; init; } = "";
@@ -28,7 +26,6 @@ public sealed record LibrarySearchRequest
     public DateTimeOffset? Since { get; init; }
     public string? AppId { get; init; }
     public IReadOnlySet<string>? MeetingIds { get; init; }
-    public IReadOnlyDictionary<string, LibrarySearchApp> DictationApps { get; init; } = new Dictionary<string, LibrarySearchApp>();
     public int Limit { get; init; } = LibrarySearch.MaximumResults;
 
     public static DateTimeOffset? StartOf(LibrarySearchPeriod period, DateTimeOffset now) => period switch
@@ -51,7 +48,7 @@ public sealed record LibrarySearchHit
     public string MatchedIn { get; init; } = "";
     public int DurationMs { get; init; }
     public string ModelProfile { get; init; } = "";
-    public LibrarySearchApp? App { get; init; }
+    public DictationApp? App { get; init; }
     public string? MeetingId { get; init; }
 }
 
@@ -64,24 +61,22 @@ public sealed record LibrarySearchResult(
     public int Count(LibrarySearchKind kind) => Counts.GetValueOrDefault(kind);
 }
 
-public sealed class LibrarySearch(ILibraryHistoryAdapter history)
+public sealed class LibrarySearch(SqliteLibraryHistoryAdapter history)
 {
     public const int MaximumResults = 100;
     private const int ExcerptLength = 220;
-
-    private readonly object _gate = new();
-    private (string Stamp, IReadOnlyList<Document> Documents)? _loaded;
 
     public LibrarySearchResult Search(LibrarySearchRequest request, CancellationToken cancellationToken = default)
     {
         var text = LibrarySearchText.Parse(request.Text);
         if (text is null && (request.MeetingIds is null || !string.IsNullOrWhiteSpace(request.Text))) return LibrarySearchResult.Empty;
 
-        var candidates = Candidates(text, cancellationToken).Where(item => Accepts(request, item)).ToList();
+        var appId = DictationApps.NormalizeId(request.AppId);
+        var candidates = Candidates(text, cancellationToken).Where(item => Accepts(request, appId, item)).ToList();
         if (candidates.Count == 0 && text is { IsAnywhere: false })
         {
             text = text.MatchingAnywhere();
-            candidates = Scan(text, cancellationToken).Where(item => Accepts(request, item)).ToList();
+            candidates = Scan(text, cancellationToken).Where(item => Accepts(request, appId, item)).ToList();
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -95,7 +90,7 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
             .Take(request.Limit))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if ((candidate.Document ?? Load(candidate)) is { } document) hits.Add(Hit(document, text, request));
+            if ((candidate.Document ?? Load(candidate)) is { } document) hits.Add(Hit(document, text));
         }
 
         return new LibrarySearchResult(hits, counts);
@@ -107,42 +102,27 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
             .Take(limit)
             .ToList();
 
-    private IReadOnlySet<string> MeetingIds() => history is SqliteLibraryHistoryAdapter sqlite
-        ? sqlite.Store.Database.Read(connection =>
-        {
-            using var command = Db.Command(connection, "SELECT id FROM meetings;");
-            using var reader = command.ExecuteReader();
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            while (reader.Read()) ids.Add(reader.GetString(0));
-            return ids;
-        })
-        : Documents().Where(document => document.Kind == LibrarySearchKind.Meeting).Select(document => document.Id).ToHashSet(StringComparer.Ordinal);
+    private IReadOnlySet<string> MeetingIds() => history.Store.Database.Read(connection =>
+    {
+        using var command = Db.Command(connection, "SELECT id FROM meetings;");
+        using var reader = command.ExecuteReader();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        while (reader.Read()) ids.Add(reader.GetString(0));
+        return ids;
+    });
 
-    private static bool Accepts(LibrarySearchRequest request, Candidate item) =>
+    private static bool Accepts(LibrarySearchRequest request, string? appId, Candidate item) =>
         (request.Since is not { } since || item.CreatedAt >= since) &&
         (request.MeetingIds is not { } meetings || (item.Kind == LibrarySearchKind.Meeting && meetings.Contains(item.Id))) &&
-        (request.AppId is not { Length: > 0 } app || string.Equals(AppOf(request, item)?.AppId, app, StringComparison.OrdinalIgnoreCase));
+        (appId is null || item.AppId == appId);
 
-    private static LibrarySearchApp? AppOf(LibrarySearchRequest request, Candidate item) =>
-        item.Document?.App ?? (item.Kind is LibrarySearchKind.Dictation or LibrarySearchKind.Command
-            ? request.DictationApps.GetValueOrDefault(item.Id)
-            : null);
+    private IEnumerable<Candidate> Candidates(LibrarySearchText? text, CancellationToken cancellationToken) =>
+        text is null ? AllMeetings()
+        : text.IsAnywhere ? Scan(text, cancellationToken)
+        : Indexed(text).Concat(Matching(OtherDocuments(), text, cancellationToken));
 
-    private IEnumerable<Candidate> Candidates(LibrarySearchText? text, CancellationToken cancellationToken)
-    {
-        if (history is not SqliteLibraryHistoryAdapter sqlite) return Scan(text, cancellationToken);
-        if (text is null) return AllMeetings(sqlite);
-        if (text.IsAnywhere) return Scan(text, cancellationToken);
-        return Indexed(sqlite, text).Concat(Matching(OtherDocuments(sqlite), text, cancellationToken));
-    }
-
-    private IEnumerable<Candidate> Scan(LibrarySearchText? text, CancellationToken cancellationToken)
-    {
-        var documents = Documents();
-        return text is null
-            ? documents.Select(document => new Candidate(document.Kind, document.Id, document.CreatedAt, Tier.Phrase, document))
-            : Matching(documents, text, cancellationToken);
-    }
+    private IEnumerable<Candidate> Scan(LibrarySearchText text, CancellationToken cancellationToken) =>
+        Matching(Documents(), text, cancellationToken);
 
     private static IEnumerable<Candidate> Matching(
         IEnumerable<Document> documents, LibrarySearchText text, CancellationToken cancellationToken)
@@ -155,33 +135,33 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
             var tier = document.HasTitle && text.ContainsPhrase(document.Title) ? Tier.Title
                 : fields.Any(text.ContainsPhrase) ? Tier.Phrase
                 : Tier.Terms;
-            yield return new Candidate(document.Kind, document.Id, document.CreatedAt, tier, document);
+            yield return new Candidate(document.Kind, document.Id, document.CreatedAt, tier, document.App?.Id, document);
         }
     }
 
-    private static IReadOnlyList<Candidate> AllMeetings(SqliteLibraryHistoryAdapter sqlite) =>
-        sqlite.Store.Database.Read(connection =>
+    private IReadOnlyList<Candidate> AllMeetings() =>
+        history.Store.Database.Read(connection =>
         {
             using var command = Db.Command(connection, "SELECT id, created_at_utc FROM meetings;");
             using var reader = command.ExecuteReader();
             var found = new List<Candidate>();
-            while (reader.Read()) found.Add(new Candidate(LibrarySearchKind.Meeting, reader.GetString(0), reader.Instant(1), Tier.Phrase, null));
+            while (reader.Read()) found.Add(new Candidate(LibrarySearchKind.Meeting, reader.GetString(0), reader.Instant(1), Tier.Phrase, null, null));
             return found;
         });
 
-    private static IReadOnlyList<Candidate> Indexed(SqliteLibraryHistoryAdapter sqlite, LibrarySearchText text)
+    private IReadOnlyList<Candidate> Indexed(LibrarySearchText text)
     {
         var terms = SqliteSearchRepository.BuildMatch(new SearchQuery { Text = text.Text });
         var phrase = $"\"{text.Text.Replace("\"", "\"\"")}\"*";
         if (terms is null) return [];
-        return sqlite.Store.Database.Read(connection =>
+        return history.Store.Database.Read(connection =>
         {
             var titles = Rows(connection, $"title : {phrase}");
             var phrases = Rows(connection, phrase);
             var checksModels = MatchesAModelName(connection, text);
             using var command = Db.Command(connection, $"""
                 SELECT i.rowid, i.record_kind, i.record_id, i.created_at, COALESCE(d.model_profile, ''),
-                       {(checksModels ? "d.text" : "NULL")}
+                       {(checksModels ? "d.text" : "NULL")}, d.app_id
                 FROM search_index i
                 LEFT JOIN dictations d ON i.record_kind = '{PersistenceSchema.DictationKind}' AND d.id = i.record_id
                 WHERE search_index MATCH $match AND i.record_kind <> '{PersistenceSchema.FolderKind}';
@@ -197,6 +177,7 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
                     reader.GetString(2),
                     PersistenceTime.FromStorage(reader.Int64(3)),
                     titles.Contains(row) ? Tier.Title : phrases.Contains(row) ? Tier.Phrase : Tier.Terms,
+                    DictationApps.NormalizeId(reader.Text(6)),
                     null));
             }
 
@@ -227,23 +208,16 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
 
     private IReadOnlyList<Document> Documents()
     {
-        lock (_gate)
-        {
-            var stamp = history is JsonLibraryHistoryAdapter json ? json.Store.HistoryStamp() : null;
-            if (stamp is not null && _loaded is { } loaded && loaded.Stamp == stamp) return loaded.Documents;
-            var folders = history.LoadMeetingFolders().ToDictionary(folder => folder.Id, folder => folder.Name, StringComparer.Ordinal);
-            var documents = history.LoadDictations().Select(ToDocument)
-                .Concat(history.LoadMeetings().Select(meeting => ToDocument(meeting, folders.GetValueOrDefault(meeting.FolderId ?? "", ""), [])))
-                .Concat(history is SqliteLibraryHistoryAdapter sqlite ? OtherDocuments(sqlite) : [])
-                .ToList();
-            _loaded = stamp is null ? null : (stamp, documents);
-            return documents;
-        }
+        var folders = history.LoadMeetingFolders().ToDictionary(folder => folder.Id, folder => folder.Name, StringComparer.Ordinal);
+        return history.LoadDictations().Select(ToDocument)
+            .Concat(history.LoadMeetings().Select(meeting => ToDocument(meeting, folders.GetValueOrDefault(meeting.FolderId ?? "", ""), [])))
+            .Concat(OtherDocuments())
+            .ToList();
     }
 
     private Document? Load(Candidate candidate)
     {
-        var store = ((SqliteLibraryHistoryAdapter)history).Store;
+        var store = history.Store;
         if (candidate.Kind != LibrarySearchKind.Meeting)
         {
             return store.Dictations.Find(candidate.Id) is { } dictation ? ToDocument(LibraryHistoryMapper.ToPersisted(dictation)) : null;
@@ -265,7 +239,10 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
         HasTitle: false,
         [new Field("", dictation.Text ?? "")],
         dictation.DurationMs,
-        dictation.ModelProfile ?? "");
+        dictation.ModelProfile ?? "")
+    {
+        App = HistoryApps.Of(dictation.AppId, dictation.AppName)
+    };
 
     private static Document ToDocument(PersistedMeeting meeting, string folder, IEnumerable<string> followUps) => new(
         LibrarySearchKind.Meeting,
@@ -289,8 +266,8 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
         : modelProfile == ComputerUseConfiguration.HistoryLabel ? LibrarySearchKind.Command
         : LibrarySearchKind.Dictation;
 
-    private static IReadOnlyList<Document> OtherDocuments(SqliteLibraryHistoryAdapter sqlite) =>
-        sqlite.Store.Database.Read(connection =>
+    private IReadOnlyList<Document> OtherDocuments() =>
+        history.Store.Database.Read(connection =>
         {
             var documents = new List<Document>();
             using (var command = Db.Command(connection, """
@@ -307,7 +284,7 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
                     documents.Add(new Document(
                         LibrarySearchKind.AutoType, reader.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture),
                         reader.Instant(1), SingleLine(written), HasTitle: false, [new Field("", written)])
-                    { App = new LibrarySearchApp(reader.GetString(2), reader.GetString(3)) });
+                    { App = HistoryApps.Of(reader.TextOrEmpty(3), reader.TextOrEmpty(2)) });
                 }
             }
 
@@ -334,7 +311,7 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
             return documents;
         });
 
-    private static LibrarySearchHit Hit(Document document, LibrarySearchText? text, LibrarySearchRequest request)
+    private static LibrarySearchHit Hit(Document document, LibrarySearchText? text)
     {
         var best = text?.BestField(document.Fields.Select(field => field.Text).ToList()) ?? -1;
         var field = best >= 0
@@ -352,9 +329,7 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
             MatchedIn = best >= 0 ? field.Label : "",
             DurationMs = document.DurationMs,
             ModelProfile = document.ModelProfile,
-            App = document.App ?? (document.Kind is LibrarySearchKind.Dictation or LibrarySearchKind.Command
-                ? request.DictationApps.GetValueOrDefault(document.Id)
-                : null),
+            App = document.App,
             MeetingId = document.Kind == LibrarySearchKind.Meeting ? document.Id : document.MeetingId
         };
     }
@@ -371,7 +346,7 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
         Terms
     }
 
-    private sealed record Candidate(LibrarySearchKind Kind, string Id, DateTimeOffset CreatedAt, Tier Tier, Document? Document);
+    private sealed record Candidate(LibrarySearchKind Kind, string Id, DateTimeOffset CreatedAt, Tier Tier, string? AppId, Document? Document);
 
     private sealed record Field(string Label, string Text, bool IsMarkdown = false);
 
@@ -385,7 +360,7 @@ public sealed class LibrarySearch(ILibraryHistoryAdapter history)
         int DurationMs = 0,
         string ModelProfile = "")
     {
-        public LibrarySearchApp? App { get; init; }
+        public DictationApp? App { get; init; }
         public string? MeetingId { get; init; }
     }
 }

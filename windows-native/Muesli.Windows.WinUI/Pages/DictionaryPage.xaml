@@ -294,7 +294,7 @@
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="vm:DictionaryListItem">
                                         <Border x:Name="RowRoot" Tag="{x:Bind}" BorderBrush="{ThemeResource MuesliBorderSoftBrush}" BorderThickness="0,1,0,0" Padding="16,12">
-                                            <Grid ColumnDefinitions="*,14,*,76,64" ColumnSpacing="8">
+                                            <Grid ColumnDefinitions="*,14,*,76,64" RowDefinitions="Auto,Auto" ColumnSpacing="8">
                                                 <TextBox x:Name="RowWord" Tag="{x:Bind}" Text="{x:Bind Phrase}" PlaceholderText="Word"
                                                          Style="{StaticResource DictionaryFieldStyle}"
                                                          TextChanged="RowDraft_Changed" KeyDown="Row_KeyDown"
@@ -338,6 +338,9 @@
                                                         <FontIcon Glyph="&#xE74D;" FontSize="11" Foreground="{ThemeResource MuesliErrorBrush}" />
                                                     </Button>
                                                 </StackPanel>
+                                                <TextBlock Grid.Row="1" Grid.ColumnSpan="5" Margin="0,6,0,0" Text="{x:Bind AliasesLabel}" FontSize="11"
+                                                           Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextWrapping="Wrap"
+                                                           Visibility="{x:Bind local:DictionaryPage.BoolToVisibility(HasAliases)}" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>

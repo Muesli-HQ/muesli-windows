@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using Muesli.Windows.Services;
 
 namespace Muesli.Windows.WinUI.Services;
 
@@ -32,7 +33,7 @@ public sealed class ExpandableText(string full) : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
-public sealed record HistoryScope(int DateIndex = 0, DictationTargetApp? App = null)
+public sealed record HistoryScope(int DateIndex = 0, DictationApp? App = null)
 {
     public bool IsActive => DateIndex > 0 || App is not null;
 
@@ -41,12 +42,12 @@ public sealed record HistoryScope(int DateIndex = 0, DictationTargetApp? App = n
     public string AppLabel => App?.Name ?? "All apps";
 
     public IEnumerable<T> Apply<T>(
-        IEnumerable<T> items, Func<T, DateTime> timestamp, Func<T, DictationTargetApp?> app, DateTime now)
+        IEnumerable<T> items, Func<T, DateTime> timestamp, Func<T, DictationApp?> app, DateTime now)
     {
         var start = HistoryFormat.DateFilterStart(DateIndex, now)?.ToUniversalTime();
         return items.Where(item =>
             (start is null || timestamp(item).ToUniversalTime() >= start) &&
-            (App is null || DictationTargetApps.Same(App, app(item))));
+            (App is null || string.Equals(App.Id, app(item)?.Id, StringComparison.OrdinalIgnoreCase)));
     }
 
     public string EmptyTitle(string noun) => App is null ? $"No {noun} yet" : $"No {noun} for {App.Name}";

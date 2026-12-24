@@ -8,11 +8,13 @@ namespace Muesli.Windows.WinUI.Pages;
 /// <summary>The macOS "New Folder" / rename alert: a title, a message and a "Folder name" field.</summary>
 internal static class FolderNamePrompt
 {
+    public const int LongestName = 80;
+
     /// <summary>The trimmed name, or null when cancelled or left blank.</summary>
     public static async Task<string?> AskAsync(XamlRoot root, string title, string message, string initial, string primary = "Create",
         Func<string, string?>? problemWith = null)
     {
-        var box = new TextBox { PlaceholderText = "Folder name", Text = initial };
+        var box = new TextBox { PlaceholderText = "Folder name", Text = initial, MaxLength = LongestName, IsSpellCheckEnabled = false };
         var problem = new TextBlock
         {
             Style = (Style)Application.Current.Resources["MuesliCaptionStyle"],
@@ -26,6 +28,7 @@ internal static class FolderNamePrompt
         var dialog = new ContentDialog
         {
             XamlRoot = root,
+            RequestedTheme = Themes.ThemeBrushes.CurrentTheme,
             Title = title,
             Content = new StackPanel
             {
@@ -44,6 +47,7 @@ internal static class FolderNamePrompt
             problem.Visibility = Visibility.Visible;
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Folder name");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(box, "MeetingFolderRenameBox");
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
         var name = box.Text.Trim();
         return name.Length == 0 ? null : name;

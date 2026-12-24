@@ -1,3 +1,4 @@
+using Muesli.Windows.Services.Chat;
 using System.Text;
 using System.Text.Json.Nodes;
 using Muesli.Windows.Services;
@@ -5,7 +6,7 @@ using Muesli.Windows.Services;
 namespace Muesli.Windows.Tests;
 
 // Ported from macOS MeetingChatClientTests (native cases), MeetingChatNativeBudgetTests and the native
-// accumulator cases of ChatGPTCodexTransportTests (2f10b23d). Meeting IDs are GUID strings on Windows.
+// accumulator cases of ChatGPTCodexTransportTests (e4a58e1). Meeting IDs are GUID strings on Windows.
 public sealed class MeetingChatNativeHarnessTests
 {
     private const string MeetingId = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -29,11 +30,11 @@ public sealed class MeetingChatNativeHarnessTests
 
     private static MeetingNativeToolResponse ReadCall(string id, int page, JsonObject? before = null)
     {
-        var arguments = $$"""{"meeting_id":"{{MeetingId}}","page":{{page}}}""";
+        var arguments = $$"""{"handle":"meeting:{{MeetingId}}","offset":{{page}}}""";
         var output = new JsonArray();
         if (before is not null) output.Add(before);
-        output.Add(new JsonObject { ["type"] = "function_call", ["name"] = "read_full_meeting", ["call_id"] = id, ["arguments"] = arguments });
-        return new MeetingNativeToolResponse(output, [new MeetingNativeToolCall(id, "read_full_meeting", arguments)], "");
+        output.Add(new JsonObject { ["type"] = "function_call", ["name"] = "read_history", ["call_id"] = id, ["arguments"] = arguments });
+        return new MeetingNativeToolResponse(output, [new MeetingNativeToolCall(id, "read_history", arguments)], "");
     }
 
     private static MeetingChatEvidence Evidence(string excerpt = "Ship Friday.")
@@ -50,8 +51,14 @@ public sealed class MeetingChatNativeHarnessTests
 
     private static Task<(MeetingChatAnswer, MeetingChatEvidence)> Run(NativeProbe probe,
         Func<MeetingChatToolCall, MeetingChatEvidence, MeetingChatToolResult> execute, List<string>? progress = null) =>
-        MeetingChatNativeHarness.RunAsync("Read the entire meeting", Evidence(), [], probe,
-            (call, current, _) => Task.FromResult(execute(call, current)), null, progress is null ? null : progress.Add, null, Budget, CancellationToken.None);
+        MeetingChatClient.RunAsync(new MeetingChatRun
+        {
+            Question = "Read the entire meeting", Evidence = Evidence(), Generator = probe, Budget = Budget, Progress = progress is null ? null : progress.Add,
+            Execute = (call, current, _) => Task.FromResult(execute(call, current))
+        }, CancellationToken.None);
+
+    /// <summary>The meeting tools a chat with attached meetings offers.</summary>
+    private static JsonArray Tools => new([.. ChatLibraryCall.Definitions(library: false, meetings: true)]);
 
     [Fact]
     public async Task NativeCallsUseRegisteredToolsAndReplayOutputsWithReasoning()
@@ -66,12 +73,12 @@ public sealed class MeetingChatNativeHarnessTests
             var extra = current.Passages[0] with { Id = "p2", SourceKey = "S2", Excerpt = "Full meeting detail." };
             return new MeetingChatToolResult(current with { Passages = [.. current.Passages, extra] }, 1);
         });
-        Assert.Equal([new MeetingChatToolCall(MeetingChatToolKind.ReadMeeting, MeetingId, 0)], executed);
+        Assert.Equal<MeetingChatToolCall>([new MeetingChatToolCall.ReadMeeting(MeetingId, 0)], executed);
         Assert.Equal(["S2"], answer.Citations.Select(c => c.SourceKey));
         Assert.Equal(2, final.Passages.Count);
         Assert.False(answer.Coverage.IsPartialRecap);
         Assert.Equal(2, probe.Requests.Count);
-        Assert.Equal(["browse_meeting_sources", "read_full_meeting", "read_meeting_source", "search_meeting_sources"],
+        Assert.Equal(["read_history", "search_history"],
             probe.Requests[0].Tools.Select(tool => MeetingNativeToolTransport.Str(tool!["name"])).Order());
         var replay = probe.Requests[1].InputItems.OfType<JsonObject>().ToList();
         Assert.Contains(replay, item => MeetingNativeToolTransport.Str(item["type"]) == "reasoning" && MeetingNativeToolTransport.Str(item["encrypted_content"]) == "opaque-test-state");
@@ -84,13 +91,13 @@ public sealed class MeetingChatNativeHarnessTests
     [Fact]
     public void NativeFullReadRejectsForgedArguments()
     {
-        Assert.Equal(new MeetingChatToolCall(MeetingChatToolKind.ReadMeeting, MeetingId, 0),
-            MeetingChatNativeHarness.Call("read_full_meeting", $$"""{"meeting_id":"{{MeetingId}}","page":0}"""));
-        foreach (var bad in new[] { """{"meeting_id":true,"page":0}""", $$"""{"meeting_id":"{{MeetingId}}","page":-1}""",
-                     $$"""{"meeting_id":"{{MeetingId}}","page":10000}""", $$"""{"meeting_id":"{{MeetingId}}","page":"0"}""",
-                     $$"""{"meeting_id":"{{MeetingId}}","page":0,"scope":"all"}""" })
-            Assert.Throws<MeetingChatHarnessException>(() => MeetingChatNativeHarness.Call("read_full_meeting", bad));
-        Assert.Throws<MeetingChatHarnessException>(() => MeetingChatNativeHarness.Call("search_meeting_sources", """{"query":"x","tool":"shell"}"""));
+        Assert.Equal(new MeetingChatToolCall.ReadMeeting(MeetingId, 0),
+            MeetingChatNativeHarness.Call("read_history", $$"""{"handle":"meeting:{{MeetingId}}","offset":0}"""));
+        foreach (var bad in new[] { """{"handle":true,"offset":0}""", $$"""{"handle":"meeting:{{MeetingId}}","offset":-1}""",
+                     $$"""{"handle":"meeting:{{MeetingId}}","offset":10000}""", $$"""{"handle":"meeting:{{MeetingId}}","offset":"0"}""",
+                     $$"""{"handle":"meeting:{{MeetingId}}","offset":0,"scope":"all"}""" })
+            Assert.Throws<MeetingChatHarnessException>(() => MeetingChatNativeHarness.Call("read_history", bad));
+        Assert.Throws<MeetingChatHarnessException>(() => MeetingChatNativeHarness.Call("search_history", """{"query":"x","tool":"shell"}"""));
     }
 
     [Theory]
@@ -135,6 +142,42 @@ public sealed class MeetingChatNativeHarnessTests
             Assert.True(MeetingChatContextBudget.EstimateTokens(request.Base.System + request.InputItems.ToJsonString() + request.Tools.ToJsonString()) <= Budget.MaximumInputTokens);
     }
 
+    [Theory]
+    [InlineData(8, "Launch moves to Friday. ")]
+    [InlineData(1, "\u65E5\u672C\u8A9E\u306E\u4F1A\u8B70\u3067\u3059\u3002")]
+    public async Task EvidenceIsFittedToASmallModelInsteadOfRefusingTheQuestion(int passages, string sentence)
+    {
+        var budget = new MeetingChatContextBudget("ollama", nativeTools: true, contextWindowTokens: 8_192);
+        var excerpt = string.Concat(Enumerable.Repeat(sentence, 1_500 / sentence.Length));
+        var first = Evidence(excerpt).Passages[0];
+        var evidence = Evidence() with
+        {
+            Coverage = new MeetingChatCoverage(1, 1, false),
+            Passages = Enumerable.Range(1, passages).Select(index => first with { Id = $"p{index}", SourceKey = $"S{index}" }).ToList()
+        };
+        var probe = new NativeProbe((self, _) => self.Requests.Count == 1 ? ReadCall("call-1", 0) : Text("""{"status":"answered","markdown":"Friday [[S1]]"}"""));
+        MeetingChatEvidence? supplied = null;
+        var (answer, _) = await MeetingChatClient.RunAsync(new MeetingChatRun
+        {
+            Question = "When is the launch?", Evidence = evidence, Generator = probe, Budget = budget, SkillCatalog = ChatSkill.Catalog([]), Settings = true,
+            Execute = (_, current, _) =>
+            {
+                supplied = current;
+                // The tool returns the first passage whole, whatever was left of it in the first request.
+                return Task.FromResult(new MeetingChatToolResult(current with { Passages = [first with { Id = "p1", SourceKey = "S1", Excerpt = "Whole passage." }] }, 1));
+            }
+        }, CancellationToken.None);
+        Assert.NotNull(supplied);
+        Assert.NotEmpty(supplied.Passages);
+        Assert.True(supplied.Passages.Sum(passage => passage.Excerpt.Length) < passages * excerpt.Length);
+        Assert.True(supplied.Coverage.IsPartialRecap);
+        Assert.Contains("Whole passage.", probe.Requests[1].InputItems.ToJsonString());
+        Assert.Equal(["S1"], answer.Citations.Select(citation => citation.SourceKey));
+        foreach (var request in probe.Requests)
+            Assert.True(MeetingChatContextBudget.EstimateTokens(request.Base.System + request.InputItems.ToJsonString(MeetingNativeToolTransport.Wire)
+                + request.Tools.ToJsonString(MeetingNativeToolTransport.Wire)) <= budget.MaximumInputTokens);
+    }
+
     [Fact]
     public async Task OversizedReplayFallsBackWithoutExecutingOrDanglingCalls()
     {
@@ -167,7 +210,7 @@ public sealed class MeetingChatNativeHarnessTests
     public void NativeStreamAccumulatesCompletedItemsWithoutDuplicates()
     {
         var accumulator = new MeetingNativeResponseAccumulator();
-        const string function = """{"type":"function_call","id":"fc1","call_id":"call1","name":"browse_meeting_sources","arguments":"{}"}""";
+        const string function = """{"type":"function_call","id":"fc1","call_id":"call1","name":"search_history","arguments":"{}"}""";
         Assert.Null(accumulator.Apply(Event($$"""{"type":"response.output_item.done","output_index":1,"item":{{function}}}""")));
         Assert.Null(accumulator.Apply(Event("""{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"r1","encrypted_content":"opaque","summary":[]}}""")));
         // Repeated item completion must not duplicate the call or reasoning.
@@ -216,7 +259,7 @@ public sealed class MeetingChatNativeHarnessTests
     [Fact]
     public void RequestBodyRegistersSchemaToolsAndReasoningBudget()
     {
-        var request = new MeetingNativeToolRequest(new MeetingTextGenerationRequest("Meeting instructions", "", 1_500, 32_768), [], MeetingChatNativeHarness.Tools, AllowTools: true);
+        var request = new MeetingNativeToolRequest(new MeetingTextGenerationRequest("Meeting instructions", "", 1_500, 32_768), [], Tools, AllowTools: true);
         var body = MeetingNativeToolTransport.RequestBody(request, "openai/gpt-5.4", stream: false, "low");
         Assert.Equal("openai/gpt-5.4", MeetingNativeToolTransport.Str(body["model"]));
         Assert.Null(body["messages"]);
@@ -236,7 +279,7 @@ public sealed class MeetingChatNativeHarnessTests
     {
         var shown = new List<string>();
         var request = new MeetingNativeToolRequest(new MeetingTextGenerationRequest("i", "", OnReasoningSummary: text => { shown.Add(text); return Task.CompletedTask; }),
-            [], MeetingChatNativeHarness.Tools, AllowTools: true);
+            [], Tools, AllowTools: true);
         Assert.Equal("auto", MeetingNativeToolTransport.Str(MeetingNativeToolTransport.RequestBody(request, "gpt-6.1-sol", true, "medium")["reasoning"]!["summary"]));
         Assert.Null(MeetingNativeToolTransport.RequestBody(request, "gpt-5.4", true, "none")["reasoning"]!["summary"]);
         Assert.Null(MeetingNativeToolTransport.RequestBody(request with { Base = request.Base with { OnReasoningSummary = null } }, "gpt-6.1-sol", true, "medium")["reasoning"]!["summary"]);
@@ -255,6 +298,46 @@ public sealed class MeetingChatNativeHarnessTests
         Assert.Equal("Done", response.Text);
         Assert.Equal(["Checking ", "Checking the notes", "Checking the notes\n\nSecond", "Checking the notes."], shown);
         Assert.DoesNotContain(shown, text => text.Contains("RAW") || text.Contains("SECRET"));
+    }
+
+    /// <summary>Sends headers and the start of a reply, then nothing until the read is cancelled.</summary>
+    private sealed class StalledReply : HttpMessageHandler
+    {
+        private sealed class StalledStream : MemoryStream
+        {
+            private bool _started;
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                if (_started) await Task.Delay(Timeout.Infinite, cancellationToken);
+                _started = true;
+                return Encoding.UTF8.GetBytes(": waiting\n", buffer.Span);
+            }
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) });
+    }
+
+    [Theory]
+    [InlineData("openai")]
+    [InlineData("custom")]
+    public async Task AReplyThatStallsAfterItsHeadersTimesOut(string provider)
+    {
+        var settings = new MuesliSettings
+        {
+            MeetingSummaryProvider = provider, ResolvedOpenAIApiKey = "test-key", CustomLlmEndpoint = "http://localhost:1/v1/chat/completions", CustomLlmModel = "test"
+        };
+        using var http = new HttpClient(new StalledReply());
+        var generator = new MeetingSummaryTextGenerator(settings, http) { RequestTimeout = TimeSpan.FromMilliseconds(100) };
+        var request = new MeetingTextGenerationRequest("system", "user") { OnAnswerPreview = _ => Task.CompletedTask };
+        var error = await Assert.ThrowsAsync<SummaryProviderException>(() => generator.GenerateAsync(request, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Equal("timeout", error.SafeReason);
+
+        // Stopping is still a stop, not a timeout.
+        using var stop = new CancellationTokenSource(100);
+        var patient = new MeetingSummaryTextGenerator(settings, http);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => patient.GenerateAsync(request, stop.Token).WaitAsync(TimeSpan.FromSeconds(20)));
     }
 
     [Fact]

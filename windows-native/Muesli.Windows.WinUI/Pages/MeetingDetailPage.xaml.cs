@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Chat;
 using Muesli.Windows.WinUI.Controls;
 using Muesli.Windows.WinUI.ViewModels;
 
@@ -26,7 +27,6 @@ public sealed partial class MeetingDetailPage : Page
         App.Dialogs,
         App.UiDispatcher);
 
-    private MeetingChatDocumentTarget? _citationTarget;
     private string _meetingId = "";
     private bool _leaveWithoutSaving;
 
@@ -79,7 +79,7 @@ public sealed partial class MeetingDetailPage : Page
     {
         switch (args.PropertyName)
         {
-            case nameof(ViewModel.IsStatusError) or nameof(ViewModel.IsStatusOpen):
+            case nameof(ViewModel.IsStatusError) or nameof(ViewModel.IsStatusWarning) or nameof(ViewModel.IsStatusOpen):
                 UpdateStatusSeverity();
                 break;
             case nameof(ViewModel.HasRecording):
@@ -114,13 +114,20 @@ public sealed partial class MeetingDetailPage : Page
         _meetingId = e.Parameter as string ?? "";
         ViewModel.Load(_meetingId);
         ShowPeople(ViewModel.Participants);
-        MeetingChat.EmbeddedMeetingId = _meetingId;
-        MeetingChat.Visibility = Shown(ViewModel.HasMeeting && App.MeetingChat is not null);
-        _citationTarget = App.MeetingChatDocumentTarget is { } target && target.Citation.MeetingId == _meetingId ? target : null;
-        ShowCitationTarget();
         RenderVideo();
         SyncTabs();
         UpdateStatusSeverity();
+        if (ChatTarget is { } target && target.Citation.MeetingId == ViewModel.MeetingId) ShowCitedPassage(target);
+        else ChatTarget = null;
+    }
+
+    /// <summary>The passage a chat answer cited, set just before navigating here. The shell clears it when another
+    /// page opens.</summary>
+    public static MeetingChatDocumentTarget? ChatTarget { get; set; }
+
+    private void AskInChat_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.HasMeeting) (App.Window as MainWindow)?.ShellPage?.OpenChat(ViewModel.MeetingId);
     }
 
     protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
@@ -139,46 +146,59 @@ public sealed partial class MeetingDetailPage : Page
     private void OnWindowClosed(object sender, WindowEventArgs args) => ViewModel.SavePendingEdits();
 
     /// <summary>
-    /// macOS MeetingDetailView with appState.meetingChatDocumentTarget: the "Referenced passage" banner,
-    /// "Back to Chat", and the cited transcript message highlighted.
+    /// macOS "Referenced passage": the excerpt at the top of the meeting, on the tab it came from. A
+    /// transcript or summary line is also scrolled to and outlined. When the text has changed since the
+    /// answer, the original excerpt stays and says so.
     /// </summary>
-    private void ShowCitationTarget()
+    private void ShowCitedPassage(MeetingChatDocumentTarget target)
     {
-        BackLabel.Text = _citationTarget is null ? "Back to Meetings" : "Back to Chat";
-        AutomationProperties.SetName(BackButton, _citationTarget is null ? "Back to meetings" : "Back to chat");
-        CitationBanner.Visibility = Shown(_citationTarget is not null);
-        if (_citationTarget is not { } target) return;
         var citation = target.Citation;
-        CitationBannerTitle.Text = "Referenced passage · " + citation.Kind.Label();
-        CitationBannerExcerpt.Text = citation.Excerpt;
-        ViewModel.SelectedTab = citation.Kind switch
+        BackLabel.Text = "Back to Chat";
+        AutomationProperties.SetName(BackButton, "Back to chat");
+        CitedPassageTitle.Text = "Referenced passage · " + citation.Kind.Label();
+        CitedPassageText.Text = citation.Excerpt;
+        string[] texts = citation.Kind switch
         {
-            MeetingChatSourceKind.Transcript => MeetingDetailTab.Transcript,
-            MeetingChatSourceKind.ManualNotes => MeetingDetailTab.UserNotes,
-            _ => MeetingDetailTab.Summary
-        };
-        var texts = citation.Kind switch
-        {
-            MeetingChatSourceKind.Transcript => new[] { ViewModel.StoredTranscript, ViewModel.Transcript },
+            MeetingChatSourceKind.Transcript => [ViewModel.StoredTranscript, ViewModel.Transcript],
             MeetingChatSourceKind.ManualNotes => [ViewModel.ManualNotes],
-            _ => [ViewModel.Summary]
+            MeetingChatSourceKind.GeneratedNotes => [ViewModel.Summary],
+            _ => [ViewModel.Title]
         };
-        var found = texts.Select(text => (Text: text, Range: target.Locate(text))).FirstOrDefault(item => item.Range is not null);
-        CitationBannerChanged.Visibility = Shown(found.Range is null);
-        if (found.Range is not { } range) return;
-        if (target.ShowsTranscript) SavedTranscript.Highlight(MeetingChatDocumentTarget.TranscriptMessageIndex(found.Text, range));
-        else if (ViewModel.SelectedTab == MeetingDetailTab.Summary)
+        var (text, range) = texts.Select(candidate => (Text: candidate, Range: target.Locate(candidate))).FirstOrDefault(item => item.Range is not null);
+        CitedPassageChanged.Visibility = Shown(range is null);
+        CitedPassage.Visibility = Visibility.Visible;
+
+        // The tab bar reports its first tab again while it loads, so the tab is chosen after that. The
+        // document also has to be laid out before it can scroll.
+        void Show(object sender, RoutedEventArgs e)
         {
-            SummaryView.HighlightedLine = MeetingNotesBlocks.LineOf(found.Text, range.Location);
-            SummaryView.ScrollToHighlight();
+            Loaded -= Show;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                ViewModel.SelectedTab = citation.Kind switch
+                {
+                    MeetingChatSourceKind.Transcript => MeetingDetailTab.Transcript,
+                    MeetingChatSourceKind.ManualNotes => MeetingDetailTab.UserNotes,
+                    _ => MeetingDetailTab.Summary
+                };
+                UpdateLayout();
+                if (range is null) return;
+                if (target.ShowsTranscript && MeetingChatDocumentTarget.TranscriptMessageIndex(text, range) is { } message) SavedTranscript.Reveal(message);
+                else if (citation.Kind == MeetingChatSourceKind.GeneratedNotes) SummaryView.Reveal(MeetingNotesBlocks.LineOf(text, range.Location));
+            });
         }
+        Loaded += Show;
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)
     {
-        // macOS returnToMeetingChat: a cited document returns to the conversation it came from.
-        if (_citationTarget is not null) { (App.Window as MainWindow)?.ShellPage?.NavigateTo("askmeetings"); return; }
-        if (Frame.CanGoBack) Frame.GoBack();
+        // A cited meeting returns to the conversation it came from.
+        if (ChatTarget is { } target && App.MeetingChat is { } chat && chat.Sessions.Any(item => item.Id == target.SessionId))
+        {
+            chat.SelectChat(target.SessionId);
+            (App.Window as MainWindow)?.ShellPage?.OpenChat();
+        }
+        else if (Frame.CanGoBack) Frame.GoBack();
     }
 
     private void OnRecordingStarted(object? sender, EventArgs e) => Frame.Navigate(typeof(MeetingRecordingPage));
@@ -252,7 +272,8 @@ public sealed partial class MeetingDetailPage : Page
     }
 
     private void UpdateStatusSeverity() =>
-        StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Informational;
+        StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error
+            : ViewModel.IsStatusWarning ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
 
     private void ApplyLayout(double width, double height)
     {
@@ -408,6 +429,7 @@ public sealed partial class MeetingDetailPage : Page
         var showVideo = selected is not null && (_videoMode == "Video" || !hasAudio);
         var key = $"{string.Join(',', clips.Select(clip => clip.Id))}|{hasAudio}|{_videoMode}|{selected?.Id}";
         AudioHost.Visibility = showVideo ? Visibility.Collapsed : Visibility.Visible;
+        if (showVideo && ViewModel.IsPlaying) ViewModel.PauseCommand.Execute(null);
         if (key == _renderedVideo) return;
         _renderedVideo = key;
         StopVideo();

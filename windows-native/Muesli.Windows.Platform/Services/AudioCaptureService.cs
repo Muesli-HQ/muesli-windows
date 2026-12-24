@@ -11,7 +11,7 @@ namespace Muesli.Windows.Services;
 
 public sealed class AudioCaptureService : IDisposable
 {
-    public const string SystemDefaultMicrophone = "System default microphone";
+    public const string SystemDefaultMicrophone = MicrophoneChoices.SystemDefault;
 
     private readonly MMDeviceEnumerator _deviceEnumerator = new();
     private readonly SemaphoreSlim _operationGate = new(1, 1);
@@ -285,6 +285,7 @@ public sealed class AudioCaptureService : IDisposable
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             var rms = _sampleCount == 0 ? 0 : Math.Sqrt(_sumSquares / _sampleCount);
+            if (_droppedBuffers > 0) preparation += $"; {_droppedBuffers} capture buffers dropped because the writer fell behind";
             var captured = new CapturedAudio(
                 sourcePath,
                 transcriptionPath,
@@ -300,7 +301,6 @@ public sealed class AudioCaptureService : IDisposable
                 (int)flushStarted.ElapsedMilliseconds,
                 (int)preparationStarted.ElapsedMilliseconds,
                 preparation);
-            if (_droppedBuffers > 0) preparation += $"; {_droppedBuffers} capture buffers dropped because the writer fell behind";
             _droppedBuffers = 0;
             _segments.Clear();
             failureCleanup.Complete();
@@ -726,6 +726,13 @@ public sealed class AudioCaptureService : IDisposable
             CapturedAudio.TryDelete(temporaryPath);
         }
     }
+
+    /// <summary>
+    /// Deletes the bounded latest-dictation benchmark copy. Used when privacy mode was turned on
+    /// after a dictation's audio had already been kept; transcription has finished reading it by then.
+    /// </summary>
+    public void DeleteLatestDictationAlias() =>
+        CapturedAudio.TryDelete(Path.Combine(_captureDirectory, "last-dictation.wav"));
 
     private static string DefaultCaptureDirectory()
     {

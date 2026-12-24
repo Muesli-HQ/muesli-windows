@@ -5,41 +5,6 @@ does not replace the applicable license texts in `licenses/` or upstream terms.
 
 ## Application libraries and runtimes
 
-### QuestPDF 2026.5.0
-
-- Copyright: Marcin Ziabek / QuestPDF contributors.
-- Source: https://github.com/QuestPDF/QuestPDF
-- License: the license shipped in the 2026.5.0 NuGet package; this build selects
-  `LicenseType.Community`.
-- Use: PDF meeting export.
-- Eligibility: Muesli is an open-source project, which QuestPDF's Community license covers
-  (confirmed by the release owner on 2026-10-11).
-- Included text: `licenses/QuestPDF-2026.5.0.md`.
-
-QuestPDF's redistributed native/content dependencies in this package include:
-
-- Skia: Copyright Google Inc. and contributors; BSD 3-Clause license;
-  https://skia.org/; text in `licenses/BSD-3-Clause.txt` and
-  `licenses/QuestPDF-native/skia.txt`.
-- qpdf: Copyright Jay Berkenbilt and contributors; Apache License 2.0;
-  https://github.com/qpdf/qpdf; text in `licenses/Apache-2.0.txt` and
-  `licenses/QuestPDF-native/qpdf.txt`.
-- zlib: Copyright Jean-loup Gailly and Mark Adler; zlib license;
-  text in `licenses/Zlib.txt`.
-- MinGW-w64 winpthread (`libwinpthread-1.dll`): MIT;
-  text in `licenses/MinGW-w64-winpthread-MIT.txt`.
-- GCC runtime support (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`): GPLv3 with
-  the GCC Runtime Library Exception 3.1;
-  text in `licenses/GCC-Runtime-Library-Exception-3.1.txt`.
-- Additional Skia/qpdf bundled notices (harfbuzz, libpng, libjpeg-turbo,
-  libwebp, expat, wuffs, libgrapheme, emsdk): `licenses/QuestPDF-native/`.
-- Lato font: Copyright 2010-2014 Łukasz Dziedzic and contributors; SIL Open Font
-  License 1.1; https://www.latofonts.com/; the upstream `LatoFont/OFL.txt` is
-  also retained verbatim in the published package.
-
-The build selects `LicenseType.Community`; the release owner confirmed eligibility
-(EXP-01) on 2026-10-11 because Muesli is an open-source project.
-
 ### NAudio 2.2.1
 
 - Copyright: Mark Heath and contributors.
@@ -73,6 +38,22 @@ The build selects `LicenseType.Community`; the release owner confirmed eligibili
 - License: MIT.
 - Use: timed live-dictation preview decoding (Vulkan, CPU fallback).
 - Included text: `licenses/MIT.txt`.
+
+### PdfPig 0.1.16
+
+- Copyright: UglyToad and PdfPig contributors.
+- Source: https://github.com/UglyToad/PdfPig
+- License: Apache License 2.0.
+- Use: reading the text of PDF files attached to a chat.
+- Included text: `licenses/Apache-2.0.txt`.
+
+### Model Context Protocol C# SDK (ModelContextProtocol.Core) 2.5.0
+
+- Copyright: Model Context Protocol, a Series of LF Projects, LLC, and contributors.
+- Source: https://github.com/modelcontextprotocol/csharp-sdk
+- License: Apache License 2.0; contributions not yet relicensed remain under MIT.
+- Use: connecting chat to the MCP servers a user adds.
+- Included text: `licenses/Apache-2.0.txt`, `licenses/MIT.txt`.
 
 ### sherpa-onnx 1.13.4
 
@@ -235,7 +216,7 @@ download.
 
 ### Local cleanup models (opt-in)
 
-- Muesli Cleanup, `phequals/qwen35-postproc-v3-gguf`: first-party Muesli model derived from Qwen3.5
+- Muesli Cleanup, `Muesli-HQ/qwen35-postproc-v3-gguf`: first-party Muesli model derived from Qwen3.5
   (Apache-2.0 base).
 - S1-mini by Superwhisper, `superwhisper/s1-mini-GGUF`: the terms on its model card
   (https://huggingface.co/superwhisper/s1-mini-GGUF); derivative of Qwen3-0.6B (Apache-2.0).

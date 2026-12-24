@@ -157,7 +157,7 @@ internal static class CustomWordMatcher
             withoutEnding[^1] = withoutEnding[^1][..^ending.Length];
             Entry? best = null;
             var bestScore = 0.0;
-            foreach (var entry in entries)
+            foreach (var entry in entries.Where(entry => !entry.HasBoundaryPunctuation))
             {
                 var score = Similarity(entry.IsPossessive ? spoken : withoutEnding, entry);
                 if (score > bestScore) (best, bestScore) = (entry, score);
@@ -395,7 +395,7 @@ internal static class CustomWordMatcher
     {
         public static Entry? Create(string word, string replacement, DictionaryEntryKind kind, double? threshold)
         {
-            var phrase = word.Trim().ToLowerInvariant();
+            var phrase = string.Join(' ', word.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
             if (phrase.Length == 0) return null;
             var tokens = phrase.Split(' ');
             var written = replacement.Split(' ');

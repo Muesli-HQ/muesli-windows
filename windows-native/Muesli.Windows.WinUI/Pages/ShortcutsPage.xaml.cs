@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.WinUI.ViewModels;
 using Windows.System;
@@ -13,7 +12,8 @@ public sealed partial class ShortcutsPage : Page
     private bool _ready;
     private readonly HotkeyRecorder _recorder = new();
 
-    public ShortcutsPageViewModel ViewModel { get; } = new(App.Settings, ReapplyDictationHotkey, App.ComputerUse.RegisterVoiceShortcut, App.RegisterMeetingShortcut, App.Quill.RegisterShortcut);
+    public ShortcutsPageViewModel ViewModel { get; } = new(App.Settings, ReapplyDictationHotkey, () => App.MeetingHotkey.Register(),
+        App.ComputerUse.RegisterVoiceShortcut, App.Quill.RegisterShortcut);
 
     /// <summary>
     /// Re-installs the global push-to-talk hook from the saved gesture. Returns null when the hook
@@ -38,8 +38,11 @@ public sealed partial class ShortcutsPage : Page
 
             if (args.PropertyName is nameof(ViewModel.IsCapturing) or null)
             {
-                // Pressing the current shortcut must record it, not start a dictation.
+                // Pressing the current shortcut must record it, not act on it.
                 App.Dictation.PauseHotkey(ViewModel.IsCapturing);
+                App.MeetingHotkey.Paused = ViewModel.IsCapturing;
+                App.ComputerUse.ShortcutPaused = ViewModel.IsCapturing;
+                App.Quill.ShortcutPaused = ViewModel.IsCapturing;
             }
         };
         // Leaving the page mid-capture must give the shortcut back.
@@ -64,20 +67,26 @@ public sealed partial class ShortcutsPage : Page
 
     public static bool Not(bool value) => !value;
 
+    public static bool CanChange(bool capturing, bool capturingThis) => !capturing || capturingThis;
+
+    /// <summary>The recording-mode picker's index: 0 Hold to talk, 1 Press to toggle.</summary>
+    public static int ModeIndex(bool pressToToggle) => pressToToggle ? 1 : 0;
+
     /// <summary>macOS hotkeyBadge prints the whole chord in one badge: "Ctrl + Shift + F8".</summary>
     public static string Keys(IReadOnlyList<string> parts) => string.Join(" + ", parts);
 
-    private void ChangeComputerUseShortcut_Click(object sender, RoutedEventArgs e)
-    {
-        ViewModel.BeginCapture("computer-use");
-        ApplyCaptureChrome();
-        Focus(FocusState.Programmatic);
-    }
+    private void ChangeShortcut_Click(object sender, RoutedEventArgs e) => BeginCapture("push");
 
-    private void ChangeShortcut_Click(object sender, RoutedEventArgs e)
+    private void ChangeMeetingShortcut_Click(object sender, RoutedEventArgs e) => BeginCapture("meeting");
+
+    private void ChangeComputerUseShortcut_Click(object sender, RoutedEventArgs e) => BeginCapture("computer-use");
+
+    private void ChangeQuillShortcut_Click(object sender, RoutedEventArgs e) => BeginCapture("quill");
+
+    private void BeginCapture(string target)
     {
         _recorder.Reset();
-        ViewModel.BeginCapture();
+        ViewModel.BeginCapture(target);
         Focus(FocusState.Programmatic);
     }
 
@@ -88,19 +97,34 @@ public sealed partial class ShortcutsPage : Page
         ViewModel.SetHandsFreeEnabled(HandsFreeToggle.IsOn);
     }
 
+    /// <summary>Turns the dictation shortcut on or off.</summary>
     private void PushToTalk_Toggled(object sender, RoutedEventArgs e)
     {
-        if (!_ready || PushToTalkToggle.IsOn == ViewModel.PushToTalkEnabled) return;
+        if (!_ready) return;
         ViewModel.SetPushToTalkEnabled(PushToTalkToggle.IsOn);
     }
 
-    private void ResetDefaults_Click(object sender, RoutedEventArgs e) => ViewModel.ResetToDefaults();
+    /// <summary>Puts the dictation shortcut, its mode and its delay back to the defaults.</summary>
+    private void ResetShortcuts_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.ResetToDefaults();
+        RecordingModePicker.SelectedIndex = ViewModel.IsPressToToggle ? 1 : 0;
+    }
+
+    /// <summary>Saves "Hold to talk" or "Press to toggle"; a refused toggle snaps the picker back.</summary>
+    private void RecordingMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || RecordingModePicker.SelectedIndex < 0) return;
+        ViewModel.SetRecordingMode(RecordingModePicker.SelectedIndex == 1);
+        RecordingModePicker.SelectedIndex = ViewModel.IsPressToToggle ? 1 : 0;
+    }
 
     /// <summary>Persists Computer Use enablement from this page once the user toggles it.</summary>
     private void ComputerUse_Toggled(object sender, RoutedEventArgs e)
     {
-        if (!_ready) return;
+        if (!_ready || ComputerUseToggle.IsOn == ViewModel.ComputerUseEnabled) return;
         ViewModel.SetComputerUseEnabled(ComputerUseToggle.IsOn);
+        ComputerUseToggle.IsOn = ViewModel.ComputerUseEnabled;
     }
 
     /// <summary>Routes to the Settings Computer Use section when the feature is not yet configured.</summary>
@@ -114,7 +138,6 @@ public sealed partial class ShortcutsPage : Page
     {
         if (!_ready || QuillToggle.IsOn == ViewModel.QuillEnabled) return;
         ViewModel.SetQuillEnabled(QuillToggle.IsOn);
-        // Refused (not signed in): put the switch back, since the OneWay binding saw no change.
         QuillToggle.IsOn = ViewModel.QuillEnabled;
     }
 
@@ -124,25 +147,21 @@ public sealed partial class ShortcutsPage : Page
         ViewModel.SetQuillBackend(QuillBackendPicker.SelectedIndex);
     }
 
-    private void ChangeQuillShortcut_Click(object sender, RoutedEventArgs e)
-    {
-        ViewModel.BeginCapture("quill");
-        ApplyCaptureChrome();
-        Focus(FocusState.Programmatic);
-    }
-
+    /// <summary>Turns the meeting shortcut on or off; a refused switch snaps back.</summary>
     private void MeetingShortcut_Toggled(object sender, RoutedEventArgs e)
     {
-        if (!_ready || MeetingShortcutToggle.IsOn == ViewModel.MeetingShortcutEnabled) return;
-        ViewModel.SetMeetingShortcutEnabled(MeetingShortcutToggle.IsOn);
+        if (!_ready || MeetingShortcutToggle.IsOn == ViewModel.MeetingHotkeyEnabled) return;
+        ViewModel.SetMeetingHotkeyEnabled(MeetingShortcutToggle.IsOn);
+        MeetingShortcutToggle.IsOn = ViewModel.MeetingHotkeyEnabled;
     }
 
-    private void ChangeMeetingShortcut_Click(object sender, RoutedEventArgs e)
+    private Button CaptureButton => ViewModel.CaptureTarget switch
     {
-        ViewModel.BeginCapture("meeting");
-        ApplyCaptureChrome();
-        Focus(FocusState.Programmatic);
-    }
+        "meeting" => ChangeMeetingShortcutButton,
+        "computer-use" => ChangeComputerUseButton,
+        "quill" => ChangeQuillButton,
+        _ => ChangePushToTalkButton
+    };
 
     protected override void OnKeyDown(KeyRoutedEventArgs e)
     {
@@ -153,13 +172,10 @@ public sealed partial class ShortcutsPage : Page
         }
 
         e.Handled = true;
-        var button = ViewModel.IsCapturingComputerUse ? ChangeComputerUseButton
-            : ViewModel.IsCapturingMeeting ? ChangeMeetingButton
-            : ViewModel.IsCapturingQuill ? ChangeQuillButton : ChangePushToTalkButton;
         if (e.Key == VirtualKey.Escape)
         {
+            var button = CaptureButton;
             ViewModel.CancelCapture();
-            ApplyCaptureChrome();
             button.Focus(FocusState.Programmatic);
             return;
         }
@@ -181,11 +197,8 @@ public sealed partial class ShortcutsPage : Page
     private void Apply(string? gesture)
     {
         if (gesture is null) return;
-        var button = ViewModel.IsCapturingComputerUse ? ChangeComputerUseButton
-            : ViewModel.IsCapturingMeeting ? ChangeMeetingButton
-            : ViewModel.IsCapturingQuill ? ChangeQuillButton : ChangePushToTalkButton;
+        var button = CaptureButton;
         ViewModel.ApplyCapturedGesture(gesture);
-        ApplyCaptureChrome();
         button.Focus(FocusState.Programmatic);
     }
 
@@ -196,23 +209,4 @@ public sealed partial class ShortcutsPage : Page
 
     private void ApplyResponsiveLayout(double width) =>
         ContentRoot.Padding = MuesliPageMetrics.ContentPadding(width);
-
-    /// <summary>While capturing, the badge takes the accent tint so it reads as listening.</summary>
-    private void ApplyCaptureChrome()
-    {
-        var computerUse = ViewModel.IsCapturingComputerUse;
-        var meeting = ViewModel.IsCapturingMeeting;
-        var quill = ViewModel.IsCapturingQuill;
-        QuillKeycapWell.BorderBrush = ThemeBrush(quill ? "MuesliAccentBrush" : "MuesliBorderSoftBrush");
-        QuillKeycapWell.Background = ThemeBrush(quill ? "MuesliAccentMutedBrush" : "MuesliSurfaceRaisedBrush");
-        MeetingKeycapWell.BorderBrush = ThemeBrush(meeting ? "MuesliAccentBrush" : "MuesliBorderSoftBrush");
-        MeetingKeycapWell.Background = ThemeBrush(meeting ? "MuesliAccentMutedBrush" : "MuesliSurfaceRaisedBrush");
-        ComputerUseKeycapWell.BorderBrush = ThemeBrush(computerUse ? "MuesliAccentBrush" : "MuesliBorderSoftBrush");
-        ComputerUseKeycapWell.Background = ThemeBrush(computerUse ? "MuesliAccentMutedBrush" : "MuesliSurfaceRaisedBrush");
-    }
-
-    private static Brush ThemeBrush(string key) =>
-        Application.Current.Resources[key] is Brush brush
-            ? brush
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 }

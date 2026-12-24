@@ -20,6 +20,9 @@ the library and rebuilt all the rows.
 - A dictation opened from Timeline is scrolled to by its item. Its row does not exist until then.
 - `TabNavigation` is `Local` on the list and `Once` on the rows panel, so Tab reaches the header
   buttons without stopping at every row.
+- `WinUiLibraryContext.ReadSnapshot` returns the last snapshot while the library's revision and the
+  date are unchanged. The app is the only writer, so the revision sees every change. The snapshot
+  stays in memory, transcripts included.
 - Dictation text is still saved before it is pasted. The save takes 0 to 2 ms after the first one,
   and a crash during the paste must not lose the words.
 

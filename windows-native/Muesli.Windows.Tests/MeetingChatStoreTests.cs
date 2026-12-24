@@ -1,9 +1,10 @@
+using Muesli.Windows.Services.Chat;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Persistence;
 
 namespace Muesli.Windows.Tests;
 
-// Ported from macOS MeetingChatStoreTests.swift and MeetingChatRetrievalTests.swift (2f10b23d), on the
+// Ported from macOS MeetingChatStoreTests.swift and MeetingChatRetrievalTests.swift (e4a58e1), on the
 // Windows schema: GUID meetings, notes/transcripts in their own tables, hard deletion.
 public sealed class MeetingChatStoreTests : IDisposable
 {
@@ -27,6 +28,25 @@ public sealed class MeetingChatStoreTests : IDisposable
         if (manual.Length > 0) _persistence.Meetings.SetNote(id, MeetingNoteKind.Manual, manual);
         if (generated.Length > 0) _persistence.Meetings.SetNote(id, MeetingNoteKind.Generated, generated);
         return id;
+    }
+
+    [Fact]
+    public void DeletedMeetingsLeaveTheSavedChatScope()
+    {
+        var kept = Meeting("Kept", "alpha");
+        var removed = Meeting("Removed", "beta");
+        var session = _chat.CreateSession(new MeetingChatScope(MeetingChatSelection.Meetings([removed, kept])), "New chat");
+        Assert.Equal([removed, kept], Assert.Single(_chat.Sessions()).Scope.Selection.Ids);
+
+        Assert.True(_persistence.Meetings.Delete(removed));
+
+        Assert.Equal([kept], Assert.Single(_chat.Sessions()).Scope.Selection.Ids);
+        Assert.Equal([kept], Assert.Single(_chat.Sessions(kept), found => found.Id == session.Id).Scope.Selection.Ids);
+
+        var anchored = _chat.CreateSession(new MeetingChatScope(MeetingChatSelection.Meetings([kept])), "In the meeting", kept);
+        var reloaded = Assert.Single(_chat.Sessions(), found => found.Id == anchored.Id);
+        Assert.Equal(kept, reloaded.AnchorMeetingId);
+        Assert.Equal([kept], reloaded.Scope.Selection.Ids);
     }
 
     private (MeetingChatSession Session, MeetingChatTurn Turn) Answered(string meetingId, string question = "What was decided?", string answer = "Ship it [[S1]].")
@@ -113,6 +133,15 @@ public sealed class MeetingChatStoreTests : IDisposable
         var retried = _chat.RestartTurn(turn.Id, "p", "m")!;
         Assert.False(_chat.FinishTurn(turn.Id, "late", [], [], attemptId: turn.AttemptId));
         Assert.True(_chat.FinishTurn(turn.Id, "fresh", [], [], attemptId: retried.AttemptId));
+    }
+
+    [Fact]
+    public void ALongTranscriptWithoutLineBreaksIsSplitRatherThanDropped()
+    {
+        var meeting = Meeting("Long", string.Concat(Enumerable.Repeat("The team went over the plan again. ", 1_500)) + "The launch codename is Saffron.");
+        var evidence = _chat.Retrieve("Saffron", new MeetingChatScope(MeetingChatSelection.Meetings([meeting])));
+        Assert.Contains(evidence.Passages, passage => passage.Excerpt.Contains("Saffron", StringComparison.Ordinal));
+        Assert.All(evidence.Passages, passage => Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(passage.Excerpt), 1, 1_500));
     }
 
     [Fact]

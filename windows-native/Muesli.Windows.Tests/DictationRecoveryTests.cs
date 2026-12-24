@@ -88,6 +88,24 @@ public sealed class DictationRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void APrivateDictationKeepsNoRecordingButStillAsksForARestart()
+    {
+        var capture = Recording("dictation-tmp-private.wav");
+
+        var failure = DictationFailurePolicy.Preserve(
+            new GpuDeviceLostException("Cohere Nano", new Exception("CUDA failure 999: unknown error")),
+            null, capture, StartedAt, 20.9, "Cohere Nano", (_, _) => { });
+
+        Assert.True(failure.NeedsRestart);
+        Assert.False(failure.RecordingIsSaved);
+        Assert.Null(failure.Recovery);
+        Assert.Null(failure.KeptRecordingPath);
+        Assert.Empty(_store.Recordings());
+        Assert.Contains("Restart Muesli", DictationFailureText.PillStatus(failure));
+        Assert.DoesNotContain("saved", DictationFailureText.PillStatus(failure));
+    }
+
+    [Fact]
     public void UnknownEngineErrorsAreDescribedPlainly()
     {
         var failure = Preserve(new Exception("[ErrorCode:RuntimeException] Non-zero status code returned while running MatMul node."));

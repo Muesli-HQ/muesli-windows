@@ -105,7 +105,7 @@ public sealed class DictionaryBookTests
     }
 
     [Fact]
-    public void AcceptedCorrectionsCollectOnThePreferredWord()
+    public void AcceptedCorrectionsAreListedUnderThePreferredWord()
     {
         var first = new DictionarySuggestion("newsly", "muesli");
         var second = new DictionarySuggestion("Musley", "Muesli");
@@ -114,44 +114,16 @@ public sealed class DictionaryBookTests
 
         foreach (var suggestion in new[] { first, second, first })
         {
-            (settings, words) = DictionarySuggestionBook.Accept(settings, words, suggestion);
+            var (updated, dictionary) = DictionarySuggestionLedger.Accept(settings, suggestion, words);
+            settings = updated;
+            words = dictionary ?? words;
         }
 
         Assert.Empty(settings.DictionarySuggestions);
-        var word = Assert.Single(words);
+        var word = Assert.Single(DictionaryExchangeService.GroupSpellingPairs(words));
         Assert.Equal((false, "muesli", ""), Row(word));
         Assert.Equal(["newsly", "Musley"], word.Aliases);
         Assert.Equal("muesli in New Delhi", DictionaryCorrectionService.Apply("newsly in New Delhi", words));
-    }
-
-    [Fact]
-    public void AnAcceptedExpansionOwnsItsAlias()
-    {
-        var old = new DictionarySuggestion("guide", "example.org/api");
-        var updated = new DictionarySuggestion("guide", "example.org/API");
-        var settings = new MuesliSettings { DictionarySuggestions = [old, updated] };
-
-        var (accepted, words) = DictionarySuggestionBook.Accept(
-            settings, [Word("example.org/api", aliases: ["GUIDE", "public guide"])], updated);
-
-        Assert.Equal("guide->example.org/api", updated.DismissalKey);
-        Assert.Equal([old.Key], accepted.DictionarySuggestions.Select(item => item.Key));
-        Assert.Equal(
-            "example.org/API and example.org/api",
-            DictionaryCorrectionService.Apply("guide and public guide", words));
-    }
-
-    [Fact]
-    public void ACorrectionAwayFromAPreferredWordIsNotOffered()
-    {
-        var conflict = new DictionarySuggestion("muesli", "music");
-        var settings = new MuesliSettings { EnableDictionaryCorrectionPrompts = true, DictionarySuggestions = [conflict] };
-        DictionaryEntryRecord[] words = [Word("Muesli")];
-
-        Assert.Empty(DictionarySuggestionBook.Offered(settings, words));
-        Assert.Null(DictionarySuggestionBook.Add(settings, words, conflict).Prompt);
-        Assert.Null(DictionarySuggestionBook.Pending(settings, words, conflict.Key));
-        Assert.Equal(words, DictionarySuggestionBook.Accept(settings, words, conflict).Words);
     }
 
     private static (bool IsShortcut, string Phrase, string Replacement) Row(DictionaryEntryRecord entry) =>

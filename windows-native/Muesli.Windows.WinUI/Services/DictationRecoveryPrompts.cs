@@ -13,16 +13,19 @@ public static class DictationRecoveryPrompts
 
     public static void ShowFailure(DictationFailedException failure, bool textWasInserted) => App.UiDispatcher.TryEnqueue(async () =>
     {
-        if (!failure.RecordingIsSaved || App.Dictation.IsRecording) return;
-        var details = failure.NeedsRestart
+        var saved = failure.RecordingIsSaved;
+        if (!saved && !failure.NeedsRestart || App.Dictation.IsRecording) return;
+        var details = !saved
+            ? failure.Reason
+            : failure.NeedsRestart
             ? $"{failure.Reason} Retry the recording from Dictations after the restart."
             : failure.Recovery is null
                 ? $"{failure.Reason} The original recording was kept at {failure.KeptRecordingPath}."
                 : $"{failure.Reason} Retry with your selected local model to save the text to Dictations. " +
                   "The recording stays on this PC until it is recovered or discarded.";
-        if (textWasInserted || failure.Recovery?.PartialTranscript is not null) details += $" {PartialTranscriptNote}";
+        if (saved && (textWasInserted || failure.Recovery?.PartialTranscript is not null)) details += $" {PartialTranscriptNote}";
         var primary = failure.NeedsRestart ? "Restart Muesli" : failure.Recovery is not null ? "Retry" : "";
-        switch (await ShowAsync("Dictation failed. Your recording is saved.", details, primary, "Show recording", "Later"))
+        switch (await ShowAsync(saved ? "Dictation failed. Your recording is saved." : "Dictation failed", details, primary, saved ? "Show recording" : "", "Later"))
         {
             case ContentDialogResult.Primary when failure.NeedsRestart:
                 await RestartAsync();

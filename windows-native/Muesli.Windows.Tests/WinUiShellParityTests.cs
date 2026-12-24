@@ -178,26 +178,6 @@ public sealed class WinUiShellParityTests
     }
 
     [Fact]
-    public void DictationTargetAppsGoWithTheirDictation()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "muesli-apps-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
-        {
-            var notepad = new DictationTargetApp("Notepad", "notepad", null);
-            DictationTargetApps.Record(root, "d1", notepad);
-            DictationTargetApps.Record(root, "d2", new DictationTargetApp("Google Chrome", "chrome", null));
-            DictationTargetApps.Record(root, "d3", notepad with { Name = "Notepad 2" });
-            Assert.Equal(["Google Chrome", "Notepad"], DictationTargetApps.Distinct(DictationTargetApps.LoadAll(root).OrderBy(pair => pair.Key).Select(pair => pair.Value)).Select(app => app.Name));
-            DictationTargetApps.Remove(root, "d1");
-            Assert.False(DictationTargetApps.LoadAll(root).ContainsKey("d1"));
-            DictationTargetApps.Clear(root);
-            Assert.Empty(DictationTargetApps.LoadAll(root));
-        }
-        finally { Directory.Delete(root, recursive: true); }
-    }
-
-    [Fact]
     public void WindowsPermissionRowsDoNotReuseMacTccLabels()
     {
         var rows = WindowsPermissionStatus.Build(true, true, "Granted", "WASAPI capture verified");

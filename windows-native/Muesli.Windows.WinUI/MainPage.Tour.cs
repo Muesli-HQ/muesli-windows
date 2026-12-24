@@ -134,9 +134,7 @@ public sealed partial class MainPage
     {
         if (route.StartsWith(SettingsRoutePrefix, StringComparison.Ordinal))
         {
-            Select("settings");
-            RefreshNavigationVisuals();
-            ContentFrame.Navigate(typeof(Pages.SettingsPage), route[SettingsRoutePrefix.Length..]);
+            OpenSettings(route[SettingsRoutePrefix.Length..]);
             return;
         }
         NavigateTo(route);

@@ -17,6 +17,9 @@ public sealed class WinUiQuillContext : IDisposable
     private readonly IUiDispatcher _dispatcher;
     private readonly AppLogService _log = new();
     private readonly GlobalHotkeyService _hotkey = new();
+
+    public bool ShortcutPaused { set => _hotkey.Paused = value; }
+
     private readonly Win32ClipboardAdapter _clipboard;
     private readonly ActiveAppPasteService _paste;
     // Its own model instance: the dictation cleanup service may hold a different cleanup model.
@@ -37,7 +40,7 @@ public sealed class WinUiQuillContext : IDisposable
         _dispatcher = dispatcher;
         _clipboard = new Win32ClipboardAdapter();
         _paste = new ActiveAppPasteService(_clipboard, new NativeWindowActivationAdapter(),
-            new NativeKeyboardInputAdapter(() => _settings.Load().PasteShortcut));
+            new NativeKeyboardInputAdapter());
         _writer = new NativeTextCleanupService(_log);
         _dictation.Changed += OnDictationChanged;
     }
@@ -93,7 +96,7 @@ public sealed class WinUiQuillContext : IDisposable
         Outcome = null;
         var settings = _settings.Load();
         if (Unavailable(settings, _computerUse.ChatGpt.IsSignedIn) is { } unavailable) { Fail(unavailable); return; }
-        if (_dictation.IsRecording || _dictation.IsBusy) { Fail("Finish the active dictation first."); return; }
+        if (_dictation.IsRecording || _dictation.IsBusy || _dictation.IsTranscribing) { Fail("Finish the active dictation first."); return; }
         // The app the user is editing; Muesli itself never becomes the target.
         _target = _paste.CaptureForegroundWindow();
         _starting = true;
@@ -144,7 +147,7 @@ public sealed class WinUiQuillContext : IDisposable
                 : await QuillTransformation.TransformAsync(selected, instruction,
                     (system, user, token) => MeetingSummaryService.CompleteWithChatGptAsync(system, user, null, token), run.Token);
             run.Token.ThrowIfCancellationRequested();
-            await _paste.PasteTextAsync(replacement, _target, run.Token);
+            await _paste.PasteTextAsync(replacement, _target, run.Token, _settings.Load().PasteShortcut);
             Outcome = new(selected.Length > 0 ? "Rewrote the selection" : "Inserted text", true);
             Report(Outcome.Message);
         }
@@ -178,23 +181,38 @@ public sealed class WinUiQuillContext : IDisposable
     /// </summary>
     private async Task<string> ReadSelectionAsync(CancellationToken cancellationToken)
     {
+        RequireTargetInFront();
         var viaAutomation = await Task.Run(FocusedTextSelection.ReadSelection, cancellationToken);
+        RequireTargetInFront();
         if (viaAutomation is not null) return viaAutomation;
         if (FocusedTextSelection.IsTerminal(_target)) return "";
 
         var saved = await _clipboard.CaptureAsync(cancellationToken);
         var before = FocusedTextSelection.ClipboardSequence;
+        var copied = before;
         try
         {
             if (!FocusedTextSelection.SendCopy()) return "";
             for (var waited = 0; waited < 500 && FocusedTextSelection.ClipboardSequence == before; waited += 25)
                 await Task.Delay(25, cancellationToken);
-            return FocusedTextSelection.ClipboardSequence == before ? "" : await _clipboard.ReadTextAsync(cancellationToken) ?? "";
+            copied = FocusedTextSelection.ClipboardSequence;
+            if (copied == before) return "";
+            var text = await _clipboard.ReadTextAsync(cancellationToken) ?? "";
+            copied = FocusedTextSelection.ClipboardSequence;
+            RequireTargetInFront();
+            return text;
         }
         finally
         {
-            if (FocusedTextSelection.ClipboardSequence != before) await _clipboard.RestoreAsync(saved, CancellationToken.None);
+            if (copied != before && FocusedTextSelection.ClipboardSequence == copied)
+                await _clipboard.RestoreAsync(saved, CancellationToken.None);
         }
+    }
+
+    private void RequireTargetInFront()
+    {
+        if (_paste.CaptureForegroundWindow() != _target)
+            throw new QuillException("You switched to another app, so Quill changed nothing. Select the text and try again.");
     }
 
     public async Task CancelAsync()

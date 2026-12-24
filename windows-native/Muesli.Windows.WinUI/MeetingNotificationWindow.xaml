@@ -26,7 +26,6 @@
             <SolidColorBrush x:Key="MeetingNotificationCloseBorderBrush" Color="#8CFFFFFF" />
             <SolidColorBrush x:Key="MeetingNotificationCloseGlyphBrush" Color="#DBFFFFFF" />
             <SolidColorBrush x:Key="MeetingNotificationActionTextBrush" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="MeetingNotificationSecondaryBrush" Color="#26FFFFFF" />
             <SolidColorBrush x:Key="MeetingNotificationJoinTextBrush" Color="#FF000000" />
             <SolidColorBrush x:Key="MeetingNotificationHoverBrush" Color="#1FFFFFFF" />
             <SolidColorBrush x:Key="MeetingNotificationPressedBrush" Color="#29000000" />
@@ -86,6 +85,17 @@
                         Foreground="{StaticResource MeetingNotificationActionTextBrush}" />
                 </Border>
 
+                <!-- Replaces the badge when the platform has a packaged logo; the subtitle names it. -->
+                <Image
+                    x:Name="PlatformLogo"
+                    Width="26"
+                    Height="26"
+                    Canvas.Left="14"
+                    Canvas.Top="18"
+                    Stretch="Uniform"
+                    AutomationProperties.AccessibilityView="Raw"
+                    Visibility="Collapsed" />
+
                 <TextBlock
                     x:Name="TitleText"
                     Canvas.Left="49"
@@ -120,25 +130,6 @@
                     FontSize="12">
                     <TextBlock
                         x:Name="SingleActionText"
-                        TextTrimming="CharacterEllipsis"
-                        TextWrapping="NoWrap"
-                        FontFamily="{StaticResource MuesliFontFamilyMedium}"
-                        FontSize="12"
-                        Foreground="{StaticResource MeetingNotificationActionTextBrush}" />
-                </Button>
-
-                <!-- Second, neutral action for prompts that offer two answers (Ignore beside Add). -->
-                <Button
-                    x:Name="SecondaryActionButton"
-                    Style="{StaticResource MeetingNotificationActionStyle}"
-                    Width="60"
-                    Canvas.Top="15"
-                    CornerRadius="6"
-                    Visibility="Collapsed"
-                    Background="{StaticResource MeetingNotificationSecondaryBrush}"
-                    Foreground="{StaticResource MeetingNotificationActionTextBrush}">
-                    <TextBlock
-                        x:Name="SecondaryActionText"
                         TextTrimming="CharacterEllipsis"
                         TextWrapping="NoWrap"
                         FontFamily="{StaticResource MuesliFontFamilyMedium}"

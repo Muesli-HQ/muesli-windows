@@ -84,7 +84,6 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Border x:Name="HeaderHost">
@@ -124,7 +123,7 @@
                                 AutomationProperties.AutomationId="MeetingEditDoneButton" />
                         <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind ViewModel.ShowsActions, Mode=OneWay}">
                             <Button Style="{StaticResource MuesliCompactSecondaryButtonStyle}"
-                                    Command="{x:Bind ViewModel.CopyCurrentCommand}"
+                                    Command="{x:Bind ViewModel.CopyCommand}"
                                     Visibility="{x:Bind ViewModel.ShowCopy, Mode=OneWay}"
                                     ToolTipService.ToolTip="{x:Bind ViewModel.CopyHint, Mode=OneWay}"
                                     AutomationProperties.Name="{x:Bind ViewModel.CopyLabel, Mode=OneWay}"
@@ -145,7 +144,7 @@
                                                         Command="{x:Bind ViewModel.ExportCurrentCommand}"
                                                         AutomationProperties.AutomationId="MeetingExportCurrentButton" />
                                         <MenuFlyoutItem Text="Export Full Meeting"
-                                                        Command="{x:Bind ViewModel.ExportFullCommand}"
+                                                        Command="{x:Bind ViewModel.ExportFullMeetingCommand}"
                                                         AutomationProperties.AutomationId="MeetingExportFullButton" />
                                     </MenuFlyout>
                                 </Button.Flyout>
@@ -193,6 +192,13 @@
                                                         KeyboardAcceleratorTextOverride="Ctrl+E"
                                                         AutomationProperties.AutomationId="MeetingEditButton">
                                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE70F;" /></MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="Ask in Chat"
+                                                        Click="AskInChat_Click"
+                                                        ToolTipService.ToolTip="Ask questions about this meeting in Chat"
+                                                        AutomationProperties.Name="Ask about this meeting in Chat"
+                                                        AutomationProperties.AutomationId="MeetingAskInChatButton">
+                                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BD;" /></MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
                                         <MenuFlyoutSubItem x:Name="TemplateMenu"
                                                            Text="{x:Bind ViewModel.TemplateMenuLabel, Mode=OneWay}"
@@ -278,7 +284,8 @@
                                     Tag="{x:Bind ViewModel.ThreadPredecessor.Id, Mode=OneWay, FallbackValue=''}"
                                     Click="OpenMeeting_Click"
                                     Visibility="{x:Bind ViewModel.HasThreadPredecessor, Mode=OneWay}"
-                                    AutomationProperties.Name="{x:Bind ViewModel.ThreadPredecessor.Text, Mode=OneWay, FallbackValue=''}">
+                                    AutomationProperties.Name="{x:Bind ViewModel.ThreadPredecessor.Text, Mode=OneWay, FallbackValue=''}"
+                                    AutomationProperties.AutomationId="{x:Bind ViewModel.ThreadPredecessor.Id, Mode=OneWay, FallbackValue=''}">
                                 <TextBlock Text="{x:Bind ViewModel.ThreadPredecessor.Text, Mode=OneWay, FallbackValue=''}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                             </Button>
                             <TextBlock Text="{x:Bind ViewModel.ThreadCountLabel, Mode=OneWay}" Style="{StaticResource MuesliMetadataStyle}" Margin="0,2" />
@@ -290,7 +297,8 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:MeetingThreadLink">
                                         <Button Style="{StaticResource MeetingThreadLinkStyle}" Tag="{x:Bind Id}" Click="OpenMeeting_Click"
-                                                AutomationProperties.Name="{x:Bind Text}">
+                                                AutomationProperties.Name="{x:Bind Text}"
+                                                AutomationProperties.AutomationId="{x:Bind Id}">
                                             <TextBlock Text="{x:Bind Text}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                         </Button>
                                     </DataTemplate>
@@ -483,14 +491,14 @@
                     </InfoBar.ActionButton>
                 </InfoBar>
 
-                <Border x:Name="CitationBanner" Style="{StaticResource MeetingNoticeStyle}" Visibility="Collapsed"
+                <Border x:Name="CitedPassage" Style="{StaticResource MeetingNoticeStyle}" Visibility="Collapsed"
                         AutomationProperties.Name="Referenced passage"
-                        AutomationProperties.AutomationId="MeetingChatCitationBanner">
+                        AutomationProperties.AutomationId="MeetingCitedPassage">
                     <StackPanel Spacing="4">
-                        <TextBlock x:Name="CitationBannerTitle" Style="{StaticResource MuesliCaptionMediumStyle}" />
-                        <TextBlock x:Name="CitationBannerExcerpt" Style="{StaticResource MuesliBodyStyle}" TextWrapping="Wrap" MaxLines="4"
+                        <TextBlock x:Name="CitedPassageTitle" Style="{StaticResource MuesliCaptionMediumStyle}" />
+                        <TextBlock x:Name="CitedPassageText" Style="{StaticResource MuesliBodyStyle}" TextWrapping="Wrap" MaxLines="4"
                                    TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
-                        <TextBlock x:Name="CitationBannerChanged" Style="{StaticResource MuesliCaptionStyle}" Visibility="Collapsed"
+                        <TextBlock x:Name="CitedPassageChanged" Style="{StaticResource MuesliCaptionStyle}" Visibility="Collapsed"
                                    Foreground="{ThemeResource MuesliWarningTextBrush}"
                                    Text="The exact passage has changed. This is the original excerpt from the answer." />
                     </StackPanel>
@@ -722,7 +730,5 @@
                 </TextBox>
             </Grid>
         </Border>
-
-        <controls:MeetingChatView x:Name="MeetingChat" Grid.Row="3" />
     </Grid>
 </Page>

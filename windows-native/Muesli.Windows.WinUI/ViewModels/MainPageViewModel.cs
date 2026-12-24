@@ -1,4 +1,5 @@
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Persistence;
 using Muesli.Windows.Services.Shell;
 using Muesli.Windows.WinUI.Services;
 
@@ -15,6 +16,7 @@ public sealed class MainPageViewModel(WinUiLibraryContext library, WinUiSettings
 {
     private readonly HashSet<string> _collapsedFolders = new(StringComparer.Ordinal);
     private WinUiLibrarySnapshot _snapshot = library.ReadSnapshot();
+    private IReadOnlyDictionary<string, MeetingFolderListItem> _items = new Dictionary<string, MeetingFolderListItem>();
 
     public MeetingFolderTree Tree { get; private set; } = new([]);
 
@@ -22,7 +24,7 @@ public sealed class MainPageViewModel(WinUiLibraryContext library, WinUiSettings
 
     public int MeetingCount => _snapshot.MeetingCount;
 
-    public string AllMeetingsAccessibleName { get; private set; } = MeetingFolderNames.WholeLibrary;
+    public string AllMeetingsAccessibleName { get; private set; } = MeetingFolderActions.AllMeetingsName;
 
     public void Refresh()
     {
@@ -32,13 +34,13 @@ public sealed class MainPageViewModel(WinUiLibraryContext library, WinUiSettings
 
     public void RefreshRows()
     {
-        var items = MeetingFolderListItem.BuildTree(_snapshot).ToDictionary(item => item.Id, StringComparer.Ordinal);
+        _items = MeetingFolderListItem.BuildTree(_snapshot).ToDictionary(item => item.Id, StringComparer.Ordinal);
         Tree = new MeetingFolderTree(_snapshot.Folders, settings.Load().MeetingFolderOrder);
-        AllMeetingsAccessibleName = items[""].AccessibleName;
-        Folders = Tree.Rows(_collapsedFolders)
-            .Select(row => new SidebarFolder(row, items[row.Folder.Id].Count, items[row.Folder.Id].AccessibleName))
-            .ToArray();
+        AllMeetingsAccessibleName = _items[""].AccessibleName;
+        Folders = Describe(Tree.Rows(_collapsedFolders));
     }
+
+    public IReadOnlyList<SidebarFolder> EveryFolder() => Describe(Tree.Rows());
 
     public int DirectMeetingCount(string folderId) => _snapshot.Meetings.Count(meeting => meeting.FolderId == folderId);
 
@@ -58,33 +60,34 @@ public sealed class MainPageViewModel(WinUiLibraryContext library, WinUiSettings
 
     public string CreateFolder(string? parentId)
     {
-        var created = library.SaveMeetingFolder(null, MeetingFolderNames.NextNewFolderName(_snapshot.Folders, parentId), parentId);
+        var created = MeetingFolderActions.Create(library, parentId);
         if (parentId is not null) _collapsedFolders.Remove(parentId);
         Refresh();
         return created.Id;
     }
 
-    public string? NameProblem(string folderId, string name) =>
-        Tree.Find(folderId) is { } folder
-            ? MeetingFolderNames.Problem(_snapshot.Folders, folderId, folder.ParentId, name)
-            : null;
-
-    public void RenameFolder(string folderId, string name)
+    public string? RenameFolder(string folderId, string name)
     {
-        library.SaveMeetingFolder(folderId, name);
+        string? refusal;
+        try
+        {
+            refusal = MeetingFolderActions.Rename(library, folderId, name);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or PersistenceException)
+        {
+            refusal = "The folder could not be renamed.";
+        }
         Refresh();
+        return refusal;
     }
 
-    public string? MoveProblem(string folderId, string? parentId) =>
-        Tree.Find(folderId) is { } folder
-            ? MeetingFolderNames.Problem(_snapshot.Folders, folderId, parentId, folder.Name)
-            : null;
-
-    public void MoveFolder(string folderId, string? parentId)
+    public string? MoveFolder(string folderId, string? parentId)
     {
-        library.MoveMeetingFolder(folderId, parentId);
-        if (parentId is not null) _collapsedFolders.Remove(parentId);
+        var refusal = parentId is null
+            ? MeetingFolderActions.MoveToTopLevel(library, folderId)
+            : MoveInto(folderId, parentId);
         Refresh();
+        return refusal;
     }
 
     public bool SaveFolderOrder(IReadOnlyList<string>? order)
@@ -97,8 +100,21 @@ public sealed class MainPageViewModel(WinUiLibraryContext library, WinUiSettings
 
     public bool DeleteFolder(string folderId)
     {
-        var deleted = library.DeleteMeetingFolder(folderId);
+        var deleted = MeetingFolderActions.Delete(library, folderId);
         Refresh();
         return deleted;
     }
+
+    private string? MoveInto(string folderId, string parentId)
+    {
+        if (Tree.Find(folderId) is { } folder &&
+            MeetingFolderNames.Problem(_snapshot.Folders, folderId, parentId, folder.Name) is { } problem) return problem;
+        library.MoveMeetingFolder(folderId, parentId);
+        _collapsedFolders.Remove(parentId);
+        return null;
+    }
+
+    private IReadOnlyList<SidebarFolder> Describe(IEnumerable<MeetingFolderRow> rows) => rows
+        .Select(row => new SidebarFolder(row, _items[row.Folder.Id].Count, _items[row.Folder.Id].AccessibleName))
+        .ToArray();
 }

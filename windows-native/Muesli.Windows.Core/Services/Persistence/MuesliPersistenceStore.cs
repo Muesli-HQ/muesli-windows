@@ -10,7 +10,7 @@ public static class PersistencePaths
 {
     public const string DatabaseFileName = "muesli.db";
 
-    /// <summary>The JSON history directory this store migrates from: %APPDATA%\muesli\data.</summary>
+    /// <summary>The active profile's data directory, for example %APPDATA%\muesli\data.</summary>
     public static string DefaultDataDirectory =>
         Muesli.Windows.Core.Profiles.MuesliProfilePaths.Current().DataDirectory;
 
@@ -23,9 +23,8 @@ public static class PersistencePaths
 /// <summary>
 /// The persistence layer's entry point: one database and the repositories over it.
 /// <para>
-/// The production composition root opens this store after a verified L27 cutover and hands it
-/// to the active SQLite history adapter. The gate remains off by default, so JSON remains
-/// authoritative unless the process explicitly opts in.
+/// The production composition root opens this store once LibraryDatabaseStartup reports it ready.
+/// SQLite owns all structured library data. See database-schema.md at the repository root.
 /// </para>
 /// </summary>
 public sealed class MuesliPersistenceStore : IDisposable
@@ -41,11 +40,19 @@ public sealed class MuesliPersistenceStore : IDisposable
         Meetings = new SqliteMeetingRepository(database);
         Folders = new SqliteFolderRepository(database);
         Templates = new SqliteTemplateRepository(database);
+        Dictionary = new SqliteDictionaryRepository(database);
         Search = new SqliteSearchRepository(database);
     }
 
     public static MuesliPersistenceStore Open(string databasePath) =>
         new(MuesliDatabase.Open(databasePath));
+
+    /// <summary>
+    /// Opens an existing library for reading only, without migrating or otherwise touching the file.
+    /// See <see cref="MuesliDatabase.OpenReadOnly"/>.
+    /// </summary>
+    public static MuesliPersistenceStore OpenReadOnly(string databasePath) =>
+        new(MuesliDatabase.OpenReadOnly(databasePath));
 
     public static MuesliPersistenceStore OpenInMemory() =>
         new(MuesliDatabase.OpenInMemory());
@@ -60,6 +67,8 @@ public sealed class MuesliPersistenceStore : IDisposable
 
     public ITemplateRepository Templates { get; }
 
+    public SqliteDictionaryRepository Dictionary { get; }
+
     public ISearchRepository Search { get; }
 
     public int SchemaVersion => Database.SchemaVersion;
@@ -69,6 +78,12 @@ public sealed class MuesliPersistenceStore : IDisposable
     /// thread joins it until it is committed or disposed.
     /// </summary>
     public IPersistenceTransaction BeginTransaction() => Database.BeginTransaction();
+
+    /// <summary>
+    /// Runs reads across any number of repositories against one committed state of the library.
+    /// See <see cref="MuesliDatabase.ReadSnapshot{T}"/>.
+    /// </summary>
+    public T ReadSnapshot<T>(Func<T> work) => Database.ReadSnapshot(work);
 
     public void Dispose()
     {

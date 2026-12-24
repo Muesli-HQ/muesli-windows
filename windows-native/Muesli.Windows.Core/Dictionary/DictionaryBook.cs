@@ -81,35 +81,9 @@ public static class DictionaryBook
         var trigger = DictionaryExchangeService.WordKey(pair.Phrase);
         return
         [
-            .. others.Select(entry => !entry.IsShortcut && entry.TargetWord == pair.Replacement ? Without(entry, trigger) : entry),
+            .. others.Select(entry => !entry.IsShortcut && entry.TargetWord == pair.Replacement ? WithoutAlias(entry, trigger) : entry),
             pair with { Kind = DictionaryEntryKind.Shortcut, MatchingThreshold = DictionaryEntryRecord.DefaultMatchingThreshold }
         ];
-    }
-
-    public static IReadOnlyList<DictionaryEntryRecord> AcceptSpelling(
-        IReadOnlyList<DictionaryEntryRecord> stored, string observed, string spelling)
-    {
-        if (IsPreferredWord(stored, observed) || IsCovered(stored, observed, spelling)) return stored;
-        var target = DictionaryExchangeService.VocabularyKey(spelling);
-        var heard = DictionaryExchangeService.WordKey(observed);
-        var released = Settle(stored).Select(entry =>
-            !entry.IsShortcut && DictionaryExchangeService.VocabularyKey(entry.TargetWord) != target ? Without(entry, heard) : entry);
-        return AddSpelling(released, spelling, [observed], new DictionaryEntryRecord { Id = DictionaryExchangeService.NewId(), Phrase = spelling });
-    }
-
-    public static bool IsPreferredWord(IEnumerable<DictionaryEntryRecord> entries, string observed)
-    {
-        var heard = DictionaryExchangeService.WordKey(observed);
-        return entries.Any(entry => !entry.IsShortcut && DictionaryExchangeService.WordKey(entry.TargetWord) == heard);
-    }
-
-    public static bool IsCovered(IEnumerable<DictionaryEntryRecord> entries, string observed, string spelling)
-    {
-        var target = DictionaryExchangeService.VocabularyKey(spelling);
-        var heard = DictionaryExchangeService.WordKey(observed);
-        return entries.Any(entry =>
-            DictionaryExchangeService.VocabularyKey(entry.TargetWord) == target &&
-            entry.Aliases.Prepend(entry.Phrase).Any(alias => DictionaryExchangeService.WordKey(alias) == heard));
     }
 
     private static string? DuplicateMessage(
@@ -150,7 +124,7 @@ public static class DictionaryBook
         entries.FirstOrDefault(item => item.Id == entry.Id) ??
         entries.First(item => DictionaryExchangeService.KeyOf(item) == DictionaryExchangeService.KeyOf(entry));
 
-    private static DictionaryEntryRecord Without(DictionaryEntryRecord entry, string aliasKey) =>
+    public static DictionaryEntryRecord WithoutAlias(DictionaryEntryRecord entry, string aliasKey) =>
         entry.Aliases.Any(alias => DictionaryExchangeService.WordKey(alias) == aliasKey)
             ? entry with { Aliases = entry.Aliases.Where(alias => DictionaryExchangeService.WordKey(alias) != aliasKey).ToList() }
             : entry;

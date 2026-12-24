@@ -42,6 +42,65 @@ public sealed class WinUiPackagingContractTests
     }
 
     [Fact]
+    public void TheCommandLineToolIsOnPathThroughAConsoleExecutionAlias()
+    {
+        XNamespace uap3 = "http://schemas.microsoft.com/appx/manifest/uap/windows10/3";
+        XNamespace desktop = "http://schemas.microsoft.com/appx/manifest/desktop/windows10";
+        XNamespace desktop4 = "http://schemas.microsoft.com/appx/manifest/desktop/windows10/4";
+        var manifest = XDocument.Load(WinUiPath("Package.appxmanifest"));
+
+        // One application: the Store packager requires every application to carry the Store
+        // display name, and the alias does not need an application of its own.
+        var application = manifest.Descendants(Foundation + "Application").Single();
+        var extension = application
+            .Descendants(uap3 + "Extension")
+            .Single(element => (string?)element.Attribute("Category") == "windows.appExecutionAlias");
+
+        // The alias must start the tool, not the app, and the tool is a full-trust executable.
+        Assert.Equal("muesli-cli.exe", (string?)extension.Attribute("Executable"));
+        Assert.Equal("Windows.FullTrustApplication", (string?)extension.Attribute("EntryPoint"));
+
+        var alias = extension.Elements(uap3 + "AppExecutionAlias").Single();
+        Assert.Equal("muesli-cli.exe", (string?)alias.Elements(desktop + "ExecutionAlias").Single().Attribute("Alias"));
+
+        // MakeAppx accepts a console subsystem only with SupportsMultipleInstances on the
+        // application, and the app must stay single-instance.
+        Assert.Null(alias.Attribute(desktop4 + "Subsystem"));
+        Assert.Null(application.Attribute(desktop4 + "SupportsMultipleInstances"));
+
+        // A namespace the manifest does not declare ignorable stops installation on Windows
+        // builds that predate it.
+        var ignorable = ((string?)manifest.Root!.Attribute("IgnorableNamespaces") ?? "").Split(' ');
+        Assert.Contains("uap3", ignorable);
+        Assert.Contains("desktop", ignorable);
+    }
+
+    [Fact]
+    public void TheCommandLineToolShipsInThePackageAndNeedsNoInstalledRuntime()
+    {
+        var app = XDocument.Load(WinUiPath("Muesli.Windows.WinUI.csproj"));
+        Assert.Contains(
+            app.Descendants("ProjectReference"),
+            reference => ((string?)reference.Attribute("Include") ?? "").EndsWith("Muesli.Windows.Cli.csproj", StringComparison.Ordinal));
+
+        // It starts from the .NET runtime the package carries, which only a self-contained build
+        // for the app's own runtime identifier looks for beside itself.
+        var tool = XDocument.Load(WinUiPath(Path.Combine("..", "Muesli.Windows.Cli", "Muesli.Windows.Cli.csproj")));
+        Assert.Equal("true", tool.Descendants("SelfContained").Single().Value.Trim());
+        Assert.Equal("win-x64", tool.Descendants("RuntimeIdentifier").Single().Value.Trim());
+        Assert.Equal("muesli-cli", tool.Descendants("AssemblyName").Single().Value.Trim());
+    }
+
+    [Fact]
+    public void ADevelopmentSlotGetsItsOwnCommandNameAndLeavesMuesliCliAlone()
+    {
+        var script = File.ReadAllText(WinUiPath(Path.Combine("..", "..", "scripts", "run-windows-dev.ps1")));
+
+        Assert.Contains("muesli-cli-dev$($Slot.ToLowerInvariant()).exe", script);
+        Assert.Contains(".SetAttribute('Alias', $slotAlias)", script);
+    }
+
+    [Fact]
     public void PackagedShellDoesNotTrimReflectionBasedSerialization()
     {
         var project = File.ReadAllText(WinUiPath("Muesli.Windows.WinUI.csproj"));
@@ -168,6 +227,31 @@ public sealed class WinUiPackagingContractTests
         // Without this target the backend package globs every platform's natives and links them
         // under "runtimes\\<rid>", which MakeAppx rejects and which ships unusable payload.
         Assert.Contains("NormalizeLLamaSharpNativeRuntimes", project, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheMultimodalLlamaLibraryIsLeftOutAndNeverCalled()
+    {
+        var root = RepositoryRoot();
+        var project = File.ReadAllText(Path.Combine(
+            root, "windows-native", "Muesli.Windows.Core", "Muesli.Windows.Core.csproj"));
+        Assert.Contains("== 'mtmd.dll'", project, StringComparison.Ordinal);
+
+        var catalog = File.ReadAllText(Path.Combine(
+            root, "windows-native", "Muesli.Windows.Core", "NativeRuntime", "public-cpu-native-catalog.json"));
+        Assert.DoesNotContain("mtmd.dll", catalog, StringComparison.OrdinalIgnoreCase);
+
+        // mtmd.dll is not shipped, so a call into LLamaSharp's multimodal API would fail at run time.
+        foreach (var projectName in new[] { "Muesli.Windows.Core", "Muesli.Windows.Platform", "Muesli.Windows.WinUI" })
+        {
+            foreach (var source in TestRepositoryLayout.EnumerateSourceFiles(Path.Combine("windows-native", projectName)))
+            {
+                if (!source.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
+                var text = File.ReadAllText(source);
+                Assert.DoesNotContain("Mtmd", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("LLava", text, StringComparison.Ordinal);
+            }
+        }
     }
 
     private static string WinUiPath(string relativePath) =>

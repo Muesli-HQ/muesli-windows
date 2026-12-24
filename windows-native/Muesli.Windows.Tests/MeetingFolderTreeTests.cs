@@ -81,16 +81,8 @@ public sealed class MeetingFolderTreeTests
     [InlineData("all meetings", "“All Meetings” is the name of the whole library.")]
     [InlineData("archive", "“archive” already exists in “Work”.")]
     [InlineData("Home", null)]
-    public void Renaming_is_checked_against_siblings_only(string name, string? expected) =>
+    public void Names_are_checked_against_siblings_only(string name, string? expected) =>
         Assert.Equal(expected, MeetingFolderNames.Problem(Folders, "client", "work", name));
-
-    [Fact]
-    public void New_folders_get_a_free_name()
-    {
-        Assert.Equal("New Folder", MeetingFolderNames.NextNewFolderName(Folders, null));
-        PersistedMeetingFolder[] taken = [new("1", "New Folder"), new("2", "new folder 2"), new("3", "New Folder 3", "1")];
-        Assert.Equal("New Folder 3", MeetingFolderNames.NextNewFolderName(taken, null));
-    }
 
     [Theory]
     [InlineData(0, "This folder will be permanently removed. Subfolders will be kept.")]

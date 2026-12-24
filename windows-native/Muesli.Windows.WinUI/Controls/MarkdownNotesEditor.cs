@@ -43,6 +43,7 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
     private bool _applying;
     private bool _undoing;
     private bool _isFlat;
+    private bool _awaitingLayout;
     private string _published = "";
     private string _source = "";
     private IReadOnlyList<string> _shown = [""];
@@ -58,6 +59,23 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
         Tapped += TickTappedBox;
         LostFocus += (_, _) => Publish();
         ActualThemeChanged += (_, _) => Render(_published);
+    }
+
+    // Applying the control's template resets the character sizes set before it, so headings turned into
+    // bold text, and the notes were saved that way just from being opened.
+    protected override void OnApplyTemplate()
+    {
+        base.OnApplyTemplate();
+        if (_awaitingLayout) return;
+        _awaitingLayout = true;
+        LayoutUpdated += RenderAfterLayout;
+    }
+
+    private void RenderAfterLayout(object? sender, object args)
+    {
+        LayoutUpdated -= RenderAfterLayout;
+        _awaitingLayout = false;
+        Render(_published);
     }
 
     public bool IsFlat
@@ -178,7 +196,7 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
 
     private void Publish()
     {
-        if (_applying || IsReadOnly) return;
+        if (_applying || IsReadOnly || _awaitingLayout) return;
         if (!_undoing)
         {
             try { PromoteTypedMarkdown(); }

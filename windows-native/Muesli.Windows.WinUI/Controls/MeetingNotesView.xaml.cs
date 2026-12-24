@@ -32,11 +32,8 @@ public sealed partial class MeetingNotesView : UserControl
         nameof(Aliases), typeof(IReadOnlyDictionary<string, string>), typeof(MeetingNotesView),
         new PropertyMetadata(null, (view, _) => ((MeetingNotesView)view).Render()));
 
-    public static readonly DependencyProperty HighlightedLineProperty = DependencyProperty.Register(
-        nameof(HighlightedLine), typeof(int), typeof(MeetingNotesView),
-        new PropertyMetadata(-1, (view, _) => ((MeetingNotesView)view).Render()));
-
     private string _rendered = "";
+    private int _highlightedLine = -1;
     private FrameworkElement? _highlight;
 
     public MeetingNotesView() => InitializeComponent();
@@ -53,21 +50,22 @@ public sealed partial class MeetingNotesView : UserControl
         set => SetValue(AliasesProperty, value);
     }
 
-    public int HighlightedLine
-    {
-        get => (int)GetValue(HighlightedLineProperty);
-        set => SetValue(HighlightedLineProperty, value);
-    }
-
     public Func<string, bool>? SaveMarkdown { get; set; }
 
-    public void ScrollToHighlight() => DispatcherQueue.TryEnqueue(() =>
-        _highlight?.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.5, AnimationDesired = false }));
+    public void Reveal(int line)
+    {
+        _highlightedLine = line;
+        Render();
+        DispatcherQueue.TryEnqueue(() =>
+            _highlight?.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.5, AnimationDesired = false }));
+    }
 
     private static void MarkdownChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
         var view = (MeetingNotesView)sender;
-        if ((string?)args.NewValue != view._rendered) view.Render();
+        if ((string?)args.NewValue == view._rendered) return;
+        view._highlightedLine = -1;
+        view.Render();
     }
 
     private void Render()
@@ -88,7 +86,7 @@ public sealed partial class MeetingNotesView : UserControl
             var top = Document.Children.Count == 0 && paragraphs is null ? 0 : gap + (afterHeading ? AfterHeadingGap : BlockGap);
             gap = 0;
             afterHeading = false;
-            var highlighted = block.Covers(HighlightedLine);
+            var highlighted = block.Covers(_highlightedLine);
             if (IsParagraph(block) && !highlighted)
             {
                 if (paragraphs is null)

@@ -54,8 +54,10 @@
         </Style>
         <Style x:Key="NotesHighlightStyle" TargetType="Border">
             <Setter Property="Background" Value="{ThemeResource MuesliSelectedBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource MuesliAccentBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Padding" Value="7,3" />
         </Style>
         <Style x:Key="NotesCodeBoxStyle" TargetType="Border">
             <Setter Property="Background" Value="{ThemeResource MuesliSurfacePrimaryBrush}" />

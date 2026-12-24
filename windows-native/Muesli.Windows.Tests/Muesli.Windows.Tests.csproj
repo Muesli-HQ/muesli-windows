@@ -15,6 +15,7 @@
     </PackageReference>
     <ProjectReference Include="..\Muesli.Windows.Core\Muesli.Windows.Core.csproj" />
     <ProjectReference Include="..\Muesli.Windows.Platform\Muesli.Windows.Platform.csproj" />
+    <ProjectReference Include="..\Muesli.Windows.Cli\Muesli.Windows.Cli.csproj" />
     <ProjectReference Include="..\Muesli.Automation.TestHost\Muesli.Automation.TestHost.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <Target Name="CopyAutomationTestHost" AfterTargets="Build">
@@ -45,9 +46,9 @@
     <!-- Exercise the nonvisual WinUI composition against real shared persistence adapters. -->
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiLibraryContext.cs" Link="WinUi\WinUiLibraryContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\ComputerUseRun.cs" Link="WinUi\ComputerUseRun.cs" />
-    <Compile Include="..\Muesli.Windows.WinUI\Services\DictationTargetApps.cs" Link="WinUi\DictationTargetApps.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\MeetingImports.cs" Link="WinUi\MeetingImports.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\HistoryFormat.cs" Link="WinUi\HistoryFormat.cs" />
+    <Compile Include="..\Muesli.Windows.WinUI\Services\MeetingFolderActions.cs" Link="WinUi\MeetingFolderActions.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiSettingsContext.cs" Link="WinUi\WinUiSettingsContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiModelsContext.cs" Link="WinUi\WinUiModelsContext.cs" />
   </ItemGroup>

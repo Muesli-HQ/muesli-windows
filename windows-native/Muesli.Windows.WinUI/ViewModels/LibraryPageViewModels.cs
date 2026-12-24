@@ -17,12 +17,15 @@ public partial class TimelinePageViewModel : ObservableObject
     private const string AutoTypeActivity = "AutoType";
 
     private readonly WinUiLibraryContext _library;
+    /// <summary>The library's revision when <see cref="Snapshot"/> was read.</summary>
+    private long _snapshotRevision;
     private IReadOnlyList<WinUiTimelineEntry> _autoType = [];
     private bool _showsAutoType;
 
     public TimelinePageViewModel(WinUiLibraryContext library)
     {
         _library = library;
+        _snapshotRevision = library.Revision;
         Snapshot = library.ReadSnapshot();
         UpdateApps();
         ApplyFilterAndSort();
@@ -52,7 +55,7 @@ public partial class TimelinePageViewModel : ObservableObject
     public partial int ActivityIndex { get; set; }
 
     [ObservableProperty]
-    public partial IReadOnlyList<DictationTargetApp> AppOptions { get; private set; } = [];
+    public partial IReadOnlyList<DictationApp> AppOptions { get; private set; } = [];
 
     [ObservableProperty]
     public partial HistoryScope Scope { get; private set; } = new();
@@ -65,7 +68,7 @@ public partial class TimelinePageViewModel : ObservableObject
         set => Scope = Scope with { DateIndex = Math.Clamp(value, 0, DateOptions.Count - 1) };
     }
 
-    public DictationTargetApp? SelectedApp
+    public DictationApp? SelectedApp
     {
         get => Scope.App;
         set => Scope = Scope with { App = value };
@@ -95,8 +98,43 @@ public partial class TimelinePageViewModel : ObservableObject
     [RelayCommand]
     private void Refresh()
     {
+        _snapshotRevision = _library.Revision;
         Snapshot = _library.ReadSnapshot();
         if (_showsAutoType) _autoType = _library.ReadAutoTypeEntries();
+        UpdateApps();
+        ApplyFilterAndSort();
+        NotifyDerived();
+    }
+
+    /// <summary>
+    /// Reloads after a dictation or meeting finished elsewhere, but only republishes the list when
+    /// the history actually differs. Engines report changes that add nothing to the library (a
+    /// cancelled dictation, a status update), and rebuilding the list each time would throw away
+    /// the reader's scroll position and selection for no reason.
+    /// </summary>
+    public void RefreshIfHistoryChanged()
+    {
+        // Nothing written since the last read: no query at all. The revision is taken before
+        // the read, so a write that lands during it is picked up by the next call.
+        var revision = _library.Revision;
+        if (revision == _snapshotRevision) return;
+        _snapshotRevision = revision;
+
+        var latest = _library.ReadSnapshot();
+        var latestAutoType = _showsAutoType ? _library.ReadAutoTypeEntries() : _autoType;
+        // Rows are compared by what they show (title, summary line, state, time), not only by
+        // totals: a meeting is saved as soon as it is transcribed and gets its title and notes
+        // minutes later, which changes the row without changing any count.
+        if (latest.TotalWords == Snapshot.TotalWords &&
+            latest.TotalDurationMs == Snapshot.TotalDurationMs &&
+            latest.Timeline.SequenceEqual(Snapshot.Timeline) &&
+            latestAutoType.Select(entry => (entry.Id, entry.Title)).SequenceEqual(_autoType.Select(entry => (entry.Id, entry.Title))))
+        {
+            return;
+        }
+
+        Snapshot = latest;
+        _autoType = latestAutoType;
         UpdateApps();
         ApplyFilterAndSort();
         NotifyDerived();
@@ -120,7 +158,7 @@ public partial class TimelinePageViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SelectApp(DictationTargetApp? app) => SelectedApp = app;
+    private void SelectApp(DictationApp? app) => SelectedApp = app;
 
     [RelayCommand]
     private void ClearFilters()
@@ -130,9 +168,9 @@ public partial class TimelinePageViewModel : ObservableObject
     }
 
     private void UpdateApps() =>
-        AppOptions = DictationTargetApps.Distinct(Snapshot.Timeline.Concat(_autoType).Select(entry => entry.TargetApp));
+        AppOptions = HistoryApps.Distinct(Snapshot.Timeline.Concat(_autoType).Select(entry => entry.TargetApp));
 
-    partial void OnAppOptionsChanged(IReadOnlyList<DictationTargetApp> value) => OnPropertyChanged(nameof(HasAppOptions));
+    partial void OnAppOptionsChanged(IReadOnlyList<DictationApp> value) => OnPropertyChanged(nameof(HasAppOptions));
 
     partial void OnActivityIndexChanged(int value) => ShowFiltered();
 
@@ -204,6 +242,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     private readonly IAppDialogService _dialogs;
     private readonly WinUiDictationContext _dictation;
     private readonly IUiDispatcher _dispatcher;
+    private long _loadedRevision;
     private IReadOnlyList<DictationListItem> _allItems = [];
 
     public DictationsPageViewModel(
@@ -219,7 +258,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
         _dictation = dictation;
         _dispatcher = dispatcher;
         _dictation.Changed += OnDictationChanged;
-        if (_dictation.IsRecording || _dictation.IsBusy) Reload();
+        Reload();
         UpdateDictationState();
     }
 
@@ -239,7 +278,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     public partial IReadOnlyList<string> DateOptions { get; private set; } = [HistoryFormat.DateFilters[0]];
 
     [ObservableProperty]
-    public partial IReadOnlyList<DictationTargetApp> AppOptions { get; private set; } = [];
+    public partial IReadOnlyList<DictationApp> AppOptions { get; private set; } = [];
 
     [ObservableProperty]
     public partial HistoryScope Scope { get; private set; } = new();
@@ -250,7 +289,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
         set => Scope = Scope with { DateIndex = Math.Clamp(value, 0, DateOptions.Count - 1) };
     }
 
-    public DictationTargetApp? SelectedApp
+    public DictationApp? SelectedApp
     {
         get => Scope.App;
         set => Scope = Scope with { App = value };
@@ -305,6 +344,28 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     public bool Contains(string? id) =>
         !string.IsNullOrWhiteSpace(id) &&
         _allItems.Any(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+
+    public DictationCorrectionResult Correct(DictationCorrectionSelection selection, string replacement,
+        bool remember, IReadOnlyList<DictionaryEntryRecord>? confirmedConflicts)
+    {
+        selection = DictationCorrectionService.TrimSelection(selection);
+        replacement = replacement.Trim();
+        var result = _library.CorrectDictation(selection, replacement, remember, confirmedConflicts);
+        if (!result.Succeeded) return result;
+        var corrected = selection.SourceText.Remove(selection.Start, selection.Length).Insert(selection.Start, replacement);
+        _allItems = _allItems.Select(item => item.Id == selection.DictationId
+            ? item with { Text = corrected, Words = LibraryMetrics.CountWords(corrected) }
+            : item).ToList();
+        ApplyFilterAndSort();
+        try { Reload(); }
+        catch
+        {
+            ShowStatus(result.Message + " The list could not be refreshed. Reopen Dictations.", isError: true);
+            return result;
+        }
+        ShowStatus(result.Message, isError: false);
+        return result;
+    }
 
     [RelayCommand]
     private void Refresh()
@@ -408,12 +469,12 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void SelectApp(DictationTargetApp? app) => SelectedApp = app;
+    private void SelectApp(DictationApp? app) => SelectedApp = app;
 
     [RelayCommand]
     private void ClearFilters() => Scope = new HistoryScope();
 
-    partial void OnAppOptionsChanged(IReadOnlyList<DictationTargetApp> value) => OnPropertyChanged(nameof(HasAppOptions));
+    partial void OnAppOptionsChanged(IReadOnlyList<DictationApp> value) => OnPropertyChanged(nameof(HasAppOptions));
 
     partial void OnScopeChanged(HistoryScope value)
     {
@@ -429,11 +490,9 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
 
     private void Reload()
     {
-        var history = _library.ReadDictations();
-        _allItems = history.Dictations
-            .Select(item => DictationListItem.From(item) with { TargetApp = history.TargetApps.GetValueOrDefault(item.Id) })
-            .ToList();
-        AppOptions = DictationTargetApps.Distinct(_allItems.Select(item => item.TargetApp));
+        _loadedRevision = _library.Revision;
+        _allItems = _library.ReadSnapshot().Dictations.Select(DictationListItem.From).ToList();
+        AppOptions = HistoryApps.Distinct(_allItems.Select(item => item.TargetApp));
         var dates = HistoryFormat.AvailableDateFilters(_allItems.Count == 0 ? null : _allItems[^1].Timestamp.ToLocalTime(), DateTime.Now);
         if (!dates.SequenceEqual(DateOptions)) DateOptions = dates;
         if (DateIndex >= DateOptions.Count) DateIndex = 0;
@@ -477,7 +536,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanToggleDictation));
         OnPropertyChanged(nameof(HasActiveRuntimeStatus));
         ToggleDictationCommand.NotifyCanExecuteChanged();
-        if (!IsRecording && !IsDictationBusy) Reload();
+        if (!IsRecording && !IsDictationBusy && _library.Revision != _loadedRevision) Reload();
     }
 }
 
@@ -487,22 +546,25 @@ public sealed record DictationListItem(
     DateTime Timestamp,
     string TimestampLabel,
     string DurationLabel,
-    string ModelLabel)
+    string ModelLabel,
+    string? AppId = null,
+    string? AppName = null)
 {
     public string TimeLabel => Timestamp.ToLocalTime().ToString("hh:mm tt");
 
-    public DictationTargetApp? TargetApp { get; init; }
-    public bool HasTargetApp => TargetApp is not null;
+    public DictationApp? TargetApp => HistoryApps.Of(AppId, AppName);
     public int DurationMs { get; init; }
     public int Words { get; init; }
 
     public static DictationListItem From(PersistedDictation item) => new(
         item.Id,
-        string.IsNullOrWhiteSpace(item.Text) ? "No text was saved" : item.Text.Trim(),
+        item.Text,
         item.Timestamp,
         item.Timestamp.ToLocalTime().ToString("MMM d, yyyy · hh:mm tt"),
         FormatDuration(item.DurationMs),
-        string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile)
+        string.IsNullOrWhiteSpace(item.ModelProfile) ? "Local model" : item.ModelProfile,
+        item.AppId,
+        item.AppName)
     {
         DurationMs = item.DurationMs,
         Words = LibraryMetrics.CountWords(item.Text),
@@ -524,6 +586,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     private readonly MeetingMediaImports _imports;
     private readonly IAppDialogService _dialogs;
     private readonly IUiDispatcher _dispatcher;
+    private long _loadedRevision;
     private IReadOnlyList<MeetingListItem> _allItems = [];
 
     public MeetingsPageViewModel(
@@ -889,8 +952,10 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
 
     private void Reload()
     {
-        var meetings = _library.History.LoadMeetings();
-        Folders = _library.History.LoadMeetingFolders();
+        _loadedRevision = _library.Revision;
+        var snapshot = _library.ReadSnapshot();
+        var meetings = snapshot.Meetings;
+        Folders = snapshot.Folders;
         if (!HasSelectedFolder) SelectedFolderId = "";
         var (followUps, parents) = _library.ThreadLinks(meetings.Select(meeting => meeting.Id));
         _allItems = meetings.Select(meeting => MeetingListItem.From(meeting, FolderPath(Folders, meeting.FolderId)) with
@@ -966,7 +1031,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
                 MeetingBrowser.Timestamp(session.Journal.StartedAtUtc.ToLocalTime().DateTime, System.Globalization.CultureInfo.CurrentCulture)))
             .ToList();
         if (_imports.UnreadFailure is { } failure) ShowNotice(failure, isError: true);
-        if (wasActive && !IsActive) ReloadAfterChange();
+        if (!IsActive && (wasActive || _library.Revision != _loadedRevision)) ReloadAfterChange();
         foreach (var name in RuntimeDependentProperties) OnPropertyChanged(name);
         StartQuickNoteCommand.NotifyCanExecuteChanged();
         DiscardRecoveryCommand.NotifyCanExecuteChanged();
@@ -1098,21 +1163,6 @@ public sealed record MeetingFolderListItem(string Id, string Name, int Count)
     private string CountPhrase => Count == 1 ? "1 meeting" : $"{Count:N0} meetings";
 
     /// <summary>
-    /// Label for the "Parent folder" picker. The same row means "the whole library" when you are
-    /// filtering and "no parent" when you are choosing where a folder sits, so it says which.
-    /// </summary>
-    public string ParentDisplayName => IsAllMeetings ? "None (top level)" : DisplayName;
-
-    /// <summary>
-    /// What the parent picker announces. <see cref="ParentDisplayName"/> shows nesting as leading
-    /// spaces, which UIA trims away — so two legally-named "Notes" folders under different parents
-    /// read identically in the picker unless the parent is spelled out.
-    /// </summary>
-    public string ParentPickerAccessibleName => IsAllMeetings
-        ? ParentDisplayName
-        : ParentName is null ? Name : $"{Name}, in {ParentName}";
-
-    /// <summary>
     /// P3-01 + P3-04: the announced name states the count <i>and</i> the rule behind it, so the
     /// difference between the parent total and the sum of the folder rows is explained rather
     /// than left for the reader to infer. Nested rows also name their parent, because the
@@ -1191,6 +1241,7 @@ internal static class LibraryDayHeading
         return $"{date.ToString("ddd", culture)}, {date.ToString(monthDay, culture)}".ToUpper(culture);
     }
 }
+
 public partial class MeetingsPageViewModel
 {
     /// <summary>macOS currentFolderName breadcrumb: "Grandparent / Parent / Folder".</summary>

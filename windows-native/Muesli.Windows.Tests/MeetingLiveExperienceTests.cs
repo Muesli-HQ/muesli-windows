@@ -156,7 +156,7 @@ public sealed class MeetingLiveExperienceTests
     [Fact]
     public void AFinishedMeetingOffersItsNotes()
     {
-        var request = MeetingCompletionNotice.From(Finished("## Decisions\n\nShip it."))!.ToRequest();
+        var request = MeetingNotificationRequestFactory.Completed(Finished("## Decisions\n\nShip it."));
         Assert.Equal("Transcription complete", request.Title);
         Assert.Equal("Weekly planning", request.Subtitle);
         Assert.Equal("View Notes", request.ActionLabel);
@@ -170,20 +170,12 @@ public sealed class MeetingLiveExperienceTests
     public void AFailedSummaryNamesTheReasonAndNeverTheTranscript()
     {
         var notes = MeetingSummaryService.SummaryFailureNotes("Private words.", "Weekly planning", "OpenAI", "timeout");
-        var request = MeetingCompletionNotice.From(Finished(notes))!.ToRequest();
+        var request = MeetingNotificationRequestFactory.Completed(Finished(notes));
         Assert.Equal("Summary failed", request.Title);
         Assert.Equal("OpenAI summary failed (timeout).", request.Subtitle);
         Assert.Equal(MeetingNotificationTone.Error, request.Tone);
         Assert.True(request.OpensFromBody);
         Assert.DoesNotContain("Private words", request.AccessibleAnnouncement, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void NothingIsAnnouncedForNotesOnlyOrEmptyMeetings()
-    {
-        Assert.Null(MeetingCompletionNotice.From(null));
-        Assert.Null(MeetingCompletionNotice.From(Finished("") with { SessionState = MeetingSessionState.NoteOnly }));
-        Assert.Null(MeetingCompletionNotice.From(Finished("") with { Transcript = " " }));
     }
 
     [Fact]

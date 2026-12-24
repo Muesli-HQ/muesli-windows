@@ -11,13 +11,13 @@ namespace Muesli.Windows.Services;
 public static class MeetingRecordingCompression
 {
     /// <summary>
-    /// Encodes a saved WAV track to M4A beside it and deletes the WAV. Returns the path the meeting
-    /// should point at: the M4A, or the untouched WAV when encoding is impossible.
+    /// Encodes a saved WAV track to M4A beside it, leaving the WAV for the caller to remove once the
+    /// meeting points at the M4A. Null when there is nothing to encode or encoding is impossible.
     /// </summary>
-    public static string? ToM4a(string? wavPath, Action<string, Exception>? logError = null)
+    public static string? EncodeM4a(string? wavPath, Action<string, Exception>? logError = null)
     {
         if (wavPath is null || !wavPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) || !File.Exists(wavPath))
-            return wavPath;
+            return null;
         var target = Path.ChangeExtension(wavPath, ".m4a");
         // Media Foundation picks the container from the extension, so the temporary file keeps it.
         var temporary = Path.ChangeExtension(wavPath, $".{Guid.NewGuid():N}.m4a");
@@ -37,14 +37,19 @@ public static class MeetingRecordingCompression
         {
             try { File.Delete(temporary); } catch (IOException) { }
             logError?.Invoke($"Meeting audio was kept as WAV: {Path.GetFileName(wavPath)} could not be encoded.", exception);
-            return wavPath;
+            return null;
         }
 
-        try { File.Delete(wavPath); }
+        return target;
+    }
+
+    public static void Delete(string? path, Action<string, Exception>? logError = null)
+    {
+        if (path is null) return;
+        try { File.Delete(path); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            logError?.Invoke($"{Path.GetFileName(wavPath)} was encoded but could not be removed.", exception);
+            logError?.Invoke($"{Path.GetFileName(path)} is no longer used but could not be removed.", exception);
         }
-        return target;
     }
 }

@@ -44,6 +44,19 @@ Spanish and French:
   `InitializeAsync`, called at launch and at every key press, therefore transcribes one second of
   silence when the model has not run in the last second (five minutes on the CPU).
 
+## Recommended model
+
+- Nano is the recommended model in first-run setup and on the Models page: Pro where the PC has a
+  supported NVIDIA GPU and the CUDA pack, Lite everywhere else.
+- When the Windows display language is not one of Nano's 14, Parakeet v3 stays recommended.
+- First-run setup selects the recommended model only for someone who has not chosen one yet. It never
+  changes the model of a finished setup.
+- `DefaultModelId` stays `parakeet-v3`. It is the fallback for settings files that name no model or
+  an unknown one, so changing it would silently switch people who already have Parakeet.
+- Setup uses one model for dictation and meetings, so there is one download. Nano gives no word
+  times, so in a meeting where speakers alternate quickly a sentence can land under the wrong
+  speaker. Parakeet v3 has word times and stays selectable for meetings.
+
 ## Tried and rejected
 
 - Keeping the decoder's own cache on the GPU: about 5 % faster, and the process crashed on exit.

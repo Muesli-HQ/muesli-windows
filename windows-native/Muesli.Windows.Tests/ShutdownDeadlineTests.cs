@@ -34,6 +34,14 @@ public sealed class ShutdownDeadlineTests
     }
 
     [Fact]
+    public void ABlockedThreadCannotHoldTheExit()
+    {
+        using var exited = new ManualResetEventSlim();
+        ShutdownDeadline.ExitWithin(TimeSpan.FromMilliseconds(50), exited.Set);
+        Assert.True(exited.Wait(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public async Task AFailedStepIsReportedToTheCaller()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

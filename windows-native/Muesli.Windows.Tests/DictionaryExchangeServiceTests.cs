@@ -56,6 +56,22 @@ public sealed class DictionaryExchangeServiceTests
     }
 
     [Theory]
+    [InlineData("""[{"word":"museli","replacement":"Muesli","matching_threshold":0.9}]""")]
+    [InlineData("""{"custom_words":[{"word":"museli","replacement":"Muesli","matching_threshold":0.9}]}""")]
+    public void ReadsTheMacAndCommandLineFormats(string json)
+    {
+        using var directory = new TestDirectory();
+        var path = Path.Combine(directory.Path, "dictionary.json");
+        File.WriteAllText(path, json);
+
+        var entry = Assert.Single(DictionaryExchangeService.Read(path));
+
+        Assert.Equal(("museli", "Muesli", .9), (entry.Phrase, entry.Replacement, entry.MatchingThreshold));
+        Assert.NotEmpty(entry.Id);
+        Assert.Equal(json, File.ReadAllText(path));
+    }
+
+    [Theory]
     [InlineData("""{"version":99,"entries":[]}""", "version 99")]
     [InlineData("""{"unrelated":true}""", "not a valid Muesli dictionary")]
     [InlineData("not json", "not a valid Muesli dictionary")]
@@ -153,27 +169,6 @@ public sealed class DictionaryExchangeServiceTests
     [InlineData("Kubernetes", false)]
     public void RecognisesTextThatLooksLikeAnExpansion(string text, bool expected) =>
         Assert.Equal(expected, DictionaryExchangeService.IsShortcutReviewCandidate(text));
-
-    [Fact]
-    public void TheSavedDictionaryKeepsNewFieldsAndReadsOldOnes()
-    {
-        using var directory = new TestDirectory();
-        var path = Path.Combine(directory.Path, "windows-dictionary.json");
-        File.WriteAllText(path, """
-            {"schemaVersion":1,"data":[
-              {"id":"old","phrase":"museli","replacement":"Muesli","matchingThreshold":0.9},
-              {"id":"odd","phrase":"Kvex","replacement":"","matchingThreshold":0.85,"kind":"something else"}]}
-            """);
-        var store = new AppDataStore(directory.Path);
-
-        var old = store.LoadDictionary();
-        Assert.Equal(["museli", "Kvex"], old.Select(entry => entry.Phrase));
-        Assert.All(old, entry => Assert.True(entry is { IsShortcut: false, IsEnabled: true, Aliases.Count: 0 }));
-
-        DictionaryEntryRecord[] saved = [.. old, Shortcut("my email", "me@example.org", "my address")];
-        store.SaveDictionary(saved);
-        Assert.Equal(saved, new AppDataStore(directory.Path).LoadDictionary());
-    }
 
     private static IReadOnlyList<DictionaryEntryRecord> Decode(string json) =>
         DictionaryExchangeService.Decode(Encoding.UTF8.GetBytes(json));

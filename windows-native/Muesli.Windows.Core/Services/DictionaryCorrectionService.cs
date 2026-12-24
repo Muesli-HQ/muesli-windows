@@ -1,9 +1,9 @@
+using System.Text.RegularExpressions;
+
 namespace Muesli.Windows.Services;
 
-public static class DictionaryCorrectionService
+public static partial class DictionaryCorrectionService
 {
-    public const double DefaultThreshold = DictionaryEntryRecord.DefaultMatchingThreshold;
-
     /// <summary>Loosest stored matching threshold the matcher will honour.</summary>
     public const double MinimumThreshold = 0.70;
 
@@ -12,6 +12,26 @@ public static class DictionaryCorrectionService
 
     public static string Apply(string text, IEnumerable<DictionaryEntryRecord> entries) =>
         CustomWordMatcher.Apply(text ?? "", entries);
+
+    private static IReadOnlyList<string> TokenizePhrase(string phrase) =>
+        WordToken().Matches(phrase.Trim()).Select(match => match.Value).ToList();
+
+    internal static string PhraseKey(string phrase) => string.Join(" ", TokenizePhrase(phrase)).ToUpperInvariant();
+
+    internal static bool CanRememberSelection(string text, int start, int length)
+    {
+        var matches = WordToken().Matches(text).Cast<Match>()
+            .Where(match => match.Index >= start && match.Index + match.Length <= start + length).ToList();
+        if (matches.Count is 0 or > 12 || matches[0].Index != start ||
+            matches[^1].Index + matches[^1].Length != start + length) return false;
+        // No discarded punctuation, and only the spacing the matcher itself accepts between words:
+        // a phrase joined by a non-breaking space would be saved as a rule that never matches.
+        for (var i = 1; i < matches.Count; i++)
+            foreach (var character in text.AsSpan(matches[i - 1].Index + matches[i - 1].Length,
+                         matches[i].Index - matches[i - 1].Index - matches[i - 1].Length))
+                if (character != ' ') return false;
+        return true;
+    }
 
     internal static double JaroWinkler(string left, string right)
     {
@@ -79,4 +99,7 @@ public static class DictionaryCorrectionService
         }
         return jaro + prefix * 0.1 * (1 - jaro);
     }
+
+    [GeneratedRegex(@"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['\u2019-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*", RegexOptions.CultureInvariant)]
+    private static partial Regex WordToken();
 }

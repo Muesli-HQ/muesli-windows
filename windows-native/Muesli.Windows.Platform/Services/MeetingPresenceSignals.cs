@@ -26,7 +26,7 @@ public sealed class MeetingPresenceSignals : IDisposable
     private static readonly TimeSpan ReadingLifetime = TimeSpan.FromSeconds(1);
 
     private readonly int _ownProcessId = Environment.ProcessId;
-    private readonly Dictionary<DataFlow, (long ReadAt, List<int>? ProcessIds)> _readings = [];
+    private readonly Dictionary<DataFlow, (long ReadAt, List<int> ProcessIds, bool Complete)> _readings = [];
     private (long ReadAt, MeetingAppProcesses Processes)? _processes;
     private MMDeviceEnumerator? _enumerator;
     private bool _disposed;
@@ -34,36 +34,34 @@ public sealed class MeetingPresenceSignals : IDisposable
     /// <summary>True when a process other than Muesli is actively capturing audio input.</summary>
     public bool IsMicrophoneInUseByAnotherProcess() => ActiveInputProcessIds().Count > 0;
 
-    public MeetingCallActivity CallActivityOf(string appName)
+    /// <summary>
+    /// Whether any process of this app is recording or playing. Null when Windows could not say, which
+    /// must not be mistaken for silence.
+    /// </summary>
+    public (bool Microphone, bool Speakers)? ReadAppAudio(string processName)
     {
-        if (ReadActiveAudioProcessIds(DataFlow.Capture) is not { } capturing ||
-            ReadActiveAudioProcessIds(DataFlow.Render) is not { } playing ||
-            Processes() is not { IsEmpty: false } processes)
-        {
-            return MeetingCallActivity.Unknown;
-        }
-        return ClassifyCall(capturing, playing, processId => processes.BelongsTo(processId, appName));
-    }
+        var inputs = ReadActiveAudioProcessIds(DataFlow.Capture);
+        var outputs = ReadActiveAudioProcessIds(DataFlow.Render);
+        var processes = Processes();
+        if (!inputs.Complete || !outputs.Complete || processes.IsEmpty) return null;
+        return (inputs.ProcessIds.Any(IsApp), outputs.ProcessIds.Any(IsApp));
 
-    public static MeetingCallActivity ClassifyCall(
-        IEnumerable<int> capturingProcessIds, IEnumerable<int> playingProcessIds, Func<int, bool> belongsToApp) =>
-        capturingProcessIds.Any(belongsToApp) ? MeetingCallActivity.Active
-        : playingProcessIds.Any(belongsToApp) ? MeetingCallActivity.Listening
-        : MeetingCallActivity.Idle;
+        bool IsApp(int processId) => processes.BelongsTo(processId, processName);
+    }
 
     private List<int> ActiveInputProcessIds() => ActiveAudioProcessIds(DataFlow.Capture);
 
-    private List<int> ActiveAudioProcessIds(DataFlow flow) => ReadActiveAudioProcessIds(flow) ?? [];
+    private List<int> ActiveAudioProcessIds(DataFlow flow) => ReadActiveAudioProcessIds(flow).ProcessIds;
 
-    private List<int>? ReadActiveAudioProcessIds(DataFlow flow)
+    private (List<int> ProcessIds, bool Complete) ReadActiveAudioProcessIds(DataFlow flow)
     {
-        if (_readings.TryGetValue(flow, out var reading) && Stopwatch.GetElapsedTime(reading.ReadAt) < ReadingLifetime)
+        if (!_readings.TryGetValue(flow, out var reading) || Stopwatch.GetElapsedTime(reading.ReadAt) >= ReadingLifetime)
         {
-            return reading.ProcessIds;
+            var processIds = EnumerateActiveAudioProcessIds(flow, out var complete);
+            reading = (Stopwatch.GetTimestamp(), processIds, complete);
+            _readings[flow] = reading;
         }
-        var processIds = EnumerateActiveAudioProcessIds(flow);
-        _readings[flow] = (Stopwatch.GetTimestamp(), processIds);
-        return processIds;
+        return (reading.ProcessIds, reading.Complete);
     }
 
     private MeetingAppProcesses Processes()
@@ -77,10 +75,11 @@ public sealed class MeetingPresenceSignals : IDisposable
         return processes;
     }
 
-    private List<int>? EnumerateActiveAudioProcessIds(DataFlow flow)
+    private List<int> EnumerateActiveAudioProcessIds(DataFlow flow, out bool complete)
     {
+        complete = false;
         var active = new List<int>();
-        if (_disposed) return null;
+        if (_disposed) return active;
         try
         {
             _enumerator ??= new MMDeviceEnumerator();
@@ -100,12 +99,12 @@ public sealed class MeetingPresenceSignals : IDisposable
                     }
                 }
             }
+            complete = true;
         }
         catch
         {
             // Endpoint enumeration fails on locked-down or driver-restricted machines; the signal is
             // advisory, so an unreadable state is reported as "not observed" rather than assumed.
-            return null;
         }
         return active;
     }

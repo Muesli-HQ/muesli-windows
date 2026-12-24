@@ -23,9 +23,7 @@ plain window from outside.
 
 **Kept recordings are files named after their dictation**, in `Dictation Recordings` in the profile.
 The database does not change, so older builds still read it. The setting is off by default. A recording
-is removed with its dictation. At start, recordings whose dictation is gone are removed, but only with
-SQLite history: a damaged JSON history loads as an empty list, which would look like every dictation
-had been deleted.
+is removed with its dictation. At start, recordings whose dictation is gone are removed.
 
 **A long recording that gives no text becomes a failed dictation** when keeping is on, so it can be
 retried. Without it, a quiet "Didn't catch that" is enough.

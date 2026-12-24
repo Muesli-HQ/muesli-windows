@@ -57,6 +57,22 @@ internal static class PersistenceEnums
             _ => throw new PersistenceException($"Unknown follow-up status '{value}'.")
         };
 
+    public static string ToStorage(DictionaryEntryKind kind) =>
+        kind switch
+        {
+            DictionaryEntryKind.Vocabulary => "vocabulary",
+            DictionaryEntryKind.Shortcut => "shortcut",
+            _ => throw new PersistenceException($"Unknown dictionary entry kind '{kind}'.")
+        };
+
+    public static DictionaryEntryKind DictionaryKind(string value) =>
+        value switch
+        {
+            "vocabulary" => DictionaryEntryKind.Vocabulary,
+            "shortcut" => DictionaryEntryKind.Shortcut,
+            _ => throw new PersistenceException($"Unknown dictionary entry kind '{value}'.")
+        };
+
     public static string ToStorage(MeetingSessionState state) => state.ToString();
 
     /// <summary>

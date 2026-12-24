@@ -5,8 +5,9 @@ public static class SidebarOrder
     public const string Timeline = "timeline";
     public const string Dictations = "dictations";
     public const string Meetings = "meetings";
-    public const string Chat = "askmeetings";
+    public const string Chat = "chat";
     public const string Vocabulary = "dictionary";
+    private const string ChatBeforeRename = "askmeetings";
 
     public static IReadOnlyList<string> Defaults { get; } = [Timeline, Dictations, Meetings, Chat, Vocabulary];
 
@@ -14,6 +15,7 @@ public static class SidebarOrder
     {
         var known = (saved ?? "")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(id => id == ChatBeforeRename ? Chat : id)
             .Where(id => Defaults.Contains(id, StringComparer.Ordinal));
         return known.Concat(Defaults).Distinct(StringComparer.Ordinal).ToArray();
     }

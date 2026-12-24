@@ -13,6 +13,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <msctf.h>
+#include <inputscope.h>
 #include <olectl.h>
 #include <sddl.h>
 #include <appmodel.h>
@@ -34,6 +35,8 @@ static const CLSID CLSID_Cotypist = {0x847ea321, 0x420d, 0x4289, {0x8c, 0xa1, 0x
 static const GUID GUID_CotypistProfile = {0x39722c55, 0xf0b2, 0x47fb, {0x81, 0xf5, 0xd6, 0xbc, 0xbc, 0xab, 0x2b, 0x1a}};
 // {A14DE6D8-2BF2-40CD-B292-CF686CB270D5}
 static const GUID GUID_GhostAttribute = {0xa14de6d8, 0x2bf2, 0x40cd, {0xb2, 0x92, 0xcf, 0x68, 0x6c, 0xb2, 0x70, 0xd5}};
+
+static const GUID kInputScopeProperty = {0x1713dd5a, 0x68e7, 0x4a5b, {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
 
 static const wchar_t kDescription[] = L"Muesli Cotypist";
 static const wchar_t kPackageName[] = L"Muesli.Windows";
@@ -628,6 +631,38 @@ private:
         if (_window) SetWindowLongPtrW(_window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     }
 
+    static bool IsPrivateScope(InputScope scope) {
+        switch (scope) {
+            case IS_PASSWORD: case IS_PRIVATE: case IS_NUMERIC_PASSWORD:
+            case IS_NUMERIC_PIN: case IS_ALPHANUMERIC_PIN: case IS_ALPHANUMERIC_PIN_SET:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static bool IsPrivateField(ITfContext *context, TfEditCookie ec, ITfRange *range) {
+        ITfReadOnlyProperty *property = nullptr;
+        if (FAILED(context->GetAppProperty(kInputScopeProperty, &property)) || !property) return false;
+        bool isPrivate = false;
+        VARIANT value;
+        VariantInit(&value);
+        ITfInputScope *inputScope = nullptr;
+        if (SUCCEEDED(property->GetValue(ec, range, &value)) && value.vt == VT_UNKNOWN && value.punkVal &&
+            SUCCEEDED(value.punkVal->QueryInterface(__uuidof(ITfInputScope), (void **)&inputScope))) {
+            InputScope *scopes = nullptr;
+            UINT count = 0;
+            if (SUCCEEDED(inputScope->GetInputScopes(&scopes, &count)) && scopes) {
+                for (UINT index = 0; index < count; index++) isPrivate = isPrivate || IsPrivateScope(scopes[index]);
+                CoTaskMemFree(scopes);
+            }
+            inputScope->Release();
+        }
+        VariantClear(&value);
+        property->Release();
+        return isPrivate;
+    }
+
     void RequestSuggestion() {
         ITfContext *context = FocusedContext();
         if (!context) return;
@@ -640,6 +675,11 @@ private:
             BOOL empty = FALSE;
             selection.range->IsEmpty(ec, &empty);
             if (!empty) { selection.range->Release(); return; }  // a selection: typing would replace it
+            if (IsPrivateField(context, ec, selection.range)) {
+                selection.range->Release();
+                _typed.clear();
+                return;
+            }
             std::wstring field;
             LONG moved = 0;
             ITfRange *before = nullptr;
@@ -868,7 +908,7 @@ private:
 class ClassFactory final : public IClassFactory {
 public:
     STDMETHODIMP QueryInterface(REFIID riid, void **out) override {
-        if (riid == IID_IUnknown || riid == IID_IClassFactory) { *out = this; return S_OK; }
+        if (riid == IID_IUnknown || riid == IID_IClassFactory) { *out = this; AddRef(); return S_OK; }
         *out = nullptr;
         return E_NOINTERFACE;
     }

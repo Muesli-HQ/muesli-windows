@@ -81,14 +81,13 @@ public sealed partial class MeetingTranscriptView : UserControl
         set => SetValue(AllowsRenameProperty, value);
     }
 
-    public void Highlight(int? index)
+    public void Reveal(int index)
     {
         for (var turn = 0; turn < _turns.Count; turn++) _turns[turn].IsHighlighted = turn == index;
-        if (index is not { } target || target < 0 || target >= _turns.Count) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (target >= _turns.Count || !IsLoaded) return;
-            var element = Turns.GetOrCreateElement(target);
+            if (index < 0 || index >= _turns.Count || !IsLoaded) return;
+            var element = Turns.GetOrCreateElement(index);
             element.UpdateLayout();
             element.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.5, AnimationDesired = false });
         });

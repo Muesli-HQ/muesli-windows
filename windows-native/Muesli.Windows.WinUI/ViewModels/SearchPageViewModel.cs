@@ -27,7 +27,7 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
     private static readonly TimeSpan TypingPause = TimeSpan.FromMilliseconds(200);
     private static readonly LibrarySearchKind[] RowsThePageDraws = [LibrarySearchKind.Dictation, LibrarySearchKind.Command, LibrarySearchKind.Meeting];
 
-    private readonly LibrarySearch _search = new(library.History);
+    private readonly LibrarySearch _search = new((SqliteLibraryHistoryAdapter)library.History);
     private CancellationTokenSource? _running;
     private LibrarySearchResult _found = LibrarySearchResult.Empty;
     private bool _drawsEveryKind;
@@ -44,8 +44,8 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
     [ObservableProperty] public partial bool IsStatusError { get; private set; }
     [ObservableProperty] public partial bool IsSearching { get; private set; }
     [ObservableProperty] public partial int PeriodIndex { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<DictationTargetApp> Apps { get; private set; } = [];
-    [ObservableProperty] public partial DictationTargetApp? SelectedApp { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<DictationApp> Apps { get; private set; } = [];
+    [ObservableProperty] public partial DictationApp? SelectedApp { get; set; }
     [ObservableProperty] public partial IReadOnlyList<MeetingPerson> People { get; private set; } = [];
     [ObservableProperty] public partial MeetingPerson? SelectedPerson { get; private set; }
     [ObservableProperty] public partial SearchResultItem? SelectedResult { get; set; }
@@ -197,7 +197,7 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
 
     partial void OnPeriodIndexChanged(int value) => Refresh();
 
-    partial void OnSelectedAppChanged(DictationTargetApp? value) => Refresh();
+    partial void OnSelectedAppChanged(DictationApp? value) => Refresh();
 
     public void Search(string? query)
     {
@@ -232,24 +232,17 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
             Text = text,
             Kinds = kinds.ToHashSet(),
             Since = LibrarySearchRequest.StartOf((LibrarySearchPeriod)Math.Clamp(PeriodIndex, 0, Periods.Count - 1), DateTimeOffset.Now),
-            AppId = SelectedApp?.AppId,
+            AppId = SelectedApp?.Id,
             MeetingIds = SelectedPerson?.MeetingIds.ToHashSet(StringComparer.Ordinal)
         };
         try
         {
             if (wait > TimeSpan.Zero) await Task.Delay(wait, running.Token);
-            var (found, people, apps, warning) = await Task.Run(() =>
-            {
-                var targets = DictationTargetApps.LoadAll(library.Profile.RootDirectory);
-                var matches = _search.Search(
-                    request with { DictationApps = targets.ToDictionary(item => item.Key, item => new LibrarySearchApp(item.Value.Name, item.Value.AppId)) },
-                    running.Token);
-                return (
-                    matches,
-                    _search.People(library.Profile.RootDirectory, text),
-                    DictationTargetApps.Distinct(targets.Values.Reverse()),
-                    library.History.LastWarning?.Trim() ?? "");
-            }, running.Token);
+            var (found, people, apps, warning) = await Task.Run(() => (
+                _search.Search(request, running.Token),
+                _search.People(library.Profile.RootDirectory, text),
+                HistoryApps.Distinct(library.ReadSnapshot().Dictations.Select(item => HistoryApps.Of(item.AppId, item.AppName))),
+                library.History.LastWarning?.Trim() ?? ""), running.Token);
             if (running.IsCancellationRequested) return;
             if (!apps.SequenceEqual(Apps)) Apps = apps;
             Show(found, people, warning);
@@ -325,7 +318,7 @@ public partial class SearchPageViewModel(WinUiLibraryContext library, IClipboard
 
     partial void OnSelectedPersonChanged(MeetingPerson? value) => NotifyDerived();
 
-    partial void OnAppsChanged(IReadOnlyList<DictationTargetApp> value) => OnPropertyChanged(nameof(HasApps));
+    partial void OnAppsChanged(IReadOnlyList<DictationApp> value) => OnPropertyChanged(nameof(HasApps));
 
     [RelayCommand]
     private async Task CopyDictationAsync(SearchResultItem? item, CancellationToken cancellationToken)

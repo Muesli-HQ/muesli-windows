@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Muesli.Windows.Services.Chat;
 
 namespace Muesli.Windows.Services;
 
@@ -19,6 +20,20 @@ public static class MeetingSummaryService
     /// sets it to the Computer Use sign-in; null means nobody is signed in.
     /// </summary>
     public static Func<CancellationToken, Task<(string Token, string AccountId)>>? ChatGptCredentials { get; set; }
+
+    internal static async Task<(string Token, string AccountId)> MeetingChatGptAccountAsync(CancellationToken cancellationToken)
+    {
+        var auth = ChatGptAuthManager.Shared ?? throw new SummaryProviderException("not-signed-in");
+        var credential = await auth.GetValidCredentialAsync(cancellationToken);
+        return (credential.AccessToken, credential.AccountId);
+    }
+
+    // A local model may need to load several GB into GPU memory before it can process
+    // a long transcript. Keep a finite limit, but do not apply the cloud request limit.
+    private static readonly HttpClient LocalModelHttp = new()
+    {
+        Timeout = TimeSpan.FromMinutes(20)
+    };
 
     private static readonly string[] BuiltIns =
     [
@@ -353,8 +368,8 @@ public static class MeetingSummaryService
             systemPrompt, userPrompt, settings.ClaudeCodeModel, settings.ClaudeCodeExecutablePath, ClaudeCodeRunTimeout(settings), cancellationToken),
         "openai" => SummarizeWithOpenAIAsync(systemPrompt, userPrompt, settings, httpClient ?? Http, cancellationToken, outputLimit),
         "openrouter" => SummarizeWithOpenRouterAsync(systemPrompt, userPrompt, settings, httpClient ?? Http, cancellationToken, outputLimit),
-        "ollama" => SummarizeWithOllamaAsync(systemPrompt, userPrompt, settings, httpClient ?? Http, cancellationToken, outputLimit),
-        "lmstudio" => SummarizeWithLmStudioAsync(systemPrompt, userPrompt, settings, httpClient ?? Http, cancellationToken, outputLimit),
+        "ollama" => SummarizeWithOllamaAsync(systemPrompt, userPrompt, settings, httpClient ?? LocalModelHttp, cancellationToken, outputLimit),
+        "lmstudio" => SummarizeWithLmStudioAsync(systemPrompt, userPrompt, settings, httpClient ?? LocalModelHttp, cancellationToken, outputLimit),
         "custom" => SummarizeWithCustomLlmAsync(systemPrompt, userPrompt, settings, httpClient ?? Http, cancellationToken, outputLimit),
         _ => throw new SummaryProviderException("unsupported-provider")
     };
@@ -469,7 +484,7 @@ public static class MeetingSummaryService
         var version = typeof(MeetingSummaryService).Assembly.GetName().Version?.ToString(3) ?? "0";
         return await ChatGptResponsesClient.RespondAsync(
             httpClient ?? ChatGptHttp, credential, ChatGptResponsesClient.NormalizeModel(settings.ChatGptModel),
-            systemPrompt, userPrompt, version, cancellationToken);
+            systemPrompt, userPrompt, version, cancellationToken, settings.MeetingSummaryReasoningEffort);
     }
 
     /// <summary>
@@ -484,13 +499,13 @@ public static class MeetingSummaryService
         string? model = null,
         string? preferredEffort = null,
         Func<string, Task>? onReasoningSummary = null,
-        Func<CancellationToken, Task<(string Token, string AccountId)>>? signInSource = null)
+        Func<CancellationToken, Task<(string Token, string AccountId)>>? account = null)
     {
         httpClient ??= Http;
         model ??= Muesli.Windows.ComputerUse.ResponsesPlanner.DefaultModel;
         // Quill passes no summary preference and keeps the low effort it always used.
         var effort = preferredEffort is null ? "low" : ReasoningEffortPolicy.Resolved(model, preferredEffort);
-        if ((signInSource ?? ChatGptCredentials) is not { } credentials) throw new SummaryProviderException("not-signed-in");
+        if ((account ?? ChatGptCredentials) is not { } credentials) throw new SummaryProviderException("not-signed-in");
         (string Token, string AccountId) signIn;
         try { signIn = await credentials(cancellationToken); }
         catch (Exception exception) when (exception is not OperationCanceledException) { throw new SummaryProviderException("not-signed-in"); }
@@ -520,21 +535,6 @@ public static class MeetingSummaryService
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         var text = await ReadResponsesStreamTextAsync(stream, cancellationToken, onReasoningSummary);
         return string.IsNullOrWhiteSpace(text) ? throw new SummaryProviderException("empty-response") : text.Trim();
-    }
-
-    public static bool IsChatGptSignedIn(bool computerUseSignedIn) =>
-        ChatGptAuthManager.Shared?.IsSignedIn == true || computerUseSignedIn;
-
-    internal static async Task<(string Token, string AccountId)> NotesSignInAsync(CancellationToken cancellationToken)
-    {
-        if (ChatGptAuthManager.Shared is { IsSignedIn: true } notes)
-        {
-            var credential = await notes.GetValidCredentialAsync(cancellationToken);
-            return (credential.AccessToken, credential.AccountId);
-        }
-        return ChatGptCredentials is { } computerUse
-            ? await computerUse(cancellationToken)
-            : throw new SummaryProviderException("not-signed-in");
     }
 
     /// <summary>Concatenates a Responses event stream's output text.</summary>
@@ -771,7 +771,7 @@ public static class MeetingSummaryService
         return false;
     }
 
-    private static bool TryResolveCustomLlmUri(string? endpoint, out Uri uri)
+    internal static bool TryResolveCustomLlmUri(string? endpoint, out Uri uri)
     {
         uri = null!;
         var candidate = endpoint?.Trim() ?? "";
@@ -845,7 +845,7 @@ public static class MeetingSummaryService
         return new StringContent(JsonSerializer.Serialize(value, RequestJson), Encoding.UTF8, "application/json");
     }
 
-    private static string SummaryInstructions(string template)
+    internal static string SummaryInstructions(string template)
     {
         if (!string.IsNullOrWhiteSpace(template) && template.Contains('\n'))
         {

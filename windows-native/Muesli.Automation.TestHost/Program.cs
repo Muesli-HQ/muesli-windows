@@ -5,6 +5,8 @@ using System.Text.Json;
 Console.InputEncoding = new UTF8Encoding(false);
 Console.OutputEncoding = new UTF8Encoding(false);
 
+if (args is ["--mcp", var mcpMode, ..]) return await McpFixture.RunAsync(mcpMode, args[2..]);
+
 if (args.Length == 2 && args[0] == "--descendant")
 {
     await File.WriteAllTextAsync(args[1], Environment.ProcessId.ToString());

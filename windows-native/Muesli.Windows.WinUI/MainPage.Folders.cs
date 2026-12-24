@@ -22,6 +22,7 @@ public sealed partial class MainPage
     private const string ChevronRight = "\uE970";
     private const string AllMeetingsGlyph = "\uE81E";
     private const string FolderGlyph = "\uE8B7";
+    private const char NestingSpace = '\u2003';
 
     private readonly List<FolderRowView> _folderRows = [];
     private FolderRename? _rename;
@@ -35,6 +36,7 @@ public sealed partial class MainPage
         if (selectedTag is not null) Select(selectedTag);
         DrawMeetingFolders();
         RefreshNavigationVisuals();
+        UpdateDockedChat();
     }
 
     private static string FolderTag(string folderId) => $"meetings:{folderId}";
@@ -72,7 +74,7 @@ public sealed partial class MainPage
     private FolderRowView CreateAllMeetingsRow()
     {
         var button = CreateFolderButton(
-            "meetings", MeetingFolderNames.WholeLibrary, AllMeetingsGlyph, ViewModel.MeetingCount, ViewModel.AllMeetingsAccessibleName);
+            "meetings", Services.MeetingFolderActions.AllMeetingsName, AllMeetingsGlyph, ViewModel.MeetingCount, ViewModel.AllMeetingsAccessibleName);
         AutomationProperties.SetAutomationId(button, "MeetingFolder_All");
         return new FolderRowView(null, WrapRow(button, 0, null), button);
     }
@@ -238,65 +240,118 @@ public sealed partial class MainPage
     private MenuFlyout CreateFolderMenu(string folderId)
     {
         var menu = new MenuFlyout();
-        menu.Opening += (_, _) => FillFolderMenu(menu, folderId);
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            foreach (var item in FolderMenuItems(folderId)) menu.Items.Add(item);
+        };
         return menu;
     }
 
-    private void FillFolderMenu(MenuFlyout menu, string folderId)
+    private IEnumerable<MenuFlyoutItemBase> FolderMenuItems(string folderId)
     {
-        menu.Items.Clear();
-        if (ViewModel.Tree.Find(folderId) is not { } folder) return;
+        if (ViewModel.Tree.Find(folderId) is not { } folder) yield break;
+        var hasRowKeys = _compactRail != true;
 
-        menu.Items.Add(MenuItem("New Subfolder", () => CreateFolder(folderId)));
-        menu.Items.Add(MenuItem("Rename", () => BeginRename(folderId), "F2"));
+        yield return MenuItem("New Subfolder", () => CreateFolder(folderId), automationId: "MeetingFolderNewSubfolder");
+        yield return MenuItem("Rename", () => BeginRename(folderId), hasRowKeys ? "F2" : null, automationId: "MeetingFolderRename");
         if (folder.ParentId is not null)
-            menu.Items.Add(MenuItem("Move to Top Level", () => MoveFolder(folderId, null)));
+            yield return MenuItem("Move to Top Level", () => MoveFolder(folderId, null), automationId: "MeetingFolderMoveToTop");
 
         var targets = ViewModel.Tree.MoveTargets(folderId);
         if (targets.Count > 0)
         {
             var into = new MenuFlyoutSubItem { Text = "Move Into" };
+            AutomationProperties.SetAutomationId(into, "MeetingFolderMoveInto");
             foreach (var target in targets)
                 into.Items.Add(MenuItem(ViewModel.Tree.Path(target.Id), () => MoveFolder(folderId, target.Id)));
-            menu.Items.Add(into);
+            yield return into;
         }
 
         var up = ViewModel.Tree.MoveAmongSiblings(folderId, -1);
         var down = ViewModel.Tree.MoveAmongSiblings(folderId, 1);
-        menu.Items.Add(MenuItem("Move Up", () => SaveFolderOrder(up, folderId), enabled: up is not null));
-        menu.Items.Add(MenuItem("Move Down", () => SaveFolderOrder(down, folderId), enabled: down is not null));
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var delete = MenuItem("Delete", () => RunFolderAction(() => ConfirmDeleteFolderAsync(folderId)), "Del");
+        yield return MenuItem("Move Up", () => SaveFolderOrder(up, folderId), enabled: up is not null);
+        yield return MenuItem("Move Down", () => SaveFolderOrder(down, folderId), enabled: down is not null);
+        yield return new MenuFlyoutSeparator();
+        var delete = MenuItem(
+            "Delete",
+            () => RunFolderAction(() => ConfirmDeleteFolderAsync(folderId)),
+            hasRowKeys ? "Del" : null,
+            automationId: "MeetingFolderDelete");
         delete.Foreground = Brush("MuesliDestructiveTextBrush");
-        menu.Items.Add(delete);
+        yield return delete;
     }
 
-    private static MenuFlyoutItem MenuItem(string text, Action action, string? shortcut = null, bool enabled = true)
+    private void CompactFoldersFlyout_Opening(object? sender, object e)
+    {
+        var items = CompactFoldersFlyout.Items;
+        items.Clear();
+        items.Add(MenuItem(Services.MeetingFolderActions.AllMeetingsName, () => NavigateTo("meetings"), automationId: "CompactFolder_All"));
+        foreach (var folder in ViewModel.EveryFolder())
+        {
+            var entry = new MenuFlyoutSubItem
+            {
+                Text = new string(NestingSpace, Math.Min(folder.Row.Depth, DeepestDrawnFolderLevel)) + folder.Name
+            };
+            AutomationProperties.SetName(entry, folder.AccessibleName);
+            AutomationProperties.SetAutomationId(entry, $"CompactFolder_{folder.Id}");
+            entry.Items.Add(MenuItem("Open", () => NavigateTo(FolderTag(folder.Id)), automationId: "CompactFolderOpen"));
+            foreach (var item in FolderMenuItems(folder.Id)) entry.Items.Add(item);
+            items.Add(entry);
+        }
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(MenuItem("New Folder", () => CreateFolder(null), automationId: "CompactFolderNew"));
+    }
+
+    private static MenuFlyoutItem MenuItem(
+        string text, Action action, string? shortcut = null, bool enabled = true, string? automationId = null)
     {
         var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
         if (shortcut is not null) item.KeyboardAcceleratorTextOverride = shortcut;
+        if (automationId is not null) AutomationProperties.SetAutomationId(item, automationId);
         item.Click += (_, _) => action();
         return item;
     }
 
     private void CreateMeetingFolder_Click(object sender, RoutedEventArgs e) => CreateFolder(null);
 
-    private void CreateFolder(string? parentId) => RunFolderAction(() =>
+    private void CreateFolder(string? parentId) => RunFolderAction(async () =>
     {
         var folderId = ViewModel.CreateFolder(parentId);
+        if (_compactRail == true)
+        {
+            NavigateTo(FolderTag(folderId));
+            await RenameInDialogAsync(folderId);
+            return;
+        }
         _meetingFoldersExpanded = true;
-        _rename = new FolderRename(folderId, ViewModel.Tree.Find(folderId)?.Name ?? MeetingFolderNames.NewFolder);
+        _rename = new FolderRename(folderId, ViewModel.Tree.Find(folderId)?.Name ?? "");
         ApplyMeetingFoldersVisibility();
+        DrawMeetingFolders();
         NavigateTo(FolderTag(folderId));
-        return Task.CompletedTask;
     });
 
     private void BeginRename(string folderId)
     {
         if (ViewModel.Tree.Find(folderId) is not { } folder) return;
+        if (_compactRail == true)
+        {
+            RunFolderAction(() => RenameInDialogAsync(folderId));
+            return;
+        }
         _rename = new FolderRename(folderId, folder.Name);
         DrawMeetingFolders();
         RefreshNavigationVisuals();
+    }
+
+    private async Task RenameInDialogAsync(string folderId)
+    {
+        if (ViewModel.Tree.Find(folderId) is not { } folder) return;
+        if (await Pages.FolderNamePrompt.AskAsync(XamlRoot, "Rename Folder", "Choose a name for this folder.", folder.Name, "Save",
+                name => ViewModel.RenameFolder(folderId, name)) is null) return;
+        DrawMeetingFolders();
+        RefreshNavigationVisuals();
+        NotifyFoldersChanged();
     }
 
     private StackPanel CreateRenameEditor(SidebarFolder folder, FolderRename rename)
@@ -305,11 +360,13 @@ public sealed partial class MainPage
         {
             Text = rename.Text,
             PlaceholderText = "Folder name",
+            MaxLength = Pages.FolderNamePrompt.LongestName,
+            IsSpellCheckEnabled = false,
             VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Application.Current.Resources["MuesliSearchTextBoxStyle"]
         };
         AutomationProperties.SetName(box, $"Folder name, {folder.Name}");
-        AutomationProperties.SetAutomationId(box, "MeetingFolderNameEditor");
+        AutomationProperties.SetAutomationId(box, "MeetingFolderRenameBox");
         var problem = new TextBlock
         {
             FontSize = 11,
@@ -319,6 +376,7 @@ public sealed partial class MainPage
             Visibility = Visibility.Collapsed
         };
         AutomationProperties.SetLiveSetting(problem, AutomationLiveSetting.Assertive);
+        AutomationProperties.SetAutomationId(problem, "MeetingFolderRenameError");
 
         box.TextChanged += (_, _) =>
         {
@@ -330,13 +388,7 @@ public sealed partial class MainPage
             if (args.Key == VirtualKey.Enter)
             {
                 args.Handled = true;
-                if (ViewModel.NameProblem(folder.Id, box.Text) is not { } message)
-                {
-                    FinishRename(rename, save: true, restoreFocus: true);
-                    return;
-                }
-                problem.Text = message;
-                problem.Visibility = Visibility.Visible;
+                FinishRename(rename, save: true, restoreFocus: true, problem);
             }
             else if (args.Key == VirtualKey.Escape)
             {
@@ -346,8 +398,9 @@ public sealed partial class MainPage
         };
         box.LostFocus += (_, _) =>
         {
-            if (_drawingFolders || box.ContextFlyout?.IsOpen == true || box.SelectionFlyout?.IsOpen == true) return;
-            FinishRename(rename, ViewModel.NameProblem(folder.Id, box.Text) is null, restoreFocus: false);
+            if (_drawingFolders || !ReferenceEquals(rename.Box, box)) return;
+            if (box.ContextFlyout?.IsOpen == true || box.SelectionFlyout?.IsOpen == true) return;
+            FinishRename(rename, save: true, restoreFocus: false);
         };
         rename.Box = box;
 
@@ -383,32 +436,35 @@ public sealed partial class MainPage
         rename.Selected = true;
     }
 
-    private void FinishRename(FolderRename rename, bool save, bool restoreFocus)
+    private void FinishRename(FolderRename rename, bool save, bool restoreFocus, TextBlock? problem = null)
     {
         if (!ReferenceEquals(rename, _rename)) return;
-        _rename = null;
-        RunFolderAction(() =>
+        var changed = save && ViewModel.Tree.Find(rename.FolderId)?.Name != rename.Text.Trim();
+        var refusal = changed ? ViewModel.RenameFolder(rename.FolderId, rename.Text) : null;
+        if (refusal is not null && problem is not null)
         {
-            var changed = save && ViewModel.Tree.Find(rename.FolderId) is { } folder && folder.Name != rename.Text.Trim();
-            if (changed) ViewModel.RenameFolder(rename.FolderId, rename.Text);
-            DrawMeetingFolders();
-            RefreshNavigationVisuals();
-            if (changed) ReloadMeetingsPage();
-            if (restoreFocus) FocusFolder(rename.FolderId);
-            return Task.CompletedTask;
-        });
+            problem.Text = refusal;
+            problem.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _rename = null;
+        if (!changed) ViewModel.Refresh();
+        DrawMeetingFolders();
+        RefreshNavigationVisuals();
+        if (changed && refusal is null) NotifyFoldersChanged();
+        if (restoreFocus) FocusFolder(rename.FolderId);
     }
 
     private void MoveFolder(string folderId, string? parentId) => RunFolderAction(async () =>
     {
-        if (ViewModel.MoveProblem(folderId, parentId) is { } problem)
+        if (ViewModel.MoveFolder(folderId, parentId) is { } refusal)
         {
-            await ShowFolderProblemAsync("Folder not moved", problem);
+            await ShowFolderProblemAsync("Folder not moved", refusal);
             return;
         }
-        ViewModel.MoveFolder(folderId, parentId);
         ShowFolderChange(folderId);
-        ReloadMeetingsPage();
+        NotifyFoldersChanged();
     });
 
     private void SaveFolderOrder(IReadOnlyList<string>? order, string folderId)
@@ -448,10 +504,12 @@ public sealed partial class MainPage
             await ShowFolderProblemAsync("Folder not deleted", $"“{folder.Name}” could not be deleted.");
             return;
         }
-        if (_selectedTag == FolderTag(folderId)) Select("meetings");
+        var wasSelected = _selectedTag == FolderTag(folderId);
+        if (wasSelected) Select("meetings");
         DrawMeetingFolders();
         RefreshNavigationVisuals();
-        ReloadMeetingsPage();
+        if (wasSelected && ContentFrame.Content is Pages.MeetingsPage) Navigate("meetings");
+        else NotifyFoldersChanged();
     }
 
     private async Task ShowFolderProblemAsync(string title, string message) => await new ContentDialog
@@ -476,9 +534,10 @@ public sealed partial class MainPage
         }
     }
 
-    private void ReloadMeetingsPage()
+    private void NotifyFoldersChanged()
     {
-        if (ContentFrame.Content is Pages.MeetingsPage) Navigate(_selectedTag);
+        if (ContentFrame.Content is Pages.MeetingsPage page) page.ViewModel.RefreshCommand.Execute(null);
+        else if (ContentFrame.Content is Pages.MeetingDetailPage detail) detail.ViewModel.RefreshFolders();
     }
 
     private void DragOverFolder(string folderId, FrameworkElement row, DragEventArgs args)

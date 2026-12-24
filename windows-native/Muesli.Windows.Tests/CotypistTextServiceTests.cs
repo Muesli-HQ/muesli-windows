@@ -29,6 +29,7 @@ public sealed class CotypistTextServiceTests
     }
 
     private delegate int GetClassObject(in Guid clsid, in Guid iid, out IntPtr factory);
+    private delegate int CanUnloadNow();
     private delegate int CreateInstance(IntPtr self, IntPtr outer, in Guid iid, out IntPtr instance);
 
     [TextServiceBuiltFact]
@@ -42,13 +43,17 @@ public sealed class CotypistTextServiceTests
 
         Assert.Equal(unchecked((int)0x80040111), getClassObject(Guid.NewGuid(), classFactory, out _)); // CLASS_E_CLASSNOTAVAILABLE
         Assert.Equal(0, getClassObject(new Guid("847EA321-420D-4289-8CA1-6C2623C50551"), classFactory, out var factory));
+        var canUnload = Marshal.GetDelegateForFunctionPointer<CanUnloadNow>(NativeLibrary.GetExport(library, "DllCanUnloadNow"));
+        Assert.Equal(1, canUnload());
 
         // IClassFactory vtable: QueryInterface, AddRef, Release, CreateInstance, LockServer.
         var create = Marshal.GetDelegateForFunctionPointer<CreateInstance>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory), 3 * IntPtr.Size));
         Assert.Equal(0, create(factory, IntPtr.Zero, textInputProcessorEx, out var service));
         Assert.Equal(0, Marshal.QueryInterface(service, keyEventSink, out var sink));
         Marshal.Release(sink);
-        Marshal.Release(service);
         Marshal.Release(factory);
+        Assert.Equal(1, canUnload());
+        Marshal.Release(service);
+        Assert.Equal(0, canUnload());
     }
 }

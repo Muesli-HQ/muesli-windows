@@ -361,11 +361,10 @@
                 <Grid Margin="0,12,0,0"
                       Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(ViewModel.ShowsSourceMissing), Mode=OneWay}"
                       AutomationProperties.AutomationId="MeetingSignalLostNotice">
-                    <Rectangle RadiusX="6" RadiusY="6" Fill="{ThemeResource MuesliWarningBrush}" Opacity="0.12" />
-                    <Rectangle RadiusX="6" RadiusY="6" Stroke="{ThemeResource MuesliWarningBrush}" StrokeThickness="1" Opacity="0.35" />
+                    <Rectangle RadiusX="6" RadiusY="6" Fill="{ThemeResource MuesliBackgroundRaisedBrush}" Stroke="{ThemeResource MuesliBorderBrush}" StrokeThickness="1" />
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Padding="12,8">
-                        <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="{ThemeResource MuesliWarningTextBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="Meeting signal lost. Recording continues, so stop if the meeting ended."
+                        <FontIcon Glyph="&#xE946;" FontSize="14" Foreground="{ThemeResource MuesliTextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Still recording. Stop and save when you're done."
                                    Style="{StaticResource RecordingBannerTextStyle}" AutomationProperties.LiveSetting="Polite" />
                         <Button Grid.Column="2" Style="{StaticResource RecordingBannerButtonStyle}" Content="Keep recording"
                                 Command="{x:Bind ViewModel.KeepRecordingCommand}"

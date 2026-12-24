@@ -31,7 +31,7 @@ public sealed partial class MainPage
             [SidebarOrder.Timeline] = (TimelineNav, TimelineNav),
             [SidebarOrder.Dictations] = (DictationsNav, DictationsNav),
             [SidebarOrder.Meetings] = (MeetingsSection, MeetingsNav),
-            [SidebarOrder.Chat] = (AskMeetingsNav, AskMeetingsNav),
+            [SidebarOrder.Chat] = (ChatNav, ChatNav),
             [SidebarOrder.Vocabulary] = (DictionaryNav, DictionaryNav)
         };
 
@@ -186,6 +186,7 @@ public sealed partial class MainPage
 
         MeetingChevronButton.Visibility = labels;
         CreateMeetingFolderButton.Visibility = labels;
+        CompactFoldersButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         ApplyMeetingFoldersVisibility();
         foreach (var button in FixedNavItems()) ApplyNavButtonCompact(button, compact);
         RefreshNewBadges();
@@ -382,7 +383,8 @@ public sealed partial class MainPage
 
     private IEnumerable<Button> VisibleNavItems() =>
         AllNavItems().Where(button =>
-            _folderRows.All(row => row.Button != button) || MeetingChildrenHost.Visibility == Visibility.Visible);
+            button.Visibility == Visibility.Visible &&
+            (_folderRows.All(row => row.Button != button) || MeetingChildrenHost.Visibility == Visibility.Visible));
 
     private IEnumerable<Button> AllNavItems()
     {
@@ -392,6 +394,7 @@ public sealed partial class MainPage
             if (id != SidebarOrder.Meetings) continue;
             foreach (var row in _folderRows)
                 if (row.Button is { } button) yield return button;
+            yield return CompactFoldersButton;
         }
 
         yield return ModelsNav;
@@ -401,5 +404,5 @@ public sealed partial class MainPage
     }
 
     private IEnumerable<Button> FixedNavItems() =>
-        Destinations.Values.Select(destination => destination.Row).Concat([ModelsNav, ShortcutsNav, SettingsNav, AboutNav]);
+        Destinations.Values.Select(destination => destination.Row).Concat([CompactFoldersButton, ModelsNav, ShortcutsNav, SettingsNav, AboutNav]);
 }

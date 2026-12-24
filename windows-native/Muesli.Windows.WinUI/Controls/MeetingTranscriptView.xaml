@@ -43,6 +43,8 @@
                 <Border Margin="-8,-4"
                         CornerRadius="8"
                         Background="{ThemeResource MuesliSelectedBrush}"
+                        BorderBrush="{ThemeResource MuesliAccentBrush}"
+                        BorderThickness="1"
                         Visibility="{x:Bind IsHighlighted, Mode=OneWay}" />
                 <Border Style="{StaticResource TurnBubbleStyle}">
                     <StackPanel Spacing="4">
@@ -75,6 +77,8 @@
                 <Border Margin="-8,-4"
                         CornerRadius="8"
                         Background="{ThemeResource MuesliSelectedBrush}"
+                        BorderBrush="{ThemeResource MuesliAccentBrush}"
+                        BorderThickness="1"
                         Visibility="{x:Bind IsHighlighted, Mode=OneWay}" />
                 <Border Style="{StaticResource YourBubbleStyle}">
                     <StackPanel Spacing="4">

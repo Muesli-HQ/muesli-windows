@@ -15,16 +15,18 @@ public sealed class CapturePrivacyAndRuntimeTests
             new NAudio.Wave.SampleProviders.SignalGenerator(16000, 1) { Frequency = 440, Gain = 0.2 }) { TakeSamples = 16000 };
         NAudio.Wave.WaveFileWriter.CreateWaveFile16(wav, tone);
 
-        var m4a = MeetingRecordingCompression.ToM4a(wav);
+        var m4a = MeetingRecordingCompression.EncodeM4a(wav, (_, error) => throw error);
 
         Assert.Equal(Path.ChangeExtension(wav, ".m4a"), m4a);
+        Assert.True(File.Exists(wav));
+        MeetingRecordingCompression.Delete(wav, (_, error) => throw error);
         Assert.False(File.Exists(wav));
         using (var reader = new NAudio.Wave.AudioFileReader(m4a))
             Assert.InRange(reader.TotalTime.TotalSeconds, 0.9, 1.2);
         Assert.True(storage.IsOwnedMeetingAudioPath("meet_1", m4a));
         Assert.True(storage.IsOwnedMeetingAudioPath("meet_1", Path.Combine(meetingDirectory, "system-resume-meet_2.m4a")));
         Assert.False(storage.IsOwnedMeetingAudioPath("meet_1", Path.Combine(meetingDirectory, "notes.m4a")));
-        Assert.Equal(m4a, MeetingRecordingCompression.ToM4a(m4a));
+        Assert.Null(MeetingRecordingCompression.EncodeM4a(m4a, (_, error) => throw error));
     }
 
     [Fact]

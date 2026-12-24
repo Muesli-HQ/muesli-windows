@@ -4,7 +4,7 @@ namespace Muesli.Windows.Services;
 
 public static class MeetingDiskSpace
 {
-    public const long WarnBelowBytes = 750L << 20;
+    public const long WarnBelowBytes = 2048L << 20;
     public const long ResumeWritingBytes = 300L << 20;
     private const int ErrorHandleDiskFull = unchecked((int)0x80070027);
     private const int ErrorDiskFull = unchecked((int)0x80070070);

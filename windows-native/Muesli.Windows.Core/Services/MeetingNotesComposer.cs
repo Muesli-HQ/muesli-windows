@@ -132,7 +132,7 @@ public static class MeetingNotesComposer
 
         return meeting with
         {
-            SchemaVersion = AppDataStore.CurrentMeetingSchemaVersion,
+            SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
             Summary = regeneratedNotes ?? "",
             // Deliberately untouched by regeneration.
             ManualNotes = meeting.ManualNotes,
@@ -146,7 +146,7 @@ public static class MeetingNotesComposer
         MeetingTitleService.IsAcceptableManualTitle(title)
             ? meeting with
             {
-                SchemaVersion = AppDataStore.CurrentMeetingSchemaVersion,
+                SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
                 Title = title!.Trim(),
                 TitleIsManual = true
             }
@@ -155,9 +155,8 @@ public static class MeetingNotesComposer
     public static PersistedMeeting ApplyManualNotes(PersistedMeeting meeting, string? notes) =>
         meeting with
         {
-            SchemaVersion = AppDataStore.CurrentMeetingSchemaVersion,
+            SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
             ManualNotes = notes ?? "",
-            // macOS: meeting word counts cover the transcript and manual notes, never the generated summary.
             WordCount = Muesli.Windows.Core.Insights.LibraryMetrics.CountWords(meeting.Transcript) + Muesli.Windows.Core.Insights.LibraryMetrics.CountWords(notes)
         };
 

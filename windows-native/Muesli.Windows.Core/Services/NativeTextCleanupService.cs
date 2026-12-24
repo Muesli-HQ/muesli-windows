@@ -341,6 +341,13 @@ public sealed class NativeTextCleanupService : IDisposable
     internal static string QuillPrompt(string systemPrompt, string userPrompt) =>
         $"<|im_start|>system\n{systemPrompt}<|im_end|>\n<|im_start|>user\n{userPrompt}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
 
+    internal const int QuillMaxTokens = 2048;
+
+    internal static string FinishedQuillText(string raw, int generated) =>
+        generated < QuillMaxTokens || raw.Contains(MuesliCleanupV2Prompt.EndOfTurn, StringComparison.Ordinal)
+            ? raw.Replace(MuesliCleanupV2Prompt.EndOfTurn, "").Trim()
+            : throw new QuillException("The rewrite was too long for the local model, so Quill changed nothing. Try a shorter selection.");
+
     public async Task<string> GenerateAsync(string modelPath, string systemPrompt, string userPrompt, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
@@ -353,13 +360,18 @@ public sealed class NativeTextCleanupService : IDisposable
             var prompt = QuillPrompt(systemPrompt, userPrompt);
             var inferenceParams = new InferenceParams
             {
-                MaxTokens = 2048,
+                MaxTokens = QuillMaxTokens,
                 AntiPrompts = [MuesliCleanupV2Prompt.EndOfTurn],
                 SamplingPipeline = new DefaultSamplingPipeline { Temperature = 0.2f, TopP = 0.9f }
             };
             var builder = new StringBuilder();
-            await foreach (var token in executor.InferAsync(prompt, inferenceParams, cancellationToken)) builder.Append(token);
-            return builder.ToString().Replace(MuesliCleanupV2Prompt.EndOfTurn, "").Trim();
+            var generated = 0;
+            await foreach (var token in executor.InferAsync(prompt, inferenceParams, cancellationToken))
+            {
+                builder.Append(token);
+                generated++;
+            }
+            return FinishedQuillText(builder.ToString(), generated);
         }
         finally
         {

@@ -30,7 +30,7 @@ public sealed class ClipboardOwnershipTests
             Generation++;
             return Task.CompletedTask;
         }
-        public bool SendPasteShortcut() { Shortcuts++; return ShortcutAccepted; }
+        public bool SendPasteShortcut(PasteChord chord) { Shortcuts++; return ShortcutAccepted; }
         public TextInputResult SendText(string text) => new(false, false); // force the clipboard path
         public IntPtr ForegroundWindow => 1;
         public bool Exists(IntPtr window) => true;

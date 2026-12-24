@@ -51,6 +51,9 @@ public sealed class DictationCoordinator : IDisposable
     public string ModelDisplayName => _transcriptionClient.ModelDisplayName;
     public bool IsModelReady => _transcriptionClient.IsSelectedModelReady;
     public CaptureCleanupResult StartupCaptureCleanup => _audioCaptureService.StartupCleanupResult;
+
+    /// <summary>Removes the kept latest-dictation audio (privacy mode turned on after it was kept).</summary>
+    public void DeleteLatestDictationAudio() => _audioCaptureService.DeleteLatestDictationAlias();
     public SoundFeedbackService SoundFeedback { get; }
     public DictationRecoveryStore? RecoveryStore { get; set; }
 
@@ -324,12 +327,11 @@ public sealed class DictationCoordinator : IDisposable
         _performanceBoost = null;
     }
 
-    public async Task<TranscriptionResult> StopAsync()
-    {
-        var stopResult = await StopAsync(
-            $"aux-{Guid.NewGuid().ToString("N")[..8]}");
-        return stopResult.Transcription;
-    }
+    /// <summary>
+    /// Raised when a stop has closed the microphone, before transcription. Anything quieted for the
+    /// dictation can come back now without being recorded, and without waiting for inference.
+    /// </summary>
+    public event Action? CaptureEnded;
 
     /// <summary>Non-retaining setup path: transcribes a temporary capture without updating the benchmark alias.</summary>
     public async Task<TranscriptionResult> StopForOnboardingTestAsync(CancellationToken cancellationToken)
@@ -338,20 +340,12 @@ public sealed class DictationCoordinator : IDisposable
         return stopResult.Transcription;
     }
 
-    public async Task<DictationStopResult> StopAsync(string traceId)
-    {
-        return await StopAsync(traceId, CancellationToken.None);
-    }
-
-    /// <param name="transcribe">Live dictation's finalizer, given the recorded WAV in place of recognition.</param>
-    public async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken,
-        Func<string, Task<TranscriptionResult>>? transcribe = null, Action<CapturedAudio>? onSpeechCaptured = null)
-    {
-        return await StopAsync(traceId, cancellationToken, keepLatestDictationAlias: true, transcribe, onSpeechCaptured);
-    }
-
-    private async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken, bool keepLatestDictationAlias,
-        Func<string, Task<TranscriptionResult>>? transcribe = null, Action<CapturedAudio>? onSpeechCaptured = null)
+    /// <summary>
+    /// Stops a dictation. With <paramref name="keepLatestDictationAlias"/> false (privacy mode, setup
+    /// tests) the bounded latest-dictation benchmark copy of the audio is not kept.
+    /// </summary>
+    public async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken, bool keepLatestDictationAlias,
+        Func<string, Task<TranscriptionResult>>? transcribe = null, Action<CapturedAudio>? onSpeechCaptured = null, Func<bool>? mayKeepRecording = null)
     {
         await _gate.WaitAsync();
         CapturedAudio? capturedAudio = null;
@@ -382,6 +376,7 @@ public sealed class DictationCoordinator : IDisposable
             var coordinatorStarted = Stopwatch.StartNew();
             var stopStarted = Stopwatch.StartNew();
             capturedAudio = await _audioCaptureService.StopAsync(keepLatestDictationAlias);
+            CaptureEnded?.Invoke();
             var rolling = DetachRollingTranscriber();
             stopStarted.Stop();
             _log.Info($"Dictation audio finalized. trace={traceId}; heldMs={capturedAudio.HeldMs}; " +
@@ -471,11 +466,11 @@ public sealed class DictationCoordinator : IDisposable
                     throw;
                 }
                 catch (Exception failure) when (DictationFailurePolicy.ShouldPreserve(
-                    failure, linkedCancellation.IsCancellationRequested, isTemporaryCapture: !keepLatestDictationAlias))
+                    failure, linkedCancellation.IsCancellationRequested, isTemporaryCapture: mayKeepRecording is null))
                 {
                     throw DictationFailurePolicy.Preserve(
                         failure,
-                        RecoveryStore,
+                        mayKeepRecording!() ? RecoveryStore : null,
                         capturedAudio.TranscriptionPath,
                         DateTimeOffset.Now.AddMilliseconds(-capturedAudio.HeldMs),
                         capturedAudio.HeldMs / 1000.0,
@@ -676,9 +671,27 @@ public sealed class DictationCoordinator : IDisposable
     /// <summary>Null when Windows would not report it; callers must not invent a value.</summary>
     private static ulong? AvailablePhysicalMemory()
     {
-        try { return new Microsoft.VisualBasic.Devices.ComputerInfo().AvailablePhysicalMemory; }
-        catch { return null; }
+        var status = new MemoryStatusEx { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatusEx>() };
+        return GlobalMemoryStatusEx(ref status) ? status.AvailablePhysical : null;
     }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MemoryStatusEx
+    {
+        public uint Length;
+        public uint MemoryLoad;
+        public ulong TotalPhysical;
+        public ulong AvailablePhysical;
+        public ulong TotalPageFile;
+        public ulong AvailablePageFile;
+        public ulong TotalVirtual;
+        public ulong AvailableVirtual;
+        public ulong AvailableExtendedVirtual;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx status);
 
     // ponytail: English Cohere only; qualify other languages/models before extending this fallback.
     internal static bool ShouldUseParakeetFallback(

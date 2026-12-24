@@ -87,6 +87,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string StatusMessage { get; private set; } = "";
     [ObservableProperty] public partial bool IsStatusOpen { get; set; }
     [ObservableProperty] public partial bool IsStatusError { get; private set; }
+    [ObservableProperty] public partial bool IsStatusWarning { get; private set; }
     [ObservableProperty] public partial bool HasMeeting { get; private set; }
     [ObservableProperty] public partial bool HasRecording { get; private set; }
     [ObservableProperty] public partial bool HasGeneratedSummary { get; private set; }
@@ -241,8 +242,58 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     private void OnMeetingRuntimeChanged(object? sender, EventArgs args) => _dispatcher.TryEnqueue(() =>
     {
-        if (Volatile.Read(ref _disposed) == 0) { NotifyCommands(); NotifyPresentation(); }
+        if (Volatile.Read(ref _disposed) != 0) return;
+        SyncBackgroundNotes();
+        RefreshBackgroundFields();
+        NotifyCommands();
+        NotifyPresentation();
     });
+
+    private bool _notesInBackground;
+
+    /// <summary>
+    /// Stop frees the app as soon as the transcript is saved and writes the notes afterwards. While
+    /// they are written this page is busy ("Writing notes…": Edit, Generate and Resume wait), and
+    /// when they land the page shows them.
+    /// </summary>
+    private void SyncBackgroundNotes()
+    {
+        if (_meeting is null) return;
+        var writing = _meetings.IsWritingNotes(_meeting.Id);
+        if (writing == _notesInBackground) return;
+        _notesInBackground = writing;
+        if (writing)
+        {
+            if (IsEditing && SavePendingEdits()) IsEditing = false;
+            SetWorking(true, "Writing notes…");
+            return;
+        }
+
+        SetWorking(false);
+        if (_library.FindMeeting(_meeting.Id) is not { } stored) return;
+        _meeting = stored;
+        ApplyMeeting(stored);
+    }
+
+    /// <summary>
+    /// Auto-export, the post-meeting program and a "Don't Keep Audio" answer update a meeting after
+    /// its page may already be open. Only those fields are refreshed; the editors are left alone.
+    /// </summary>
+    private void RefreshBackgroundFields()
+    {
+        if (_meeting is null || _library.FindMeeting(_meeting.Id) is not { } stored) return;
+        var refreshed = _meeting with
+        {
+            AutomationResult = stored.AutomationResult,
+            SourcePath = stored.SourcePath,
+            MicrophoneAudioPath = stored.MicrophoneAudioPath,
+            SystemAudioPath = stored.SystemAudioPath
+        };
+        if (refreshed == _meeting) return;
+        _meeting = refreshed;
+        ApplyAutomationDiagnostics(refreshed);
+        ApplyRecording(refreshed);
+    }
 
     public IReadOnlyList<string> BuiltInTemplates { get; }
     public IReadOnlyList<string> CustomTemplates { get; }
@@ -284,6 +335,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         SelectedTab = HasGeneratedSummary ? MeetingDetailTab.Summary
             : HasSavedTranscript ? MeetingDetailTab.Transcript : MeetingDetailTab.UserNotes;
         ClearCandidate();
+        _notesInBackground = false;
+        SyncBackgroundNotes();
         var recovery = _runtime.RecoverCandidate(_meeting.Id);
         if (recovery?.Candidate is { } recovered)
         {
@@ -468,7 +521,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     public void MoveToFolder(string? folderId)
     {
         if (_meeting is null || !SavePendingEdits() || _meeting.FolderId == folderId) return;
-        var updated = _meeting with { FolderId = folderId };
+        var updated = (_library.FindMeeting(_meeting.Id) ?? _meeting) with { FolderId = folderId };
         if (!_library.UpdateMeeting(updated)) { ShowStatus("The meeting no longer exists.", true); return; }
         _meeting = updated;
         ApplyFolder(updated);
@@ -479,6 +532,17 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     {
         try { MoveToFolder(_library.SaveMeetingFolder(null, name).Id); }
         catch (Exception exception) { ShowStatus($"Could not create the folder: {exception.Message}", true); }
+    }
+
+    /// <summary>
+    /// Folders changed outside this page (created, renamed, moved or deleted in the sidebar). Only
+    /// the folder shown is refreshed, never the title, notes or transcript being edited.
+    /// </summary>
+    public void RefreshFolders()
+    {
+        if (_meeting is null || _library.FindMeeting(_meeting.Id) is not { } stored) return;
+        _meeting = _meeting with { FolderId = stored.FolderId };
+        ApplyFolder(_meeting);
     }
 
     private void ApplyFolder(PersistedMeeting meeting)
@@ -522,14 +586,21 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void KeepAppliedTemplate() => SelectedTemplate = AppliedTemplate;
 
+    private MeetingExportMode CurrentDocument =>
+        SelectedTab == MeetingDetailTab.Transcript ? MeetingExportMode.Transcript : MeetingExportMode.Notes;
+
     /// <summary>macOS Copy: the current tab with the export metadata header.</summary>
     [RelayCommand]
-    private async Task CopyCurrentAsync(CancellationToken cancellationToken)
+    private async Task CopyAsync(CancellationToken cancellationToken)
     {
-        if (_meeting is null || !SavePendingEdits()) return;
+        if (_meeting is null) return;
+        SavePendingEdits();
+        var item = CurrentExportItem(_meeting);
+        if (SelectedTab == MeetingDetailTab.UserNotes) item = item with { Summary = "" };
         try
         {
-            await _clipboard.SetTextAsync(CurrentMarkdown(_meeting), cancellationToken);
+            await _clipboard.SetTextAsync(
+                MeetingExportFormatter.BuildVisibleDocument(item, CurrentDocument, _meeting.SpeakerAliases), cancellationToken);
             CopyLabel = "Copied";
             await Task.Delay(CopiedLabelDuration, cancellationToken);
             CopyLabel = "Copy";
@@ -538,16 +609,20 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         catch (Exception exception) { ShowStatus($"Could not copy: {WinUiClipboardService.DescribeFailure(exception)}", true); }
     }
 
-    private string CurrentMarkdown(PersistedMeeting meeting) => MeetingExportFormatter.BuildMarkdown(
-        ToMeetingItem(meeting),
-        SelectedTab == MeetingDetailTab.Transcript ? MeetingExportMode.Transcript : MeetingExportMode.Notes,
-        meeting.SpeakerAliases,
-        SelectedTab == MeetingDetailTab.UserNotes ? meeting.ManualNotes : null);
+    /// <summary>
+    /// The saved meeting with the title and notes as they are on the page now, so Copy and Export
+    /// match what is on screen even when saving them failed.
+    /// </summary>
+    private Muesli.Windows.MeetingItem CurrentExportItem(PersistedMeeting meeting) => ToMeetingItem(meeting) with
+    {
+        Title = string.IsNullOrWhiteSpace(Title) ? meeting.Title : Title.Trim(),
+        Summary = Summary,
+        ManualNotes = ManualNotes
+    };
 
-    [RelayCommand] private Task ExportCurrentAsync(CancellationToken cancellationToken) =>
-        ExportAsync(SelectedTab == MeetingDetailTab.Transcript ? MeetingExportMode.Transcript : MeetingExportMode.Notes, cancellationToken);
+    [RelayCommand] private Task ExportCurrentAsync(CancellationToken cancellationToken) => ExportAsync(CurrentDocument, cancellationToken);
 
-    [RelayCommand] private Task ExportFullAsync(CancellationToken cancellationToken) =>
+    [RelayCommand] private Task ExportFullMeetingAsync(CancellationToken cancellationToken) =>
         ExportAsync(MeetingExportMode.FullMeeting, cancellationToken);
 
     /// <summary>macOS Show Recording: reveals the retained audio in Explorer.</summary>
@@ -595,8 +670,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
             _notesBeforeGeneration = before.Summary.Length > 0 ? before : null;
             var fellBack = result.UsedLocalFallback && result.SafeFailureReason is not null;
             if (fellBack)
-                ShowStatus($"Notes generated locally because the selected provider was unavailable ({result.SafeFailureReason}).", true,
-                    "Try Again", RetrySummaryAsync);
+                ShowNotice($"Notes generated locally because the selected provider was unavailable ({result.SafeFailureReason}).",
+                    "Try Again", RetrySummaryAsync, isWarning: true);
             else if (_notesBeforeGeneration is not null)
                 ShowNotice("The notes were written again.", "Undo", UndoSummaryAsync);
         }
@@ -693,29 +768,44 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     private async Task ExportAsync(MeetingExportMode mode, CancellationToken cancellationToken)
     {
-        if (_meeting is null || !SavePendingEdits()) return;
+        if (_meeting is null) return;
+        SavePendingEdits();
         try
         {
-            var model = ToMeetingItem(_meeting);
-            var suggestedName = Path.ChangeExtension(
-                MeetingExportFormatter.SuggestFilename(model, mode), ".md");
-            // PDF is offered only while the QuestPDF Community-license eligibility gate is approved.
-            var picked = await _filePickers.PickSaveFileAsync(
-                new FilePickerRequest("Export meeting", MeetingDocumentWriter.ApprovedExportExtensions, suggestedName), cancellationToken);
-            if (picked is null) return;
+            var model = CurrentExportItem(_meeting);
             var markdown = MeetingExportFormatter.BuildMarkdown(model, mode, _meeting.SpeakerAliases);
+            var suggestedName = Path.ChangeExtension(MeetingExportFormatter.SuggestFilename(model, mode), ".md");
+            var pickerTitle = mode switch
+            {
+                MeetingExportMode.Notes => "Export notes",
+                MeetingExportMode.Transcript => "Export transcript",
+                _ => "Export meeting"
+            };
+            var picked = await _filePickers.PickSaveFileAsync(
+                new FilePickerRequest(pickerTitle, MeetingDocumentWriter.ExportExtensions, suggestedName), cancellationToken);
+            if (picked is null) return;
             await Task.Run(() => MeetingDocumentWriter.Write(markdown, picked.Path), cancellationToken);
-            ShowNotice($"Exported to {picked.DisplayName}.", "Open", () => OpenExportAsync(picked.Path));
+            // Like macOS, the export opens in the user's default app; that is the confirmation. The
+            // status line is only the fallback for when nothing on this PC can open the file.
+            if (!TryOpenExportedFile(picked.Path)) ShowNotice($"Exported to {picked.DisplayName}.");
         }
         catch (OperationCanceledException) { }
-        catch (Exception exception) { ShowStatus($"Could not export the meeting: {exception.Message}", true); }
+        catch (Exception exception) { ShowStatus($"Could not export: {exception.Message}", true); }
     }
 
-    private Task OpenExportAsync(string path)
+    private static bool TryOpenExportedFile(string path)
     {
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
-        catch (Exception exception) { ShowStatus($"Could not open the exported file: {exception.Message}", true); }
-        return Task.CompletedTask;
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo { FileName = path, UseShellExecute = true });
+            return true;
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            // No app is associated with the file type, or the shell refused: the file is still saved.
+            return false;
+        }
     }
 
     [RelayCommand]
@@ -725,8 +815,10 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         // Delete now sits behind the "…" menu, so the dialog is the last place the user can check
         // that the menu belonged to the meeting they meant. It names the record, the way the
         // dictation and meeting list confirmations do.
+        var name = string.IsNullOrWhiteSpace(_meeting.Title) ? "Untitled meeting" : _meeting.Title.Trim();
         var choice = await _dialogs.ConfirmAsync(
-            $"Are you sure you want to delete “{_meeting.Title}”? Saved notes, transcript, and any retained recording will be removed.",
+            $"Delete this meeting, its transcript, and its saved recording?\n\n“{name}”\n{MetadataDate}\n\n" +
+            "Imported original files are not deleted.",
             "Delete Meeting", "Delete", "Cancel", cancellationToken);
         if (choice != AppDialogChoice.Primary) return;
         _runtime.Stop();
@@ -866,7 +958,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         {
             if (!_pending.HasFlag(PendingEdits.Title)) Title = meeting.Title;
             if (!_pending.HasFlag(PendingEdits.UserNotes)) ManualNotes = meeting.ManualNotes ?? "";
-            Summary = meeting.Summary ?? "";
+            if (!_pending.HasFlag(PendingEdits.Summary)) Summary = meeting.Summary ?? "";
         }
         finally { _applying = false; }
         var created = meeting.CreatedAt.ToLocalTime();
@@ -890,13 +982,18 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         AppliedTemplate = KnownTemplate(meeting.TemplateName);
         SelectedTemplate = AppliedTemplate;
         ApplyFolder(meeting);
+        ApplyRecording(meeting);
+        NotifyCommands();
+        NotifyPresentation();
+    }
+
+    private void ApplyRecording(PersistedMeeting meeting)
+    {
         PlaybackTracks = _runtime.GetTracks(meeting);
         HasRecording = PlaybackTracks.Count > 0;
         if (SelectedPlaybackTrack is null || !PlaybackTracks.Any(track => track.Path == SelectedPlaybackTrack.Path))
             SelectedPlaybackTrack = PlaybackTracks.FirstOrDefault();
         RefreshWaveform();
-        NotifyCommands();
-        NotifyPresentation();
     }
 
     // The saved value can be a settings id ("standard") or a template that no longer exists; the
@@ -999,6 +1096,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         {
             StatusMessage = status;
             IsStatusError = false;
+            IsStatusWarning = false;
         }
 
         NotifyCommands();
@@ -1036,14 +1134,16 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     {
         StatusMessage = message;
         IsStatusError = isError;
+        IsStatusWarning = false;
         StatusActionLabel = actionLabel;
         _statusAction = action;
         IsStatusOpen = isError;
     }
 
-    private void ShowNotice(string message, string actionLabel, Func<Task> action)
+    private void ShowNotice(string message, string actionLabel = "", Func<Task>? action = null, bool isWarning = false)
     {
         ShowStatus(message, false, actionLabel, action);
+        IsStatusWarning = isWarning;
         IsStatusOpen = true;
     }
 

@@ -9,16 +9,16 @@ namespace Muesli.Windows.Tests;
 public sealed class HistoryScopeTests
 {
     private static readonly DateTime Now = new(2026, 10, 14, 15, 0, 0, DateTimeKind.Local);
-    private static readonly DictationTargetApp Notepad = new("Notepad", "notepad.exe", null);
+    private static readonly DictationApp Notepad = new("notepad", "Notepad");
 
     [Fact]
     public void AScopeLimitsByDateAndAppAcrossTimeZones()
     {
-        (DateTime At, DictationTargetApp? App)[] rows =
+        (DateTime At, DictationApp? App)[] rows =
         [
             (Now.AddHours(-1).ToUniversalTime(), Notepad),
             (Now.AddDays(-1), null),
-            (Now.AddDays(-5), Notepad with { Name = "Old name", AppId = "NOTEPAD.EXE" })
+            (Now.AddDays(-5), Notepad with { Name = "Old name", Id = "NOTEPAD" })
         ];
 
         Assert.Equal(3, Count(new HistoryScope()));
@@ -42,9 +42,6 @@ public sealed class HistoryScopeTests
     {
         using var directory = new TestDirectory();
         var paths = MuesliProfilePaths.Isolated(directory.Path);
-        Directory.CreateDirectory(paths.DataDirectory);
-        Assert.True(new PersistenceCutover(paths.DataDirectory).EnsureMigrated().Succeeded);
-
         using var library = new WinUiLibraryContext(paths);
         var history = new CotypistHistoryStore(((SqliteLibraryHistoryAdapter)library.History).Store.Database);
         foreach (var word in new[] { "one", "two", "three", "four" })
@@ -57,7 +54,7 @@ public sealed class HistoryScopeTests
         Assert.True(entry is { IsAutoType: true, IsMeeting: false, KindLabel: "AutoType", HiddenAutoTypeLabel: "+1 more" });
         Assert.Equal(["one", "two", "three"], entry.AutoTypeSentences.Select(sentence => sentence.Text));
         Assert.StartsWith("Write one", entry.Title, StringComparison.Ordinal);
-        Assert.True(DictationTargetApps.Same(Notepad, entry.TargetApp));
+        Assert.Equal(Notepad, entry.TargetApp);
 
         library.DeleteAutoTypeSession(entry.AutoType!.Id);
         Assert.Empty(library.ReadAutoTypeEntries());

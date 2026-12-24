@@ -11,6 +11,57 @@ public sealed partial class SettingsPage : Page
     /// <summary>Value controls that carry the responsive right-hand width, cached after first layout.</summary>
     private List<FrameworkElement>? _valueControls;
 
+    private bool _claudeCodeCheckHovered;
+    private bool _claudeCodeCheckFocused;
+
+    private void ClaudeCodeCheckButton_HoverChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        _claudeCodeCheckHovered = ClaudeCodeCheckButton.IsPointerOver;
+        UpdateClaudeCodeCheckButton();
+    }
+
+    private void ClaudeCodeCheckButton_FocusChanged(object sender, RoutedEventArgs e)
+    {
+        // Keyboard users get the same reveal as the pointer: focusing the button offers the check.
+        _claudeCodeCheckFocused = ClaudeCodeCheckButton.FocusState == FocusState.Keyboard;
+        UpdateClaudeCodeCheckButton();
+    }
+
+    /// <summary>
+    /// Green "Connected" while Claude Code is found and signed in; "Check again" when it is not,
+    /// or while the pointer or keyboard focus is on the button.
+    /// </summary>
+    private void UpdateClaudeCodeCheckButton()
+    {
+        if (ClaudeCodeCheckButton is null) return;
+        var showConnected = ViewModel.IsClaudeCodeConnected && !_claudeCodeCheckHovered && !_claudeCodeCheckFocused;
+        ClaudeCodeCheckLabel.Text = showConnected ? "Connected" : "Check again";
+        // Segoe Fluent CheckMark / Refresh.
+        ClaudeCodeCheckIcon.Glyph = showConnected ? "" : "";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+            ClaudeCodeCheckButton,
+            ViewModel.IsClaudeCodeConnected ? "Claude Code connected. Check again" : "Check Claude Code again");
+        if (showConnected)
+        {
+            var success = Themes.ThemeBrushes.Get("MuesliSuccessTextBrush", ActualTheme);
+            ClaudeCodeCheckButton.Background = Themes.ThemeBrushes.Get("MuesliSuccessMutedBrush", ActualTheme);
+            ClaudeCodeCheckButton.BorderBrush = success;
+            ClaudeCodeCheckButton.Foreground = success;
+            ClaudeCodeCheckIcon.Foreground = success;
+            ClaudeCodeCheckLabel.Foreground = success;
+        }
+        else
+        {
+            ClaudeCodeCheckButton.ClearValue(Control.BackgroundProperty);
+            ClaudeCodeCheckButton.ClearValue(Control.BorderBrushProperty);
+            ClaudeCodeCheckButton.ClearValue(Control.ForegroundProperty);
+            ClaudeCodeCheckIcon.ClearValue(IconElement.ForegroundProperty);
+            ClaudeCodeCheckLabel.ClearValue(TextBlock.ForegroundProperty);
+        }
+    }
+
+    private int? _linkedSection;
+
     public SettingsPageViewModel ViewModel { get; } = new(
         App.Settings,
         App.Library,
@@ -33,13 +84,21 @@ public sealed partial class SettingsPage : Page
                 nameof(ViewModel.ShowComputerUse) or
                 nameof(ViewModel.ShowMeetings) or
                 nameof(ViewModel.ShowAppearance) or
+                nameof(ViewModel.ShowExperimental) or
                 nameof(ViewModel.IsStatusError))
             {
                 UpdateSections();
             }
+
+            if (args.PropertyName is nameof(ViewModel.IsClaudeCodeConnected))
+            {
+                UpdateClaudeCodeCheckButton();
+            }
         };
+        ActualThemeChanged += (_, _) => UpdateClaudeCodeCheckButton();
         Loaded += async (_, _) =>
         {
+            UpdateClaudeCodeCheckButton();
             await ViewModel.LoadAsync();
             ViewModel.ReapplyPickerSelections();
             ViewModel.BeginTracking();
@@ -47,8 +106,9 @@ public sealed partial class SettingsPage : Page
             // partially realised tree before Loaded and cached an incomplete list.
             _valueControls = null;
             ApplyResponsiveLayout(ActualWidth);
-            // The SelectorBar re-selects its default tab while loading, after OnNavigatedTo.
-            if (_requestedSection is { } requested) SelectSection(requested);
+            // Loading applies the selection written in the markup, over the one a link to a section asked for.
+            if (_linkedSection is { } section) SectionBar.SelectedItem = SectionBar.Items[section];
+            _linkedSection = null;
             UpdateSections();
         };
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
@@ -83,20 +143,14 @@ public sealed partial class SettingsPage : Page
             "computer-use" => 2,
             "meetings" => 3,
             "appearance" => 4,
+            "experimental" => 5,
             _ => -1
         };
         if (index < 0 || index >= SectionBar.Items.Count) return;
-        _requestedSection = index;
-        SelectSection(index);
-        UpdateSections();
-    }
-
-    private int? _requestedSection;
-
-    private void SelectSection(int index)
-    {
+        _linkedSection = index;
         SectionBar.SelectedItem = SectionBar.Items[index];
         ViewModel.SectionIndex = index;
+        UpdateSections();
     }
 
     /// <summary>
@@ -134,6 +188,7 @@ public sealed partial class SettingsPage : Page
         ComputerUsePanel.Visibility = ViewModel.ShowComputerUse ? Visibility.Visible : Visibility.Collapsed;
         MeetingsPanel.Visibility = ViewModel.ShowMeetings ? Visibility.Visible : Visibility.Collapsed;
         AppearancePanel.Visibility = ViewModel.ShowAppearance ? Visibility.Visible : Visibility.Collapsed;
+        ExperimentalPanel.Visibility = ViewModel.ShowExperimental ? Visibility.Visible : Visibility.Collapsed;
         StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
     }
 
@@ -146,13 +201,6 @@ public sealed partial class SettingsPage : Page
 
         _ = await global::Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-microphone"));
     }
-
-    /// <summary>
-    /// P5-01. The Dictation row routes to the page that actually owns dictionary suggestions
-    /// rather than showing a switch with no persisted setting behind it.
-    /// </summary>
-    private void OpenDictionaryPage_Click(object sender, RoutedEventArgs e) =>
-        (App.Window as MainWindow)?.ShellPage?.NavigateTo("dictionary");
 
     /// <summary>
     /// P5-11. The export folder used to be an unexplained empty field with no way to pick one.

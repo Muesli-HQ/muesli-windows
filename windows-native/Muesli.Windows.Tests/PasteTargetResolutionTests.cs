@@ -17,12 +17,13 @@ public sealed class PasteTargetResolutionTests
 
     private sealed class NoInput : IClipboardAdapter, IKeyboardInputAdapter
     {
+        public uint Generation => 0;
         public Task<ClipboardSnapshot> CaptureAsync(CancellationToken cancellationToken) => Task.FromResult(new ClipboardSnapshot(null));
         public Task SetTextAsync(string text, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<string?> ReadTextAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
         public Task RestoreAsync(ClipboardSnapshot snapshot, CancellationToken cancellationToken) => Task.CompletedTask;
         public int Pasted { get; private set; }
-        public bool SendPasteShortcut() { Pasted++; return true; }
+        public bool SendPasteShortcut(PasteChord chord) { Pasted++; return true; }
         public int Sent { get; private set; }
         public TextInputResult SendText(string text) { Sent++; return new(true, false); }
     }

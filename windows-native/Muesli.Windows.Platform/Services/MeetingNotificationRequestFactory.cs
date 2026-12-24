@@ -3,6 +3,46 @@ namespace Muesli.Windows.Services;
 /// <summary>Builds notification requests from detection results and deterministic preview states.</summary>
 public static class MeetingNotificationRequestFactory
 {
+    private const string FailedNotesHeading = "## Summary failed";
+    private const string FailedNotesLead = "Muesli could not generate structured meeting notes.";
+    private const string FailedNotesFallback = "The notes could not be written. Open the meeting to try again.";
+
+    public static MeetingNotificationRequest EndSuggestion(string meetingId, bool sourceMissing = false,
+        bool movedToAnotherMeeting = false, bool callEnded = false, TimeSpan? quietFor = null) => new(
+        $"meeting-end:{meetingId}",
+        sourceMissing ? MeetingNotificationKind.SignalLost : MeetingNotificationKind.EndingSuggested,
+        sourceMissing || quietFor is not null ? "Still recording" : "All done?",
+        movedToAnotherMeeting ? "You're in a different meeting now."
+            : callEnded ? "Your call has ended." : sourceMissing ? "Meeting no longer detected."
+            : quietFor is { } quiet ? $"It's been quiet for {(int)quiet.TotalMinutes} minutes." : "Recording is still on.",
+        "Meeting", "\uE7BA", "#3380FF", "M", "Stop & save", null, DismissAfterSeconds: callEnded || quietFor is not null ? 30 : 15);
+
+    public static MeetingNotificationRequest Completed(PersistedMeeting meeting)
+    {
+        ArgumentNullException.ThrowIfNull(meeting);
+        if (SummaryErrorIn(meeting.Summary) is { } error) return SummaryFailed(meeting.Id, error);
+        var title = string.IsNullOrWhiteSpace(meeting.Title) ? "Meeting" : meeting.Title.Trim();
+        return new(CompletedPromptId(meeting.Id), MeetingNotificationKind.MeetingCompleted,
+            "Transcription complete", title, "Muesli", "", "#34C759", "", "View Notes", null);
+    }
+
+    private static MeetingNotificationRequest SummaryFailed(string meetingId, string error) => new(
+        CompletedPromptId(meetingId), MeetingNotificationKind.SummaryFailed,
+        "Summary failed", error, "Muesli", "\uE7BA", MeetingNotificationPolicy.ErrorTintHex, "", "View Notes", null);
+
+    private static string CompletedPromptId(string meetingId) => $"meeting-completed:{meetingId}";
+
+    private static string? SummaryErrorIn(string? summary)
+    {
+        if (summary is null || !summary.StartsWith(FailedNotesHeading, StringComparison.Ordinal)) return null;
+        var paragraphs = summary.Replace("\r\n", "\n").Split("\n\n");
+        var lead = Array.FindIndex(paragraphs, paragraph => paragraph.StartsWith(FailedNotesLead, StringComparison.Ordinal));
+        if (lead < 0 || lead + 1 >= paragraphs.Length) return FailedNotesFallback;
+        var detail = paragraphs[lead + 1].Trim();
+        var end = detail.IndexOf(").", StringComparison.Ordinal);
+        return end > 0 ? detail[..(end + 2)] : detail.Length > 0 ? detail : FailedNotesFallback;
+    }
+
     /// <summary>
     /// An already-joined, detected meeting is transcribe-only: it never opens the meeting URL.
     /// </summary>
@@ -71,24 +111,13 @@ public static class MeetingNotificationRequestFactory
             "Join & Transcribe", "https://teams.microsoft.com/l/meetup-join/preview",
             MeetingJoinDefaultActions.Fallback, MeetingNotificationPolicy.ScheduledStartingNowSeconds);
 
-        var signalLost = new MeetingNotificationRequest(
-            "preview:signal-lost", MeetingNotificationKind.SignalLost,
-            "Meeting signal lost", "Recording continues. Stop if the meeting ended.", "Meeting",
-            "\uE7BA", "#3380FF", "", "Stop Transcribing", null, DismissAfterSeconds: 30);
-        var completed = new MeetingCompletionNotice("preview", "Preview: weekly planning", null).ToRequest();
-        var summaryFailed = new MeetingCompletionNotice("preview", "Preview: weekly planning",
-            "OpenAI summary failed (request timed out).").ToRequest();
-        var suggestion = new MeetingNotificationRequest(
-            "preview:suggestion", MeetingNotificationKind.DictionarySuggestion,
-            "Add correction?", "\u201Cmoosely\u201D \u2192 \u201CMuesli\u201D", "Dictionary", "\U0001F4D6", "8E8E93", "",
-            "Add", null, SecondaryActionLabel: "Ignore");
-
         return normalized switch
         {
-            "signal-lost" => new[] { signalLost },
-            "completed" => new[] { completed },
-            "summary-failed" or "error" => new[] { summaryFailed },
-            "suggestion" => new[] { suggestion },
+            "ending" => new[] { EndSuggestion("preview") },
+            "silence" => new[] { EndSuggestion("preview", quietFor: MeetingEndSuggestionTracker.SilenceNoticeAfter) },
+            "call-ended" => new[] { EndSuggestion("preview", sourceMissing: true, callEnded: true) },
+            "signal-lost" => new[] { EndSuggestion("preview", sourceMissing: true) },
+            "summary-failed" or "error" => new[] { SummaryFailed("preview", "OpenAI summary failed (request timed out).") },
             "zoom" => new[] { zoom },
             "long-title" => new[] { longTitle },
             "no-platform" or "fallback" => new[] { fallback },

@@ -122,6 +122,7 @@ public static class MeetingScreenSourcePicker
     private const double TileGaps = 14;
     private const double TileMargin = 4;
     private const double ThumbnailHeight = 120;
+    private static readonly AppIconCache Icons = new(Path.Combine(Path.GetTempPath(), "Muesli", "app-icons"));
 
     private static T Resource<T>(string key) => (T)Application.Current.Resources[key];
 
@@ -180,10 +181,29 @@ public static class MeetingScreenSourcePicker
 
     private static FrameworkElement Icon(MeetingScreenSource source)
     {
-        var icon = source.ProcessId > 0 ? Pages.ComputerUseRowStyle.AppIcon(new DictationTargetApp(source.Title, source.Title, ExecutablePath(source.ProcessId))) : null;
-        return icon is not null
-            ? new Image { Source = icon, Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center }
-            : new FontIcon { Glyph = source.IsDisplay ? "\uE7F4" : "\uE737", FontSize = 16, VerticalAlignment = VerticalAlignment.Center };
+        var icon = new Image { Width = 18, Height = 18, Visibility = Visibility.Collapsed };
+        var glyph = new FontIcon { Glyph = source.IsDisplay ? "\uE7F4" : "\uE737", FontSize = 16 };
+        if (source.ProcessId > 0) _ = LoadIconAsync(source.ProcessId, icon, glyph);
+        return new Grid { VerticalAlignment = VerticalAlignment.Center, Children = { glyph, icon } };
+    }
+
+    private static async Task LoadIconAsync(int processId, Image icon, FontIcon glyph)
+    {
+        try
+        {
+            if (await Task.Run(() => ReadAppIcon(processId)) is not { } bytes) return;
+            icon.Source = await DecodeAsync(bytes);
+            icon.Visibility = Visibility.Visible;
+            glyph.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { }
+    }
+
+    private static byte[]? ReadAppIcon(int processId)
+    {
+        if (DictationApps.FromExecutable(ExecutablePath(processId), null, null) is not { } app) return null;
+        Icons.Save(app);
+        return Icons.PathFor(app.Id) is { } path && File.Exists(path) ? File.ReadAllBytes(path) : null;
     }
 
     private static string? ExecutablePath(int processId)
@@ -211,13 +231,18 @@ public static class MeetingScreenSourcePicker
                 return stream.ToArray();
             });
             if (bytes is null) { host.Children.Add(Unavailable()); return; }
-            var bitmapImage = new BitmapImage();
-            using var memory = new MemoryStream(bytes);
-            await bitmapImage.SetSourceAsync(memory.AsRandomAccessStream());
-            image.Source = bitmapImage;
+            image.Source = await DecodeAsync(bytes);
         }
         catch (Exception) { host.Children.Add(Unavailable()); }
         finally { host.Children.Remove(progress); }
+    }
+
+    private static async Task<BitmapImage> DecodeAsync(byte[] png)
+    {
+        var image = new BitmapImage();
+        using var memory = new MemoryStream(png);
+        await image.SetSourceAsync(memory.AsRandomAccessStream());
+        return image;
     }
 
     private static TextBlock Unavailable()

@@ -29,6 +29,12 @@ touched, and renaming "Speaker 1" also changed "Speaker 10" and names inside sen
 - Choosing a template does not start anything. It shows a strip with Apply Template and Cancel.
 - Below a page height of 620 the player moves into the scrolling document, so the text keeps room.
 
+- The editor saves nothing before its first layout. Until then WinUI has not applied the text sizes the
+  editor reads headings from, and a save would turn `# Title` into bold text.
+- "Ask in Chat" is in the "…" menu. The header keeps the three macOS actions: Copy, Export, Resume.
+- A passage that Chat cites is scrolled into view and outlined.
+- While notes are written in the background the page waits for them. An export opens when it is ready.
+
 ## Not done
 
 Pictures cannot be added to notes yet. macOS stores them beside the notes and needs the same in

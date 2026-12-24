@@ -185,6 +185,23 @@ public sealed class Phase3MeetingLifecycleTests
     }
 
     [Fact]
+    public void BrowserJoinLinkHandoffToNativeMeetingDoesNotRaiseSignalLost()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var tracker = new MeetingAutoStopTracker(MeetingRecordingStartOrigin.DetectedMeeting,
+            "zoom|chrome|https://zoom.us/j/123", sourcePlatform: "Zoom");
+
+        Assert.False(tracker.Observe("zoom|chrome|https://zoom.us/j/123", now, "Zoom"));
+        Assert.False(tracker.Observe(null, now.AddSeconds(3)));
+        Assert.False(tracker.Observe("zoom|Zoom|4200", now.AddSeconds(25), "Zoom"));
+        Assert.False(tracker.Observe("zoom|Zoom|4200", now.AddMinutes(2), "Zoom"));
+        Assert.False(tracker.Observe("teams|ms-teams|9000", now.AddMinutes(2).AddSeconds(3), "Teams"));
+        Assert.False(tracker.Observe(null, now.AddMinutes(2).AddSeconds(6)));
+        Assert.False(tracker.Observe(null, now.AddMinutes(2).AddSeconds(26)));
+        Assert.True(tracker.Observe(null, now.AddMinutes(2).AddSeconds(64)));
+    }
+
+    [Fact]
     public void EndpointPoliciesCoverDefaultDeviceRemovalAndBluetoothStyleUnplug()
     {
         Assert.True(SystemAudioRouteRecoveryPolicy.ShouldRotate(
@@ -345,37 +362,6 @@ public sealed class Phase3MeetingLifecycleTests
         };
 
         Assert.Throws<InvalidDataException>(() => store.BuildFinalTracks(journal));
-    }
-
-    [Fact]
-    public void LegacyMeetingRecordMigratesWithoutLosingAudioOrCompletedStatus()
-    {
-        using var directory = new TestDirectory();
-        var dataPath = directory.File("windows-meetings.json");
-        var legacyAudio = directory.File("microphone.wav");
-        File.WriteAllBytes(legacyAudio, [1, 2, 3]);
-        File.WriteAllText(dataPath, JsonSerializer.Serialize(new[]
-        {
-            new
-            {
-                Id = "legacy",
-                Title = "Legacy",
-                CreatedAt = DateTime.UnixEpoch,
-                DurationMs = 1000,
-                Transcript = "retained text",
-                Summary = "",
-                SourcePath = legacyAudio,
-                ModelProfile = "parakeet-v3"
-            }
-        }));
-        var store = new AppDataStore(directory.Path);
-
-        var meeting = Assert.Single(store.LoadMeetings());
-
-        Assert.Equal(AppDataStore.CurrentMeetingSchemaVersion, meeting.SchemaVersion);
-        Assert.Equal(MeetingSessionState.Completed, meeting.SessionState);
-        Assert.Equal(legacyAudio, meeting.MicrophoneAudioPath);
-        Assert.Equal("retained text", meeting.Transcript);
     }
 
     [Fact]

@@ -14,6 +14,7 @@ public sealed class LibrarySearchTests : IDisposable
 
     public LibrarySearchTests()
     {
+        Assert.True(LibraryDatabaseStartup.Prepare(_directory.Path).IsReady);
         _history = SqliteLibraryHistoryAdapter.Open(_directory.Path);
         _search = new LibrarySearch(_history);
     }
@@ -151,14 +152,14 @@ public sealed class LibrarySearchTests : IDisposable
     [Fact]
     public void DateAppAndPersonNarrowTheResults()
     {
-        Dictation("old", "shared words", -10);
+        Dictation("old", "shared words", -10, app: new DictationApp("slack", "Slack"));
         Dictation("new", "shared words", 0);
         Meeting("with", "Shared words", 0);
         Meeting("without", "Shared words", 0);
-        var apps = new Dictionary<string, LibrarySearchApp> { ["old"] = new("Slack", "slack.exe") };
 
         Assert.DoesNotContain("old", _search.Search(new LibrarySearchRequest { Text = "shared", Since = Anchor.AddDays(-1) }).Hits.Select(hit => hit.Id));
-        Assert.Equal(["old"], _search.Search(new LibrarySearchRequest { Text = "shared", AppId = "slack.exe", DictationApps = apps }).Hits.Select(hit => hit.Id));
+        var fromSlack = Assert.Single(_search.Search(new LibrarySearchRequest { Text = "shared", AppId = "slack" }).Hits);
+        Assert.Equal(("old", "Slack"), (fromSlack.Id, fromSlack.App?.Name));
 
         var person = new LibrarySearchRequest { MeetingIds = new HashSet<string> { "with" } };
         Assert.Equal(["with"], _search.Search(person).Hits.Select(hit => hit.Id));
@@ -188,21 +189,6 @@ public sealed class LibrarySearchTests : IDisposable
     }
 
     [Fact]
-    public void TheJsonLibraryFindsTheSameRecordsAndSeesNewOnes()
-    {
-        using var directory = new TestDirectory();
-        var store = new AppDataStore(directory.Path);
-        store.SaveDictations([new PersistedDictation("d", Anchor.UtcDateTime, "send the budget", 100, "Parakeet v3")]);
-        store.SaveMeetings([new PersistedMeeting { Id = "m", Title = "Budget review", CreatedAt = Anchor.UtcDateTime.AddDays(-3), Transcript = "text" }]);
-        var search = new LibrarySearch(new JsonLibraryHistoryAdapter(store));
-
-        Assert.Equal(["m", "d"], search.Search(new LibrarySearchRequest { Text = "budget" }).Hits.Select(hit => hit.Id));
-
-        store.SaveDictations([new PersistedDictation("later", Anchor.UtcDateTime, "another budget", 100, "")]);
-        Assert.Equal(["m", "later"], search.Search(new LibrarySearchRequest { Text = "budget" }).Hits.Select(hit => hit.Id));
-    }
-
-    [Fact]
     public void PeopleComeFromTheMeetingsStillInTheLibrary()
     {
         Meeting("m", "Weekly", 0);
@@ -228,8 +214,8 @@ public sealed class LibrarySearchTests : IDisposable
 
     private LibrarySearchHit One(string text) => Assert.Single(_search.Search(new LibrarySearchRequest { Text = text }).Hits);
 
-    private void Dictation(string id, string text, int day, string model = "") =>
-        _history.AppendDictation(new PersistedDictation(id, Anchor.AddDays(day).UtcDateTime, text, 1_000, model));
+    private void Dictation(string id, string text, int day, string model = "", DictationApp? app = null) =>
+        _history.AppendDictation(new PersistedDictation(id, Anchor.AddDays(day).UtcDateTime, text, 1_000, model, app?.Id, app?.Name));
 
     private void Meeting(string id, string title, int day, string summary = "", string notes = "", string transcript = "") =>
         _history.SaveMeetings([new PersistedMeeting

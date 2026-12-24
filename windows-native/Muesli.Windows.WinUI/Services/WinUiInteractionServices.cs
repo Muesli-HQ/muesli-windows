@@ -180,6 +180,21 @@ public sealed class WinUiFilePickerService(Func<nint> windowHandle) : IFilePicke
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var file = await OpenPicker(request).PickSingleFileAsync();
+        return file is null ? null : new PickedFile(file.Path, file.DisplayName);
+    }
+
+    public async Task<IReadOnlyList<PickedFile>> PickOpenFilesAsync(
+        FilePickerRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var files = await OpenPicker(request).PickMultipleFilesAsync();
+        return files.Select(file => new PickedFile(file.Path, file.DisplayName)).ToList();
+    }
+
+    private FileOpenPicker OpenPicker(FilePickerRequest request)
+    {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
         WinRT.Interop.InitializeWithWindow.Initialize(picker, windowHandle());
         foreach (var extension in NormalizeExtensions(request.Extensions))
@@ -187,8 +202,7 @@ public sealed class WinUiFilePickerService(Func<nint> windowHandle) : IFilePicke
             picker.FileTypeFilter.Add(extension);
         }
 
-        var file = await picker.PickSingleFileAsync();
-        return file is null ? null : new PickedFile(file.Path, file.DisplayName);
+        return picker;
     }
 
     public async Task<PickedFile?> PickSaveFileAsync(

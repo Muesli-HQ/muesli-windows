@@ -35,6 +35,12 @@ public sealed class CustomWordMatcherTests
         string word, string? replacement, double threshold, string text, string expected) =>
         Assert.Equal(expected, Apply(text, Word(word, replacement, threshold)));
 
+    [Theory]
+    [InlineData(".NET", "the net income of a .net team", "the net income of a .NET team")]
+    [InlineData("mues  lee", "I love mues lee", "I love Muesli")]
+    public void PunctuationIsNeverInventedAndDoubledSpacesInAPhraseAreIgnored(string word, string text, string expected) =>
+        Assert.Equal(expected, Apply(text, Word(word, word == ".NET" ? null : "Muesli")));
+
     [Fact]
     public void TheLongestPhraseWins() =>
         Assert.Equal(

@@ -241,16 +241,36 @@
                                         Spacing="2"
                                         AutomationProperties.Name="Meeting folders"
                                         AutomationProperties.AutomationId="MeetingFolderRail" />
+                            <!--
+                                Narrow windows show the rail icon-only and hide the folder rows above.
+                                This button's menu lists the folders and carries the same actions, so
+                                folders stay reachable at every supported width.
+                            -->
+                            <Button x:Name="CompactFoldersButton"
+                                    Visibility="Collapsed"
+                                    Style="{StaticResource MuesliSidebarButtonStyle}"
+                                    AutomationProperties.Name="Meeting folders"
+                                    AutomationProperties.AutomationId="CompactMeetingFoldersButton">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE8B7;" Style="{StaticResource MuesliSidebarIconStyle}" />
+                                    <TextBlock Grid.Column="1" Text="Meeting folders" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </Grid>
+                                <Button.Flyout>
+                                    <MenuFlyout x:Name="CompactFoldersFlyout" Placement="RightEdgeAlignedTop" Opening="CompactFoldersFlyout_Opening" />
+                                </Button.Flyout>
+                            </Button>
                         </StackPanel>
-                        <Button x:Name="AskMeetingsNav"
+                        <!-- Chat: ask anything; saved history is looked up when a question needs it. -->
+                        <Button x:Name="ChatNav"
                                 Style="{StaticResource MuesliSidebarButtonStyle}"
-                                Tag="askmeetings"
+                                Tag="chat"
                                 Click="NavButton_Click"
-                                AutomationProperties.AutomationId="NavAskMeetings"
+                                AutomationProperties.AutomationId="NavChat"
                                 AutomationProperties.Name="Navigate to Chat">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <FontIcon x:Name="AskMeetingsIcon" Glyph="&#xE8F2;" Style="{StaticResource MuesliSidebarIconStyle}" />
+                                <FontIcon x:Name="ChatIcon" Glyph="&#xE8F2;" Style="{StaticResource MuesliSidebarIconStyle}" />
                                 <TextBlock Grid.Column="1" Text="Chat" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                 <Border x:Name="ChatNewBadge"
                                         Grid.Column="2"
@@ -450,8 +470,19 @@
               Grid.Column="1"
               Background="{ThemeResource MuesliBackgroundBrush}"
               Padding="0,32,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Frame x:Name="ContentFrame"
+                   Navigated="ContentFrame_Navigated"
                    AutomationProperties.AutomationId="ContentFrame" />
+            <!-- One composer for every page it sits under, so its text and caret survive browsing. -->
+            <controls:MeetingChatView x:Name="DockedChat"
+                                      Grid.Row="1"
+                                      Docked="True"
+                                      Visibility="Collapsed"
+                                      AutomationProperties.AutomationId="DockedChat" />
         </Grid>
 
         <Grid x:Name="TourOverlay"

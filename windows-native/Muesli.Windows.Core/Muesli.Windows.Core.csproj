@@ -36,6 +36,8 @@
          no CUDA toolkit; its natives are suffixed "-whisper" so they never collide with LLamaSharp's ggml. -->
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
+    <!-- MCP client for the connections chat can use. Muesli wraps its transports with its own size limits. -->
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
   </ItemGroup>
   <!--
     LLamaSharp.Backend.Cpu's props are imported before this deliberately RID-neutral library has
@@ -44,12 +46,18 @@
     relative package path, which blocks MSIX packaging for every consumer, and the linux/osx/musl
     binaries can never load on Windows. Keep only the Windows natives and give them a valid
     relative path. Runs before AssignTargetPaths so referencing projects inherit the repair.
+
+    mtmd.dll is llama.cpp's multimodal (image and audio input) library. Muesli runs text-only
+    cleanup models, never calls LLamaSharp's multimodal API, and LLamaSharp loads the library
+    only on such a call, so every copy is left out.
   -->
   <Target Name="NormalizeLLamaSharpNativeRuntimes" BeforeTargets="AssignTargetPaths">
     <ItemGroup>
       <LLamaSharpMislinkedNative Include="@(Content)"
                                  Condition="$([System.String]::Copy('%(Content.Link)').StartsWith('runtimes\\'))" />
       <Content Remove="@(LLamaSharpMislinkedNative)" />
+      <LLamaSharpMislinkedNative Remove="@(LLamaSharpMislinkedNative)"
+                                 Condition="'%(Filename)%(Extension)' == 'mtmd.dll'" />
       <Content Include="@(LLamaSharpMislinkedNative)"
                Condition="$([System.String]::Copy('%(LLamaSharpMislinkedNative.Link)').StartsWith('runtimes\\win-'))">
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

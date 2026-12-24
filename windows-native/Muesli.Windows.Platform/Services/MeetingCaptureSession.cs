@@ -82,12 +82,16 @@ internal sealed class MeetingCaptureSession : IDisposable
     public event EventHandler<LiveTranscriptSnapshot>? LiveTranscriptChanged;
     public event EventHandler<Exception>? LiveTranscriptionFailed;
 
+    /// <summary>16 kHz mono system-track samples in capture order, for live diarization.</summary>
+    public event Action<float[]>? SystemPcmSamplesAvailable;
+
     /// <summary>Capture has stopped and the last pieces of the recording are being transcribed.</summary>
     public event Action? FinishingTranscript;
 
     public bool MicrophoneAvailable => _micAvailable;
     public bool SystemAvailable => _systemAvailable;
     public MeetingLiveTranscriptionResult? LiveResult => _liveResult;
+    public MeetingEndSuggestionTracker EndSuggestions { get; } = new();
 
     /// <summary>Live microphone and system-audio levels for the waveform, fed from every captured buffer.</summary>
     public MeetingLevelMeter Levels { get; } = new();
@@ -108,6 +112,7 @@ internal sealed class MeetingCaptureSession : IDisposable
             : microphoneName;
         _targetProcessId = targetProcessId is > 0 ? targetProcessId : null;
         _liveConfiguration = liveConfiguration;
+        EndSuggestions.BeginCapture(DateTimeOffset.UtcNow, newRecording: resetLiveResult);
         if (resetLiveResult)
         {
             _liveResult = null;
@@ -201,7 +206,10 @@ internal sealed class MeetingCaptureSession : IDisposable
     {
         _rollingCommitted = snapshot.Committed;
         if (_liveConfiguration?.OwnershipMode == LiveTranscriptOwnershipMode.UnifiedLiveAndFinal)
+        {
+            EndSuggestions.ObserveTranscript(snapshot, DateTimeOffset.UtcNow);
             LiveTranscriptChanged?.Invoke(this, snapshot);
+        }
         else OnLiveTranscriptSnapshot(sender, snapshot);
     }
 
@@ -974,13 +982,24 @@ internal sealed class MeetingCaptureSession : IDisposable
 
     private void OnLivePcmSamples(object? sender, LivePcmSamplesEventArgs e)
     {
+        if (!IsQuietFilledIn(e))
+        {
+            EndSuggestions.ObserveAudio(e.Channel, e.Samples, DateTimeOffset.UtcNow);
+        }
         _liveSession?.TryEnqueue(e);
+        if (e.Channel == LiveTranscriptChannel.System)
+        {
+            SystemPcmSamplesAvailable?.Invoke(e.Samples);
+        }
         var meetingSample = e.StartSample + (e.Channel == LiveTranscriptChannel.Microphone
             ? MicrophoneOffsetMs(e)
             : Math.Max(0, Interlocked.Read(ref _systemPartStartedAtMs))) * 16;
         _rollingPreview?.Feed(new LivePcmSamplesEventArgs(e.Channel, e.Samples, meetingSample));
         ScreenAudioSink?.Invoke(e.Samples, meetingSample, e.Channel == LiveTranscriptChannel.Microphone);
     }
+
+    private static bool IsQuietFilledIn(LivePcmSamplesEventArgs packet) =>
+        packet.Channel == LiveTranscriptChannel.System && !packet.Samples.AsSpan().ContainsAnyExcept(0f);
 
     private long MicrophoneOffsetMs(LivePcmSamplesEventArgs packet)
     {
@@ -996,6 +1015,7 @@ internal sealed class MeetingCaptureSession : IDisposable
 
     private void OnLiveTranscriptSnapshot(object? sender, LiveTranscriptSnapshot snapshot)
     {
+        EndSuggestions.ObserveTranscript(snapshot, DateTimeOffset.UtcNow);
         lock (_liveCheckpointGate)
         {
             _pendingLiveCheckpoint = snapshot.Committed;

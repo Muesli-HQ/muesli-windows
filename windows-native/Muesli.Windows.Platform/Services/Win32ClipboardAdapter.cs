@@ -18,6 +18,8 @@ public sealed class Win32ClipboardAdapter : IClipboardAdapter
     private static readonly uint ExcludeFromHistoryFormat =
         RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
 
+    public uint Generation => GetClipboardSequenceNumber();
+
     public Task<ClipboardSnapshot> CaptureAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -185,6 +187,9 @@ public sealed class Win32ClipboardAdapter : IClipboardAdapter
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetClipboardData(uint format, IntPtr memory);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
 
     [DllImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", CharSet = CharSet.Unicode)]
     private static extern uint RegisterClipboardFormat(string name);

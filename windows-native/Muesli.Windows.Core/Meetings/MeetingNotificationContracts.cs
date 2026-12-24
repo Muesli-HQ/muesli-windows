@@ -11,10 +11,11 @@ public enum MeetingNotificationKind
     ActiveDetected,
     ScheduledUpcoming,
     SignalLost,
-    /// <summary>macOS "Add correction?": a dictionary suggestion with Add and Ignore.</summary>
-    DictionarySuggestion,
+    /// <summary>A meeting finished processing (macOS "Transcription complete" / "View Notes").</summary>
     MeetingCompleted,
-    SummaryFailed
+    SummaryFailed,
+    /// <summary>The conversation sounds finished; recording continues unless the user stops it.</summary>
+    EndingSuggested
 }
 
 public enum MeetingNotificationTone
@@ -90,8 +91,6 @@ public enum MeetingNotificationAction
     TranscribeOnly,
     Dismiss,
     StopTranscribing,
-    Accept,
-    Ignore,
     ViewNotes
 }
 
@@ -112,6 +111,7 @@ public enum MeetingNotificationOutcome
     SuppressedBusy,
     SuppressedDisabled,
     MeetingSignalLost,
+    MeetingEndingSuggested,
     MeetingCompleted
 }
 
@@ -129,14 +129,13 @@ public sealed record MeetingNotificationRequest(
     string? MeetingUrl,
     MeetingJoinDefaultAction DefaultAction = MeetingJoinDefaultActions.Fallback,
     double DismissAfterSeconds = MeetingNotificationPolicy.ActiveAutoDismissSeconds,
-    nint WindowHandle = 0,
-    string? SecondaryActionLabel = null)
+    nint WindowHandle = 0)
 {
     public bool IsScheduled => Kind == MeetingNotificationKind.ScheduledUpcoming;
+    public bool IsEndSuggestion => Kind is MeetingNotificationKind.SignalLost or MeetingNotificationKind.EndingSuggested;
     public MeetingNotificationAction SingleAction => Kind switch
     {
-        MeetingNotificationKind.SignalLost => MeetingNotificationAction.StopTranscribing,
-        MeetingNotificationKind.DictionarySuggestion => MeetingNotificationAction.Accept,
+        MeetingNotificationKind.SignalLost or MeetingNotificationKind.EndingSuggested => MeetingNotificationAction.StopTranscribing,
         MeetingNotificationKind.MeetingCompleted or MeetingNotificationKind.SummaryFailed => MeetingNotificationAction.ViewNotes,
         _ => MeetingNotificationAction.StartTranscribing
     };
@@ -148,11 +147,7 @@ public sealed record MeetingNotificationRequest(
 
     public bool OpensFromBody => Kind == MeetingNotificationKind.SummaryFailed;
 
-    public string AccessibleAnnouncement => Kind == MeetingNotificationKind.DictionarySuggestion
-        ? $"{Title} {Subtitle}"
-        : $"{Title}. {Subtitle}";
-
-    public bool HasSecondaryAction => !string.IsNullOrWhiteSpace(SecondaryActionLabel);
+    public string AccessibleAnnouncement => $"{Title}. {Subtitle}";
 
     public bool HasJoinActions =>
         IsScheduled && !string.IsNullOrWhiteSpace(MeetingUrl);

@@ -277,6 +277,7 @@ public sealed class ScreenVideoRecorder : IAsyncDisposable
             _latest?.Release(); _latest = null;
             _audio = null;
         }
+        _session?.Dispose(); _session = null;
         _pool?.Dispose(); _pool = null;
         _output?.Dispose(); _output = null;
         _device?.Dispose(); _device = null;

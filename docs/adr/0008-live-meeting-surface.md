@@ -5,7 +5,7 @@ Status: accepted
 
 ## Context
 
-The recording page, the live transcript panel and the completion notice all read the running meeting.
+The recording page and the live transcript panel both read the running meeting.
 Checking their look needed a real recording, which captures the room. Capture warnings are written for
 the saved meeting and name internal causes, and a warning on screen could not be closed.
 
@@ -27,6 +27,7 @@ the saved meeting and name internal causes, and a warning on screen could not be
   reopens both devices. Stop is unavailable for that moment. If reopening fails, the meeting stays
   paused, nothing is lost, and the page says so.
 - Escape closes the live transcript panel and never stops a meeting.
+- The completion notice does not read the surface. `MeetingCompleted` raises it once per saved meeting.
 
 ## Consequences
 
