@@ -2,9 +2,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Muesli.Windows.Services;
+namespace Muesli.Windows.Services.Chat;
 
-public sealed record MeetingNativeToolRequest(MeetingTextGenerationRequest Base, JsonArray InputItems, JsonArray Tools, bool AllowTools);
+/// <param name="AllowedAnswerStatuses">Narrowed each turn to what the evidence so far can support.</param>
+public sealed record MeetingNativeToolRequest(MeetingTextGenerationRequest Base, JsonArray InputItems, JsonArray Tools, bool AllowTools,
+    IReadOnlyList<string>? AllowedAnswerStatuses = null);
 
 public sealed record MeetingNativeToolCall(string Id, string Name, string Arguments);
 
@@ -20,23 +22,29 @@ public sealed class MeetingNativeToolTransportException(string message) : Except
     public static MeetingNativeToolTransportException ResponseTooLarge() => new("Meeting AI returned more data than this chat can safely process. Try a narrower question.");
 }
 
-/// <summary>Port of macOS MeetingNativeToolTransport (2f10b23d): stateless Responses function calling.</summary>
+/// <summary>Port of macOS MeetingNativeToolTransport (e4a58e1): stateless Responses function calling.</summary>
 public static class MeetingNativeToolTransport
 {
     public const int MaximumResponseBytes = 2_097_152;
+
+    /// <summary>For request bodies: text stays readable UTF-8 instead of growing sixfold as \u escapes.</summary>
+    internal static readonly JsonSerializerOptions Wire = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>macOS MeetingNativeToolTransport: a resolved reasoning effort other than "none" reserves
     /// reasoning room in the output budget; a model without reasoning sends no reasoning parameter.</summary>
     public static JsonObject RequestBody(MeetingNativeToolRequest request, string model, bool stream, string? effort = null)
     {
         if (string.IsNullOrWhiteSpace(model)) throw new SummaryProviderException("missing-connection");
-        if (Encoding.UTF8.GetByteCount(request.InputItems.ToJsonString()) > MaximumResponseBytes
-            || Encoding.UTF8.GetByteCount(request.Tools.ToJsonString()) > 32_768) throw new SummaryProviderException("empty-response");
+        if (Encoding.UTF8.GetByteCount(request.InputItems.ToJsonString(Wire)) > ChatFileReader.MaximumRequestBytes
+            || Encoding.UTF8.GetByteCount(request.Tools.ToJsonString(Wire)) > 32_768) throw new SummaryProviderException("empty-response");
+        var input = (JsonArray)request.InputItems.DeepClone();
+        if (request.Base.Images.Count > 0 && input.OfType<JsonObject>().FirstOrDefault(item => Str(item["role"]) == "user")?["content"] is JsonArray content)
+            foreach (var image in request.Base.Images) content.Add(image.ResponsesContent());
         var requestedBudget = effort is not null and not "none" ? Math.Max(request.Base.MaxOutputTokens, 32_768) : request.Base.MaxOutputTokens;
         var budget = Math.Min(requestedBudget, Math.Max(1, request.Base.OutputTokenLimit ?? requestedBudget));
         var body = new JsonObject
         {
-            ["model"] = model, ["instructions"] = request.Base.System, ["input"] = request.InputItems.DeepClone(),
+            ["model"] = model, ["instructions"] = request.Base.System, ["input"] = input,
             ["tools"] = request.Tools.DeepClone(), ["parallel_tool_calls"] = false,
             ["tool_choice"] = request.AllowTools ? "auto" : "none",
             ["store"] = false, ["stream"] = stream, ["max_output_tokens"] = budget,
@@ -51,7 +59,7 @@ public static class MeetingNativeToolTransport
                         ["type"] = "object",
                         ["properties"] = new JsonObject
                         {
-                            ["status"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("conversation", "answered", "insufficient_evidence") },
+                            ["status"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray((request.AllowedAnswerStatuses ?? ["conversation", "answered", "insufficient_evidence"]).Select(status => (JsonNode)status).ToArray()) },
                             ["markdown"] = new JsonObject { ["type"] = "string" }
                         },
                         ["required"] = new JsonArray("status", "markdown"), ["additionalProperties"] = false
@@ -71,10 +79,7 @@ public static class MeetingNativeToolTransport
     public static MeetingNativeToolResponse ParseResponse(string json)
     {
         if (Encoding.UTF8.GetByteCount(json) > MaximumResponseBytes) throw MeetingNativeToolTransportException.ResponseTooLarge();
-        JsonObject? payload;
-        try { payload = JsonNode.Parse(json) as JsonObject; }
-        catch (JsonException) { payload = null; }
-        return ParseResponse(payload ?? throw MeetingNativeToolTransportException.InvalidResponse());
+        return ParseResponse(ParseObject(json) ?? throw MeetingNativeToolTransportException.InvalidResponse());
     }
 
     public static MeetingNativeToolResponse ParseResponse(JsonObject payload)
@@ -154,6 +159,13 @@ public static class MeetingNativeToolTransport
                 return joined.Length == 0 ? null : joined;
             default: return null;
         }
+    }
+
+    /// <summary>Null for anything but one JSON object without repeated keys.</summary>
+    internal static JsonObject? ParseObject(string text)
+    {
+        try { return JsonNode.Parse(text, null, new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject; }
+        catch (JsonException) { return null; }
     }
 
     internal static string? Str(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

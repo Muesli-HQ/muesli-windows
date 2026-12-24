@@ -176,6 +176,18 @@
                                     <TextBlock Text="Copy" />
                                 </StackPanel>
                             </Button>
+                            <!-- Resumes or starts the chat about this meeting; more meetings can be added there. -->
+                            <Button x:Name="AskInChatButton"
+                                    Style="{StaticResource MeetingToolbarButtonStyle}"
+                                    Click="AskInChat_Click"
+                                    ToolTipService.ToolTip="Ask questions about this meeting in Chat"
+                                    AutomationProperties.Name="Ask about this meeting in Chat"
+                                    AutomationProperties.AutomationId="MeetingAskInChatButton">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <FontIcon Glyph="&#xE8BD;" FontSize="14" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                    <TextBlock Text="Ask" />
+                                </StackPanel>
+                            </Button>
                             <!-- macOS exportMenu: the showing document, or the full meeting; Markdown or PDF is picked in the save dialog. -->
                             <Button x:Name="ExportButton"
                                     Style="{StaticResource MeetingToolbarButtonStyle}"
@@ -418,6 +430,25 @@
                     </StackPanel>
                 </Border>
 
+                <!-- The passage a chat answer opened this meeting on. -->
+                <Border x:Name="CitedPassage"
+                        Visibility="Collapsed"
+                        Padding="16"
+                        CornerRadius="8"
+                        Background="{ThemeResource MuesliSelectedBrush}"
+                        AutomationProperties.AutomationId="MeetingCitedPassage">
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="CitedPassageTitle" FontSize="12" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+                        <TextBlock x:Name="CitedPassageText" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+                        <TextBlock x:Name="CitedPassageChanged"
+                                   Visibility="Collapsed"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource MuesliWarningTextBrush}"
+                                   Text="The exact passage has changed. This is the original excerpt from the answer." />
+                    </StackPanel>
+                </Border>
+
                 <InfoBar x:Name="StatusBar"
                          IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
                          Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
@@ -558,17 +589,6 @@
                     </StackPanel>
                 </Border>
 
-                <!-- macOS MeetingDetailView: the passage an Ask Meetings citation opened this document on. -->
-                <Border x:Name="CitationBanner" Visibility="Collapsed" Padding="16" CornerRadius="8"
-                        Background="{ThemeResource MuesliSelectedBrush}" AutomationProperties.AutomationId="MeetingChatCitationBanner">
-                    <StackPanel Spacing="6">
-                        <TextBlock x:Name="CitationBannerTitle" FontSize="12" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
-                        <TextBlock x:Name="CitationBannerExcerpt" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                        <TextBlock x:Name="CitationBannerChanged" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap"
-                                   Foreground="{ThemeResource MuesliWarningBrush}"
-                                   Text="The exact passage has changed. This is the original excerpt from the answer." />
-                    </StackPanel>
-                </Border>
                 <StackPanel x:Name="NotesPanel"
                             Spacing="12"
                             Visibility="{x:Bind BoolToVisibility(ViewModel.ShowNotesContent), Mode=OneWay}">
@@ -819,7 +839,5 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
-        <!-- macOS safeAreaInset(edge: .bottom): the meeting's Ask Meetings panel, hidden while recording. -->
-        <controls:MeetingChatView x:Name="MeetingChat" Grid.Row="1" />
     </Grid>
 </Page>

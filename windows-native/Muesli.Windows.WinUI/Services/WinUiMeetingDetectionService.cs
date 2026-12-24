@@ -29,6 +29,7 @@ public sealed class WinUiMeetingDetectionService : IDisposable
     public void Reprompt(string? key) => _detector.RepromptCandidate(key);
     public void SuppressForOwnAudio() => _detector.SuppressForOwnAudio();
     public void ResumeAfterOwnAudio() => _detector.ResumeAfterOwnAudio();
+    public void TrackRecording(DetectedMeeting? meeting) => _detector.TrackRecording(meeting);
     public void Dispose() => _detector.Dispose();
 }
 

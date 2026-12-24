@@ -39,6 +39,22 @@ does not replace the applicable license texts in `licenses/` or upstream terms.
 - Use: timed live-dictation preview decoding (Vulkan, CPU fallback).
 - Included text: `licenses/MIT.txt`.
 
+### PdfPig 0.1.16
+
+- Copyright: UglyToad and PdfPig contributors.
+- Source: https://github.com/UglyToad/PdfPig
+- License: Apache License 2.0.
+- Use: reading the text of PDF files attached to a chat.
+- Included text: `licenses/Apache-2.0.txt`.
+
+### Model Context Protocol C# SDK (ModelContextProtocol.Core) 2.5.0
+
+- Copyright: Model Context Protocol, a Series of LF Projects, LLC, and contributors.
+- Source: https://github.com/modelcontextprotocol/csharp-sdk
+- License: Apache License 2.0; contributions not yet relicensed remain under MIT.
+- Use: connecting chat to the MCP servers a user adds.
+- Included text: `licenses/Apache-2.0.txt`, `licenses/MIT.txt`.
+
 ### sherpa-onnx 1.13.4
 
 - Copyright: The Next-gen Kaldi development team and contributors.

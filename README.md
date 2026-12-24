@@ -13,7 +13,7 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <a href="https://github.com/Muesli-HQ/muesli-windows/actions/workflows/windows-ci.yml"><img src="https://github.com/Muesli-HQ/muesli-windows/actions/workflows/windows-ci.yml/badge.svg" alt="Windows CI" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/status-0.1.1%20beta-orange" alt="0.1.1 beta" />
+  <img src="https://img.shields.io/badge/status-0.2.0%20beta-orange" alt="0.2.0 beta" />
 </p>
 
 <p align="center">
@@ -60,6 +60,8 @@ Live meeting transcription is **off by default**. Nemotron 3.5 is an explicit op
 | **Meeting notes** | Generate local summaries, or opt into OpenAI or OpenRouter with your own keys. |
 | **Audio imports** | Transcribe recorded audio using the separately selected final meeting/import model. |
 | **Local library** | Browse dictations and meetings with search, folders, filters, a personal dictionary, and Markdown export. |
+| **Chat** | Ask general questions, or questions about your saved dictations and meetings, through the provider you choose. |
+| **Command line tool** | Read your meetings and dictations from scripts and coding agents with the read-only `muesli-cli`. |
 
 ---
 
@@ -162,10 +164,10 @@ Dictation owns one warm recognizer. Recorded meetings and audio imports share an
 
 ## Repository Status
 
-Muesli for Windows is **0.1.1 beta**. Local development and unsigned packaging are available; signed public distribution and physical-device qualification remain active release work.
+Muesli for Windows is **0.2.0 beta**. Local development and unsigned packaging are available; signed public distribution and physical-device qualification remain active release work.
 
 - Updates are manual: Muesli does not check for, download, or install updates automatically.
-- Muesli does not pause or duck unrelated media while recording ("no interference").
+- Muesli leaves other media alone while recording a meeting. While you dictate, it pauses media or mutes system audio only if you turn that on in Settings.
 - Meetings export as Markdown or PDF. PDF is rendered in-app with DirectWrite and system fonts; no PDF library is bundled.
 - The Store publisher identity is reserved and recorded in `windows-native/store-identity.json`; public support/privacy URLs and certification are still outstanding. See the [Store release guide](docs/WINDOWS_STORE_RELEASE.md).
 

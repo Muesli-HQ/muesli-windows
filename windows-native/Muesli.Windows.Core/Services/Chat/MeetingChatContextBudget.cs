@@ -1,22 +1,34 @@
 using System.Text;
-using System.Text.RegularExpressions;
 
-namespace Muesli.Windows.Services;
+namespace Muesli.Windows.Services.Chat;
 
 /// <summary>
-/// Port of macOS MeetingChatContextBudget (2f10b23d). Tokenizer-independent estimate:
+/// Port of macOS MeetingChatContextBudget (e4a58e1). Tokenizer-independent estimate:
 /// ceil(ASCII bytes / 3) + non-ASCII UTF-8 bytes + a message envelope. Conservative for ordinary
 /// prose, but approximate, NOT an upper bound. Operational context caps are not claims about a
 /// model's actual capacity.
 /// </summary>
-public sealed partial class MeetingChatContextBudget
+public sealed class MeetingChatContextBudget
 {
-    public int MaximumInputTokens { get; }
+    public int MaximumInputTokens { get; private init; }
     public int MaximumOutputTokens { get; }
     public int HistoryTokens { get; }
     public int SummaryTokens { get; }
     private readonly int _summaryBatchTokens;
     private readonly int _summaryOutputTokens;
+
+    private MeetingChatContextBudget(MeetingChatContextBudget other)
+    {
+        MaximumInputTokens = other.MaximumInputTokens;
+        MaximumOutputTokens = other.MaximumOutputTokens;
+        HistoryTokens = other.HistoryTokens;
+        SummaryTokens = other.SummaryTokens;
+        _summaryBatchTokens = other._summaryBatchTokens;
+        _summaryOutputTokens = other._summaryOutputTokens;
+    }
+
+    public MeetingChatContextBudget ReservingImageTokens(int count) =>
+        count <= 0 ? this : new(this) { MaximumInputTokens = Math.Max(1, MaximumInputTokens - count * 4_096) };
 
     public MeetingChatContextBudget(string provider, bool nativeTools, int? contextWindowTokens = null)
     {
@@ -27,10 +39,10 @@ public sealed partial class MeetingChatContextBudget
         var outputReserve = Math.Min(nativeTools ? 32_768 : 4_096, Math.Max(1, context / 2));
         MaximumOutputTokens = outputReserve;
         _summaryOutputTokens = Math.Min(4_096, outputReserve);
-        MaximumInputTokens = Math.Min(32_768, Math.Max(1, context - outputReserve));
+        MaximumInputTokens = Math.Max(1, context - outputReserve);
         HistoryTokens = Math.Max(1, Math.Min(8_192, MaximumInputTokens / 4));
         SummaryTokens = Math.Max(1, Math.Min(2_048, MaximumInputTokens / 8));
-        _summaryBatchTokens = Math.Max(1, MaximumInputTokens - SummaryTokens - 1_024);
+        _summaryBatchTokens = Math.Max(1, Math.Min(32_768, MaximumInputTokens) - SummaryTokens - 1_024);
     }
 
     public static int EstimateTokens(string text)
@@ -109,7 +121,7 @@ public sealed partial class MeetingChatContextBudget
                 var output = await generator.GenerateAsync(new MeetingTextGenerationRequest(instructions, user, _summaryOutputTokens, MaximumOutputTokens), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 await validateContext(cancellationToken);
-                var clean = MarkerPattern().Replace(output.Trim(), "");
+                var clean = MeetingChatClient.ReplaceMarkers(output.Trim(), _ => "");
                 if (clean.Length == 0) throw new SummaryException("emptyOutput");
                 if (EstimateTokens(clean) <= SummaryTokens)
                 {
@@ -165,7 +177,4 @@ public sealed partial class MeetingChatContextBudget
         if (batch.Length > 0) batches.Add(batch);
         return batches;
     }
-
-    [GeneratedRegex(@"\[\[[^\]]+\]\]")]
-    private static partial Regex MarkerPattern();
 }

@@ -279,6 +279,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     public bool ShowComputerUse => SectionIndex == 2;
     public bool ShowMeetings => SectionIndex == 3;
     public bool ShowAppearance => SectionIndex == 4;
+    public bool ShowExperimental => SectionIndex == 5;
 
     /// <summary>
     /// P5-11. Says what the field is for and whether it is currently usable, instead of leaving a
@@ -1079,6 +1080,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowComputerUse));
         OnPropertyChanged(nameof(ShowMeetings));
         OnPropertyChanged(nameof(ShowAppearance));
+        OnPropertyChanged(nameof(ShowExperimental));
     }
 
     private void ShowStatus(string message, bool isError = false)

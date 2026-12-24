@@ -82,17 +82,23 @@ public sealed class LiveTranscriptFeed : UserControl
         if (scroll) DispatcherQueue.TryEnqueue(() => { UpdateLayout(); _scroll ??= FindScroll(_list); _scroll?.ChangeView(null, _scroll.ScrollableHeight, null, false); });
     }
 
-    /// <summary>macOS MeetingTranscriptView highlightedMessageID: mark one saved message and center it.</summary>
-    public void Highlight(int? index)
+    /// <summary>Scrolls to one committed message, by its position in the transcript, and outlines it for a few seconds.</summary>
+    public void Reveal(int index)
     {
-        for (var i = 0; i < _committed.Count; i++)
+        if (index < 0 || index >= _committed.Count || _committed[index] is not Grid row) return;
+        _list.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+        var bubble = row.Children.OfType<Border>().FirstOrDefault();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
-            if (_committed[i] is not Grid row) continue;
-            if (i == index) Theme(row, "Background", "MuesliSelectedBrush");
-            else row.ClearValue(StyleProperty);
-        }
-        if (index is { } target && target < _committed.Count)
-            DispatcherQueue.TryEnqueue(() => _list.ScrollIntoView(_committed[target], ScrollIntoViewAlignment.Leading));
+            row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.3 });
+            if (bubble is null) return;
+            // A local value sits above the themed style; clearing it hands the border back to the theme.
+            bubble.BorderBrush = ThemeBrushes.Get("MuesliAccentBrush");
+            bubble.BorderThickness = new Thickness(2);
+            await Task.Delay(4000);
+            bubble.ClearValue(Border.BorderBrushProperty);
+            bubble.BorderThickness = new Thickness(1);
+        });
     }
 
     private static ScrollViewer? FindScroll(DependencyObject parent)

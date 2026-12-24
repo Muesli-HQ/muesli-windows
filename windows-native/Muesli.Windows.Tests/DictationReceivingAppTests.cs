@@ -26,7 +26,7 @@ public sealed class DictationReceivingAppTests
 
         using var store = MuesliPersistenceStore.Open(path);
 
-        Assert.Equal(PersistenceSchema.Migrations[^1].Version, store.SchemaVersion);
+        Assert.Equal(PersistenceSchema.CurrentVersion, store.SchemaVersion);
         var old = store.Dictations.Find("old");
         Assert.NotNull(old);
         Assert.Equal("Written before schema 2", old.Text);

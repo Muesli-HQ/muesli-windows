@@ -25,7 +25,7 @@ public sealed record SummaryModelPreset(string Id, string Label)
 }
 
 /// <summary>
-/// macOS ReasoningEffortPolicy: reasoning levels shared by OpenAI API and ChatGPT requests. An unsupported
+/// macOS ReasoningEffortPolicy: thinking levels shared by OpenAI API and ChatGPT requests. An unsupported
 /// preference falls back to the model's default instead of sending an invalid API value.
 /// </summary>
 public static class ReasoningEffortPolicy
@@ -71,26 +71,34 @@ public static class ReasoningEffortPolicy
 /// <summary>macOS MeetingTextGenerationClient.model and the summary_thinking model lookup.</summary>
 public static class MeetingSummaryModels
 {
-    public static string Model(MuesliSettings settings) => settings.MeetingSummaryProvider.Trim().ToLowerInvariant() switch
+    public const string DefaultOpenAIModel = "gpt-5.4-mini";
+    public const string DefaultOpenRouterModel = "stepfun/step-3.5-flash:free";
+
+    public static string Provider(MuesliSettings settings) => settings.MeetingSummaryProvider.Trim().ToLowerInvariant();
+
+    public static string Model(MuesliSettings settings) => Provider(settings) switch
     {
-        "chatgpt" => settings.ChatGptSummaryModel is { Length: > 0 } model ? model : SummaryModelPreset.ChatGptModels[0].Id,
-        "openai" => settings.OpenAIModel is { Length: > 0 } model ? model : SummaryModelPreset.OpenAIModels[0].Id,
-        "openrouter" => settings.OpenRouterModel,
-        "ollama" => settings.OllamaModel,
-        "lmstudio" => settings.LmStudioModel,
-        "custom" => settings.CustomLlmModel,
+        SummaryProviderDisclosure.ChatGpt => ChatGptResponsesClient.NormalizeModel(settings.ChatGptModel),
+        SummaryProviderDisclosure.Anthropic => AnthropicMessagesClient.NormalizeModel(settings.AnthropicModel),
+        SummaryProviderDisclosure.ClaudeCode => settings.ClaudeCodeModel.Trim() is { Length: > 0 } model ? model : "CLI default",
+        SummaryProviderDisclosure.OpenAI => settings.OpenAIModel.Trim() is { Length: > 0 } model ? model : DefaultOpenAIModel,
+        SummaryProviderDisclosure.OpenRouter => settings.OpenRouterModel.Trim() is { Length: > 0 } model ? model : DefaultOpenRouterModel,
+        SummaryProviderDisclosure.Ollama => settings.OllamaModel.Trim(),
+        SummaryProviderDisclosure.LmStudio => settings.LmStudioModel.Trim(),
+        SummaryProviderDisclosure.CustomLlm => settings.CustomLlmModel.Trim(),
         _ => ""
     };
 
-    /// <summary>The model whose reasoning levels apply; OpenRouter OpenAI models use the bare model name.</summary>
+    /// <summary>The model whose thinking levels apply; OpenRouter's OpenAI models use the bare model name.</summary>
     public static string PolicyModel(MuesliSettings settings)
     {
-        var provider = settings.MeetingSummaryProvider.Trim().ToLowerInvariant();
         var model = Model(settings);
-        return provider == "openrouter" && model.StartsWith("openai/", StringComparison.OrdinalIgnoreCase) ? model["openai/".Length..] : model;
+        return Provider(settings) == SummaryProviderDisclosure.OpenRouter && model.StartsWith("openai/", StringComparison.OrdinalIgnoreCase)
+            ? model["openai/".Length..] : model;
     }
 
-    /// <summary>The reasoning effort meeting summaries and Ask Meetings send, or null for none.</summary>
+    /// <summary>The thinking level chat sends, or null for a provider or model that takes none.</summary>
     public static string? Effort(MuesliSettings settings) =>
-        ReasoningEffortPolicy.Resolved(PolicyModel(settings), settings.MeetingSummaryReasoningEffort);
+        Provider(settings) is SummaryProviderDisclosure.ChatGpt or SummaryProviderDisclosure.OpenAI or SummaryProviderDisclosure.OpenRouter
+            ? ReasoningEffortPolicy.Resolved(PolicyModel(settings), settings.MeetingSummaryReasoningEffort) : null;
 }

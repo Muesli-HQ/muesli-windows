@@ -30,10 +30,35 @@ public sealed class MeetingPresenceSignals : IDisposable
     /// <summary>True when a process other than Muesli is actively capturing audio input.</summary>
     public bool IsMicrophoneInUseByAnotherProcess() => ActiveInputProcessIds().Count > 0;
 
+    /// <summary>
+    /// Whether any process of this app is recording or playing. Null when Windows could not say, which
+    /// must not be mistaken for silence.
+    /// </summary>
+    public (bool Microphone, bool Speakers)? ReadAppAudio(string processName)
+    {
+        var inputs = ActiveAudioProcessIds(DataFlow.Capture, out var inputsRead);
+        var outputs = ActiveAudioProcessIds(DataFlow.Render, out var outputsRead);
+        if (!inputsRead || !outputsRead) return null;
+        return (inputs.Any(IsApp), outputs.Any(IsApp));
+
+        bool IsApp(int processId)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(processId);
+                return string.Equals(process.ProcessName, processName, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+    }
+
     private List<int> ActiveInputProcessIds() => ActiveAudioProcessIds(DataFlow.Capture);
 
-    private List<int> ActiveAudioProcessIds(DataFlow flow)
+    private List<int> ActiveAudioProcessIds(DataFlow flow) => ActiveAudioProcessIds(flow, out _);
+
+    private List<int> ActiveAudioProcessIds(DataFlow flow, out bool complete)
     {
+        complete = false;
         var active = new List<int>();
         if (_disposed) return active;
         try
@@ -55,6 +80,7 @@ public sealed class MeetingPresenceSignals : IDisposable
                     }
                 }
             }
+            complete = true;
         }
         catch
         {

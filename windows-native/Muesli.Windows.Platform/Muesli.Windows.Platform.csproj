@@ -18,6 +18,8 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+    <!-- Text of attached PDFs. Windows can draw a PDF page but not read its text. -->
+    <PackageReference Include="PdfPig" Version="0.1.16" />
     <ProjectReference Include="..\Muesli.Windows.Core\Muesli.Windows.Core.csproj" />
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>Muesli</_Parameter1>

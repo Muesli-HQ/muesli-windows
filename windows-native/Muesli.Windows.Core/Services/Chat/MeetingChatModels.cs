@@ -4,9 +4,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
-namespace Muesli.Windows.Services;
+namespace Muesli.Windows.Services.Chat;
 
-// Port of macOS MeetingChatModels.swift and MeetingChatPassages.swift (Muesli-HQ/muesli 2f10b23d).
+// Port of macOS MeetingChatModels.swift and MeetingChatPassages.swift (Muesli-HQ/muesli e4a58e1).
 // Meeting IDs are the Windows GUID strings. JSON bodies use the macOS camelCase field names, so the
 // SQL json_extract paths ('$.kind', '$.state', '$.originalAnswer', ...) read the same.
 
@@ -33,7 +33,16 @@ public sealed record MeetingChatScope(MeetingChatSelection Selection, DateTimeOf
 
 public enum MeetingChatTurnState { Finding, Writing, Completed, Failed, Stopped, Interrupted, SourceDeleted }
 
-public enum MeetingChatSourceKind { Transcript, ManualNotes, GeneratedNotes }
+public enum MeetingChatSourceKind { Transcript, ManualNotes, GeneratedNotes, Title }
+
+public enum ChatFileKind { Image, Pdf, Markdown, Text }
+
+/// <summary>
+/// macOS ChatFileReference: a user-selected original, never an imported copy. File bytes and thumbnails
+/// are deliberately absent from the saved chat. macOS stores a bookmark; Windows stores the full path, so
+/// a moved file has to be attached again. Id is the SHA-256 of the contents when it was attached.
+/// </summary>
+public sealed record ChatFileReference(string Id, string Name, ChatFileKind Kind, string Path, long ByteCount);
 
 public sealed record MeetingChatTextRange(int Location, int Length);
 
@@ -64,6 +73,13 @@ public sealed record MeetingChatSession
     public bool? TitleIsAutomatic { get; set; }
     public Guid? GeneratedTitleTurnId { get; set; }
     public MeetingChatRollingSummary? RollingSummary { get; set; }
+    /// <summary>
+    /// True for a general chat: started with no meeting attached and never given a scope of its own.
+    /// Such a chat may look through all saved history; choosing a scope turns this off for good.
+    /// </summary>
+    public bool AllowsRequestedMeetingDiscovery { get; set; }
+    /// <summary>Files attached in the composer and not sent yet.</summary>
+    public List<ChatFileReference>? FileAttachments { get; set; }
 }
 
 public sealed record MeetingChatTurn
@@ -84,13 +100,41 @@ public sealed record MeetingChatTurn
     public bool IsDraft { get; set; }
     public Guid? AttemptId { get; set; }
     public string? ScopeLabel { get; init; }
+    /// <summary>Files sent with this question.</summary>
+    public List<ChatFileReference>? FileAttachments { get; init; }
+    /// <summary>Every file the answer can derive from: this turn's and those of the history it was given.</summary>
+    public List<ChatFileReference>? FileDependencies { get; set; }
+    public MeetingChatScope? ComposerScopeAtSend { get; set; }
+    public string? SkillTitle { get; init; }
+    public MeetingChatScope? SkillRecentMeetingScope { get; init; }
+    /// <summary>Guidance the user added while this answer was being written.</summary>
+    public List<string>? SteeringMessages { get; set; }
+
+    [JsonIgnore] public string QuestionWithSteering => string.Join("\n\n", new[] { Question }.Concat(SteeringMessages ?? []));
 
     [JsonIgnore] public bool IsPending => State is MeetingChatTurnState.Finding or MeetingChatTurnState.Writing;
 }
 
 public sealed record MeetingChatSourceSnapshot(
     string MeetingId, string Title, DateTimeOffset StartDate, string? FolderId, string Transcript, string ManualNotes,
-    string GeneratedNotes, IReadOnlyList<string> ParticipantNames, string Revision);
+    string GeneratedNotes, IReadOnlyList<string> ParticipantNames, string Revision)
+{
+    public bool HasText => !string.IsNullOrWhiteSpace(Transcript + ManualNotes + GeneratedNotes);
+
+    /// <summary>A meeting found by title is evidence that it exists, before any of its text is read.</summary>
+    public MeetingChatPassage TitlePassage
+    {
+        get
+        {
+            var excerpt = MeetingChatPassages.GraphemePrefix(Title, 200);
+            return new MeetingChatPassage
+            {
+                Id = $"{MeetingId}:title", MeetingId = MeetingId, Title = Title, StartDate = StartDate, Kind = MeetingChatSourceKind.Title,
+                Excerpt = excerpt, Range = new MeetingChatTextRange(0, excerpt.Length), Revision = Revision
+            };
+        }
+    }
+}
 
 public sealed record MeetingChatSourceChoice(string Id, string Title, DateTimeOffset StartDate, string? FolderId);
 
@@ -148,18 +192,16 @@ public static class MeetingChatJson
     {
         MeetingChatSourceKind.Transcript => "Transcript",
         MeetingChatSourceKind.ManualNotes => "Written notes",
+        MeetingChatSourceKind.Title => "Meeting title",
         _ => "Generated notes"
     };
 }
 
 /// <summary>A shared history representation; historical source markers are removed, they are not current evidence.</summary>
-public static partial class MeetingChatHistory
+public static class MeetingChatHistory
 {
     public static string PromptBlock(MeetingChatTurn turn) =>
-        $"Question: {turn.Question}\nPrior assistant reply (conversation context, not source evidence): {SourceMarker().Replace(turn.OriginalAnswer ?? "", "")}";
-
-    [GeneratedRegex(@"\[\[[^\]]+\]\]")]
-    private static partial Regex SourceMarker();
+        $"Question: {turn.QuestionWithSteering}\nPrior assistant reply (conversation context, not source evidence): {MeetingChatClient.ReplaceMarkers(turn.OriginalAnswer ?? "", _ => "")}";
 }
 
 public static partial class MeetingChatPassages
@@ -169,16 +211,25 @@ public static partial class MeetingChatPassages
     public static int PromptByteCount(MeetingChatPassage passage) =>
         Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(PromptSource(passage), PromptJson)) + 8;
 
+    public static int PromptTokens(MeetingChatPassage passage) =>
+        MeetingChatContextBudget.EstimateTokens(JsonSerializer.Serialize(PromptSource(passage), PromptJson));
+
     /// <summary>Unescaped like macOS JSONSerialization, so non-Latin excerpts reach the model readable.</summary>
     internal static JsonSerializerOptions PromptJson { get; } = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>One prompt source object, sorted keys as macOS JSONSerialization(.sortedKeys).</summary>
     internal static SortedDictionary<string, string> PromptSource(MeetingChatPassage passage) => new(StringComparer.Ordinal)
     {
-        ["id"] = passage.SourceKey, ["meeting_id"] = passage.MeetingId, ["title"] = Utf8Prefix(passage.Title, 300),
-        ["date"] = passage.StartDate.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+        ["id"] = passage.SourceKey, ["meeting_handle"] = $"meeting:{passage.MeetingId}", ["meeting_id"] = passage.MeetingId, ["title"] = Utf8Prefix(passage.Title, 300),
+        ["date"] = LocalIso(passage.StartDate),
         ["kind"] = passage.Kind.Label(), ["timestamp"] = passage.Timestamp ?? "", ["excerpt"] = passage.Excerpt
     };
+
+    /// <summary>
+    /// Dates reach the model in local time with their offset. macOS sends UTC, and a model that quotes the day
+    /// of a meeting held after midnight in India then names the day before the one the app shows.
+    /// </summary>
+    internal static string LocalIso(DateTimeOffset value) => value.ToLocalTime().ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture);
 
     /// <summary>macOS utf8Prefix: whole grapheme clusters up to a UTF-8 byte limit.</summary>
     public static string Utf8Prefix(string text, int limit)
@@ -194,6 +245,8 @@ public static partial class MeetingChatPassages
         }
         return result.ToString();
     }
+
+    public static string GraphemePrefix(string text, int limit) => string.Concat(TextElements(text).Take(limit));
 
     /// <summary>Transcripts split by line, notes by paragraph; each trimmed and cut at 1,500 UTF-8 bytes on grapheme boundaries.</summary>
     public static List<MeetingChatPassage> Extract(MeetingChatSourceSnapshot source)

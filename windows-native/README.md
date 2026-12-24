@@ -50,15 +50,37 @@ The retired WPF product shell and WPF indicator companion were removed. The floa
 
 `Muesli.Windows.Cli` builds `muesli-cli.exe`, which lets coding agents and scripts read the
 library as JSON. It matches the macOS `muesli-cli` in command names, output envelope and exit
-codes. It is not in the installed package yet, so run it from the build output:
+codes. It ships inside the app package and is on PATH after install, with no setup:
+
+```powershell
+muesli-cli spec
+```
+
+A development slot's copy is `muesli-cli-dev<slot>` (for example `muesli-cli-deva`) and reads that
+slot's profile. To run it straight from a build instead:
 
 ```powershell
 dotnet build .\windows-native\Muesli.Windows.Cli\Muesli.Windows.Cli.csproj -p:Platform=x64
-.\windows-native\Muesli.Windows.Cli\bin\x64\Debug\net10.0-windows\muesli-cli.exe spec
+.\windows-native\Muesli.Windows.Cli\bin\x64\Debug\net10.0-windows\win-x64\muesli-cli.exe spec
 ```
 
 Commands so far: `spec`, `info`, `meetings list`, `meetings get <id>`, `dictations list`,
-`dictations get <id>`. The library is chosen by `--db-path`, `--support-dir` (the profile root),
+`dictations get <id>`, `history sample` and `history read dictations <id>`.
+
+`history sample --from <time> --until <time> --sources meetings,dictations [--query <text>]` returns
+a bounded sample of an interval of at most 31 days: the interval is cut into six equal portions and
+at most two records per source are taken from each, so it is never the whole history. Both times
+must carry a timezone. Records with no text are passed over before the two are counted. `--query`
+narrows dictations as macOS does: the whole query must appear in the dictation's text or title,
+ignoring case. macOS finds meetings through a retrieval index Windows does not have, so here a
+meeting is kept when its notes and displayed transcript together contain every word of the query as
+a whole word, ignoring case and accents, and its excerpt starts just before the first of them.
+Each meeting contributes one excerpt of at most 800 bytes; `history read`
+returns at most 16,000 bytes of a dictation and a `revision` that changes when the record does.
+The sources macOS has and Windows does not (`commands`, `quill`, `cotypist`, `chat`, `vidshots`)
+are accepted and come back empty with a warning.
+
+The library is chosen by `--db-path`, `--support-dir` (the profile root),
 `MUESLI_DB_PATH`, `MUESLI_SUPPORT_DIR`, then the default profile. It only reads: it never
 migrates, writes or creates a library, and it uses neither the credential store nor the network.
 

@@ -1,9 +1,10 @@
+using Muesli.Windows.Services.Chat;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Persistence;
 
 namespace Muesli.Windows.Tests;
 
-// Ported from macOS MeetingChatStoreTests.swift and MeetingChatRetrievalTests.swift (2f10b23d), on the
+// Ported from macOS MeetingChatStoreTests.swift and MeetingChatRetrievalTests.swift (e4a58e1), on the
 // Windows schema: GUID meetings, notes/transcripts in their own tables, hard deletion.
 public sealed class MeetingChatStoreTests : IDisposable
 {
@@ -132,6 +133,15 @@ public sealed class MeetingChatStoreTests : IDisposable
         var retried = _chat.RestartTurn(turn.Id, "p", "m")!;
         Assert.False(_chat.FinishTurn(turn.Id, "late", [], [], attemptId: turn.AttemptId));
         Assert.True(_chat.FinishTurn(turn.Id, "fresh", [], [], attemptId: retried.AttemptId));
+    }
+
+    [Fact]
+    public void ALongTranscriptWithoutLineBreaksIsSplitRatherThanDropped()
+    {
+        var meeting = Meeting("Long", string.Concat(Enumerable.Repeat("The team went over the plan again. ", 1_500)) + "The launch codename is Saffron.");
+        var evidence = _chat.Retrieve("Saffron", new MeetingChatScope(MeetingChatSelection.Meetings([meeting])));
+        Assert.Contains(evidence.Passages, passage => passage.Excerpt.Contains("Saffron", StringComparison.Ordinal));
+        Assert.All(evidence.Passages, passage => Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(passage.Excerpt), 1, 1_500));
     }
 
     [Fact]

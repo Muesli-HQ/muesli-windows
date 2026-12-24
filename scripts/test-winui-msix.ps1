@@ -104,6 +104,12 @@ try {
     $requiredEntries = @(
         "Muesli.Windows.WinUI.exe",
         "Muesli.Windows.WinUI.dll",
+        # muesli-cli, started through the manifest's execution alias. All four files are needed
+        # for it to start from the package's own .NET runtime.
+        "muesli-cli.exe",
+        "muesli-cli.dll",
+        "muesli-cli.deps.json",
+        "muesli-cli.runtimeconfig.json",
         "sherpa-onnx.dll",
         "sherpa-onnx-c-api.dll",
         "onnxruntime.dll",
@@ -181,6 +187,7 @@ try {
         $priDumpPath = Join-Path $root 'artifacts\store-pri-dump.xml'
         try {
             if (-not (Test-Path -LiteralPath $priPath)) { throw 'Store package is missing resources.pri.' }
+            New-Item -ItemType Directory -Path (Split-Path -Parent $priDumpPath) -Force | Out-Null
             $makePri = Get-MuesliMakePriPath
             & $makePri dump /if $priPath /of $priDumpPath /dt Schema /o | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "MakePri dump failed with exit code $LASTEXITCODE." }

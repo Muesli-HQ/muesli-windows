@@ -230,9 +230,10 @@ public static class PersistenceSchema
                 ALTER TABLE dictations ADD COLUMN app_id TEXT NULL;
                 ALTER TABLE dictations ADD COLUMN app_name TEXT NULL;
                 """)),
+
         new SchemaMigration(
             3,
-            "Ask Meetings threads, source dependencies and the rebuildable passage index.",
+            "Chat: threads, turns, what each answer was written from, and the meeting passage index.",
             connection => Execute(connection, MeetingChatSchema.Sql)),
         new SchemaMigration(
             4,

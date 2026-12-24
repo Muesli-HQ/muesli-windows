@@ -6,10 +6,10 @@ using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Muesli.Windows.Services.Persistence;
 
-namespace Muesli.Windows.Services;
+namespace Muesli.Windows.Services.Chat;
 
 /// <summary>
-/// Port of macOS MeetingChatStore.swift and MeetingChatRetrieval.swift (2f10b23d) on the shared Windows
+/// Port of macOS MeetingChatStore.swift and MeetingChatRetrieval.swift (e4a58e1) on the shared Windows
 /// history connection. Threads, turns and source dependencies are durable; passages are a rebuildable
 /// cache reconciled from meeting_chat_dirty_sources before each search. Provider calls never happen here.
 /// </summary>
@@ -19,28 +19,40 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
 
     // ---- Threads ---------------------------------------------------------------------------------
 
-    public MeetingChatSession CreateSession(MeetingChatScope scope, string title, string? anchorMeetingId = null, long? expectedSourceVersion = null)
+    public MeetingChatSession CreateSession(MeetingChatScope scope, string title, string? anchorMeetingId = null, long? expectedSourceVersion = null,
+        bool allowsRequestedMeetingDiscovery = false) => database.Write(connection =>
+        InsertSession(connection, scope, title, anchorMeetingId, expectedSourceVersion, allowsRequestedMeetingDiscovery));
+
+    private static MeetingChatSession InsertSession(SqliteConnection connection, MeetingChatScope scope, string title, string? anchorMeetingId,
+        long? expectedSourceVersion, bool allowsRequestedMeetingDiscovery)
     {
         var now = DateTimeOffset.UtcNow;
         var session = new MeetingChatSession
         {
-            Id = Guid.NewGuid(), Title = title, Scope = scope, CreatedAt = now, UpdatedAt = now, TitleIsAutomatic = true
+            Id = Guid.NewGuid(), Title = title, Scope = scope, CreatedAt = now, UpdatedAt = now, TitleIsAutomatic = true,
+            AllowsRequestedMeetingDiscovery = allowsRequestedMeetingDiscovery
         };
         var anchor = anchorMeetingId;
         if (anchor is null && scope.Selection.Kind == MeetingChatSelectionKind.Meetings && scope.Selection.Ids.Distinct().Count() == 1)
             anchor = scope.Selection.Ids[0];
-        return database.Write(connection =>
-        {
-            // Validate inside the write transaction: queued setup must not recreate history after a wipe.
-            if (expectedSourceVersion is { } expected && SourceVersion(connection) != expected) throw MeetingChatException.SourceChanged();
-            Sql.Execute(connection, "INSERT INTO meeting_chat_threads VALUES ($p0, $p1, $p2)",
-                Key(session.Id), MeetingChatJson.Encode(session), now.UtcTicks);
-            SaveSelectedMeetings(connection, session);
-            if (anchor is not null) LinkSession(connection, session.Id, anchor, "anchor");
-            session.AnchorMeetingId = Session(connection, session.Id).AnchorMeetingId;
-            return session;
-        });
+        // Validate inside the write transaction: queued setup must not recreate history after a wipe.
+        if (expectedSourceVersion is { } expected && SourceVersion(connection) != expected) throw MeetingChatException.SourceChanged();
+        Sql.Execute(connection, "INSERT INTO meeting_chat_threads VALUES ($p0, $p1, $p2)",
+            Key(session.Id), MeetingChatJson.Encode(session), now.UtcTicks);
+        SaveSelectedMeetings(connection, session);
+        if (anchor is not null) LinkSession(connection, session.Id, anchor, "anchor");
+        session.AnchorMeetingId = Session(connection, session.Id).AnchorMeetingId;
+        return session;
     }
+
+    /// <summary>
+    /// Whether this chat may look through all saved history. Only a general chat may: one with no meetings
+    /// attached whose scope the user never narrowed. Checked again at every tool call, so attaching a
+    /// meeting halfway through an answer stops further reads.
+    /// </summary>
+    public bool PermitsLibrary(Guid sessionId) => database.Read(connection =>
+        Session(connection, sessionId) is { AllowsRequestedMeetingDiscovery: true, Scope: { StartDate: null, EndDateExclusive: null } scope }
+        && scope.Selection is { Kind: MeetingChatSelectionKind.Meetings, Ids.Count: 0 });
 
     /// <summary>Threads anchored to, scoped to, or with evidence from this meeting. Selection alone is not consultation.</summary>
     public IReadOnlyList<MeetingChatSession> Sessions(string? meetingId = null) => database.Read(connection =>
@@ -150,6 +162,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     {
         var session = Session(connection, id);
         if (title is not null) { session.Title = title; session.TitleIsAutomatic = false; }
+        if (scope is not null) session.AllowsRequestedMeetingDiscovery = false;
         if (scope is not null && scope != session.Scope)
         {
             session.Scope = scope;
@@ -160,18 +173,92 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         SaveSession(connection, session);
     });
 
-    public MeetingChatTurn BeginTurn(Guid sessionId, string question, MeetingChatScope scope, string provider, string model, Guid? attemptId = null) =>
+    public void SetFileAttachments(Guid sessionId, IReadOnlyList<ChatFileReference> files) => database.Write(connection =>
+    {
+        if (files.Count > 5) throw MeetingChatException.PromptTooLarge();
+        var session = Session(connection, sessionId);
+        session.FileAttachments = files.Count == 0 ? null : files.ToList();
+        session.UpdatedAt = DateTimeOffset.UtcNow;
+        SaveSession(connection, session);
+    });
+
+    /// <summary>Consume only the submitted selection: a delayed completion must not clear newer attachments.</summary>
+    public void ConsumeFileAttachments(Guid sessionId, IReadOnlyList<ChatFileReference> files) => database.Write(connection =>
+    {
+        var session = Session(connection, sessionId);
+        if (!(session.FileAttachments ?? []).SequenceEqual(files)) return;
+        session.FileAttachments = null;
+        session.UpdatedAt = DateTimeOffset.UtcNow;
+        SaveSession(connection, session);
+    });
+
+    /// <summary>
+    /// Removes file-derived answers and rolling memory when an original disappears or changes. Taking a
+    /// file out of the composer does not do this.
+    /// </summary>
+    public void InvalidateFileSources(Guid sessionId, IReadOnlySet<string> ids)
+    {
+        if (ids.Count == 0) return;
         database.Write(connection =>
         {
             var session = Session(connection, sessionId);
+            var turns = Sql.Rows(connection, "SELECT body FROM meeting_chat_turns WHERE session_id = $p0",
+                reader => MeetingChatJson.Decode<MeetingChatTurn>(reader.GetString(0)), Key(sessionId));
+            var invalidated = new HashSet<Guid>();
+            foreach (var turn in turns.Where(turn => (turn.FileDependencies ?? turn.FileAttachments ?? []).Any(file => ids.Contains(file.Id))))
+            {
+                turn.State = MeetingChatTurnState.SourceDeleted;
+                turn.OriginalAnswer = null;
+                turn.EditableDraft = null;
+                turn.Citations = [];
+                turn.Error = "An original attachment changed or is unavailable. Attach the file again.";
+                invalidated.Add(turn.Id);
+                SaveTurn(connection, turn);
+            }
+            if (invalidated.Count == 0) return;
+            session.RollingSummary = null;
+            if (session.GeneratedTitleTurnId is { } generated && invalidated.Contains(generated))
+            {
+                session.Title = "New chat";
+                session.GeneratedTitleTurnId = null;
+            }
+            SaveSession(connection, session);
+        });
+    }
+
+    /// <summary>
+    /// Saves the question and, for a first send with no chat yet, the chat itself in the same transaction.
+    /// A null session with <paramref name="implicitNewSession"/> starts a general chat.
+    /// </summary>
+    public MeetingChatTurn BeginTurn(Guid? existingSessionId, string question, MeetingChatScope scope, string provider, string model, Guid? attemptId = null,
+        IReadOnlyList<ChatFileReference>? fileAttachments = null, string? skillTitle = null, MeetingChatScope? skillRecentMeetingScope = null,
+        bool implicitNewSession = false, long? expectedSourceVersion = null) =>
+        database.Write(connection =>
+        {
+            var session = existingSessionId is { } existing ? Session(connection, existing)
+                : InsertSession(connection, scope, "New chat", null, expectedSourceVersion, implicitNewSession);
+            var sessionId = session.Id;
+            var files = fileAttachments ?? [];
             var turn = new MeetingChatTurn
             {
                 Id = Guid.NewGuid(), SessionId = sessionId, Ordinal = NextOrdinal(connection, sessionId), Question = question, Scope = scope,
                 State = MeetingChatTurnState.Finding, Provider = provider, Model = model, AttemptId = attemptId ?? Guid.NewGuid(),
-                ScopeLabel = ScopeLabel(connection, scope)
+                ScopeLabel = session.AllowsRequestedMeetingDiscovery && scope.Selection is { Kind: MeetingChatSelectionKind.Meetings, Ids.Count: 0 }
+                    ? "Saved history" : ScopeLabel(connection, scope),
+                SkillTitle = skillTitle, SkillRecentMeetingScope = skillRecentMeetingScope,
+                FileAttachments = files.Count == 0 ? null : files.ToList(),
+                ComposerScopeAtSend = session.Scope.Equals(scope) ? null : session.Scope
             };
+            var (context, _) = HistoryContext(connection, turn, null, default);
+            var derived = context.SelectMany(previous => previous.FileDependencies ?? previous.FileAttachments ?? [])
+                .Concat(files).DistinctBy(file => file.Id).ToList();
+            turn.FileDependencies = derived.Count == 0 ? null : derived;
             Sql.Execute(connection, "INSERT INTO meeting_chat_turns VALUES ($p0, $p1, $p2, $p3, $p4)",
                 Key(turn.Id), Key(sessionId), turn.Ordinal, StateKey(turn.State), MeetingChatJson.Encode(turn));
+            // An answer written from an earlier answer derives from everything that one read.
+            foreach (var previous in context)
+                Sql.Execute(connection, "INSERT OR IGNORE INTO meeting_chat_history_dependencies " +
+                    "SELECT $p0, kind, source_id, parent_id FROM meeting_chat_history_dependencies WHERE turn_id = $p1", Key(turn.Id), Key(previous.Id));
             if (turn.Ordinal == 0 && session.TitleIsAutomatic == true) session.Title = Prefix(question, 64);
             session.UpdatedAt = DateTimeOffset.UtcNow;
             SaveSession(connection, session);
@@ -188,13 +275,15 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         SaveTurn(connection, turn);
     });
 
+    public MeetingChatTurn? CurrentTurn(Guid id) => database.Read(connection => Turn(connection, id));
+
     public IReadOnlyList<MeetingChatDependency> Dependencies(Guid turnId) => database.Read(connection => TurnDependencies(connection, turnId));
 
     public bool DependenciesAreCurrent(IReadOnlyList<MeetingChatDependency> dependencies) =>
         database.Read(connection => SourcesMatch(connection, dependencies));
 
     public bool FinishTurn(Guid turnId, string answer, IReadOnlyList<MeetingChatCitation> citations, IReadOnlyList<MeetingChatDependency> dependencies,
-        MeetingChatCoverage? coverage = null, bool isDraft = false, Guid? attemptId = null) => database.Write(connection =>
+        MeetingChatCoverage? coverage = null, bool isDraft = false, Guid? attemptId = null, IReadOnlyList<string>? steeringMessages = null) => database.Write(connection =>
     {
         if (Turn(connection, turnId) is not { IsPending: true } turn || (attemptId is not null && turn.AttemptId != attemptId) ||
             !SourcesMatch(connection, dependencies)) return false;
@@ -204,6 +293,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
             .Concat(citations.Select(citation => new MeetingChatDependency(citation.MeetingId, citation.Revision))).Distinct().ToList();
         if (!SourcesMatch(connection, all)) return false;
         foreach (var dependency in all) SaveDependency(connection, turnId, dependency);
+        turn.SteeringMessages = steeringMessages is { Count: > 0 } ? steeringMessages.ToList() : null;
         turn.State = MeetingChatTurnState.Completed;
         turn.OriginalAnswer = answer;
         turn.Citations = citations.ToList();
@@ -218,7 +308,8 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     {
         if (Turn(connection, id) is not { } turn || turn.State == MeetingChatTurnState.SourceDeleted) return;
         if (attemptId is not null && turn.AttemptId != attemptId) return;
-        if (state == MeetingChatTurnState.Writing && !turn.IsPending) return;
+        // A completion that committed before the cancellation owns the final state and the answer.
+        if (state is MeetingChatTurnState.Writing or MeetingChatTurnState.Stopped && !turn.IsPending) return;
         turn.State = state;
         turn.Error = error;
         if (state != MeetingChatTurnState.Completed)
@@ -227,6 +318,17 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
             turn.EditableDraft = null;
             turn.Citations = [];
         }
+        SaveTurn(connection, turn);
+    });
+
+    /// <summary>
+    /// Keeps guidance with the attempt it was given to, also when that attempt has just failed or been stopped.
+    /// A completed answer already recorded the guidance it was written with.
+    /// </summary>
+    public void SaveSteering(Guid turnId, Guid attemptId, IReadOnlyList<string> messages) => database.Write(connection =>
+    {
+        if (Turn(connection, turnId) is not { State: not (MeetingChatTurnState.Completed or MeetingChatTurnState.SourceDeleted) } turn || turn.AttemptId != attemptId) return;
+        turn.SteeringMessages = messages.ToList();
         SaveTurn(connection, turn);
     });
 
@@ -240,6 +342,9 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     public MeetingChatTurn? RestartTurn(Guid id, string provider, string model) => database.Write(connection =>
     {
         if (Turn(connection, id) is not { } turn || turn.State == MeetingChatTurnState.SourceDeleted) return null;
+        // Differs from macOS: an answer is never put in front of one that was written without it.
+        if (Sql.Rows(connection, "SELECT 1 FROM meeting_chat_turns WHERE session_id = $p0 AND ordinal > $p1 AND state = 'completed' LIMIT 1",
+                reader => reader.GetInt32(0), Key(turn.SessionId), turn.Ordinal).Count > 0) return null;
         // A later summary cannot precede this retried turn; failed turns were never fingerprinted, so
         // the turn trigger alone cannot invalidate it. The raw conversation can rebuild it.
         var session = Session(connection, turn.SessionId);
@@ -275,7 +380,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
             if (Turn(connection, turnId) is not { State: MeetingChatTurnState.Completed } turn || turn.AttemptId != attemptId ||
                 turn.Ordinal != NextOrdinal(connection, turn.SessionId) - 1) return false;
             var session = Session(connection, turn.SessionId);
-            if (session.TitleIsAutomatic != true || session.GeneratedTitleTurnId is not null || session.Scope != turn.Scope ||
+            if (session.TitleIsAutomatic != true || session.GeneratedTitleTurnId is not null || !session.Scope.Equals(turn.ComposerScopeAtSend ?? turn.Scope) ||
                 turn.Ordinal < session.ContextStartOrdinal) return false;
             if (!SourcesMatch(connection, TurnDependencies(connection, turnId))) return false;
             session.Title = title;
@@ -285,8 +390,14 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         });
     }
 
-    public void DeleteSession(Guid id) => database.Write(connection =>
-        Sql.Execute(connection, "DELETE FROM meeting_chat_threads WHERE id = $p0", Key(id)));
+    public void DeleteSession(Guid id) => DeleteSessions([id]);
+
+    public void DeleteSessions(IReadOnlyCollection<Guid> ids)
+    {
+        if (ids.Count == 0) return;
+        database.Write(connection => Sql.Execute(connection, "DELETE FROM meeting_chat_threads WHERE id IN (SELECT value FROM json_each($p0))",
+            JsonSerializer.Serialize(ids.Select(Key))));
+    }
 
     /// <summary>Launch recovery: an answer in flight when the app quit can never publish.</summary>
     public void InterruptPendingTurns() => database.Write(connection => Sql.Execute(connection,
@@ -307,6 +418,93 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
                 !string.IsNullOrWhiteSpace(source.Transcript + source.ManualNotes + source.GeneratedNotes)));
         }
         return result;
+    });
+
+    /// <summary>
+    /// The newest meetings in scope, optionally by title. Ids and revisions come from one statement, so a
+    /// concurrent move or rename cannot disclose a meeting that no longer matches.
+    /// </summary>
+    public (IReadOnlyList<MeetingChatPassage> Passages, bool HasMore) DiscoverMeetings(MeetingChatScope scope, string title, int limit, DateTimeOffset asOf)
+    {
+        if (limit is < 1 or > 10) throw MeetingChatException.InvalidResponse();
+        return database.Read(connection =>
+        {
+            var filters = new List<string> { FinishedMeeting("m"), "m.created_at_utc <= $p0" };
+            var bindings = new List<object?> { asOf.UtcTicks };
+            void Filter(string condition, object? value) { filters.Add(condition.Replace("?", $"$p{bindings.Count}")); bindings.Add(value); }
+            if (scope.Selection.Kind == MeetingChatSelectionKind.Folder) Filter("m.folder_id = ?", scope.Selection.FolderId);
+            if (scope.Selection.Kind == MeetingChatSelectionKind.Meetings)
+                Filter("m.id IN (SELECT value FROM json_each(?))", JsonSerializer.Serialize(scope.Selection.Ids));
+            if (scope.StartDate is { } start) Filter("m.created_at_utc >= ?", start.UtcTicks);
+            if (scope.EndDateExclusive is { } end) Filter("m.created_at_utc < ?", end.UtcTicks);
+            if (title.Length > 0) Filter("instr(lower(m.title), lower(?)) > 0", title);
+            bindings.Add(limit + 1);
+            var matches = Sql.Rows(connection, $"SELECT m.id FROM meetings m WHERE {string.Join(" AND ", filters)} " +
+                $"ORDER BY m.created_at_utc DESC, m.id DESC LIMIT $p{bindings.Count - 1}", reader => reader.GetString(0), bindings.ToArray());
+            var page = matches.Take(limit).ToList();
+            var passages = Snapshots(connection, MeetingChatSelection.Meetings(page)).ToDictionary(item => item.MeetingId, item => item.TitlePassage);
+            return ((IReadOnlyList<MeetingChatPassage>)page.Where(passages.ContainsKey).Select(id => passages[id]).ToList(), matches.Count > limit);
+        });
+    }
+
+    // ---- Saved history ---------------------------------------------------------------------------
+
+    /// <summary>
+    /// Records what a turn is about to read from saved history, before the text reaches the model. The
+    /// caller's check runs in the same transaction, so a source cannot change between the two. Deleting or
+    /// editing a recorded source later removes the answer (see <see cref="MeetingChatSchema"/>).
+    /// </summary>
+    /// <param name="read">Returns the sources to record, or null when the read is no longer allowed.</param>
+    internal void RecordHistory(Func<IReadOnlyCollection<ChatHistoryDependency>?> read, MeetingChatTurn turn, HistoryQueryWork work)
+    {
+        work.Check();
+        database.Write(connection =>
+        {
+            if (Turn(connection, turn.Id) is not { IsPending: true } active || active.AttemptId != turn.AttemptId || !PermitsLibrary(turn.SessionId)
+                || read() is not { } sources)
+                throw MeetingChatException.SourceChanged();
+            if (sources.Count > HistoryQueryWork.DefaultMaximumRows) throw new HistoryQueryLimitException();
+            work.LimitedTo(TimeSpan.FromSeconds(2)).WithProgress(connection, limited =>
+            {
+            using var insert = connection.CreateCommand();
+            insert.CommandText = "INSERT OR IGNORE INTO meeting_chat_history_dependencies VALUES ($turn, $kind, $source, $parent)";
+            insert.Parameters.AddWithValue("$turn", Key(turn.Id));
+            var kind = insert.Parameters.AddWithValue("$kind", "");
+            var source = insert.Parameters.AddWithValue("$source", "");
+            var parent = insert.Parameters.AddWithValue("$parent", "");
+            foreach (var item in sources.Distinct())
+            {
+                limited.Check();
+                (kind.Value, source.Value, parent.Value) = (item.Kind, item.Id, item.Parent);
+                insert.ExecuteNonQuery();
+            }
+            return true;
+            });
+        });
+    }
+
+    internal T ReadHistory<T>(Func<SqliteConnection, T> read) => database.Read(read);
+
+    /// <summary>Changes whenever this process writes anything; compared inside a write transaction.</summary>
+    internal long LibraryChangeCount => database.ChangeCount;
+
+    /// <summary>
+    /// The completed text of another chat, or null when it is gone or no longer trustworthy: every source
+    /// its answers used must still be current. A chat that used files is left out, because the originals
+    /// would have to be re-read to know that.
+    /// </summary>
+    internal ChatHistoryRecord? ReadChatHistory(string id) => database.Read(connection =>
+    {
+        if (!Guid.TryParse(id, out var sessionId)) return null;
+        var session = Sql.Rows(connection, "SELECT body, updated_at_utc FROM meeting_chat_threads WHERE id = $p0",
+            reader => (Body: MeetingChatJson.Decode<MeetingChatSession>(reader.GetString(0)), Updated: Utc(reader.GetInt64(1))), id).FirstOrDefault();
+        if (session.Body is null) return null;
+        var turns = Sql.Rows(connection, "SELECT body FROM meeting_chat_turns WHERE session_id = $p0 AND state = 'completed' ORDER BY ordinal",
+            reader => MeetingChatJson.Decode<MeetingChatTurn>(reader.GetString(0)), Key(sessionId));
+        if (turns.Count == 0 || turns.Any(turn => (turn.FileDependencies ?? turn.FileAttachments ?? []).Count > 0)) return null;
+        if (!SourcesMatch(connection, DependenciesFor(connection, turns))) return null;
+        var text = string.Join("\n", turns.Select(turn => $"{turn.QuestionWithSteering}\n{turn.OriginalAnswer}"));
+        return new ChatHistoryRecord(id, session.Updated, "", session.Body.Title, text);
     });
 
     /// <summary>Picker metadata is available immediately, even while the passage index is cold.</summary>
@@ -504,7 +702,12 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
 
     // ---- Sources ---------------------------------------------------------------------------------
 
-    private static string FinishedMeeting(string alias) =>
+    /// <summary>Everything written down for one meeting: written notes, generated notes, transcript.</summary>
+    internal static string MeetingText(string alias) =>
+        $"COALESCE((SELECT content FROM meeting_notes WHERE meeting_id = {alias}.id AND kind = 'manual'), '') || char(10) || " +
+        $"COALESCE((SELECT content FROM meeting_notes WHERE meeting_id = {alias}.id AND kind = 'generated'), '') || char(10) || COALESCE({TranscriptOf(alias)}, '')";
+
+    internal static string FinishedMeeting(string alias) =>
         $"{alias}.session_state NOT IN ('Idle', 'Preparing', 'Recording', 'DegradedRecording', 'Stopping', 'Finalizing')";
 
     private static string TranscriptOf(string alias) =>
@@ -597,7 +800,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         turn => Key(turn.Id),
         turn => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[]
         {
-            Key(turn.Id), turn.Ordinal.ToString(CultureInfo.InvariantCulture), turn.AttemptId is { } attempt ? Key(attempt) : "", turn.Question,
+            Key(turn.Id), turn.Ordinal.ToString(CultureInfo.InvariantCulture), turn.AttemptId is { } attempt ? Key(attempt) : "", turn.QuestionWithSteering,
             turn.OriginalAnswer ?? ""
         }))));
 

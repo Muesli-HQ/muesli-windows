@@ -80,8 +80,8 @@ public sealed class PersistenceSchemaTests
         Assert.Equal(PersistenceSchema.CurrentVersion, store.SchemaVersion);
         Assert.Equal("spoken in 0.1.1", store.Dictations.Find("d1")!.Text);
         Assert.Equal("Planning", store.Meetings.Find("m1")!.Title);
-        var chat = new Muesli.Windows.Services.MeetingChatStore(store.Database);
-        var source = Assert.Single(chat.SourceSnapshots(Muesli.Windows.Services.MeetingChatScope.All));
+        var chat = new Muesli.Windows.Services.Chat.MeetingChatStore(store.Database);
+        var source = Assert.Single(chat.SourceSnapshots(Muesli.Windows.Services.Chat.MeetingChatScope.All));
         Assert.Equal(("We agreed on Friday.", "my own note"), (source.Transcript, source.ManualNotes));
     }
 

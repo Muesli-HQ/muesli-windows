@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="Muesli.Windows.WinUI.Pages.ChatPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
+    AutomationProperties.Name="Chat">
+    <Grid Background="{ThemeResource MuesliBackgroundBrush}">
+        <controls:MeetingChatView x:Name="Chat" />
+        <!-- Only when the library could not be opened as the current database. -->
+        <TextBlock x:Name="Unavailable"
+                   Text="Chat needs the current meeting library. Restart Muesli to finish opening it."
+                   HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed"
+                   Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+    </Grid>
+</Page>

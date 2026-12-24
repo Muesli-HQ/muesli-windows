@@ -36,6 +36,8 @@
          no CUDA toolkit; its natives are suffixed "-whisper" so they never collide with LLamaSharp's ggml. -->
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
+    <!-- MCP client for the connections chat can use. Muesli wraps its transports with its own size limits. -->
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
   </ItemGroup>
   <!--
     LLamaSharp.Backend.Cpu's props are imported before this deliberately RID-neutral library has

@@ -12,7 +12,9 @@ public enum MeetingNotificationKind
     ScheduledUpcoming,
     SignalLost,
     /// <summary>A meeting finished processing (macOS "Transcription complete" / "View Notes").</summary>
-    MeetingCompleted
+    MeetingCompleted,
+    /// <summary>The conversation sounds finished; recording continues unless the user stops it.</summary>
+    EndingSuggested
 }
 
 /// <summary>The three configurable scheduled-meeting actions, mirroring the macOS default action.</summary>
@@ -98,7 +100,8 @@ public enum MeetingNotificationOutcome
     SuppressedDuplicate,
     SuppressedBusy,
     SuppressedDisabled,
-    MeetingSignalLost
+    MeetingSignalLost,
+    MeetingEndingSuggested
 }
 
 /// <summary>Everything the notification window needs to render one prompt.</summary>
@@ -118,9 +121,10 @@ public sealed record MeetingNotificationRequest(
     nint WindowHandle = 0)
 {
     public bool IsScheduled => Kind == MeetingNotificationKind.ScheduledUpcoming;
+    public bool IsEndSuggestion => Kind is MeetingNotificationKind.SignalLost or MeetingNotificationKind.EndingSuggested;
     public MeetingNotificationAction SingleAction => Kind switch
     {
-        MeetingNotificationKind.SignalLost => MeetingNotificationAction.StopTranscribing,
+        MeetingNotificationKind.SignalLost or MeetingNotificationKind.EndingSuggested => MeetingNotificationAction.StopTranscribing,
         MeetingNotificationKind.MeetingCompleted => MeetingNotificationAction.ViewNotes,
         _ => MeetingNotificationAction.StartTranscribing
     };

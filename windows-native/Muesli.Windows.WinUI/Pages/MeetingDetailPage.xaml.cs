@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Chat;
 using Muesli.Windows.WinUI.ViewModels;
 
 namespace Muesli.Windows.WinUI.Pages;
@@ -19,38 +20,13 @@ public sealed partial class MeetingDetailPage : Page
         App.Dialogs,
         App.UiDispatcher);
 
-    private MeetingChatDocumentTarget? _citationTarget;
-
-    /// <summary>
-    /// macOS MeetingDetailView with appState.meetingChatDocumentTarget: the "Referenced passage" banner,
-    /// "Back to Chat", and the cited transcript message highlighted.
-    /// </summary>
-    private void ShowCitationTarget()
-    {
-        BackLabel.Text = _citationTarget is null ? "Back to Meetings" : "Back to Chat";
-        AutomationProperties.SetName(BackButton, _citationTarget is null ? "Back to meetings" : "Back to chat");
-        CitationBanner.Visibility = _citationTarget is null ? Visibility.Collapsed : Visibility.Visible;
-        if (_citationTarget is not { } target) return;
-        var citation = target.Citation;
-        CitationBannerTitle.Text = "Referenced passage · " + citation.Kind.Label();
-        CitationBannerExcerpt.Text = citation.Excerpt;
-        var text = citation.Kind switch
-        {
-            MeetingChatSourceKind.Transcript => ViewModel.Transcript,
-            MeetingChatSourceKind.ManualNotes => ViewModel.ManualNotes,
-            _ => ViewModel.Summary
-        };
-        var range = target.Locate(text);
-        CitationBannerChanged.Visibility = range is null ? Visibility.Visible : Visibility.Collapsed;
-        if (range is not null && target.ShowsTranscript)
-            SavedTranscriptFeed.Highlight(MeetingChatDocumentTarget.TranscriptMessageIndex(text, range));
-    }
     public MeetingDetailPage()
     {
         InitializeComponent();
         ViewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName is nameof(ViewModel.IsStatusError)
+                or nameof(ViewModel.IsStatusWarning)
                 or nameof(ViewModel.IsWorking)
                 or nameof(ViewModel.IsStatusOpen)
                 or null
@@ -126,21 +102,71 @@ public sealed partial class MeetingDetailPage : Page
         _meetingId = e.Parameter as string ?? "";
         ViewModel.Load(_meetingId);
         ShowPeople(MeetingParticipants.Load(App.Library.Profile.RootDirectory, _meetingId));
-        MeetingChat.EmbeddedMeetingId = _meetingId;
-        MeetingChat.Visibility = ViewModel.HasMeeting && App.MeetingChat is not null ? Visibility.Visible : Visibility.Collapsed;
-        _citationTarget = App.MeetingChatDocumentTarget is { } target && target.Citation.MeetingId == _meetingId ? target : null;
-        if (_citationTarget is not null) ViewModel.ShowNotesTab = !_citationTarget.ShowsTranscript;
-        ShowCitationTarget();
         RenderVideo();
         SyncTabBar();
         UpdateStatusSeverity();
+        if (ChatTarget is { } target && target.Citation.MeetingId == ViewModel.MeetingId) ShowCitedPassage(target);
+        else ChatTarget = null;
+    }
+
+    /// <summary>The passage a chat answer cited, set just before navigating here. The shell clears it when another
+    /// page opens.</summary>
+    public static MeetingChatDocumentTarget? ChatTarget { get; set; }
+
+    private void AskInChat_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.HasMeeting) (App.Window as MainWindow)?.ShellPage?.OpenChat(ViewModel.MeetingId);
+    }
+
+    /// <summary>
+    /// macOS "Referenced passage": the excerpt at the top of the meeting, on the tab it came from. A
+    /// transcript line is also scrolled to and outlined. When the text has changed since the answer, the
+    /// original excerpt stays and says so.
+    /// </summary>
+    private void ShowCitedPassage(MeetingChatDocumentTarget target)
+    {
+        var citation = target.Citation;
+        BackLabel.Text = "Back to Chat";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BackButton, "Back to chat");
+        CitedPassageTitle.Text = "Referenced passage · " + citation.Kind.Label();
+        CitedPassageText.Text = citation.Excerpt;
+        var text = citation.Kind switch
+        {
+            MeetingChatSourceKind.Transcript => ViewModel.Transcript,
+            MeetingChatSourceKind.ManualNotes => ViewModel.ManualNotes,
+            MeetingChatSourceKind.GeneratedNotes => ViewModel.Summary,
+            _ => ViewModel.Title
+        };
+        var range = target.Locate(text);
+        CitedPassageChanged.Visibility = BoolToVisibility(range is null);
+        CitedPassage.Visibility = Visibility.Visible;
+        int? index = target.ShowsTranscript && range is not null ? MeetingChatDocumentTarget.TranscriptMessageIndex(text, range) : null;
+
+        // The tab bar reports its first tab again while it loads, so the tab is chosen after that. The
+        // transcript also has to be laid out before it can scroll.
+        void Show(object sender, RoutedEventArgs e)
+        {
+            Loaded -= Show;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                ViewModel.ShowNotesTab = !target.ShowsTranscript;
+                SyncTabBar();
+                UpdateLayout();
+                if (index is { } message) SavedTranscriptFeed.Reveal(message);
+            });
+        }
+        Loaded += Show;
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)
     {
-        // macOS returnToMeetingChat: a cited document returns to the conversation it came from.
-        if (_citationTarget is not null) { (App.Window as MainWindow)?.ShellPage?.NavigateTo("askmeetings"); return; }
-        if (Frame.CanGoBack) Frame.GoBack();
+        // A cited meeting returns to the conversation it came from.
+        if (ChatTarget is { } target && App.MeetingChat is { } chat && chat.Sessions.Any(item => item.Id == target.SessionId))
+        {
+            chat.SelectChat(target.SessionId);
+            (App.Window as MainWindow)?.ShellPage?.OpenChat();
+        }
+        else if (Frame.CanGoBack) Frame.GoBack();
     }
 
     private void OnRecordingStarted(object? sender, EventArgs e) => Frame.Navigate(typeof(MeetingRecordingPage));
@@ -180,7 +206,9 @@ public sealed partial class MeetingDetailPage : Page
             ? InfoBarSeverity.Informational
             : ViewModel.IsStatusError
                 ? InfoBarSeverity.Error
-                : InfoBarSeverity.Success;
+                : ViewModel.IsStatusWarning
+                    ? InfoBarSeverity.Warning
+                    : InfoBarSeverity.Success;
     }
 
     /// <summary>

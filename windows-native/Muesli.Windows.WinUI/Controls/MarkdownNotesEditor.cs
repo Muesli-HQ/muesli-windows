@@ -14,8 +14,17 @@ public sealed class MarkdownNotesEditor : RichEditBox
     public static readonly DependencyProperty MarkdownProperty = DependencyProperty.Register(nameof(Markdown), typeof(string),
         typeof(MarkdownNotesEditor), new PropertyMetadata("", MarkdownChanged));
     public string Markdown { get => (string)GetValue(MarkdownProperty); set => SetValue(MarkdownProperty, value); }
+    // Character sizes are in points: 12 is the editor's own 16-pixel font size. A heading's level is read back from its size.
+    private const float BodySize = 12;
+    private static float HeadingSize(int level) => 21 - level;
+    private static int HeadingLevel(float size) => size < 14 ? 0 : Math.Clamp(21 - (int)size, 1, 6);
+
     private bool _applying;
     private string _published = "";
+
+    // What was last rendered, and what the untouched document reads back as. The two differ when the notes
+    // hold Markdown the editor writes in another way, which alone is not an edit.
+    private (string Markdown, string ReadBack) _rendered = ("", "");
 
     public MarkdownNotesEditor()
     {
@@ -24,6 +33,9 @@ public sealed class MarkdownNotesEditor : RichEditBox
         TextChanged += (_, _) => Publish();
         PreviewKeyDown += ContinueList;
         LostFocus += (_, _) => Publish();
+        // Applying the control's template resets the character sizes set before it, so headings turned into
+        // bold text, and the notes were saved that way just from being opened.
+        Loaded += (_, _) => Render(_published);
     }
 
     private static void MarkdownChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
@@ -56,7 +68,7 @@ public sealed class MarkdownNotesEditor : RichEditBox
                 foreach (var run in line.Runs)
                 {
                     var range = Document.GetRange(position, position + run.Text.Length);
-                    range.CharacterFormat.Size = line.Heading > 0 ? 26 - (line.Heading - 1) : 16;
+                    range.CharacterFormat.Size = line.Heading > 0 ? HeadingSize(line.Heading) : BodySize;
                     range.CharacterFormat.Bold = run.Bold || line.Heading > 0 ? FormatEffect.On : FormatEffect.Off;
                     range.CharacterFormat.Italic = run.Italic ? FormatEffect.On : FormatEffect.Off;
                     range.CharacterFormat.Name = run.Code ? "Consolas" : FontFamily.Source;
@@ -67,6 +79,7 @@ public sealed class MarkdownNotesEditor : RichEditBox
             }
             Document.Selection.SetRange(0, 0);
             _published = markdown;
+            _rendered = (markdown, ReadMarkdown());
         }
         finally
         {
@@ -77,9 +90,20 @@ public sealed class MarkdownNotesEditor : RichEditBox
 
     private void Publish()
     {
-        if (_applying || IsReadOnly) return;
+        if (_applying || IsReadOnly || !IsLoaded) return;
         try { PromoteTypedMarkdown(); }
         catch (RegexMatchTimeoutException) { /* Preserve literal writing if a paragraph exceeds the formatting budget. */ }
+        var markdown = ReadMarkdown();
+        if (markdown == _rendered.ReadBack) markdown = _rendered.Markdown;
+        if (markdown == _published) return;
+        _published = markdown;
+        _applying = true;
+        try { Markdown = markdown; }
+        finally { _applying = false; }
+    }
+
+    private string ReadMarkdown()
+    {
         Document.GetText(TextGetOptions.None, out var full);
         if (full.EndsWith('\r')) full = full[..^1]; // TOM supplies one implicit final paragraph.
         var lines = new List<string>();
@@ -87,8 +111,7 @@ public sealed class MarkdownNotesEditor : RichEditBox
         foreach (var text in full.Split('\r'))
         {
             var runs = new List<MeetingNoteRun>();
-            var heading = text.Length > 0 ? Math.Clamp(27 - (int)Document.GetRange(start, start + 1).CharacterFormat.Size, 1, 6) : 0;
-            if (text.Length == 0 || Document.GetRange(start, start + 1).CharacterFormat.Size < 21) heading = 0;
+            var heading = text.Length > 0 ? HeadingLevel(Document.GetRange(start, start + 1).CharacterFormat.Size) : 0;
             for (var pos = start; pos < start + text.Length;)
             {
                 var range = Document.GetRange(pos, pos);
@@ -105,12 +128,7 @@ public sealed class MarkdownNotesEditor : RichEditBox
             lines.Add(MeetingNotesRichText.SerializeLine(new(heading, runs)));
             start += text.Length + 1;
         }
-        var markdown = string.Join("\n", lines);
-        if (markdown == _published) return;
-        _published = markdown;
-        _applying = true;
-        try { Markdown = markdown; }
-        finally { _applying = false; }
+        return string.Join("\n", lines);
     }
 
     public void Format(string marker)
@@ -129,8 +147,8 @@ public sealed class MarkdownNotesEditor : RichEditBox
                 range.Expand(TextRangeUnit.Paragraph);
                 if (marker == "# ")
                 {
-                    var heading = range.CharacterFormat.Size < 21;
-                    range.CharacterFormat.Size = heading ? 26 : 16;
+                    var heading = HeadingLevel(range.CharacterFormat.Size) == 0;
+                    range.CharacterFormat.Size = heading ? HeadingSize(1) : BodySize;
                     range.CharacterFormat.Bold = heading ? FormatEffect.On : FormatEffect.Off;
                 }
                 else
@@ -194,7 +212,7 @@ public sealed class MarkdownNotesEditor : RichEditBox
                 var length = parsed.Heading + 1;
                 Document.GetRange(start, start + length).SetText(TextSetOptions.None, "");
                 paragraph = Document.GetRange(start, start); paragraph.Expand(TextRangeUnit.Paragraph);
-                paragraph.CharacterFormat.Size = 27 - parsed.Heading;
+                paragraph.CharacterFormat.Size = HeadingSize(parsed.Heading);
                 paragraph.CharacterFormat.Bold = FormatEffect.On;
                 paragraph.ParagraphFormat.SpaceAfter = 14;
                 caret = Math.Max(start, caret - length);

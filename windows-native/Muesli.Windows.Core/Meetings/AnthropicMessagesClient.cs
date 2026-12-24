@@ -44,14 +44,18 @@ public static class AnthropicMessagesClient
     /// (<c>AnthropicModelPolicy.briefTaskEffort</c>).
     /// </param>
     public static HttpRequestMessage BuildRequest(
-        string apiKey, string model, string systemPrompt, string userPrompt, bool briefTask = false)
+        string apiKey, string model, string systemPrompt, string userPrompt, bool briefTask = false,
+        IReadOnlyList<System.Text.Json.Nodes.JsonObject>? images = null)
     {
+        object content = images is { Count: > 0 }
+            ? images.Cast<object>().Append(new Dictionary<string, object?> { ["type"] = "text", ["text"] = userPrompt }).ToArray()
+            : userPrompt;
         var body = new Dictionary<string, object?>
         {
             ["model"] = NormalizeModel(model),
             ["max_tokens"] = MaxOutputTokens,
             ["system"] = systemPrompt,
-            ["messages"] = new object[] { new Dictionary<string, object?> { ["role"] = "user", ["content"] = userPrompt } },
+            ["messages"] = new object[] { new Dictionary<string, object?> { ["role"] = "user", ["content"] = content } },
         };
         if (briefTask)
         {

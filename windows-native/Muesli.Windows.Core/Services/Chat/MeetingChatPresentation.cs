@@ -1,11 +1,11 @@
 using System.Globalization;
 
-namespace Muesli.Windows.Services;
+namespace Muesli.Windows.Services.Chat;
 
 /// <summary>macOS MeetingChatPreparedPrompt: quick-action text with the scope it applies to.</summary>
 public sealed record MeetingChatPreparedPrompt(string Text, MeetingChatScope Scope, bool IsDraft = false, bool NeedsParticipantName = false);
 
-/// <summary>macOS MeetingChatQuickAction (2f10b23d). Labels and prompt wording are verbatim.</summary>
+/// <summary>macOS MeetingChatQuickAction (e4a58e1). Labels and prompt wording are verbatim.</summary>
 public enum MeetingChatQuickAction { MyNextSteps, Decisions, DraftFollowUp, WeeklyRecap }
 
 public static class MeetingChatQuickActions
@@ -22,7 +22,9 @@ public static class MeetingChatQuickActions
     };
 
     /// <param name="now">Local wall-clock time; the weekly window is today and the six days before it.</param>
-    public static MeetingChatPreparedPrompt Prepare(this MeetingChatQuickAction action, MeetingChatScope scope, DateTimeOffset now, string? userDisplayName)
+    /// <param name="zone">Where those days begin and end; this PC's time zone unless a test says otherwise.</param>
+    public static MeetingChatPreparedPrompt Prepare(this MeetingChatQuickAction action, MeetingChatScope scope, DateTimeOffset now, string? userDisplayName,
+        TimeZoneInfo? zone = null)
     {
         switch (action)
         {
@@ -36,9 +38,9 @@ public static class MeetingChatQuickActions
             case MeetingChatQuickAction.DraftFollowUp:
                 return new("Draft a concise follow-up email based on these meetings. Include agreed decisions and next steps with stated owners and dates. Cite sources and flag unknown details.", scope, IsDraft: true);
             default:
-                var today = new DateTimeOffset(now.Date, now.Offset);
-                var lower = today.AddDays(-6);
-                var upper = today.AddDays(1);
+                // Each day starts at its own offset, which differs across a clock change.
+                var lower = MeetingChatScopePolicy.StartOfDay(now.Date.AddDays(-6), zone);
+                var upper = MeetingChatScopePolicy.StartOfDay(now.Date.AddDays(1), zone);
                 var start = scope.StartDate is { } s && s > lower ? s : lower;
                 var end = scope.EndDateExclusive is { } e && e < upper ? e : upper;
                 if (start >= end)
@@ -111,7 +113,13 @@ public sealed record MeetingChatSourceGroup(string MeetingId, string Title, Date
 /// <summary>macOS MeetingChatWaitingStatus: vary only a genuine provider wait; tool events keep their labels.</summary>
 public static class MeetingChatWaitingStatus
 {
-    public static IReadOnlyList<string> Phrases { get; } = ["Thinking", "Working through your question", "Preparing your answer", "Putting the answer together"];
+    public static IReadOnlyList<string> Phrases { get; } =
+    [
+        "Thinking", "Working through your question", "Preparing your answer", "Putting the answer together", "Thinking it through",
+        "Finding the words", "Working on a reply", "Giving this some thought", "Forming a response", "Getting an answer ready",
+        "Thinking about your question", "Drafting a reply", "Working it out", "Putting thoughts into words", "Considering your question",
+        "Taking a moment", "Composing an answer", "Gathering thoughts", "Shaping a reply", "Putting it into words"
+    ];
 
     public static string Label(string phase, TimeSpan elapsed, IReadOnlyList<string>? phrases = null)
     {
@@ -127,17 +135,21 @@ public static class MeetingChatExport
     public static string AnswerText(MeetingChatTurn turn, bool useEditedDraft = false)
     {
         var answer = MeetingChatClient.DisplayText(useEditedDraft ? turn.EditableDraft ?? turn.OriginalAnswer ?? "" : turn.OriginalAnswer ?? "");
-        for (var index = 0; index < turn.Citations.Count; index++)
-            answer = answer.Replace($"[[{turn.Citations[index].SourceKey}]]", $"[{index + 1}]", StringComparison.Ordinal);
-        return answer;
+        return MeetingChatClient.ReplaceMarkers(answer, key => CitationIndex(turn.Citations, key) is { } index ? $"[{index + 1}]" : null);
+    }
+
+    public static int? CitationIndex(IReadOnlyList<MeetingChatCitation> citations, string key)
+    {
+        for (var index = 0; index < citations.Count; index++) if (citations[index].SourceKey == key) return index;
+        return null;
     }
 
     public static string ClipboardText(MeetingChatTurn turn, bool useEditedDraft = false) =>
-        AnswerText(turn, useEditedDraft).Replace("**", "", StringComparison.Ordinal);
+        MeetingChatClient.WithoutBold(AnswerText(turn, useEditedDraft));
 
     public static string Markdown(MeetingChatTurn turn, MeetingChatSession session, bool useEditedDraft)
     {
-        var parts = new List<string> { $"# {session.Title}", "", $"**Question:** {turn.Question}", $"**AI:** {turn.Provider} · {turn.Model}", "" };
+        var parts = new List<string> { $"# {session.Title}", "", $"**Question:** {turn.QuestionWithSteering}", $"**AI:** {turn.Provider} · {turn.Model}", "" };
         if (turn.ScopeLabel is { } scopeLabel) parts.AddRange(["**Context:** " + scopeLabel, ""]);
         if (useEditedDraft && turn.EditableDraft is not null) parts.AddRange(["*Edited draft — source references belong to the original answer.*", ""]);
         parts.AddRange([AnswerText(turn, useEditedDraft), "", "## Sources", ""]);
@@ -155,14 +167,15 @@ public static class MeetingChatExport
     }
 
     public static string PlainText(MeetingChatTurn turn, MeetingChatSession session, bool useEditedDraft) =>
-        Markdown(turn, session, useEditedDraft).Replace("**", "", StringComparison.Ordinal);
+        MeetingChatClient.WithoutBold(Markdown(turn, session, useEditedDraft));
 }
 
 /// <summary>Scope captions shown in the composer footer and tooltips (macOS MeetingChatView.scopeLabel and
 /// MeetingChatScopePresentation.dateLabel).</summary>
 public static class MeetingChatScopePresentation
 {
-    public static string ScopeLabel(MeetingChatScope scope, Func<string, string?> folderName, IReadOnlyList<MeetingChatSourceChoice> choices)
+    /// <param name="isGeneral">Nothing is attached and all saved history can be looked up.</param>
+    public static string ScopeLabel(MeetingChatScope scope, bool isGeneral, Func<string, string?> folderName, IReadOnlyList<MeetingChatSourceChoice> choices)
     {
         var selection = scope.Selection;
         switch (selection.Kind)
@@ -171,7 +184,7 @@ public static class MeetingChatScopePresentation
             case MeetingChatSelectionKind.Folder: return $"{folderName(selection.FolderId ?? "") ?? "Folder"} · This folder only";
             default:
                 var ids = selection.Ids;
-                if (ids.Count == 0) return "No meetings selected";
+                if (ids.Count == 0) return isGeneral ? "Saved history" : "No meetings selected";
                 if (ids.Count == 1 && choices.FirstOrDefault(item => item.Id == ids[0]) is { } source) return source.Title;
                 return $"{ids.Count} selected meeting{(ids.Count == 1 ? "" : "s")}";
         }
@@ -205,6 +218,55 @@ public static class MeetingChatFormat
     /// <summary>.dateTime.month(.abbreviated).day(), e.g. "Oct 31".</summary>
     public static string MonthDay(DateTimeOffset date) =>
         date.ToLocalTime().ToString("MMM d", CultureInfo.CurrentCulture);
+}
+
+/// <summary>
+/// macOS SkillTagPresentation: a draft's "$skill-id " tag is shown as the skill's name, and only the text after
+/// it is edited. The draft itself always keeps the tag.
+/// </summary>
+public sealed record ChatComposerText(ChatSkill? Skill, string Text)
+{
+    public static ChatComposerText From(string draft, IReadOnlyList<ChatSkill> catalog)
+    {
+        if (ChatSkillInvocation.Parse(draft, catalog)?.Skill is not { } skill) return new(null, draft);
+        var tag = draft.IndexOf('$') + 1 + skill.Id.Length;
+        // The tag becomes a chip once a space ends it, so typing a longer id is not interrupted.
+        return tag < draft.Length ? new(skill, draft[(tag + 1)..]) : new(null, draft);
+    }
+
+    public string Draft => Skill is null ? Text : $"${Skill.Id} {Text}";
+}
+
+/// <summary>macOS SkillEditorDraft: a skill being written, edited or imported from a Markdown file.</summary>
+public sealed record ChatSkillDraft(string? EditId, string Name, string Prompt, string? ImportNote = null)
+{
+    public const int MaximumImportBytes = 65_536;
+
+    public static ChatSkillDraft Import(string path)
+    {
+        var (name, text) = (Path.GetFileNameWithoutExtension(path), Read(path));
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var end = lines[0] == "---" ? Array.IndexOf(lines, "---", 1) : -1;
+        if (end > 0)
+        {
+            if (lines[1..end].FirstOrDefault(line => line.StartsWith("name:", StringComparison.Ordinal)) is { } line) name = line["name:".Length..].Trim(' ', '\t', '"', '\'');
+            text = string.Join('\n', lines[(end + 1)..]);
+        }
+        return new ChatSkillDraft(null, name, text.Trim(), "Imports the instructions only. Scripts, supporting files and external tools aren’t available in muesli.");
+    }
+
+    private static string Read(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var bytes = new byte[MaximumImportBytes + 1];
+        var count = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+        try
+        {
+            if (count <= MaximumImportBytes) return new System.Text.UTF8Encoding(false, true).GetString(bytes, 0, count).TrimStart((char)0xFEFF);
+        }
+        catch (System.Text.DecoderFallbackException) { }
+        throw new InvalidDataException("Choose a UTF-8 Markdown file under 64 KB.");
+    }
 }
 
 /// <summary>macOS MeetingChatDocumentTarget: the cited passage a meeting document opens on.</summary>

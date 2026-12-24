@@ -32,6 +32,10 @@ public static class CliOutput
     public static string Timestamp(DateTimeOffset value) =>
         value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
+    /// <summary>The history commands' dates: UTC with milliseconds, as the macOS tool writes them.</summary>
+    public static string PreciseTimestamp(DateTimeOffset value) =>
+        value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+
     public static string Success(string command, object data, string databasePath, IEnumerable<string> warnings, CliHost host) =>
         Render(new JsonObject
         {

@@ -34,6 +34,23 @@ public sealed class IndicatorWaveformTests
         Assert.True(IndicatorWaveform.BarHeight(1) < FloatingIndicatorLayout.LiveHeight);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(1.75)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Bars_stand_on_whole_pixels_with_a_gap_between_them(double scale)
+    {
+        var (width, pitch) = IndicatorWaveform.BarGeometry(scale);
+        Assert.Equal(Math.Round(width * scale), width * scale, 6);
+        Assert.Equal(Math.Round(pitch * scale), pitch * scale, 6);
+        Assert.True(pitch - width >= 1 / scale);
+        Assert.InRange(width, 2.5, 3.5);
+        Assert.InRange(pitch, 5.5, 6.5);
+    }
+
     [Fact]
     public void Level_bars_are_shaped_by_the_envelope()
     {

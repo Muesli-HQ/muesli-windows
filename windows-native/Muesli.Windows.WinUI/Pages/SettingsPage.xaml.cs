@@ -60,6 +60,8 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private int? _linkedSection;
+
     public SettingsPageViewModel ViewModel { get; } = new(
         App.Settings,
         App.Library,
@@ -82,6 +84,7 @@ public sealed partial class SettingsPage : Page
                 nameof(ViewModel.ShowComputerUse) or
                 nameof(ViewModel.ShowMeetings) or
                 nameof(ViewModel.ShowAppearance) or
+                nameof(ViewModel.ShowExperimental) or
                 nameof(ViewModel.IsStatusError))
             {
                 UpdateSections();
@@ -103,8 +106,9 @@ public sealed partial class SettingsPage : Page
             // partially realised tree before Loaded and cached an incomplete list.
             _valueControls = null;
             ApplyResponsiveLayout(ActualWidth);
-            // The SelectorBar re-selects its default tab while loading, after OnNavigatedTo.
-            if (_requestedSection is { } requested) SelectSection(requested);
+            // Loading applies the selection written in the markup, over the one a link to a section asked for.
+            if (_linkedSection is { } section) SectionBar.SelectedItem = SectionBar.Items[section];
+            _linkedSection = null;
             UpdateSections();
         };
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
@@ -139,20 +143,14 @@ public sealed partial class SettingsPage : Page
             "computer-use" => 2,
             "meetings" => 3,
             "appearance" => 4,
+            "experimental" => 5,
             _ => -1
         };
         if (index < 0 || index >= SectionBar.Items.Count) return;
-        _requestedSection = index;
-        SelectSection(index);
-        UpdateSections();
-    }
-
-    private int? _requestedSection;
-
-    private void SelectSection(int index)
-    {
+        _linkedSection = index;
         SectionBar.SelectedItem = SectionBar.Items[index];
         ViewModel.SectionIndex = index;
+        UpdateSections();
     }
 
     /// <summary>
@@ -190,6 +188,7 @@ public sealed partial class SettingsPage : Page
         ComputerUsePanel.Visibility = ViewModel.ShowComputerUse ? Visibility.Visible : Visibility.Collapsed;
         MeetingsPanel.Visibility = ViewModel.ShowMeetings ? Visibility.Visible : Visibility.Collapsed;
         AppearancePanel.Visibility = ViewModel.ShowAppearance ? Visibility.Visible : Visibility.Collapsed;
+        ExperimentalPanel.Visibility = ViewModel.ShowExperimental ? Visibility.Visible : Visibility.Collapsed;
         StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
     }
 
