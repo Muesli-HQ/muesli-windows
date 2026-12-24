@@ -264,6 +264,27 @@ public sealed class MeetingChatCoordinatorTests : IDisposable
         Assert.Null(turn.OriginalAnswer);
     }
 
+    [Fact]
+    public async Task AStoppedAnswerStaysStoppedWhenHistoryIsReadBeforeTheStopIsSaved()
+    {
+        var coordinator = Coordinator(new Replies("unused") { Gate = new TaskCompletionSource() });
+        await coordinator.SendAsync("launch?");
+        var turnId = Assert.Single(coordinator.Turns).Id;
+        var store = new MeetingChatStore(_persistence.Database);
+        // The snapshot holds the database, so the stop cannot be saved until it ends.
+        var (saved, shown) = _persistence.Database.ReadSnapshot(() =>
+        {
+            coordinator.Stop();
+            coordinator.Reload();
+            return (store.CurrentTurn(turnId)!, Assert.Single(coordinator.Turns));
+        });
+        Assert.True(saved.IsPending);
+        Assert.Equal(MeetingChatTurnState.Stopped, shown.State);
+        // Idle includes the save.
+        await coordinator.WaitForIdleAsync();
+        Assert.Equal(MeetingChatTurnState.Stopped, store.CurrentTurn(turnId)!.State);
+    }
+
     [Theory]
     [InlineData("stopped")]
     [InlineData("failed")]
