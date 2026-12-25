@@ -158,7 +158,7 @@ public static class ModelLanguageSupport
             : HasCantoneseToken(model) ? WhisperMultilingual
             : WhisperMultilingual.Where(option => option.Code != "yue").ToList(),
         NativeAsrModelKind.CohereTranscribe => CohereLanguages,
-        NativeAsrModelKind.CohereNano => CohereNanoLanguages,
+        NativeAsrModelKind.CohereNano or NativeAsrModelKind.CohereTranscribe2 => CohereNanoLanguages,
         NativeAsrModelKind.Bodhan => BodhanModels.Languages(model),
         NativeAsrModelKind.SenseVoice => AutomaticMultilingual,
         NativeAsrModelKind.Parakeet or NativeAsrModelKind.ParakeetTransducer =>

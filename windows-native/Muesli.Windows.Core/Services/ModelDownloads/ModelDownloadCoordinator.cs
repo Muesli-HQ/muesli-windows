@@ -121,6 +121,11 @@ public sealed class ModelDownloadCoordinator
         {
             targets = manifest.Files.Select(file => new Target(file, ResolveInside(root, file.RelativePath))).ToList();
             Directory.CreateDirectory(root);
+            // A model's files may sit in subfolders, such as onnx/encoder.onnx.
+            foreach (var target in targets)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target.FinalPath)!);
+            }
             state = DownloadState.Load(root, manifest);
 
             // Unknown sizes are looked up first so totals, the disk-space check and parallel ranges

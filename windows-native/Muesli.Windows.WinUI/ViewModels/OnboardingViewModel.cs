@@ -64,7 +64,7 @@ public sealed partial class OnboardingModelChoice : ObservableObject
     public TranscriptionModelDefinition Model { get; }
     public bool IsRecommended { get; }
     public string Name => Model.DisplayName;
-    public string SizeLabel => Model.SizeLabel;
+    public string SizeLabel => Model.DownloadLabel;
     public string Description => Model.Summary;
     public string AccessibleName => IsRecommended ? $"{Name}, recommended, {SizeLabel}" : $"{Name}, {SizeLabel}";
 

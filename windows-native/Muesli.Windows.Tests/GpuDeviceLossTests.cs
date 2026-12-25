@@ -158,11 +158,11 @@ public sealed class GpuDeviceLossTests
         var sessions = new Sessions(_gpu, _card, symptom);
         using var client = Client(sessions);
         await client.InitializeAsync();
-        Assert.Equal("on the card", (await client.TranscribeAsync([])).Text);
+        Assert.Equal("on the card", (await client.TranscribeAsync([], timeWords: false)).Text);
 
         _card.Status = LostDevice;
 
-        Assert.Equal("on the processor", (await client.TranscribeAsync([])).Text);
+        Assert.Equal("on the processor", (await client.TranscribeAsync([], timeWords: false)).Text);
         Assert.Equal("cohere-nano-fp16", client.ModelId);
         Assert.Equal(1, _gpu.AbandonedSessions);
         Assert.Equal(["cohere-nano-fp16"], sessions.Created);
@@ -176,7 +176,7 @@ public sealed class GpuDeviceLossTests
         await client.InitializeAsync();
         sessions.Last.DuringDecode = () => _card.Status = LostDevice;
 
-        Assert.Equal("on the processor", (await client.TranscribeAsync([])).Text);
+        Assert.Equal("on the processor", (await client.TranscribeAsync([], timeWords: false)).Text);
         Assert.Equal(2, sessions.Last.Decodes);
     }
 
@@ -196,7 +196,7 @@ public sealed class GpuDeviceLossTests
             throw new GpuResultLostException();
         };
 
-        Assert.Equal("on the processor", (await client.TranscribeAsync([])).Text);
+        Assert.Equal("on the processor", (await client.TranscribeAsync([], timeWords: false)).Text);
         Assert.Equal(2, session.Decodes);
     }
 
@@ -207,12 +207,12 @@ public sealed class GpuDeviceLossTests
         using var client = Client(sessions);
         await client.InitializeAsync();
         _card.Status = LostDevice;
-        await client.TranscribeAsync([]);
+        await client.TranscribeAsync([], timeWords: false);
         var decodes = sessions.Last.Decodes;
         _card.Status = 0;
 
-        Assert.Equal("on the processor", (await client.TranscribeAsync([])).Text);
-        Assert.Equal("on the processor", (await client.TranscribeAsync([])).Text);
+        Assert.Equal("on the processor", (await client.TranscribeAsync([], timeWords: false)).Text);
+        Assert.Equal("on the processor", (await client.TranscribeAsync([], timeWords: false)).Text);
         Assert.Equal(decodes + 2, sessions.Last.Decodes);
         Assert.Equal(1, _gpu.AbandonedSessions);
     }
@@ -242,7 +242,7 @@ public sealed class GpuDeviceLossTests
             async wav =>
             {
                 if (Interlocked.Increment(ref pieces) == 2) _card.Status = LostDevice;
-                return await client.TranscribeAsync(wav);
+                return await client.TranscribeAsync(wav, timeWords: false);
             },
             _ => throw new InvalidOperationException("Unexpected full-file decode"));
         for (long at = 0; at < 61 * Second; at += 160)
@@ -269,8 +269,8 @@ public sealed class GpuDeviceLossTests
 
         Assert.Equal(3, _gpu.AbandonedSessions);
         Assert.All(sessions.Loaded, model => Assert.False(model.Disposed));
-        Assert.Equal("on the processor", (await switched.TranscribeAsync([])).Text);
-        Assert.Equal("on the processor", (await deleted.TranscribeAsync([])).Text);
+        Assert.Equal("on the processor", (await switched.TranscribeAsync([], timeWords: false)).Text);
+        Assert.Equal("on the processor", (await deleted.TranscribeAsync([], timeWords: false)).Text);
         switched.Dispose();
         deleted.Dispose();
     }
@@ -283,7 +283,7 @@ public sealed class GpuDeviceLossTests
         await client.InitializeAsync();
         _card.Status = LostDevice;
 
-        var failure = await Assert.ThrowsAsync<GpuDeviceLostException>(() => client.TranscribeAsync([]));
+        var failure = await Assert.ThrowsAsync<GpuDeviceLostException>(() => client.TranscribeAsync([], timeWords: false));
 
         Assert.DoesNotContain("CUDA", failure.Message);
         Assert.Contains("graphics driver was reset", failure.Message);
@@ -299,7 +299,7 @@ public sealed class GpuDeviceLossTests
         await client.InitializeAsync();
         sessions.Last.DuringDecode = () => throw new InvalidOperationException("bad audio");
 
-        Assert.Equal("bad audio", (await Assert.ThrowsAsync<InvalidOperationException>(() => client.TranscribeAsync([]))).Message);
+        Assert.Equal("bad audio", (await Assert.ThrowsAsync<InvalidOperationException>(() => client.TranscribeAsync([], timeWords: false))).Message);
         Assert.Equal(1, sessions.Last.Decodes);
         Assert.False(_gpu.IsLost);
     }
@@ -316,7 +316,7 @@ public sealed class GpuDeviceLossTests
             _card.Status = LostDevice;
         };
 
-        await Assert.ThrowsAsync<OutOfMemoryException>(() => client.TranscribeAsync([]));
+        await Assert.ThrowsAsync<OutOfMemoryException>(() => client.TranscribeAsync([], timeWords: false));
     }
 
     private NativeTranscriptionClient Client(Sessions sessions) => new(
@@ -363,7 +363,7 @@ public sealed class GpuDeviceLossTests
             return Task.FromResult(new ModelOperationResult("ready", ""));
         }
 
-        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes)
+        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords)
         {
             Load();
             Decodes++;
@@ -372,12 +372,12 @@ public sealed class GpuDeviceLossTests
         }
 
         public Task<TranscriptionResult> TranscribeFileAsync(
-            string title, string filePath, IProgress<TranscriptionProgress>? progress = null, CancellationToken cancellationToken = default) =>
-            TranscribeAsync([]);
+            string title, string filePath, IProgress<TranscriptionProgress>? progress = null, CancellationToken cancellationToken = default,
+            bool timeWords = true) => TranscribeAsync([], timeWords);
 
         public async Task<BufferedTranscriptionWindow> TranscribePreviewAsync(
             float[] samples, bool requiresWordTimings, CancellationToken cancellationToken) =>
-            new((await TranscribeAsync([])).Text, []);
+            new((await TranscribeAsync([], requiresWordTimings)).Text, []);
 
         public void Dispose() => Drop();
 

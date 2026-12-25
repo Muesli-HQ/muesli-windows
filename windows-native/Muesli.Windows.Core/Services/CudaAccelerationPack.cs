@@ -280,7 +280,7 @@ public sealed class CudaAccelerationPackInstaller
                     Directory.Delete(CudaAccelerationPack.InstallDirectory, recursive: true);
                 }
 
-                Directory.Move(staging, CudaAccelerationPack.InstallDirectory);
+                await ModelFolderMove.MoveAsync(staging, CudaAccelerationPack.InstallDirectory, cancellationToken);
                 progress?.Report(new ModelDownloadProgress($"{CudaAccelerationPack.DisplayName} verified", 1, 1));
                 return new ModelOperationResult(
                     $"{CudaAccelerationPack.DisplayName} is installed and verified.",

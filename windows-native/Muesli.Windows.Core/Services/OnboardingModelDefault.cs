@@ -6,7 +6,10 @@ public static class OnboardingModelDefault
         !settings.OnboardingCompleted &&
         !progress.Completed &&
         progress.Step < OnboardingSteps.Model &&
-        settings.DictationModelId == TranscriptionModelCatalog.DefaultModelId &&
-        settings.FinalMeetingModelId == TranscriptionModelCatalog.DefaultModelId &&
+        IsPreset(settings.DictationModelId) &&
+        IsPreset(settings.FinalMeetingModelId) &&
         !isReady(settings.DictationModelId);
+
+    private static bool IsPreset(string modelId) =>
+        modelId is TranscriptionModelCatalog.DefaultModelId or TranscriptionModelCatalog.RecommendedModelId;
 }

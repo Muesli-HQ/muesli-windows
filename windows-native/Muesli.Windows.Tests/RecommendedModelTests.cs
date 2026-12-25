@@ -6,9 +6,9 @@ namespace Muesli.Windows.Tests;
 public sealed class RecommendedModelTests
 {
     [Theory]
-    [InlineData(false, "en", "cohere-nano-int8")]
+    [InlineData(false, "en", TranscriptionModelCatalog.RecommendedModelId)]
     [InlineData(true, "en", "cohere-nano-fp16")]
-    [InlineData(false, "ja", "cohere-nano-int8")]
+    [InlineData(false, "ja", TranscriptionModelCatalog.RecommendedModelId)]
     [InlineData(true, "ru", "parakeet-v3")]
     [InlineData(false, "hi", "parakeet-v3")]
     public void Nano_is_recommended_when_it_knows_the_language(bool canRunNanoPro, string language, string expected) =>
@@ -27,7 +27,13 @@ public sealed class RecommendedModelTests
     {
         var fresh = new MuesliSettings();
         var start = new OnboardingProgress();
+        var newInstall = fresh with
+        {
+            DictationModelId = TranscriptionModelCatalog.RecommendedModelId,
+            FinalMeetingModelId = TranscriptionModelCatalog.RecommendedModelId
+        };
         Assert.True(OnboardingModelDefault.Applies(fresh, start, _ => false));
+        Assert.True(OnboardingModelDefault.Applies(newInstall, start, _ => false));
         Assert.False(OnboardingModelDefault.Applies(fresh, start, _ => true));
         Assert.False(OnboardingModelDefault.Applies(fresh with { OnboardingCompleted = true }, start, _ => false));
         Assert.False(OnboardingModelDefault.Applies(fresh, start with { Completed = true }, _ => false));

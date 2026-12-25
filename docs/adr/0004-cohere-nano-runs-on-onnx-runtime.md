@@ -48,15 +48,38 @@ Spanish and French:
 ## Recommended model
 
 - Nano is the recommended model in first-run setup and on the Models page: Pro where the PC has a
-  supported NVIDIA GPU and the CUDA pack, Lite everywhere else.
+  supported NVIDIA GPU and the CUDA pack, Cohere Transcribe 2 Nano (below) everywhere else.
 - When the Windows display language is not one of Nano's 14, Parakeet v3 stays recommended.
 - First-run setup selects the recommended model only for someone who has not chosen one yet. It never
   changes the model of a finished setup.
+- A profile that never had a settings file starts with Cohere Transcribe 2 Nano, as in 0.2.1.
 - `DefaultModelId` stays `parakeet-v3`. It is the fallback for settings files that name no model or
   an unknown one, so changing it would silently switch people who already have Parakeet.
-- Setup uses one model for dictation and meetings, so there is one download. Nano gives no word
+- Setup uses one model for dictation and meetings, so there is one download. Nano Pro and Lite give no word
   times, so in a meeting where speakers alternate quickly a sentence can land under the wrong
-  speaker. Parakeet v3 has word times and stays selectable for meetings.
+  speaker. Parakeet v3 and
+  Cohere Transcribe 2 Nano have word times and are selectable for meetings.
+
+## Two processor versions since 0.2.1
+
+0.2.1 shipped its own version of the same model, `cohere-transcribe-2-nano-q4`: 4-bit ONNX files from
+`onnx-community`, run by `CohereTranscribe2Recognizer`. It keeps every word (`verbatim`) and aligns
+word times. Lite and Pro leave out fillers and have no word times. All three stay, because saved
+settings name each of them, and they share one card on the Models page.
+
+Measured on Cohere's 28 published clips, two for each of the 14 languages, on 8 CPU threads:
+
+| Version | Errors against the reference | Same words as Cohere's own output | Speed | Peak memory |
+|---|---|---|---|---|
+| Cohere Transcribe 2 Nano (4-bit) | 11.7 % | 21 of 28 | 11 times real time | 1,135 MB |
+| Cohere Nano Lite (INT8) | 11.6 % | 27 of 28 | 13 times real time | 1,255 MB |
+
+The first word of a sentence starts within 0.24 s of Cohere's published time.
+
+- A long recording is cut with `CohereNanoChunker` for both, at 25 s for the 4-bit version.
+- The 4-bit version has no CUDA path, so a lost graphics card does not affect it.
+- `SelectedModelPreparer` loads a model as soon as it is selected. Every engine's `InitializeAsync`
+  keeps it warm afterwards, so there is one warm-up path.
 
 ## Tried and rejected
 
@@ -68,7 +91,7 @@ Spanish and French:
 
 ## Not done
 
-- The export leaves out the word timestamp heads, so meeting segments have proportional times, as
+- The Pro and Lite export leaves out the word timestamp heads, so meeting segments have proportional times, as
   with Bodhan, and live dictation is not offered for Nano. It is not offered for Cohere Transcribe
   either, although macOS does, because sherpa gives no word times for it.
-- Languages other than English, German, Spanish and French have not been checked.
+- Pro has been checked in English, German, Spanish and French only.

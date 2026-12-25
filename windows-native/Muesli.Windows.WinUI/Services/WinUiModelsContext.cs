@@ -18,6 +18,15 @@ public sealed class WinUiModelsContext : IDisposable
 
     public MuesliSettings Settings => _settingsStore.Load();
 
+    /// <summary>What dictation is doing with its selected model; null until one is selected.</summary>
+    public ModelPreparation? Preparation { get; private set; }
+
+    public void ReportPreparation(ModelPreparation preparation)
+    {
+        Preparation = preparation;
+        ModelChanged?.Invoke(this, preparation.ModelId);
+    }
+
     public IReadOnlyList<TranscriptionModelSnapshot> Snapshots() =>
         _lifecycle.Snapshots(TranscriptionModelCatalog.Models.Select(model => model.Id));
 

@@ -28,7 +28,7 @@ public sealed record DictationModelRoute(string Name, string? Route)
             NativeAsrModelKind.Whisper => "Whisper",
             NativeAsrModelKind.SenseVoice => "SenseVoice",
             NativeAsrModelKind.Qwen3Asr => "Qwen3 ASR",
-            NativeAsrModelKind.CohereTranscribe or NativeAsrModelKind.CohereNano => "Cohere",
+            NativeAsrModelKind.CohereTranscribe or NativeAsrModelKind.CohereNano or NativeAsrModelKind.CohereTranscribe2 => "Cohere",
             NativeAsrModelKind.Bodhan => "Bodhan",
             _ => name.StartsWith("Whisper ", StringComparison.Ordinal) ? "Whisper" : null
         };

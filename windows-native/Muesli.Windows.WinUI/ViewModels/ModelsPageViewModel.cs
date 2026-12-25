@@ -72,7 +72,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         var settings = _settings.Load();
         // A Bodhan language applies to both precisions of that model, like its output setting, so
         // switching INT8/FP16 keeps it.
-        var ids = model.Kind is NativeAsrModelKind.Bodhan or NativeAsrModelKind.CohereNano
+        var ids = model.Kind is NativeAsrModelKind.Bodhan or NativeAsrModelKind.CohereNano or NativeAsrModelKind.CohereTranscribe2
             ? TranscriptionModelCatalog.Models
                 .Where(other => ModelFamilyCatalog.KeyFor(other) == ModelFamilyCatalog.KeyFor(model))
                 .Select(other => other.Id)
@@ -223,6 +223,8 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         var activeId = IsMeetingCategory ? settings.FinalMeetingModelId : settings.DictationModelId;
         var snapshots = _models.Snapshots();
         var linger = TimeSpan.Zero;
+        // Meetings load their model when a recording starts.
+        var preparation = IsMeetingCategory ? null : _models.Preparation;
         foreach (var snapshot in snapshots)
         {
             if (!_variants.TryGetValue(snapshot.Model.Id, out var variant))
@@ -230,7 +232,8 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
                 _variants[snapshot.Model.Id] = variant = new ModelVariantItem(snapshot.Model);
             }
 
-            var variantLinger = variant.Update(snapshot, activeId, settings.DictationModelId, settings.FinalMeetingModelId, IsMeetingCategory);
+            var variantLinger = variant.Update(snapshot, activeId, settings.DictationModelId, settings.FinalMeetingModelId, IsMeetingCategory,
+                ModelFamilyCardItem.Matches(snapshot.Model.Id, preparation?.ModelId) ? preparation : null);
             if (variantLinger > linger) linger = variantLinger;
         }
 
@@ -351,7 +354,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
 /// <summary>
 /// Family identity for the cards. Derived from the shipping catalog's
 /// <see cref="NativeAsrModelKind"/>, so a catalog edit cannot leave the page showing a family
-/// that no longer exists. The two multi-variant summaries are the macOS product's own copy for
+/// that no longer exists. The Parakeet and Whisper summaries are the macOS product's own copy for
 /// those two cards (<c>04-models.png</c>); single-variant families use the model's own summary
 /// exactly as the previous per-model cards did.
 /// </summary>
@@ -364,7 +367,7 @@ internal static class ModelFamilyCatalog
         NativeAsrModelKind.SenseVoice => "sensevoice",
         NativeAsrModelKind.Qwen3Asr => "qwen3-asr",
         NativeAsrModelKind.CohereTranscribe => "cohere-transcribe",
-        NativeAsrModelKind.CohereNano => "cohere-nano",
+        NativeAsrModelKind.CohereNano or NativeAsrModelKind.CohereTranscribe2 => "cohere-nano",
         NativeAsrModelKind.Bodhan => BodhanModels.IsFlex(model) ? "bodhan-flex" : "bodhan-core",
         _ => model.Id.ToLowerInvariant()
     };
@@ -404,9 +407,9 @@ internal static class ModelFamilyCatalog
             "Cohere Nano",
             "Cohere",
             "",
-            "Cohere Transcribe 2.0 Nano: a small, fast model for 14 languages that leaves out filler words. Pick the language you speak, or Auto-detect.",
+            "Cohere Transcribe 2.0 Nano: a small, fast model for 14 languages. Pick the language you speak, or Auto-detect.",
             KeyFor(TranscriptionModelCatalog.RecommendedOnThisPc) == key ? "Recommended" : "",
-            "cohere-nano-int8",
+            TranscriptionModelCatalog.RecommendedModelId,
             "cohere-logo"),
         // macOS bodhanCard uses bodhan-logo; the glyph is only the fallback.
         "bodhan-core" => new ModelFamilyDescriptor(
@@ -666,14 +669,13 @@ public sealed partial class ModelVariantItem : ObservableObject
 
     // A completed download keeps its full bar for a moment, as on macOS.
     internal static readonly TimeSpan CompletionLinger = TimeSpan.FromSeconds(1.5);
+    private ModelPreparation? _preparation;
     private ModelDownloadSnapshot? _completedDownload;
     private long _completedAt;
 
     public bool IsSelectedForAnyRole => IsSelectedForDictation || IsSelectedForMeetings;
 
-    public string DownloadLabel => SizeLabel.Contains('·')
-        ? SizeLabel[..SizeLabel.IndexOf('·')].Trim()
-        : SizeLabel;
+    public string DownloadLabel => _model.DownloadLabel;
 
     public string InstalledLabel => string.IsNullOrWhiteSpace(DiskSize) || DiskSize == "0 B"
         ? string.Empty
@@ -736,18 +738,22 @@ public sealed partial class ModelVariantItem : ObservableObject
 
     public bool HasActions => !IsDeleting && (CanSetActive || CanPrepare || CanPause || CanDelete);
 
-    public bool ShowActiveChip => IsCompatible && IsActive;
+    /// <summary>The active dictation model is loading and running once, so the first dictation is fast.</summary>
+    public bool ShowPreparingChip => IsCompatible && IsActive && _preparation?.State == ModelPreparationState.Preparing;
+    public bool ShowActiveChip => IsCompatible && IsActive && !ShowPreparingChip;
     public bool ShowDownloadedChip =>
         IsCompatible && !IsActive && !IsBusy && Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
     public bool ShowIncompatibleChip => !IsCompatible;
 
     public string StatusChipLabel => ShowIncompatibleChip
         ? "Incompatible"
-        : ShowActiveChip
-            ? "Active"
-            : ShowDownloadedChip
-                ? "Downloaded"
-                : "";
+        : ShowPreparingChip
+            ? "Warming up…"
+            : ShowActiveChip
+                ? "Active"
+                : ShowDownloadedChip
+                    ? "Downloaded"
+                    : "";
 
     public string IncompatibilityReason => IsCompatible
         ? ""
@@ -760,9 +766,12 @@ public sealed partial class ModelVariantItem : ObservableObject
     /// snapshot, so the card never claims an operation is possible when the service refuses it,
     /// and never leaves a disabled-looking card unexplained. Failures have their own red line.
     /// </summary>
-    public string StateNote => IsSelectedForAnyRole && HasFilesOnDisk && !IsBusy
-        ? $"In use for {SelectedRoleLabel}, so it can’t be deleted. Choose another model for that first."
-        : "";
+    public string StateNote =>
+        IsActive && _preparation?.State == ModelPreparationState.Failed
+            ? $"{DisplayName} could not be loaded. The next dictation tries again. If it still fails, choose another model, then delete this one and download it again."
+            : IsSelectedForAnyRole && HasFilesOnDisk && !IsBusy
+                ? $"In use for {SelectedRoleLabel}, so it can’t be deleted. Choose another model for that first."
+                : "";
 
     public bool HasStateNote => !string.IsNullOrWhiteSpace(StateNote);
 
@@ -792,7 +801,8 @@ public sealed partial class ModelVariantItem : ObservableObject
         string? activeId,
         string? dictationModelId,
         string? meetingModelId,
-        bool forMeetings)
+        bool forMeetings,
+        ModelPreparation? preparation)
     {
         var finishedDownload = IsBusy && Download is not null &&
                                snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
@@ -816,6 +826,7 @@ public sealed partial class ModelVariantItem : ObservableObject
         IsSelectedForMeetings = ModelFamilyCardItem.Matches(Id, meetingModelId);
         ActivateLabel = forMeetings ? "Use for meetings" : "Set Active";
         IsBusy = snapshot.IsBusy;
+        _preparation = preparation;
         Download = snapshot.Download;
         IsPaused = !snapshot.IsBusy && snapshot.Download?.Phase == ModelDownloadPhase.Paused &&
                    snapshot.Status == TranscriptionModelStatus.Missing;

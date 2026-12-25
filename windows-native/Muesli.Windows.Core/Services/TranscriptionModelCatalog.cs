@@ -12,7 +12,8 @@ public enum NativeAsrModelKind
     Qwen3Asr,
     CohereTranscribe,
     Bodhan,
-    CohereNano
+    CohereNano,
+    CohereTranscribe2
 }
 
 /// <summary>
@@ -63,6 +64,7 @@ public sealed record TranscriptionModelDefinition(
 {
     public IReadOnlyList<string> RequiredFiles => RequiredFileSha256.Keys.ToArray();
     public string PickerLabel => $"{DisplayName} · {SizeLabel}";
+    public string DownloadLabel => SizeLabel.Split('·')[0].Trim();
     public bool NeedsGpu => Id.EndsWith("-fp16", StringComparison.OrdinalIgnoreCase);
     public string GraphPrecision => NeedsGpu ? "fp16" : "int8";
     public bool IsQualificationComplete =>
@@ -78,9 +80,16 @@ public sealed record TranscriptionModelDefinition(
 
 public static class TranscriptionModelCatalog
 {
+    /// <summary>
+    /// Stands in for a saved model id that is missing or no longer exists. New installs start on
+    /// <see cref="RecommendedModelId"/> instead; changing this would move existing users.
+    /// </summary>
     public const string DefaultModelId = "parakeet-v3";
     private const string NanoLiteId = "cohere-nano-int8";
     private const string NanoProId = "cohere-nano-fp16";
+
+    /// <summary>The model offered first in setup and selected on a new install.</summary>
+    public const string RecommendedModelId = "cohere-transcribe-2-nano-q4";
 
     public static string ModelCacheDirectory =>
         Environment.GetEnvironmentVariable("MUESLI_NATIVE_ASR_CACHE") ??
@@ -299,6 +308,28 @@ public static class TranscriptionModelCatalog
             },
             "en"),
         new(
+            RecommendedModelId,
+            "Cohere Transcribe 2 Nano",
+            "Keeps every word as you said it and knows when each was spoken. Runs on the CPU on any PC.",
+            "14 languages · automatic",
+            "547 MB download · ~547 MB installed",
+            NativeAsrModelKind.CohereTranscribe2,
+            "cohere-transcribe-2.0-nano-q4",
+            // This export is published as separate files, not an archive, so its largest file stands
+            // in as the cache identity.
+            "https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/resolve/772ddbc4c50b683b944afd58dc48e1bbc9040797/onnx/encoder_model_q4.onnx_data",
+            "455BD3E0856F847048A851F46BDBD1AE1B4E270BA2B1F0E9268BFC94A5E4CFAA",
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["onnx/encoder_model_q4.onnx"] = "785079B9D128BE0C60875457F9D532D54A3877F9872A508618951C5806341030",
+                ["onnx/encoder_model_q4.onnx_data"] = "455BD3E0856F847048A851F46BDBD1AE1B4E270BA2B1F0E9268BFC94A5E4CFAA",
+                ["onnx/decoder_model_merged_q4.onnx"] = "4CFEFDA868DE8C21A6DC61F1B02866FA9A6A2A6ADC665F3FA2ED7D7D4AAE2A87",
+                ["onnx/decoder_model_merged_q4.onnx_data"] = "F16753BA8F7BE5743B85430768D2F956AEE6CF88BD16CA858E2234488A385A67",
+                ["tokenizer.json"] = "E1D0E811976D86979B8D4320D26B52C626B45588B1D9BB39846613BDB054FEE5",
+                ["alignment_tokenizer/tokenizer.json"] = "408E25243B93FE1E1BF62EB77BC2DECE0E969F2A9175D95B0B0BA98AAEA40801"
+            },
+            PinnedFileBaseUrl: "https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/resolve/772ddbc4c50b683b944afd58dc48e1bbc9040797"),
+        new(
             NanoLiteId,
             "Cohere Nano Lite",
             "Leaves out filler words. Runs on the CPU on any PC.",
@@ -423,7 +454,7 @@ public static class TranscriptionModelCatalog
 
     internal static TranscriptionModelDefinition Recommended(bool canRunNanoPro, string language)
     {
-        var nano = GetRequired(canRunNanoPro ? NanoProId : NanoLiteId);
+        var nano = GetRequired(canRunNanoPro ? NanoProId : RecommendedModelId);
         return ModelLanguageSupport.OptionsFor(nano).Any(option => option.Code == language) ? nano : GetRequired(DefaultModelId);
     }
 

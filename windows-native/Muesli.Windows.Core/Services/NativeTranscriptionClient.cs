@@ -5,7 +5,13 @@ namespace Muesli.Windows.Services;
 internal interface ITranscriptionModelSession : IDisposable
 {
     Task<ModelOperationResult> InitializeAsync();
-    Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes);
+
+    /// <param name="timeWords">
+    /// True when the caller uses segment times, such as a meeting matching speakers to sentences.
+    /// Dictation is pasted as plain text and skips the extra work. Models that always return times
+    /// ignore this.
+    /// </param>
+    Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords);
 
     /// <summary>
     /// Transcribes a media file. <paramref name="progress"/> and <paramref name="cancellationToken"/>
@@ -16,7 +22,8 @@ internal interface ITranscriptionModelSession : IDisposable
         string title,
         string filePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool timeWords = true);
 
     /// <summary>
     /// macOS transcribePreview: one 16 kHz window for live dictation. Never downloads or repairs a
@@ -126,15 +133,16 @@ internal sealed class NativeTranscriptionModelSessionFactory : ITranscriptionMod
 
         public Task<ModelOperationResult> InitializeAsync() => Session.InitializeAsync();
 
-        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes) =>
-            Session.TranscribeAsync(audioBytes);
+        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords) =>
+            Session.TranscribeAsync(audioBytes, timeWords);
 
         public Task<TranscriptionResult> TranscribeFileAsync(
             string title,
             string filePath,
             IProgress<TranscriptionProgress>? progress = null,
-            CancellationToken cancellationToken = default) =>
-            Session.TranscribeFileAsync(title, filePath, progress, cancellationToken);
+            CancellationToken cancellationToken = default,
+            bool timeWords = true) =>
+            Session.TranscribeFileAsync(title, filePath, progress, cancellationToken, timeWords);
 
         public Task<BufferedTranscriptionWindow> TranscribePreviewAsync(float[] samples, bool requiresWordTimings, CancellationToken cancellationToken) =>
             Session.TranscribePreviewAsync(samples, requiresWordTimings, cancellationToken);
@@ -195,12 +203,21 @@ public sealed class NativeTranscriptionClient : IDisposable
         _sessionFactory = sessionFactory;
         _isReady = isReady ?? TranscriptionModelReadiness.IsVerified;
         // A language change must not leave a recognizer running with the old language; the next
-        // transcription rebuilds the session from the new selection.
-        _languageChanged = () => _reconfigurePending = true;
+        // transcription rebuilds the session from the new selection. Another model's language does
+        // not matter here, and Cohere Transcribe 2 and Bodhan read their language on every transcription.
+        _languageChanged = () =>
+        {
+            if (_model.Kind is not (NativeAsrModelKind.CohereTranscribe2 or NativeAsrModelKind.CohereNano or NativeAsrModelKind.Bodhan) &&
+                _sessionLanguage is { } loaded && loaded != TranscriptionLanguageSelection.Resolve(_model))
+            {
+                _reconfigurePending = true;
+            }
+        };
         TranscriptionLanguageSelection.Changed += _languageChanged;
     }
 
     private volatile bool _reconfigurePending;
+    private volatile string? _sessionLanguage;
 
     public string EngineId => $"native-sherpa-onnx/{_model.Kind.ToString().ToLowerInvariant()}";
     public string ModelId => _model.Id;
@@ -248,16 +265,18 @@ public sealed class NativeTranscriptionClient : IDisposable
 
     public Task<ModelOperationResult> InitializeAsync() => UseSessionAsync(session => session.InitializeAsync());
 
-    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes) =>
-        UseSessionAsync(session => session.TranscribeAsync(audioBytes));
+    /// <param name="timeWords">True when the caller uses segment times; dictation does not.</param>
+    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords) =>
+        UseSessionAsync(session => session.TranscribeAsync(audioBytes, timeWords));
 
     public Task<TranscriptionResult> TranscribeFileAsync(
         string title,
         string filePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        bool timeWords = true) =>
         UseSessionAsync(
-            session => session.TranscribeFileAsync(title, filePath, progress, cancellationToken),
+            session => session.TranscribeFileAsync(title, filePath, progress, cancellationToken, timeWords),
             cancellationToken);
 
     /// <summary>
@@ -292,7 +311,12 @@ public sealed class NativeTranscriptionClient : IDisposable
                 _reconfigurePending = false;
             }
 
-            _session ??= _sessionFactory.Create(_model);
+            if (_session is null)
+            {
+                _sessionLanguage = TranscriptionLanguageSelection.Resolve(_model);
+                _session = _sessionFactory.Create(_model);
+            }
+
             return await RunAgainAfterLossAsync(_session, operation).ConfigureAwait(false);
         }
         finally
@@ -333,6 +357,7 @@ public sealed class NativeTranscriptionClient : IDisposable
     {
         _session?.Dispose();
         _session = null;
+        _sessionLanguage = null;
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);

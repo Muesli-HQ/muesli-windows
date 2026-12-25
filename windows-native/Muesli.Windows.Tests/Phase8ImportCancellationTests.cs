@@ -304,14 +304,15 @@ public sealed class Phase8ImportCancellationTests
         public Task<ModelOperationResult> InitializeAsync() =>
             Task.FromResult(new ModelOperationResult("ready", "stub"));
 
-        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes) =>
+        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords) =>
             Task.FromResult(new TranscriptionResult("stub"));
 
         public Task<TranscriptionResult> TranscribeFileAsync(
             string title,
             string filePath,
             IProgress<TranscriptionProgress>? progress = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool timeWords = true)
         {
             Transcribed = true;
             ReceivedProgress = progress is not null;

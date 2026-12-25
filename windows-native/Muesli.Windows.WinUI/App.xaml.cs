@@ -312,6 +312,10 @@ public partial class App : Application
         Models = new WinUiModelsContext(Library, Settings);
         // Only a meeting that is capturing records system audio; a paused one leaves dictation free to quiet it.
         Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher, () => Meetings.IsRecording);
+        // Selecting a model, or finishing its download, warms it before the first dictation; the
+        // Models page shows that state.
+        Dictation.ModelPreparationChanged += Models.ReportPreparation;
+        Models.ModelChanged += (_, modelId) => Dictation.OnModelFilesChanged(modelId);
         ComputerUse = new WinUiComputerUseContext(Library, Settings, Dictation, UiDispatcher);
         Quill = new WinUiQuillContext(Settings, Dictation, ComputerUse, UiDispatcher);
         ComputerUse.ConfirmActionAsync = ConfirmComputerUseActionAsync;

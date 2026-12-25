@@ -172,10 +172,10 @@ public sealed class MeetingRetranscriptionTests
 
         public Task<ModelOperationResult> InitializeAsync() => Task.FromResult(new ModelOperationResult("ready"));
 
-        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes) => result;
+        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords) => result;
 
         public Task<TranscriptionResult> TranscribeFileAsync(
-            string title, string filePath, IProgress<TranscriptionProgress>? progress, CancellationToken cancellationToken) => result;
+            string title, string filePath, IProgress<TranscriptionProgress>? progress, CancellationToken cancellationToken, bool timeWords) => result;
 
         public void Dispose()
         {

@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.ML.OnnxRuntime;
 using SherpaOnnx;
 
 namespace Muesli.Windows.Services;
@@ -186,10 +187,11 @@ internal static class NativeSherpaRuntime
 
         foreach (var directory in CpuRuntimeDirectories())
         {
-            TryLoadPath(Path.Combine(directory, "onnxruntime.dll"), out _onnxRuntimeHandle);
+            TryLoadPath(Path.Combine(directory, "onnxruntime.dll"), out var onnxRuntimeHandle);
             if (TryLoadPath(Path.Combine(directory, "sherpa-onnx-c-api.dll"), out var cpuHandle))
             {
                 _sherpaHandle = cpuHandle;
+                _onnxRuntimeHandle = onnxRuntimeHandle;
                 RegisterDllImportResolver();
                 _selectedRuntime = "cpu";
                 _diagnostic = BuildCpuDiagnostic(
@@ -252,7 +254,7 @@ internal static class NativeSherpaRuntime
         // of them dynamically and owns their initialization order. Making every
         // dependency directory visible before loading the CUDA execution provider
         // matches ONNX Runtime's supported Windows loading path.
-        if (!TryLoadPath(Path.Combine(directory, "onnxruntime.dll"), out _onnxRuntimeHandle) ||
+        if (!TryLoadPath(Path.Combine(directory, "onnxruntime.dll"), out var onnxRuntimeHandle) ||
             !TryLoadPath(Path.Combine(directory, "onnxruntime_providers_shared.dll"), out _) ||
             !TryLoadPath(Path.Combine(directory, "sherpa-onnx-c-api.dll"), out var sherpaHandle))
         {
@@ -266,6 +268,7 @@ internal static class NativeSherpaRuntime
         // valid capability test and can fail even though an actual CUDA recognizer
         // initializes successfully.
         _sherpaHandle = sherpaHandle;
+        _onnxRuntimeHandle = onnxRuntimeHandle;
         RegisterDllImportResolver();
         diagnostic = string.Join(
             Environment.NewLine,
@@ -541,6 +544,22 @@ internal static class NativeSherpaRuntime
         {
             // A resolver is already registered for ONNX Runtime: the binding is fixed for this
             // process. Bodhan checks the native runtime before its first ONNX Runtime call.
+        }
+    }
+
+    /// <summary>
+    /// Points the managed ONNX Runtime API at the library sherpa-onnx already loaded, so the process
+    /// holds one copy and never picks up the older onnxruntime.dll that Windows keeps in System32.
+    /// </summary>
+    public static void UseLoadedOnnxRuntime()
+    {
+        EnsureLoaded();
+        lock (Gate)
+        {
+            if (_onnxRuntimeHandle == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("The packaged ONNX Runtime library is unavailable.");
+            }
         }
     }
 

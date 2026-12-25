@@ -167,7 +167,7 @@ public sealed class StreamingModelInstaller
                 File.Move(vadPath, Path.Combine(stagedModelPath, "silero_vad.onnx"));
                 await VerifyFilesAsync(stagedModelPath, progress, cancellationToken).ConfigureAwait(false);
                 if (Directory.Exists(_model.ModelPath)) Directory.Delete(_model.ModelPath, true);
-                Directory.Move(stagedModelPath, _model.ModelPath);
+                await ModelFolderMove.MoveAsync(stagedModelPath, _model.ModelPath, cancellationToken).ConfigureAwait(false);
                 await WriteStampAsync(cancellationToken).ConfigureAwait(false);
                 archive.Release();
                 progress?.Report(new ModelDownloadProgress($"{_model.DisplayName} verified", 1, 1));
