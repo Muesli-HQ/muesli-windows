@@ -447,6 +447,77 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         writer.Write(bytes, 0, bytes.Length);
     }
 
+    [Fact]
+    public async Task MissingWordDurationsPreserveBreaksBetweenSpeakersAndAllowAnInteriorTurnToBeRecovered()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 24);
+        var segments = ParakeetTimestampSegmenter.Build(
+            "Meeting system audio", "First voice Second voice. Return.",
+            ["First", " voice", " Second", " voice", ".", " Return."],
+            [5.92f, 6.24f, 8.16f, 8.56f, 10.08f, 23.52f],
+            [0, 0, 0, 0, -1, 0], 24000).Segments;
+        Assert.Equal(["First voice", "Second voice.", "Return."], segments.Select(s => s.Text));
+        Assert.True(segments[0].EndMs < 8100);
+        List<DiarizedSegment> turns = [new("a", 30, 6300), new("b", 8100, 13800),
+            new("c", 15674, 22221), new("a", 23500, 23900)];
+        var repaired = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, segments, turns, _ => Task.FromResult(new TranscriptionResult("Third.", Segments: [Seg(200, 6200, "Third.")])),
+            CancellationToken.None);
+        Assert.Equal(segments.Count + 1, repaired.Count);
+        Assert.Equal("Third.", repaired[^2].Text);
+        Assert.Equal(15874, repaired[^2].StartMs);
+        var transcript = TranscriptFormatter.Merge([], repaired, turns, Start);
+        Assert.Contains("Speaker 1: First voice", transcript);
+        Assert.Contains("Speaker 2: Second voice.", transcript);
+        Assert.Contains("Speaker 3: Third.", transcript);
+        Assert.Contains("Speaker 1: Return.", transcript);
+    }
+
+    [Fact]
+    public async Task MissingTrailingVoicesUseTheOriginalTimelineWithoutRepeatingEarlierSpeech()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 16);
+        List<TranscriptSegment> original = [Seg(200, 4500, "first", "System audio")];
+        List<DiarizedSegment> voices = [new("a", 0, 4600), new("b", 5000, 9000), new("a", 10000, 14000)];
+        var calls = 0;
+        var outputSegments = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, original, voices, bytes =>
+            {
+                using var clip = new WaveFileReader(new MemoryStream(bytes));
+                Assert.Equal(TimeSpan.FromSeconds(4), clip.TotalTime);
+                var text = ++calls == 1 ? "second" : "return";
+                return Task.FromResult(new TranscriptionResult(text, Segments: [Seg(100, 4100, text)]));
+            }, CancellationToken.None);
+
+        Assert.Single(original);
+        Assert.Equal(2, calls);
+        Assert.Equal(14000, outputSegments[^1].EndMs);
+        Assert.Equal("[09:00:00] Speaker 1: first\n[09:00:05] Speaker 2: second\n[09:00:10] Speaker 1: return",
+            TranscriptFormatter.Merge([], outputSegments, voices, Start));
+    }
+
+    [Fact]
+    public async Task TurnRecoverySkipsCoveredShortAndOverlappingTurnsAndHonorsCancellation()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 20);
+        List<TranscriptSegment> original = [Seg(0, 5000, "already transcribed", "System audio")];
+        List<DiarizedSegment> turns = [new("a", 0, 6000), new("b", 6100, 7100),
+            new("c", 8000, 13000), new("d", 12000, 16000)];
+        var unchanged = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, original, turns, _ => throw new InvalidOperationException(), CancellationToken.None);
+        Assert.Equal(original, unchanged);
+        turns.Add(new("a", 16500, 20000));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+                path, original, turns, _ => throw new InvalidOperationException(), new CancellationToken(true)));
+    }
+
     // ---- real multi-speaker qualification ----------------------------------------
 
     /// <summary>
@@ -501,22 +572,17 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         Assert.Contains("Speaker 1", merged);
         Assert.Contains("Speaker 2", merged);
 
-        // The first and last planted utterances are the same voice; they must not be split across
-        // two different identities by the merge.
-        var firstSpeaker = SpeakerFor(systemSegments[0], segments);
-        var returningSpeaker = SpeakerFor(systemSegments[^1], segments);
-        output.WriteLine($"first voice id={firstSpeaker}; returning voice id={returningSpeaker}");
-        Assert.False(string.IsNullOrEmpty(firstSpeaker));
+        // Check the labels rendered for the planted utterances, including the returning voice.
+        // Counting raw clusters alone would also pass when a single voice was fragmented.
+        var labels = merged.Split('\n')
+            .Where(line => line.Contains(": utterance ", StringComparison.Ordinal))
+            .Select(line => line.Split("] ")[1].Split(':')[0])
+            .ToArray();
+        Assert.Equal(order.Count, labels.Length);
+        Assert.All(labels, label => Assert.StartsWith("Speaker ", label));
+        Assert.Distinct(labels.Take(voices.Count));
+        Assert.Equal(labels[0], labels[^1]);
     }
-
-    private static string? SpeakerFor(TranscriptSegment segment, IReadOnlyList<DiarizedSegment> diarization) =>
-        diarization
-            .Select(candidate => (candidate.SpeakerId,
-                Overlap: Math.Max(0, Math.Min(segment.EndMs, candidate.EndMs) - Math.Max(segment.StartMs, candidate.StartMs))))
-            .Where(candidate => candidate.Overlap > 0)
-            .OrderByDescending(candidate => candidate.Overlap)
-            .Select(candidate => candidate.SpeakerId)
-            .FirstOrDefault();
 
     /// <summary>Concatenates mono 16 kHz voices with silence between them, reporting planted spans.</summary>
     private static List<(string Name, int StartMs, int EndMs)> ConcatenateWithGaps(

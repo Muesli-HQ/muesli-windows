@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Core.Services;
 using Muesli.Windows.Services;
+using Windows.Security.Authorization.AppCapabilityAccess;
 
 namespace Muesli.Windows.WinUI.Services;
 
@@ -196,6 +197,25 @@ public sealed class WinUiDictationContext : IDisposable
     public void PrepareMicrophone()
     {
         var settings = _settings.Load();
+        // Warm-up must never prompt for or attempt to use a denied microphone. A deliberate
+        // dictation still opens it on demand and can report the normal permission guidance.
+        if (settings.OnboardingCompleted)
+        {
+            try
+            {
+                var access = AppCapability.Create("microphone").CheckAccess();
+                if (access != AppCapabilityAccessStatus.Allowed)
+                {
+                    _log.Info($"Microphone warm-up skipped. Access={access}.");
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                _log.Info("Microphone access check unavailable. Deferring initialization to dictation.");
+                return;
+            }
+        }
         if (settings.OnboardingCompleted) _coordinator.PrepareMicrophone(settings.MicrophoneName);
     }
 

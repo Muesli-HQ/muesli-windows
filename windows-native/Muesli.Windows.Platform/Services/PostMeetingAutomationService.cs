@@ -1335,7 +1335,10 @@ internal static class WindowsJobProcessRunner
             var stderr = stderrTask.IsCompletedSuccessfully
                 ? stderrTask.Result
                 : new BoundedText("", true);
-            int? exitCode = process.HasExited ? process.ExitCode : null;
+            // A cancellation can close the job before .NET acquires a process handle.
+            // Only a normal exit has a reliable exit code in that case.
+            int? exitCode = terminalStatus is PostMeetingAutomationStatus.Succeeded or PostMeetingAutomationStatus.Failed
+                ? process.ExitCode : null;
             var error = terminalStatus switch
             {
                 PostMeetingAutomationStatus.Failed => $"Hook exited with code {exitCode?.ToString() ?? "unknown"}.",

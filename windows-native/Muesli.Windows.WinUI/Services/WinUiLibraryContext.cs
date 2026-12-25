@@ -163,6 +163,7 @@ public sealed class WinUiLibraryContext : IDisposable
         if (meeting is null) return false;
         if (History is SqliteLibraryHistoryAdapter sqlite) sqlite.DeleteMeeting(id);
         else History.SaveMeetings(History.LoadMeetings().Where(item => item.Id != id), afterExplicitDeletion: true);
+        VoiceMemory.Local.Drop(id);
         HistoryChanged?.Invoke();
         // macOS deletes the saved recording with the meeting. Only Muesli-owned capture files under
         // recordings/<id> are touched; imported originals are never deleted.
@@ -277,6 +278,7 @@ public sealed class WinUiLibraryContext : IDisposable
         var count = History.LoadMeetings().Count;
         if (count == 0) return 0;
         History.SaveMeetings([], afterExplicitDeletion: true);
+        VoiceMemory.Local.ClearRecent();
         HistoryChanged?.Invoke();
         return count;
     }

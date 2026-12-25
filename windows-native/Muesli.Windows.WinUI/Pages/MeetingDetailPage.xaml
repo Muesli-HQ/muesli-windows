@@ -681,6 +681,31 @@
                             AutomationProperties.AutomationId="SpeakerNamesCard">
                         <StackPanel Spacing="12">
                             <TextBlock Text="SPEAKER NAMES" Style="{StaticResource MuesliSectionLabelStyle}" />
+                            <StackPanel Spacing="6" Visibility="{x:Bind BoolToVisibility(ViewModel.VoiceEnabled), Mode=OneWay}">
+                                <Button Command="{x:Bind ViewModel.ReviewSavedVoicesCommand}"
+                                        AutomationProperties.AutomationId="ReviewSavedVoicesButton"
+                                        Content="Check saved recording for familiar voices" />
+                                <Border Padding="10" CornerRadius="6" BorderThickness="1"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        AllowDrop="True" DragOver="VoiceCalendarOver" Drop="VoiceCalendarDrop">
+                                    <TextBlock Text="Drop a single .ics invitation here to help match attendees locally. Guest names are used only while this meeting is open."
+                                               TextWrapping="Wrap" />
+                                </Border>
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.VoiceSuggestions, Mode=OneWay}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Click="ReviewVoice" Margin="0,2" Tag="{Binding}">
+                                                <TextBlock TextWrapping="Wrap"><Run Text="Review suggestion for " /><Run Text="{Binding Source}" /><Run Text=" → " /><Run Text="{Binding Replacement}" /></TextBlock>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <CheckBox Content="Remember this voice on this PC"
+                                          AutomationProperties.AutomationId="RememberVoiceCheckBox"
+                                          IsChecked="{x:Bind ViewModel.RememberVoice, Mode=TwoWay}" />
+                                <TextBlock Text="With the speaker’s permission, check Remember and choose Add to save or correct their voice profile. Use the original Speaker number and review names before sharing."
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
                             <Grid x:Name="AliasEditor" ColumnSpacing="8" RowSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />

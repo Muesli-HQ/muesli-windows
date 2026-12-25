@@ -99,7 +99,9 @@ internal static partial class ParakeetTimestampSegmenter
             var pauseAfterTokenMs = Math.Max(0, nextStartMs - tokenEndMs);
             var segmentDurationMs = Math.Max(1, segmentEndMs - segmentStartMs);
             var hasSentenceBoundary = HasTerminalPunctuation(token);
-            var hasPauseBoundary = pauseAfterTokenMs >= PauseBoundaryMs;
+            // A delayed full stop belongs to the sentence before the pause.
+            var hasPauseBoundary = pauseAfterTokenMs >= PauseBoundaryMs &&
+                (index + 1 >= alignedTokenCount || !IsClosingPunctuation(tokens[index + 1]));
             var exceededDuration = segmentDurationMs >= MaximumSegmentDurationMs;
             var exceededTokenCount = segmentTokenCount >= MaximumTokensPerSegment;
 
@@ -139,17 +141,17 @@ internal static partial class ParakeetTimestampSegmenter
             durationMs = SecondsToMilliseconds(durations[index]);
         }
 
-        if (durationMs <= 0 && index + 1 < alignedTokenCount)
+        if (durationMs <= 0 || durationMs > MaximumTokenDurationMs)
         {
-            durationMs = ClampTimestamp(timestamps[index + 1], audioEndMs) - tokenStartMs;
+            // A model without usable durations still supplies token starts. Extending
+            // the token to the next start would swallow even a multi-second pause.
+            var interval = index + 1 < alignedTokenCount
+                ? ClampTimestamp(timestamps[index + 1], audioEndMs) - tokenStartMs
+                : 0;
+            durationMs = interval > 0 && interval < PauseBoundaryMs + DefaultTokenDurationMs
+                ? interval : DefaultTokenDurationMs;
         }
 
-        if (durationMs <= 0)
-        {
-            durationMs = DefaultTokenDurationMs;
-        }
-
-        durationMs = Math.Min(durationMs, MaximumTokenDurationMs);
         if (tokenStartMs >= audioEndMs)
         {
             return audioEndMs;
@@ -247,6 +249,9 @@ internal static partial class ParakeetTimestampSegmenter
             Math.Max(startMs + 1, endMs),
             normalizedText));
     }
+
+    private static bool IsClosingPunctuation(string? token) =>
+        !string.IsNullOrWhiteSpace(token) && token.Trim().All(char.IsPunctuation);
 
     private static bool HasTerminalPunctuation(string token)
     {
