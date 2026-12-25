@@ -11,11 +11,10 @@ public static class MeetingNotificationRequestFactory
         bool movedToAnotherMeeting = false, bool callEnded = false, TimeSpan? quietFor = null) => new(
         $"meeting-end:{meetingId}",
         sourceMissing ? MeetingNotificationKind.SignalLost : MeetingNotificationKind.EndingSuggested,
-        sourceMissing || quietFor is not null ? "Still recording" : "All done?",
+        sourceMissing && !movedToAnotherMeeting && !callEnded ? "Meeting signal lost" : "Is the meeting still happening?",
         movedToAnotherMeeting ? "You're in a different meeting now."
-            : callEnded ? "Your call has ended." : sourceMissing ? "Meeting no longer detected."
-            : quietFor is { } quiet ? $"It's been quiet for {(int)quiet.TotalMinutes} minutes." : "Recording is still on.",
-        "Meeting", "\uE7BA", "#3380FF", "M", "Stop & save", null, DismissAfterSeconds: callEnded || quietFor is not null ? 30 : 15);
+            : callEnded ? "Your call has ended. Recording continues." : "Recording continues. Stop if the meeting ended.",
+        "Meeting", "", "#3380FF", "", "Stop Transcribing", null, DismissAfterSeconds: callEnded || quietFor is not null ? 30 : 15);
 
     public static MeetingNotificationRequest Completed(PersistedMeeting meeting)
     {

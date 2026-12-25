@@ -3,7 +3,7 @@
     x:Class="Muesli.Windows.WinUI.ComputerUseQuestionWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Muesli has a question">
+    Title="muesli has a question">
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>

@@ -13,11 +13,19 @@ public sealed class DictationFailedException(
     public bool NeedsRestart => InnerException is GpuDeviceLostException;
 }
 
+public sealed class CaptureFinalizationException(IReadOnlyList<string> partPaths, Exception inner)
+    : Exception("The recording could not be finished.", inner)
+{
+    public IReadOnlyList<string> PartPaths { get; } = partPaths;
+}
+
 public static class DictationFailureText
 {
     public const string RecordingSaved = "Your recording is saved.";
     public const string LiveTranscriptionIncomplete = "Live transcription could not finish.";
-    public const string DiskFull = "The disk is full, so Muesli could not save the recording.";
+    public const string DiskFull = "The disk is full, so muesli could not save the recording.";
+    public const string CouldNotFinishRecording = "muesli could not finish this recording.";
+    public const string Interrupted = "muesli closed before this recording was transcribed.";
     private const int DiskFullCode = unchecked((int)0x80070070);
     private const int HandleDiskFullCode = unchecked((int)0x80070027);
 
@@ -37,13 +45,14 @@ public static class DictationFailureText
         GpuDeviceLostException or DictationRecoveryException or DictationCaptureException or HostedDictationException => exception.Message,
         BufferedDictationFinalizer.IncompleteStream => LiveTranscriptionIncomplete,
         _ when IsDiskFull(exception) => DiskFull,
+        CaptureFinalizationException => CouldNotFinishRecording,
         OutOfMemoryException => $"There was not enough memory to run {modelName}.",
         InvalidOperationException { InnerException: null } and not ObjectDisposedException => exception.Message,
         _ => $"{modelName} could not transcribe this recording."
     };
 
     public static string PillStatus(DictationFailedException failure) =>
-        failure.NeedsRestart ? "Dictation failed: graphics driver reset. Restart Muesli."
+        failure.NeedsRestart ? "Dictation failed: graphics driver reset. Restart muesli."
         : failure.RecordingIsSaved ? $"Dictation failed. {RecordingSaved}"
         : $"Dictation failed. {failure.Reason}";
 }

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Muesli.Windows.Services;
 
 namespace Muesli.Windows.WinUI.Services;
@@ -25,9 +24,9 @@ public static class MeetingImports
     {
         lock (Gate)
         {
-            var all = new Dictionary<string, MeetingImportProvenance>(Read(profileRoot));
+            var all = ReadForChange(profileRoot);
             foreach (var (meetingId, provenance) in rows) all[meetingId] = provenance;
-            Write(profileRoot, all);
+            LocalJsonFile.Write(PathFor(profileRoot), all);
         }
     }
 
@@ -35,8 +34,11 @@ public static class MeetingImports
     {
         lock (Gate)
         {
-            var all = new Dictionary<string, MeetingImportProvenance>(Read(profileRoot));
-            try { if (all.Remove(meetingId)) Write(profileRoot, all); }
+            try
+            {
+                var all = ReadForChange(profileRoot);
+                if (all.Remove(meetingId)) LocalJsonFile.Write(PathFor(profileRoot), all);
+            }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
         }
     }
@@ -44,29 +46,21 @@ public static class MeetingImports
     /// <summary>Deletes the whole file when all meeting history is cleared.</summary>
     public static void Clear(string profileRoot)
     {
-        lock (Gate) File.Delete(PathFor(profileRoot));
+        lock (Gate) LocalJsonFile.Delete(PathFor(profileRoot));
     }
 
     private static Dictionary<string, MeetingImportProvenance> Read(string profileRoot)
     {
         try
         {
-            var path = PathFor(profileRoot);
-            return File.Exists(path)
-                ? JsonSerializer.Deserialize<Dictionary<string, MeetingImportProvenance>>(File.ReadAllText(path)) ?? []
-                : [];
+            return ReadForChange(profileRoot);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return [];
         }
     }
 
-    private static void Write(string profileRoot, Dictionary<string, MeetingImportProvenance> all)
-    {
-        var path = PathFor(profileRoot);
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(all));
-        File.Move(temporary, path, overwrite: true);
-    }
+    private static Dictionary<string, MeetingImportProvenance> ReadForChange(string profileRoot) =>
+        LocalJsonFile.ReadForChange<Dictionary<string, MeetingImportProvenance>>(PathFor(profileRoot));
 }

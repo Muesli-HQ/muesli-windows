@@ -17,6 +17,13 @@ public sealed class DictationFeedbackTests
     }
 
     [Fact]
+    public void A_reset_graphics_card_is_a_notice_that_fits_the_pill()
+    {
+        Assert.Equal(FloatingIndicatorState.Notice, FloatingIndicatorStateClassifier.Classify(DictationFeedback.GraphicsCardReset, false, false));
+        Assert.True(FloatingIndicatorLayout.StatusWidthFor(DictationFeedback.GraphicsCardReset) < FloatingIndicatorLayout.StatusWidthMax);
+    }
+
+    [Fact]
     public void Other_statuses_are_not_quiet_feedback()
     {
         Assert.False(DictationFeedback.IsNotice(null));

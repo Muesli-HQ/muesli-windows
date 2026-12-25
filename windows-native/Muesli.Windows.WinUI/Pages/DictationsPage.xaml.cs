@@ -20,7 +20,6 @@ public sealed partial class DictationsPage : Page
         App.UiDispatcher);
 
     private const string InsightsOrigin = "dictations";
-    private bool _compact;
 
     /// <summary>Dictation id handed over by a Timeline row click, revealed once the list is built.</summary>
     private string? _pendingRevealId;
@@ -41,12 +40,10 @@ public sealed partial class DictationsPage : Page
         ViewModel.PropertyChanged += (_, _) => UpdateEmptyState();
         Loaded += (_, _) =>
         {
-            ApplyResponsiveLayout(ActualWidth);
             UpdateEmptyState();
             UpdateSortPill();
             RevealPending();
         };
-        SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
     }
 
     /// <summary>
@@ -59,8 +56,6 @@ public sealed partial class DictationsPage : Page
     public static Microsoft.UI.Xaml.Media.Brush RecordForeground(bool isRecording) => isRecording
         ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White)
         : ThemeBrushes.Get("MuesliOnAccentBrush");
-
-    public static string RecordGlyph(bool isRecording) => isRecording ? "" : "";
 
     private void StatCard_Click(object sender, RoutedEventArgs e)
     {
@@ -79,7 +74,7 @@ public sealed partial class DictationsPage : Page
         if (ViewModel.IsReplacingRows) args.TryCancel();
     }
 
-    private void FormattingSetup_Requested(object? sender, EventArgs e) => Frame.Navigate(typeof(DictationFormattingPage));
+    private void FormattingSetup_Requested(object? sender, EventArgs e) => (App.Window as MainWindow)?.ShellPage?.OpenSettings(SettingsPage.AppFormattingLink);
 
     private void DictationRow_ItemClick(object sender, ItemClickEventArgs e)
     {
@@ -132,23 +127,6 @@ public sealed partial class DictationsPage : Page
             : !settings.EnablePushToTalk || string.IsNullOrWhiteSpace(settings.Hotkey)
             ? "Click Record Voice Note to capture your first note"
             : $"{DictationRecordingModes.StartVerb(DictationRecordingModes.IsToggleActive(settings))} {settings.Hotkey} to dictate";
-    }
-
-    /// <summary>
-    /// Below ~700 DIP of page width (the 720-DIP window with the compact rail) the header runs
-    /// out of slack, so the page falls back to the shared compact gutter. The gutter itself is
-    /// never hand-built here — <see cref="MuesliPageMetrics.ContentPadding"/> owns the three tiers.
-    /// </summary>
-    private void ApplyResponsiveLayout(double width)
-    {
-        var compact = MuesliPageMetrics.IsCompact(width);
-        if (compact == _compact && DictationList.Padding.Left > 0)
-        {
-            return;
-        }
-
-        _compact = compact;
-        DictationList.Padding = MuesliPageMetrics.ContentPadding(width);
     }
 
     private void DictationRow_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)

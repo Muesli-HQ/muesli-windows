@@ -31,8 +31,8 @@ page lost sight of it.
 
 ## Differences from macOS
 
-- Search is on Live Meetings as well as Dictation. On Windows both tabs list the same models.
-- The live preview model is chosen in Settings, so Live Meetings has no live caption cards.
+- Search is on Meetings as well as Dictation. On Windows both tabs list the same models.
+- The live preview model is chosen in Settings, so Meetings has no live caption cards.
 - A model that is in use cannot be deleted. macOS deletes it and picks another; here a missing model
   must stop transcription instead of changing it silently.
 - The variant picker stays enabled for a variant this PC cannot run, so the user can leave it.

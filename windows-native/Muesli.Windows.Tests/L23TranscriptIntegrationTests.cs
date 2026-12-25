@@ -34,7 +34,7 @@ public sealed class L23TranscriptIntegrationTests
     }
 
     [Fact]
-    public async Task ProductionOwnershipGuardRejectsImportedAudio()
+    public async Task AnImportedOriginalIsTranscribedAgainFromWhereItIs()
     {
         using var directory = new TestDirectory();
         var importedAudio = directory.File("imported.wav");
@@ -46,8 +46,7 @@ public sealed class L23TranscriptIntegrationTests
             Title = "Imported meeting",
             CreatedAt = DateTime.UtcNow,
             Transcript = "Original transcript",
-            SourcePath = importedAudio,
-            MicrophoneAudioPath = importedAudio
+            SourcePath = importedAudio
         });
         var asr = new CountingAsr();
         using var service = new TranscriptEditService(
@@ -58,22 +57,22 @@ public sealed class L23TranscriptIntegrationTests
 
         var result = await service.RetranscribeAsync("meeting-owned");
 
-        Assert.Equal(RetranscriptionOutcome.MissingAudio, result.Outcome);
-        Assert.Equal(0, asr.CallCount);
+        Assert.Equal(RetranscriptionOutcome.CandidateReady, result.Outcome);
+        Assert.Equal([new MeetingRecordingTracks(null, importedAudio, DateTime.MinValue)], asr.Recordings);
         Assert.Equal("Original transcript", store.Find("meeting-owned")!.Transcript);
     }
 
     private sealed class CountingAsr : IMeetingRetranscriptionAsr
     {
-        public int CallCount { get; private set; }
+        public IReadOnlyList<MeetingRecordingTracks> Recordings { get; private set; } = [];
 
-        public Task<TranscriptionResult> TranscribeOwnedAudioAsync(
-            string filePath,
+        public Task<TranscriptionResult> TranscribeAsync(
+            IReadOnlyList<MeetingRecordingTracks> recordings,
             IProgress<TranscriptionProgress>? progress,
             CancellationToken cancellationToken)
         {
-            CallCount++;
-            return Task.FromResult(new TranscriptionResult("unexpected"));
+            Recordings = recordings;
+            return Task.FromResult(new TranscriptionResult("Transcribed again"));
         }
     }
 

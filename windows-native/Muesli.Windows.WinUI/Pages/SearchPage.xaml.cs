@@ -17,7 +17,7 @@ public sealed partial class SearchPage : Page
     private const string ShellSearchBox = "HistorySearchBox";
     private UIElement? _shell;
 
-    public SearchPageViewModel ViewModel { get; } = new(App.Library, App.Clipboard, includesAutoType: App.CotypistHistory is not null);
+    public SearchPageViewModel ViewModel { get; } = new(App.Library, App.Clipboard, includesAutoType: App.CotypistHistory is not null, includesChat: !App.Settings.Load().PrivateMode);
 
     public SearchPage()
     {
@@ -37,7 +37,6 @@ public sealed partial class SearchPage : Page
         var activity = new LibraryActivityWatcher(App.Library, App.Dictation, App.Meetings, App.UiDispatcher, ViewModel.Reload);
         Loaded += (_, _) =>
         {
-            ApplyResponsiveLayout();
             activity.Start();
             _shell = XamlRoot.Content;
             _shell.PreviewKeyDown += Shell_PreviewKeyDown;
@@ -48,7 +47,6 @@ public sealed partial class SearchPage : Page
             if (_shell is not null) _shell.PreviewKeyDown -= Shell_PreviewKeyDown;
             _shell = null;
         };
-        SizeChanged += (_, _) => ApplyResponsiveLayout();
     }
 
     private static MainPage? Shell => (App.Window as MainWindow)?.ShellPage;
@@ -247,6 +245,4 @@ public sealed partial class SearchPage : Page
     {
         if ((container?.ContentTemplateRoot as FrameworkElement)?.FindName("ReturnGlyph") is UIElement glyph) glyph.Opacity = isSelected ? 1 : 0;
     }
-
-    private void ApplyResponsiveLayout() => PageRoot.Padding = MuesliPageMetrics.ContentPadding(ActualWidth);
 }

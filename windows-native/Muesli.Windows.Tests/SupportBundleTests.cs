@@ -50,6 +50,22 @@ public sealed class SupportBundleTests
     }
 
     [Fact]
+    public void TodaysLogIsKeptWhenYesterdaysIsLongerThanTheLimit()
+    {
+        using var directory = new TestDirectory();
+        Log("muesli-2026-09-25.log", Enumerable.Range(0, 800).Select(line => $"[2026-09-25 08:00:00.000] INFO yesterday {line}"));
+        Log("muesli-2026-09-26.log", Enumerable.Range(0, 100).Select(line => $"[2026-09-26 08:00:00.000] INFO today {line}")
+            .Append("[2026-09-26 09:00:00.000] ERROR LATEST-CRASH"));
+
+        var text = new SupportBundleService().Build(Request(), directory.Path, GeneratedAt).Text;
+
+        Assert.Contains("LATEST-CRASH", text, StringComparison.Ordinal);
+        Assert.True(text.IndexOf("yesterday 799", StringComparison.Ordinal) < text.IndexOf("today 0", StringComparison.Ordinal));
+
+        void Log(string name, IEnumerable<string> lines) => File.WriteAllLines(directory.File(name), lines);
+    }
+
+    [Fact]
     public void LargeLogIsBoundedToTheNewestBytes()
     {
         using var directory = new TestDirectory();

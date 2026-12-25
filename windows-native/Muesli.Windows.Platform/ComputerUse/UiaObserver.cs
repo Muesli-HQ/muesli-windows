@@ -279,20 +279,31 @@ public sealed class UiaObserver : IDisposable
         return cells.Distinct();
     }
 
-    /// <summary>
-    /// Whether keyboard focus is on a password field right now. Focus that cannot be read counts
-    /// as a password field, so typing fails closed.
-    /// </summary>
-    public bool FocusIsPassword()
+    public bool? FocusIsPassword()
     {
-        try { return _automation.FocusedElement()?.Properties.IsPassword.ValueOrDefault == true; }
-        catch (Exception) { return true; }
+        try { return _automation.FocusedElement()?.Properties.IsPassword.ValueOrDefault; }
+        catch (Exception) { return null; }
+    }
+
+    private int[]? _lastSeenFocus;
+
+    public void ForgetKeyboardFocus() => _lastSeenFocus = null;
+
+    public CuaFocusedElement? ReadKeyboardFocus(CuaWindow window) =>
+        FocusedElement(window.Id, window.ProcessId, Win32Desktop.WindowFrame(new IntPtr(window.Id)) ?? window.Frame, out _, out _);
+
+    public bool KeyboardFocusMoved()
+    {
+        if (_lastSeenFocus is not { } seen) return false;
+        try { return _automation.FocusedElement()?.Properties.RuntimeId.ValueOrDefault is { } now && !now.SequenceEqual(seen); }
+        catch (Exception exception) when (IsElementGone(exception)) { return false; }
     }
 
     private CuaFocusedElement? FocusedElement(long windowId, int processId, CuaRect window, out string? selectedText, out string? documentText)
     {
         selectedText = null;
         documentText = null;
+        _lastSeenFocus = null;
         // Keyboard focus belongs to the foreground app; a window read in the background has none.
         if (!Win32Desktop.IsForeground(windowId)) return null;
         try
@@ -302,6 +313,7 @@ public sealed class UiaObserver : IDisposable
             var bounds = focused.Properties.BoundingRectangle.ValueOrDefault;
             var rect = new CuaRect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
             if (focused.Properties.ProcessId.ValueOrDefault != processId && !Intersects(rect, window)) return null;
+            _lastSeenFocus = focused.Properties.RuntimeId.ValueOrDefault;
             var password = focused.Properties.IsPassword.ValueOrDefault;
             var value = "";
             if (!password)

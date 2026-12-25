@@ -163,16 +163,20 @@ public sealed partial class LibrarySearch(SqliteLibraryHistoryAdapter history)
             var checksModels = MatchesAModelName(connection, text);
             using var command = Db.Command(connection, $"""
                 SELECT i.rowid, i.record_kind, i.record_id, i.created_at, COALESCE(d.model_profile, ''),
-                       {(checksModels ? "d.text" : "NULL")}, d.app_id
+                       COALESCE({(checksModels ? "d.text" : "NULL")},
+                                e.content || char(10) || i.title || char(10) || i.notes || char(10) || i.aliases || char(10) || i.folder),
+                       d.app_id
                 FROM search_index i
                 LEFT JOIN dictations d ON i.record_kind = '{PersistenceSchema.DictationKind}' AND d.id = i.record_id
+                LEFT JOIN meeting_transcripts e
+                    ON i.record_kind = '{PersistenceSchema.MeetingKind}' AND e.meeting_id = i.record_id AND e.kind = 'edited'
                 WHERE search_index MATCH $match AND i.record_kind <> '{PersistenceSchema.FolderKind}';
                 """).Bind("$match", terms);
             using var reader = command.ExecuteReader();
             var found = new List<Candidate>();
             while (reader.Read())
             {
-                if (reader.Text(5) is { } spoken && !text.Matches([spoken])) continue;
+                if (reader.Text(5) is { } current && !text.Matches([current])) continue;
                 var row = reader.GetInt64(0);
                 found.Add(new Candidate(
                     KindOf(reader.GetString(1), reader.GetString(4)),
@@ -331,7 +335,7 @@ public sealed partial class LibrarySearch(SqliteLibraryHistoryAdapter history)
             Title = document.Title,
             TitleHighlights = document.HasTitle ? text?.Highlights(document.Title) ?? [] : [],
             FullText = document.Kind is LibrarySearchKind.Meeting ? "" : document.Fields[0].Text,
-            Excerpt = text?.Excerpt(shown, ExcerptLength) ?? new SearchExcerpt(Shorten(SingleLine(shown)), []),
+            Excerpt = text?.Excerpt(shown, ExcerptLength) ?? new SearchExcerpt(ShortText.Shorten(SingleLine(shown), ExcerptLength), []),
             MatchedIn = best >= 0 ? field.Label : "",
             DurationMs = document.DurationMs,
             ModelProfile = document.ModelProfile,
@@ -364,8 +368,6 @@ public sealed partial class LibrarySearch(SqliteLibraryHistoryAdapter history)
 
     private static string SingleLine(string? value) =>
         string.Join(' ', (value ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-    private static string Shorten(string value) => value.Length <= ExcerptLength ? value : value[..ExcerptLength].TrimEnd() + "…";
 
     private enum Tier
     {

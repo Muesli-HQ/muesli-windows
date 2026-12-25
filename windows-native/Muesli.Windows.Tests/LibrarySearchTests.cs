@@ -57,6 +57,25 @@ public sealed class LibrarySearchTests : IDisposable
     }
 
     [Fact]
+    public void AWordTakenOutOfATranscriptNoLongerFindsTheMeeting()
+    {
+        Meeting("m", "Weekly", 0, notes: "ask about parking", transcript: "[00:01] Speaker 1: the codename is Falcon");
+        Meeting("m", "Weekly", 0, notes: "ask about parking", transcript: "[00:01] Speaker 1: the codename is Heron");
+
+        Assert.Empty(Ids("falcon"));
+        Assert.Equal(["m"], Ids("codename heron"));
+        Assert.Equal(["m"], Ids("weekly parking heron"));
+    }
+
+    [Fact]
+    public void AZeroCharacterInTheSearchTextIsIgnored()
+    {
+        Dictation("d", "send the budget", 1);
+
+        Assert.Equal(["d"], Ids("bud\0get"));
+    }
+
+    [Fact]
     public void AHeadingIsShownOnlyWhenItIsWhatMatched()
     {
         Meeting("m", "Weekly", 0, summary: "## Summary\nThe team reviewed the plan.\n\n## Open questions\nWho signs?");

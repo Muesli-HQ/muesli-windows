@@ -213,6 +213,32 @@ public sealed class LiveMeetingDiarizationSession : IDisposable
         return new LiveDiarizationCompletion(result, null, fed, trackSamples, _blocksProcessed, Interlocked.Read(ref _blockProcessingMs));
     }
 
+    public async Task<IReadOnlyList<DiarizedSegment>> DiarizeFileAsync(
+        string path, IProgress<double>? progress, CancellationToken cancellationToken)
+    {
+        using var reader = ResampledAudio.OpenReader(path);
+        var audio = ResampledAudio.ToMono16k(reader);
+        var expectedSamples = reader.TotalTime.TotalSeconds * SampleRate;
+        var block = new float[_blockSamples];
+        long offset = 0;
+        while (ReadBlock(audio, block) is var count && count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (count >= MinTailSamples) await ProcessBlockAsync(new Block(block[..count], offset)).ConfigureAwait(false);
+            offset += count;
+            if (expectedSamples > 0) progress?.Report(Math.Min(1, offset / expectedSamples));
+        }
+        return MergeAdjacent(_segments);
+    }
+
+    private static int ReadBlock(ISampleProvider audio, float[] block)
+    {
+        var count = 0;
+        int read;
+        while (count < block.Length && (read = audio.Read(block, count, block.Length - count)) > 0) count += read;
+        return count;
+    }
+
     internal static bool StreamMatchesTrack(long fedSamples, long trackSamples) =>
         fedSamples > 0 && Math.Abs(fedSamples - trackSamples) <= MaxTrackLengthDriftSamples;
 

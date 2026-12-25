@@ -143,6 +143,8 @@ public sealed class CotypistService : IDisposable
     /// <summary>After a model is picked while Cotypist is on: load it now, not on the next keystroke.</summary>
     public void ModelChanged()
     {
+        lock (_gate)
+            if (_engine is { IsFaulted: true }) Unload();
         var model = CotypistModels.Get(_settings().CotypistModel);
         if (model.IsDownloaded) _ = LoadEngineAsync(model);
     }

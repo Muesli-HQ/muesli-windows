@@ -188,7 +188,7 @@ public static class MeetingPeople
         LocalJsonFile.Write(MergesPathFor(profileRoot), merges);
 }
 
-internal static class LocalJsonFile
+public static class LocalJsonFile
 {
     public const string DamagedSuffix = ".damaged";
 

@@ -100,7 +100,7 @@ public sealed class SqliteLibraryStorageTests
         var result = LibraryDatabaseStartup.Prepare(directory.Path);
 
         Assert.Equal(LibraryStartupOutcome.DatabaseFromNewerBuild, result.Outcome);
-        Assert.Contains("Update Muesli", result.Message);
+        Assert.Contains("Update muesli", result.Message);
         Assert.Equal(before, File.ReadAllBytes(path));
     }
 

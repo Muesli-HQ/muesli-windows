@@ -267,6 +267,22 @@ public sealed class MeetingEndSuggestionTests
     }
 
     [Fact]
+    public void AnEndedCallStopsTheRecordingOnlyWhenThatIsTurnedOn()
+    {
+        Assert.False(new MuesliSettings().MeetingAutoStopEnabled);
+
+        var tracker = RecordingRoomA();
+        Hear(tracker, MeetingSourceAudio.InUse, 3, 60);
+        Assert.False(tracker.ShouldStop(stopWhenMeetingEnds: true));
+        Hear(tracker, MeetingSourceAudio.Released, 63, 78);
+
+        Assert.True(tracker.ShouldStop(stopWhenMeetingEnds: true));
+        Assert.False(tracker.ShouldStop(stopWhenMeetingEnds: false));
+        tracker.DismissWarning();
+        Assert.False(tracker.ShouldStop(stopWhenMeetingEnds: true));
+    }
+
+    [Fact]
     public void MutingIsNotTheEndOfACall()
     {
         // The speakers stay open while muted, even in an app that lets go of the microphone.
@@ -322,7 +338,7 @@ public sealed class MeetingEndSuggestionTests
     public void TheEndedNoticeOnlyOffersToStop()
     {
         var request = MeetingNotificationRequestFactory.EndSuggestion("m", sourceMissing: true, callEnded: true);
-        Assert.Equal("Your call has ended.", request.Subtitle);
+        Assert.Equal("Your call has ended. Recording continues.", request.Subtitle);
         Assert.Equal(30, request.DismissAfterSeconds);
         Assert.Equal(MeetingNotificationAction.StopTranscribing, request.SingleAction);
     }
@@ -413,11 +429,13 @@ public sealed class MeetingEndSuggestionTests
     }
 
     [Fact]
-    public void TheSilenceNoticeSaysHowLongAndOnlyOffersToStop()
+    public void TheSilenceNoticeReadsLikeTheMacAndOnlyOffersToStop()
     {
         var request = MeetingNotificationRequestFactory.EndSuggestion("m", quietFor: TimeSpan.FromSeconds(1210));
-        Assert.Equal("Still recording", request.Title);
-        Assert.Equal("It's been quiet for 20 minutes.", request.Subtitle);
+        Assert.Equal("Is the meeting still happening?", request.Title);
+        Assert.Equal("Recording continues. Stop if the meeting ended.", request.Subtitle);
+        Assert.Equal("Stop Transcribing", request.ActionLabel);
+        Assert.Empty(request.Glyph);
         Assert.Equal(MeetingNotificationKind.EndingSuggested, request.Kind);
         Assert.Equal(MeetingNotificationAction.StopTranscribing, request.SingleAction);
     }
@@ -476,7 +494,8 @@ public sealed class MeetingEndSuggestionTests
         var moved = MeetingNotificationRequestFactory.EndSuggestion("session", sourceMissing: true, movedToAnotherMeeting: true);
         var lost = MeetingNotificationRequestFactory.EndSuggestion("session", sourceMissing: true);
         Assert.Equal("You're in a different meeting now.", moved.Subtitle);
-        Assert.Equal("Meeting no longer detected.", lost.Subtitle);
+        Assert.Equal("Meeting signal lost", lost.Title);
+        Assert.Equal("Recording continues. Stop if the meeting ended.", lost.Subtitle);
         Assert.Equal(lost.PromptId, moved.PromptId);
         Assert.Equal(MeetingNotificationAction.StopTranscribing, moved.SingleAction);
     }

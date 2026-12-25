@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentDialog
+    x:Class="Muesli.Windows.WinUI.Pages.AppPickerDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Muesli.Windows.WinUI.Pages"
+    Style="{StaticResource MuesliContentDialogStyle}"
+    Title="Choose an app"
+    PrimaryButtonText="Add App"
+    SecondaryButtonText="Browse…"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="False"
+    PrimaryButtonClick="Add_Click"
+    SecondaryButtonClick="Browse_Click"
+    AutomationProperties.Name="Choose an app"
+    AutomationProperties.AutomationId="AppPickerDialog">
+    <StackPanel Spacing="12" Width="400">
+        <TextBox x:Name="SearchBox"
+                 Style="{StaticResource MuesliTextBoxStyle}"
+                 PlaceholderText="Search apps"
+                 TextChanged="SearchBox_TextChanged"
+                 AutomationProperties.Name="Search apps"
+                 AutomationProperties.AutomationId="AppPickerSearch" />
+        <Grid Height="320">
+            <ListView x:Name="AppList"
+                      SelectionMode="Single"
+                      SelectionChanged="AppList_SelectionChanged"
+                      ContainerContentChanging="AppList_ContainerContentChanging"
+                      DoubleTapped="AppList_DoubleTapped"
+                      AutomationProperties.Name="Apps on this PC"
+                      AutomationProperties.AutomationId="AppPickerList">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:AppPickerItem">
+                        <Grid ColumnDefinitions="28,*" ColumnSpacing="10" Padding="0,4">
+                            <Image Width="28" Height="28" Source="{x:Bind Icon, Mode=OneWay}" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind Name}" Style="{StaticResource MuesliBodyStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <StackPanel x:Name="Searching" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <ProgressRing Width="16" Height="16" IsActive="True" />
+                <TextBlock Text="Finding apps on this PC…" Style="{StaticResource MuesliCalloutStyle}" />
+            </StackPanel>
+            <TextBlock x:Name="NoMatch" Text="No matching apps" Style="{StaticResource MuesliCalloutStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+        </Grid>
+        <TextBlock x:Name="BrowseProblem" Text="That app could not be opened. Choose another one." Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliDestructiveTextBrush}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+    </StackPanel>
+</ContentDialog>

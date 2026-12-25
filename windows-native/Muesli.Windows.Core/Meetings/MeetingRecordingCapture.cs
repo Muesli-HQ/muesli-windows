@@ -36,12 +36,26 @@ public static class MeetingRecordingCapture
         {
             if (string.IsNullOrWhiteSpace(path) || earlier.Contains(path)) continue;
             files.Add(path);
-            var name = Path.GetFileNameWithoutExtension(path);
-            if (name.EndsWith(CombinedSuffix, StringComparison.OrdinalIgnoreCase))
-            {
-                files.Add(Path.Combine(Path.GetDirectoryName(path) ?? "", name[..^CombinedSuffix.Length] + Path.GetExtension(path)));
-            }
+            if (Path.GetFileNameWithoutExtension(path).EndsWith(CombinedSuffix, StringComparison.OrdinalIgnoreCase))
+                files.Add(UnjoinedPart(path));
         }
         return files;
     }
+
+    public static IReadOnlyList<(string Joined, IReadOnlyList<string> Parts)> JoinedTracks(PersistedMeeting saved, PersistedMeeting? prior) =>
+        new[] { (Joined: saved.MicrophoneAudioPath, Earlier: prior?.MicrophoneAudioPath), (Joined: saved.SystemAudioPath, Earlier: prior?.SystemAudioPath) }
+            .Where(track => track is { Joined: { } joined, Earlier: { } earlier } &&
+                !string.Equals(joined, earlier, StringComparison.OrdinalIgnoreCase) &&
+                Path.GetFileNameWithoutExtension(joined).EndsWith(CombinedSuffix, StringComparison.OrdinalIgnoreCase))
+            .Select(track => (track.Joined!, (IReadOnlyList<string>)[track.Earlier!, UnjoinedPart(track.Joined!)]))
+            .ToList();
+
+    public static string WithoutParts(string? sourcePath, IReadOnlyCollection<string> parts) => string.Join(
+        "; ",
+        (sourcePath ?? "").Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Where(path => !parts.Contains(path, StringComparer.OrdinalIgnoreCase)));
+
+    private static string UnjoinedPart(string joined) => Path.Combine(
+        Path.GetDirectoryName(joined) ?? "",
+        Path.GetFileNameWithoutExtension(joined)[..^CombinedSuffix.Length] + Path.GetExtension(joined));
 }

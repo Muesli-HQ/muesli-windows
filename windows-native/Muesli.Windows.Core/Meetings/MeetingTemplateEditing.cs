@@ -51,6 +51,21 @@ public static class MeetingTemplateEditing
         return Icons.FirstOrDefault(icon => icon.Name == wanted) ?? Icons[0];
     }
 
+    public static MeetingTemplateIcon? BuiltInIcon(string name) => name switch
+    {
+        "Auto" => Icon("sparkles"),
+        "Standard Meeting Notes" => Icon("doc.text.fill"),
+        "1:1" => Icon("person.2.fill"),
+        "Customer Discovery" => Icon("person.crop.circle.badge.questionmark"),
+        "Stand-up" => Icon("figure.stand"),
+        "Weekly Team Meeting" => Icon("calendar"),
+        "Hiring Interview" => Icon("briefcase.fill"),
+        "Sales Call" => Icon("dollarsign.circle"),
+        "Product Review" => Icon("shippingbox.fill"),
+        "Incident Review" => Icon("bolt.fill"),
+        _ => null
+    };
+
     public static string? NameProblem(IEnumerable<PersistedMeetingTemplate> templates, string? templateId, string name)
     {
         var trimmed = name.Trim();

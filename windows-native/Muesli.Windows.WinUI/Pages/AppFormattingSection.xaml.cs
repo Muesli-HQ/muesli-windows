@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -6,63 +5,67 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.WinUI.Themes;
 
 namespace Muesli.Windows.WinUI.Pages;
 
-/// <summary>
-/// macOS DictationFormattingSettingsView (MAC-15). Every change is saved straight to settings, as macOS
-/// updateConfig does. An app added here but left on Original is shown until the page closes, never saved.
-/// </summary>
-public sealed partial class DictationFormattingPage : Page
+public sealed partial class AppFormattingSection : UserControl
 {
     private const string AppGlyph = "\uECAA";
     private const string DismissGlyph = "\uE711";
     private const double IconSlotSize = 28;
-    private const double IconSize = 20;
-    private const double StackedRowWidth = 520;
+    private const double StackedRowWidth = 540;
     private readonly List<DictationAppFormattingRule> _pending = [];
     private readonly HashSet<string> _expandedApps = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _customizedApps = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Control> _controls = new(StringComparer.Ordinal);
     private IReadOnlyList<(string AppId, string AppName)> _recentApps = [];
+    private bool _opened;
     private bool _usageLoaded;
     private bool _usageLoadFailed;
     private bool _stacked;
 
-    public DictationFormattingPage()
+    public AppFormattingSection()
     {
         InitializeComponent();
-        Loaded += async (_, _) =>
-        {
-            ApplyResponsiveLayout(ActualWidth);
-            Reload();
-            await LoadUsageAsync();
-            Reload();
-        };
         SizeChanged += (_, args) =>
         {
             var wasStacked = _stacked;
-            ApplyResponsiveLayout(args.NewSize.Width);
-            if (IsLoaded && wasStacked != _stacked) Reload();
+            _stacked = args.NewSize.Width < StackedRowWidth;
+            if (_opened && wasStacked != _stacked) Reload();
         };
-        ActualThemeChanged += (_, _) => Reload();
+        ActualThemeChanged += (_, _) =>
+        {
+            if (_opened) Reload();
+        };
     }
 
-    private void ApplyResponsiveLayout(double width)
+    public event Action? Used;
+
+    public async void Open()
     {
-        if (width <= 0) return;
-        ContentRoot.Padding = MuesliPageMetrics.ContentPadding(width);
-        ContentRoot.Width = Math.Min(width, ContentRoot.MaxWidth);
-        _stacked = ContentRoot.Width - ContentRoot.Padding.Left - ContentRoot.Padding.Right < StackedRowWidth;
+        if (_opened) return;
+        _opened = true;
+        Reload();
+        await LoadUsageAsync();
+        Reload();
+        if (await InstalledAppIcons.FillInAsync(ShownAppIds())) Reload();
     }
+
+    private IReadOnlyList<string> ShownAppIds() =>
+        Settings.DictationAppFormattingRules.Select(rule => rule.AppId)
+            .Concat(Suggestions(Settings, Settings.DictationAppFormattingRules).Select(suggestion => suggestion.AppId))
+            .Select(DictationApps.NormalizeId).OfType<string>().Distinct().ToList();
+
+    private IReadOnlyList<DictationFormattingSuggestion> Suggestions(MuesliSettings settings, IReadOnlyList<DictationAppFormattingRule> visible) =>
+        DictationFormattingSuggestion.Ranked(
+            _recentApps.Where(app => !DictationFormattingDismissals.Contains(settings.DismissedFormattingSuggestions, app.AppId)), visible);
 
     private static MuesliSettings Settings => App.Settings.Load();
 
-    private static void Save(Func<MuesliSettings, MuesliSettings> change) => App.Settings.Save(change(App.Settings.Load()));
+    private static void Save(Func<MuesliSettings, MuesliSettings> change) => App.Settings.TrySave(change);
 
     private void SaveRules(Func<IReadOnlyList<DictationAppFormattingRule>, IReadOnlyList<DictationAppFormattingRule>> change)
     {
@@ -79,11 +82,14 @@ public sealed partial class DictationFormattingPage : Page
 
         _controls.Clear();
         RulesPanel.Children.Clear();
-        foreach (var rule in visible) RulesPanel.Children.Add(AppExpander(rule, settings.DictationFormattingTemplates));
+        foreach (var rule in visible)
+        {
+            RulesPanel.Children.Add(AppExpander(rule, settings.DictationFormattingTemplates));
+            RulesPanel.Children.Add(new Border { Style = (Style)Resources["DividerStyle"] });
+        }
         RulesPanel.Visibility = Visible(visible.Count > 0);
 
-        var suggestions = DictationFormattingSuggestion.Ranked(
-            _recentApps.Where(app => !DictationFormattingDismissals.Contains(settings.DismissedFormattingSuggestions, app.AppId)), visible);
+        var suggestions = Suggestions(settings, visible);
         SuggestionsList.Children.Clear();
         foreach (var suggestion in suggestions) SuggestionsList.Children.Add(SuggestionRow(suggestion));
         SuggestionsPanel.Visibility = Visible(suggestions.Count > 0);
@@ -96,7 +102,7 @@ public sealed partial class DictationFormattingPage : Page
         foreach (var template in settings.DictationFormattingTemplates) TemplatesList.Children.Add(TemplateRow(template));
         TemplatesExpander.Header = $"My templates ({settings.DictationFormattingTemplates.Count})";
         TemplatesExpander.Visibility = Visible(settings.DictationFormattingTemplates.Count > 0);
-        UseCardColors(TemplatesExpander);
+        ShowWithoutCard(TemplatesExpander);
         LiveCaption.Visibility = Visible(DictationAppFormattingRule.ActiveRules(saved).Count > 0);
     }
 
@@ -134,13 +140,16 @@ public sealed partial class DictationFormattingPage : Page
             Header = AppHeader(rule, templateName),
             Content = AppControls(rule, templates, selected),
             IsExpanded = _expandedApps.Contains(rule.AppId),
-            CornerRadius = new CornerRadius(10),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
-        UseCardColors(expander);
+        ShowWithoutCard(expander);
         AutomationProperties.SetName(expander, $"{rule.AppName}: {templateName}");
-        expander.Expanding += (_, _) => _expandedApps.Add(rule.AppId);
+        expander.Expanding += (_, _) =>
+        {
+            Used?.Invoke();
+            _expandedApps.Add(rule.AppId);
+        };
         expander.Collapsed += (_, _) =>
         {
             _expandedApps.Remove(rule.AppId);
@@ -152,7 +161,6 @@ public sealed partial class DictationFormattingPage : Page
     private static Grid AppHeader(DictationAppFormattingRule rule, string templateName)
     {
         var header = Columns(GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto);
-        header.Margin = new Thickness(0, 10, 0, 10);
         header.Children.Add(AppIcon(rule.AppId));
         header.Children.Add(InColumn(1, new TextBlock
         {
@@ -181,8 +189,7 @@ public sealed partial class DictationFormattingPage : Page
         var remove = new Button
         {
             Content = "Remove App",
-            Style = (Style)Application.Current.Resources["MuesliSecondaryButtonStyle"],
-            Foreground = Brush("MuesliErrorBrush"),
+            Style = (Style)Resources["DestructiveActionStyle"],
         };
         AutomationProperties.SetName(remove, "Remove formatting for " + rule.AppName);
         remove.Click += (_, _) =>
@@ -225,7 +232,7 @@ public sealed partial class DictationFormattingPage : Page
         var saveTemplate = new Button
         {
             Content = "Save as Template…",
-            Style = (Style)Application.Current.Resources["MuesliSecondaryButtonStyle"],
+            Style = (Style)Resources["CompactActionStyle"],
             IsEnabled = !rule.Formatting.IsOriginal,
         };
         saveTemplate.Click += async (_, _) => await SaveTemplateAsync(rule);
@@ -247,7 +254,7 @@ public sealed partial class DictationFormattingPage : Page
                 },
             },
         };
-        UseCardColors(expander);
+        ShowWithoutCard(expander);
         AutomationProperties.SetName(expander, $"Customize style for {rule.AppName}");
         expander.Expanding += (_, _) => _customizedApps.Add(rule.AppId);
         expander.Collapsed += (_, _) => _customizedApps.Remove(rule.AppId);
@@ -258,14 +265,14 @@ public sealed partial class DictationFormattingPage : Page
     {
         Padding = new Thickness(12),
         CornerRadius = new CornerRadius(8),
-        Background = Brush("MuesliBackgroundBrush"),
+        Background = Brush("MuesliNeutralCardBrush"),
         Child = new StackPanel
         {
             Spacing = 6,
             Children =
             {
                 Secondary("Preview", 11),
-                new TextBlock { Text = formatting.Apply(DictationFormattingTemplate.PreviewText), FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+                new TextBlock { Text = formatting.Apply(DictationFormattingTemplate.PreviewText), Style = (Style)Application.Current.Resources["MuesliCalloutStyle"], Foreground = Brush("MuesliTextPrimaryBrush"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
             },
         },
     };
@@ -276,8 +283,7 @@ public sealed partial class DictationFormattingPage : Page
         grid.Children.Add(AppIcon(suggestion.AppId));
         grid.Children.Add(InColumn(1, new StackPanel
         {
-            Spacing = 2,
-            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 4,
             Children =
             {
                 new TextBlock { Text = suggestion.AppName, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -287,8 +293,7 @@ public sealed partial class DictationFormattingPage : Page
         var customize = new Button
         {
             Content = "Customize",
-            Style = (Style)Application.Current.Resources["MuesliSecondaryButtonStyle"],
-            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Resources["CompactActionStyle"],
         };
         AutomationProperties.SetName(customize, "Customize dictation in " + suggestion.AppName);
         customize.Click += (_, _) => BeginEditing(suggestion.AppId, suggestion.AppName);
@@ -298,15 +303,19 @@ public sealed partial class DictationFormattingPage : Page
         {
             Content = new FontIcon { Glyph = DismissGlyph, FontSize = 11, Foreground = Brush("MuesliTextSecondaryBrush") },
             Style = (Style)Application.Current.Resources["MuesliGhostButtonStyle"],
-            Padding = new Thickness(8),
-            MinWidth = 32,
-            MinHeight = 32,
-            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(0),
+            Width = 24,
+            Height = 24,
+            MinWidth = 0,
+            MinHeight = 0,
+            Margin = new Thickness(0, 2, 0, 0),
+            VerticalAlignment = VerticalAlignment.Top,
         };
         ToolTipService.SetToolTip(dismiss, "Dismiss suggestion");
         AutomationProperties.SetName(dismiss, "Dismiss suggestion for " + suggestion.AppName);
         dismiss.Click += (_, _) =>
         {
+            Used?.Invoke();
             Save(settings => settings with
             {
                 DismissedFormattingSuggestions = DictationFormattingDismissals.Add(settings.DismissedFormattingSuggestions, suggestion.AppId),
@@ -323,18 +332,17 @@ public sealed partial class DictationFormattingPage : Page
         var grid = Columns(new GridLength(1, GridUnitType.Star), GridLength.Auto);
         grid.Children.Add(new StackPanel
         {
-            Spacing = 2,
+            Spacing = 4,
             Children =
             {
-                new TextBlock { Text = template.Name, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium },
+                new TextBlock { Text = template.Name, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.Medium },
                 Secondary(template.Formatting.Apply(DictationFormattingTemplate.PreviewText), 12),
             },
         });
         var remove = new Button
         {
             Content = "Remove",
-            Style = (Style)Application.Current.Resources["MuesliSecondaryButtonStyle"],
-            Foreground = Brush("MuesliErrorBrush"),
+            Style = (Style)Resources["DestructiveActionStyle"],
             VerticalAlignment = VerticalAlignment.Center,
         };
         AutomationProperties.SetName(remove, "Remove template " + template.Name);
@@ -353,6 +361,7 @@ public sealed partial class DictationFormattingPage : Page
 
     private void BeginEditing(string appId, string name)
     {
+        Used?.Invoke();
         if (!Settings.DictationAppFormattingRules.Any(rule => string.Equals(rule.AppId, appId, StringComparison.OrdinalIgnoreCase)) &&
             !_pending.Any(rule => string.Equals(rule.AppId, appId, StringComparison.OrdinalIgnoreCase)))
             _pending.Add(new DictationAppFormattingRule(appId, name));
@@ -362,7 +371,6 @@ public sealed partial class DictationFormattingPage : Page
         FocusAfterReload($"Template for {name}");
     }
 
-    /// <summary>A pending app becomes a saved rule on its first non-Original change.</summary>
     private IReadOnlyList<DictationAppFormattingRule> WithPending(IReadOnlyList<DictationAppFormattingRule> rules, DictationAppFormattingRule rule) =>
         DictationFormattingEdits.AddApp(rules, rule.AppId, rule.AppName);
 
@@ -437,7 +445,6 @@ public sealed partial class DictationFormattingPage : Page
                     .Select(item => string.Equals(item.AppId, rule.AppId, StringComparison.OrdinalIgnoreCase) ? item with { TemplateId = template.Id } : item)
                     .ToList(),
             });
-            // macOS verifySavedDictationFormattingTemplate: confirm the write landed before closing.
             if (!Settings.DictationFormattingTemplates.Contains(template))
             {
                 error.Text = "The template couldn't be saved. Try again.";
@@ -451,21 +458,12 @@ public sealed partial class DictationFormattingPage : Page
 
     private async void AddApp_Click(object sender, RoutedEventArgs e)
     {
-        var picked = await App.FilePickers.PickOpenFileAsync(new FilePickerRequest("Choose an app for dictation formatting", [".exe"]));
-        if (picked is null) return;
-        // The id matches what Muesli records for a paste target: the process name.
-        var appId = Path.GetFileNameWithoutExtension(picked.Path);
-        string? description = null;
-        try { description = FileVersionInfo.GetVersionInfo(picked.Path).FileDescription; } catch { /* unreadable: use the file name */ }
-        var name = string.IsNullOrWhiteSpace(description) ? appId : description.Trim();
-        AppIcons.Remember(new DictationApp(appId, name, picked.Path));
-        BeginEditing(appId, name);
-    }
-
-    private void Back_Click(object sender, RoutedEventArgs e)
-    {
-        if (Frame.CanGoBack) Frame.GoBack();
-        else Frame.Navigate(typeof(SettingsPage), "dictation");
+        Used?.Invoke();
+        var picker = new AppPickerDialog { XamlRoot = XamlRoot, RequestedTheme = ThemeBrushes.CurrentTheme };
+        await picker.ShowInTurnAsync();
+        if (picker.Chosen is not { } app) return;
+        await InstalledAppIcons.SaveAsync(app);
+        BeginEditing(app.Id, app.Name);
     }
 
     private ComboBox Picker(string name, IEnumerable<string> items, int selected)
@@ -474,9 +472,7 @@ public sealed partial class DictationFormattingPage : Page
         {
             ItemsSource = items.ToList(),
             SelectedIndex = selected,
-            MinWidth = 200,
-            Style = (Style)Application.Current.Resources["MuesliComboBoxStyle"],
-            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Resources["PickerStyle"],
         };
         AutomationProperties.SetName(picker, name);
         _controls[name] = picker;
@@ -485,12 +481,11 @@ public sealed partial class DictationFormattingPage : Page
 
     private FrameworkElement Row(string label, string? help, FrameworkElement control)
     {
-        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = label, FontSize = 14 });
+        var text = new StackPanel { Children = { new TextBlock { Text = label, Style = (Style)Resources["RowTitleStyle"] } } };
         if (help is not null) text.Children.Add(Secondary(help, 12));
         if (_stacked)
         {
-            control.HorizontalAlignment = HorizontalAlignment.Stretch;
+            control.HorizontalAlignment = HorizontalAlignment.Left;
             return new StackPanel { Spacing = 8, Children = { text, control } };
         }
 
@@ -502,7 +497,7 @@ public sealed partial class DictationFormattingPage : Page
 
     private static Grid Columns(params GridLength[] widths)
     {
-        var grid = new Grid { ColumnSpacing = 12 };
+        var grid = new Grid { ColumnSpacing = 10 };
         foreach (var width in widths) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         return grid;
     }
@@ -515,30 +510,29 @@ public sealed partial class DictationFormattingPage : Page
 
     private static Grid AppIcon(string appId)
     {
-        var placeholder = new FontIcon { Glyph = AppGlyph, FontSize = 16, Foreground = Brush("MuesliTextSecondaryBrush") };
-        var slot = new Grid { Width = IconSlotSize, Height = IconSlotSize, VerticalAlignment = VerticalAlignment.Center, Children = { placeholder } };
+        var placeholder = new FontIcon { Glyph = AppGlyph, FontSize = 20, Foreground = Brush("MuesliTextSecondaryBrush") };
+        var slot = new Grid { Width = IconSlotSize, Height = IconSlotSize, VerticalAlignment = VerticalAlignment.Top, Children = { placeholder } };
         AutomationProperties.SetAccessibilityView(slot, AccessibilityView.Raw);
         AutomationProperties.SetAccessibilityView(placeholder, AccessibilityView.Raw);
-        if (AppIcons.Source(appId) is not BitmapImage icon) return slot;
+        if (InstalledAppIcons.Source(appId) is not { } icon) return slot;
 
         placeholder.Visibility = Visible(icon.PixelWidth == 0);
-        var image = new Image { Source = icon, Width = IconSize, Height = IconSize };
+        var image = new Image { Source = icon };
         image.ImageOpened += (_, _) => placeholder.Visibility = Visibility.Collapsed;
         AutomationProperties.SetAccessibilityView(image, AccessibilityView.Raw);
         slot.Children.Add(image);
         return slot;
     }
 
-    private static void UseCardColors(Expander expander)
+    private static void ShowWithoutCard(Expander expander)
     {
-        var fill = Brush("MuesliSurfaceBrush");
-        var border = Brush("MuesliBorderSoftBrush");
-        expander.Resources["ExpanderHeaderBackground"] = fill;
-        expander.Resources["ExpanderContentBackground"] = fill;
-        expander.Resources["ExpanderHeaderBorderBrush"] = border;
-        expander.Resources["ExpanderContentBorderBrush"] = border;
-        expander.Background = fill;
-        expander.BorderBrush = border;
+        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (var brush in new[] { "ExpanderHeaderBackground", "ExpanderHeaderBorderBrush", "ExpanderContentBackground", "ExpanderContentBorderBrush" })
+            expander.Resources[brush] = clear;
+        expander.Resources["ExpanderHeaderPadding"] = new Thickness(0);
+        expander.Resources["ExpanderMinHeight"] = 28d;
+        expander.MinHeight = 28;
+        expander.Padding = new Thickness(0, 12, 0, 0);
     }
 
     private static TextBlock Secondary(string text, double size) =>

@@ -20,7 +20,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     // ---- Threads ---------------------------------------------------------------------------------
 
     public MeetingChatSession CreateSession(MeetingChatScope scope, string title, string? anchorMeetingId = null, long? expectedSourceVersion = null,
-        bool allowsRequestedMeetingDiscovery = false) => database.Write(connection =>
+        bool allowsRequestedMeetingDiscovery = false) => Write(connection =>
         InsertSession(connection, scope, title, anchorMeetingId, expectedSourceVersion, allowsRequestedMeetingDiscovery));
 
     private static MeetingChatSession InsertSession(SqliteConnection connection, MeetingChatScope scope, string title, string? anchorMeetingId,
@@ -50,12 +50,12 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     /// attached whose scope the user never narrowed. Checked again at every tool call, so attaching a
     /// meeting halfway through an answer stops further reads.
     /// </summary>
-    public bool PermitsLibrary(Guid sessionId) => database.Read(connection =>
+    public bool PermitsLibrary(Guid sessionId) => !IsPrivate && Read(connection =>
         Session(connection, sessionId) is { AllowsRequestedMeetingDiscovery: true, Scope: { StartDate: null, EndDateExclusive: null } scope }
         && scope.Selection is { Kind: MeetingChatSelectionKind.Meetings, Ids.Count: 0 });
 
     /// <summary>Threads anchored to, scoped to, or with evidence from this meeting. Selection alone is not consultation.</summary>
-    public IReadOnlyList<MeetingChatSession> Sessions(string? meetingId = null) => database.Read(connection =>
+    public IReadOnlyList<MeetingChatSession> Sessions(string? meetingId = null) => Read(connection =>
     {
         var filter = meetingId is null ? "" : """
             WHERE EXISTS (SELECT 1 FROM meeting_chat_thread_meetings sm WHERE sm.session_id = s.id AND sm.meeting_id = $p0)
@@ -68,10 +68,10 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
             ReadSession, meetingId is null ? [] : [meetingId]);
     });
 
-    public bool HasChatHistory() => database.Read(connection =>
+    public bool HasChatHistory() => Read(connection =>
         Sql.Rows(connection, "SELECT 1 FROM meeting_chat_turns LIMIT 1", _ => true).Count > 0);
 
-    public IReadOnlyList<MeetingChatTurn> Turns(Guid sessionId) => database.Read(connection =>
+    public IReadOnlyList<MeetingChatTurn> Turns(Guid sessionId) => Read(connection =>
         Sql.Rows(connection, "SELECT body FROM meeting_chat_turns WHERE session_id = $p0 ORDER BY ordinal",
             reader => MeetingChatJson.Decode<MeetingChatTurn>(reader.GetString(0)), Key(sessionId)));
 
@@ -81,7 +81,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     /// </summary>
     public (IReadOnlyList<MeetingChatTurn> Turns, IReadOnlyList<MeetingChatDependency> Dependencies) HistoryContext(
         MeetingChatTurn turn, int? byteLimit = null, CancellationToken cancellationToken = default) =>
-        database.Read(connection => HistoryContext(connection, turn, byteLimit, cancellationToken));
+        Read(connection => HistoryContext(connection, turn, byteLimit, cancellationToken));
 
     private static (IReadOnlyList<MeetingChatTurn>, IReadOnlyList<MeetingChatDependency>) HistoryContext(
         SqliteConnection connection, MeetingChatTurn turn, int? byteLimit, CancellationToken cancellationToken)
@@ -117,7 +117,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         return (selected, dependencies.ToList());
     }
 
-    public MeetingChatRollingSummary? RollingSummary(MeetingChatTurn turn) => database.Write(connection =>
+    public MeetingChatRollingSummary? RollingSummary(MeetingChatTurn turn) => Write(connection =>
     {
         var session = Session(connection, turn.SessionId);
         if (session.RollingSummary is not { } summary || summary.ThroughOrdinal >= turn.Ordinal) return null;
@@ -141,7 +141,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         var through = coveredTurns.Max(turn => turn.Ordinal);
         if (through >= request.Ordinal || !coveredTurns.All(turn => turn.SessionId == request.SessionId && turn.State == MeetingChatTurnState.Completed))
             return false;
-        return database.Write(connection =>
+        return Write(connection =>
         {
             if (Turn(connection, request.Id) is not { IsPending: true } current || current.AttemptId != request.AttemptId) return false;
             var session = Session(connection, request.SessionId);
@@ -158,7 +158,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         });
     }
 
-    public void UpdateSession(Guid id, string? title, MeetingChatScope? scope) => database.Write(connection =>
+    public void UpdateSession(Guid id, string? title, MeetingChatScope? scope) => Write(connection =>
     {
         var session = Session(connection, id);
         if (title is not null) { session.Title = title; session.TitleIsAutomatic = false; }
@@ -173,7 +173,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         SaveSession(connection, session);
     });
 
-    public void SetFileAttachments(Guid sessionId, IReadOnlyList<ChatFileReference> files) => database.Write(connection =>
+    public void SetFileAttachments(Guid sessionId, IReadOnlyList<ChatFileReference> files) => Write(connection =>
     {
         if (files.Count > 5) throw MeetingChatException.PromptTooLarge();
         var session = Session(connection, sessionId);
@@ -183,7 +183,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     });
 
     /// <summary>Consume only the submitted selection: a delayed completion must not clear newer attachments.</summary>
-    public void ConsumeFileAttachments(Guid sessionId, IReadOnlyList<ChatFileReference> files) => database.Write(connection =>
+    public void ConsumeFileAttachments(Guid sessionId, IReadOnlyList<ChatFileReference> files) => Write(connection =>
     {
         var session = Session(connection, sessionId);
         if (!(session.FileAttachments ?? []).SequenceEqual(files)) return;
@@ -199,7 +199,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     public void InvalidateFileSources(Guid sessionId, IReadOnlySet<string> ids)
     {
         if (ids.Count == 0) return;
-        database.Write(connection =>
+        Write(connection =>
         {
             var session = Session(connection, sessionId);
             var turns = Sql.Rows(connection, "SELECT body FROM meeting_chat_turns WHERE session_id = $p0",
@@ -233,7 +233,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     public MeetingChatTurn BeginTurn(Guid? existingSessionId, string question, MeetingChatScope scope, string provider, string model, Guid? attemptId = null,
         IReadOnlyList<ChatFileReference>? fileAttachments = null, string? skillTitle = null, MeetingChatScope? skillRecentMeetingScope = null,
         bool implicitNewSession = false, long? expectedSourceVersion = null) =>
-        database.Write(connection =>
+        Write(connection =>
         {
             var session = existingSessionId is { } existing ? Session(connection, existing)
                 : InsertSession(connection, scope, "New chat", null, expectedSourceVersion, implicitNewSession);
@@ -265,7 +265,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
             return turn;
         });
 
-    public void AttachEvidence(Guid turnId, IReadOnlyList<MeetingChatDependency> dependencies, Guid? attemptId = null) => database.Write(connection =>
+    public void AttachEvidence(Guid turnId, IReadOnlyList<MeetingChatDependency> dependencies, Guid? attemptId = null) => Write(connection =>
     {
         if (Turn(connection, turnId) is not { IsPending: true } turn || (attemptId is not null && turn.AttemptId != attemptId))
             throw MeetingChatException.MissingSession();
@@ -275,15 +275,15 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         SaveTurn(connection, turn);
     });
 
-    public MeetingChatTurn? CurrentTurn(Guid id) => database.Read(connection => Turn(connection, id));
+    public MeetingChatTurn? CurrentTurn(Guid id) => Read(connection => Turn(connection, id));
 
-    public IReadOnlyList<MeetingChatDependency> Dependencies(Guid turnId) => database.Read(connection => TurnDependencies(connection, turnId));
+    public IReadOnlyList<MeetingChatDependency> Dependencies(Guid turnId) => Read(connection => TurnDependencies(connection, turnId));
 
     public bool DependenciesAreCurrent(IReadOnlyList<MeetingChatDependency> dependencies) =>
-        database.Read(connection => SourcesMatch(connection, dependencies));
+        Read(connection => SourcesMatch(connection, dependencies));
 
     public bool FinishTurn(Guid turnId, string answer, IReadOnlyList<MeetingChatCitation> citations, IReadOnlyList<MeetingChatDependency> dependencies,
-        MeetingChatCoverage? coverage = null, bool isDraft = false, Guid? attemptId = null, IReadOnlyList<string>? steeringMessages = null) => database.Write(connection =>
+        MeetingChatCoverage? coverage = null, bool isDraft = false, Guid? attemptId = null, IReadOnlyList<string>? steeringMessages = null) => Write(connection =>
     {
         if (Turn(connection, turnId) is not { IsPending: true } turn || (attemptId is not null && turn.AttemptId != attemptId) ||
             !SourcesMatch(connection, dependencies)) return false;
@@ -304,7 +304,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         return true;
     });
 
-    public void SetTurnState(Guid id, MeetingChatTurnState state, string? error = null, Guid? attemptId = null) => database.Write(connection =>
+    public void SetTurnState(Guid id, MeetingChatTurnState state, string? error = null, Guid? attemptId = null) => Write(connection =>
     {
         if (Turn(connection, id) is not { } turn || turn.State == MeetingChatTurnState.SourceDeleted) return;
         if (attemptId is not null && turn.AttemptId != attemptId) return;
@@ -325,21 +325,21 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     /// Keeps guidance with the attempt it was given to, also when that attempt has just failed or been stopped.
     /// A completed answer already recorded the guidance it was written with.
     /// </summary>
-    public void SaveSteering(Guid turnId, Guid attemptId, IReadOnlyList<string> messages) => database.Write(connection =>
+    public void SaveSteering(Guid turnId, Guid attemptId, IReadOnlyList<string> messages) => Write(connection =>
     {
         if (Turn(connection, turnId) is not { State: not (MeetingChatTurnState.Completed or MeetingChatTurnState.SourceDeleted) } turn || turn.AttemptId != attemptId) return;
         turn.SteeringMessages = messages.ToList();
         SaveTurn(connection, turn);
     });
 
-    public void SaveDraft(Guid turnId, string text) => database.Write(connection =>
+    public void SaveDraft(Guid turnId, string text) => Write(connection =>
     {
         if (Turn(connection, turnId) is not { State: MeetingChatTurnState.Completed } turn) return;
         turn.EditableDraft = text;
         SaveTurn(connection, turn);
     });
 
-    public MeetingChatTurn? RestartTurn(Guid id, string provider, string model) => database.Write(connection =>
+    public MeetingChatTurn? RestartTurn(Guid id, string provider, string model) => Write(connection =>
     {
         if (Turn(connection, id) is not { } turn || turn.State == MeetingChatTurnState.SourceDeleted) return null;
         // Differs from macOS: an answer is never put in front of one that was written without it.
@@ -375,7 +375,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     {
         title = title.Trim();
         if (title.Length == 0 || title.Length > 100 || title.Any(character => character is '\n' or '\r' or (char)0x2028 or (char)0x2029)) return false;
-        return database.Write(connection =>
+        return Write(connection =>
         {
             if (Turn(connection, turnId) is not { State: MeetingChatTurnState.Completed } turn || turn.AttemptId != attemptId ||
                 turn.Ordinal != NextOrdinal(connection, turn.SessionId) - 1) return false;
@@ -395,17 +395,17 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     public void DeleteSessions(IReadOnlyCollection<Guid> ids)
     {
         if (ids.Count == 0) return;
-        database.Write(connection => Sql.Execute(connection, "DELETE FROM meeting_chat_threads WHERE id IN (SELECT value FROM json_each($p0))",
+        Write(connection => Sql.Execute(connection, "DELETE FROM meeting_chat_threads WHERE id IN (SELECT value FROM json_each($p0))",
             JsonSerializer.Serialize(ids.Select(Key))));
     }
 
     /// <summary>Launch recovery: an answer in flight when the app quit can never publish.</summary>
-    public void InterruptPendingTurns() => database.Write(connection => Sql.Execute(connection,
+    public void InterruptPendingTurns() => Write(connection => Sql.Execute(connection,
         "UPDATE meeting_chat_turns SET state = 'interrupted', body = json_set(body, '$.state', 'interrupted') WHERE state IN ('finding', 'writing')"));
 
-    public long SourceMutationVersion() => database.Read(SourceVersion);
+    public long SourceMutationVersion() => Read(SourceVersion);
 
-    public IReadOnlyList<MeetingChatSourceSnapshot> SourceSnapshots(MeetingChatScope scope) => database.Read(connection =>
+    public IReadOnlyList<MeetingChatSourceSnapshot> SourceSnapshots(MeetingChatScope scope) => Read(connection =>
     {
         var result = new List<MeetingChatSourceSnapshot>();
         string after = "";
@@ -427,7 +427,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     public (IReadOnlyList<MeetingChatPassage> Passages, bool HasMore) DiscoverMeetings(MeetingChatScope scope, string title, int limit, DateTimeOffset asOf)
     {
         if (limit is < 1 or > 10) throw MeetingChatException.InvalidResponse();
-        return database.Read(connection =>
+        return Read(connection =>
         {
             var filters = new List<string> { FinishedMeeting("m"), "m.created_at_utc <= $p0" };
             var bindings = new List<object?> { asOf.UtcTicks };
@@ -458,7 +458,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     internal void RecordHistory(Func<IReadOnlyCollection<ChatHistoryDependency>?> read, MeetingChatTurn turn, HistoryQueryWork work)
     {
         work.Check();
-        database.Write(connection =>
+        Write(connection =>
         {
             if (Turn(connection, turn.Id) is not { IsPending: true } active || active.AttemptId != turn.AttemptId || !PermitsLibrary(turn.SessionId)
                 || read() is not { } sources)
@@ -483,7 +483,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
         });
     }
 
-    internal T ReadHistory<T>(Func<SqliteConnection, T> read) => database.Read(read);
+    internal T ReadHistory<T>(Func<SqliteConnection, T> read) => Read(read);
 
     /// <summary>Changes whenever this process writes anything; compared inside a write transaction.</summary>
     internal long LibraryChangeCount => database.ChangeCount;
@@ -493,7 +493,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     /// its answers used must still be current. A chat that used files is left out, because the originals
     /// would have to be re-read to know that.
     /// </summary>
-    internal ChatHistoryRecord? ReadChatHistory(string id) => database.Read(connection =>
+    internal ChatHistoryRecord? ReadChatHistory(string id) => Read(connection =>
     {
         if (!Guid.TryParse(id, out var sessionId)) return null;
         var session = Sql.Rows(connection, "SELECT body, updated_at_utc FROM meeting_chat_threads WHERE id = $p0",
@@ -508,7 +508,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     });
 
     /// <summary>Picker metadata is available immediately, even while the passage index is cold.</summary>
-    public IReadOnlyList<MeetingChatSourceChoice> SourceChoices() => database.Read(connection =>
+    public IReadOnlyList<MeetingChatSourceChoice> SourceChoices() => Read(connection =>
         Sql.Rows(connection, $"""
             SELECT m.id, m.title, m.created_at_utc, m.folder_id FROM meetings m
             WHERE {FinishedMeeting("m")} AND (
@@ -536,7 +536,7 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     {
         var metrics = ReconcileIndex(cancellationToken);
         // Warm searches neither load meeting text nor take the writer transaction.
-        return database.Read(connection =>
+        return Read(connection =>
         {
             var (scopeCondition, scopeBindings) = ScopeFilter(scope);
             var eligible = Sql.Rows(connection, $"SELECT s.meeting_id, s.revision FROM meeting_chat_index_state s WHERE {scopeCondition}",
@@ -627,10 +627,11 @@ public sealed partial class MeetingChatStore(MuesliDatabase database)
     private MeetingChatRetrievalMetrics ReconcileIndex(CancellationToken cancellationToken)
     {
         var metrics = new MeetingChatRetrievalMetrics();
+        if (IsPrivate) Write(MarkChangedMeetingsForIndexing);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var done = database.Write(connection =>
+            var done = Write(connection =>
             {
                 var dirty = Sql.Rows(connection, "SELECT meeting_id FROM meeting_chat_dirty_sources ORDER BY meeting_id LIMIT 200", reader => reader.GetString(0));
                 if (dirty.Count == 0) return true;

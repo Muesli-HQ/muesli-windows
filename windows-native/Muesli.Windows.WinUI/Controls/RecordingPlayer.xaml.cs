@@ -1,4 +1,3 @@
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -22,7 +21,7 @@ public sealed partial class RecordingPlayer : UserControl
     public static readonly DependencyProperty DurationMsProperty = DependencyProperty.Register(
         nameof(DurationMs), typeof(int), typeof(RecordingPlayer), new PropertyMetadata(0, (owner, _) => ((RecordingPlayer)owner).ShowPosition()));
 
-    private readonly DispatcherQueueTimer _clock;
+    private readonly DispatcherTimer _clock = new() { Interval = ClockInterval };
     private MeetingRecordingPlaybackService? _playback;
     private CancellationTokenSource? _loading;
     private IReadOnlyList<double> _peaks = [];
@@ -31,8 +30,6 @@ public sealed partial class RecordingPlayer : UserControl
     public RecordingPlayer()
     {
         InitializeComponent();
-        _clock = DispatcherQueue.CreateTimer();
-        _clock.Interval = ClockInterval;
         _clock.Tick += (_, _) => FollowPlayback();
         Loaded += (_, _) => Reload();
         Unloaded += (_, _) => Close();

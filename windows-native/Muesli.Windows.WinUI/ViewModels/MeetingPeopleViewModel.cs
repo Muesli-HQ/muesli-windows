@@ -104,7 +104,7 @@ public partial class MeetingPeopleViewModel(string profileRoot, IAppDialogServic
         Show();
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task ReviewAsync(DuplicatePeopleListItem? item)
     {
         if (item?.Pair is not { } pair) return;
@@ -121,7 +121,7 @@ public partial class MeetingPeopleViewModel(string profileRoot, IAppDialogServic
         if (item is not null) Change(() => MeetingPeople.UndoMerge(profileRoot, item.Merge.Id));
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task DeleteAsync(MeetingPersonListItem? person)
     {
         if (person is null) return;

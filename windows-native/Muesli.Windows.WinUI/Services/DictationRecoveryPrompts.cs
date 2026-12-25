@@ -24,7 +24,7 @@ public static class DictationRecoveryPrompts
                 : $"{failure.Reason} Retry with your selected local model to save the text to Dictations. " +
                   "The recording stays on this PC until it is recovered or discarded.";
         if (saved && (textWasInserted || failure.Recovery?.PartialTranscript is not null)) details += $" {PartialTranscriptNote}";
-        var primary = failure.NeedsRestart ? "Restart Muesli" : failure.Recovery is not null ? "Retry" : "";
+        var primary = failure.NeedsRestart ? "Restart muesli" : failure.Recovery is not null ? "Retry" : "";
         switch (await ShowAsync(saved ? "Dictation failed. Your recording is saved." : "Dictation failed", details, primary, saved ? "Show recording" : "", "Later"))
         {
             case ContentDialogResult.Primary when failure.NeedsRestart:
@@ -51,7 +51,7 @@ public static class DictationRecoveryPrompts
             case DictationRetryOutcome.Cancelled:
                 break;
             default:
-                if (await ShowAsync("Recovery needs attention", result.Message, result.NeedsRestart ? "Restart Muesli" : "", "", "OK") == ContentDialogResult.Primary)
+                if (await ShowAsync("Recovery needs attention", result.Message, result.NeedsRestart ? "Restart muesli" : "", "", "OK") == ContentDialogResult.Primary)
                     await RestartAsync();
                 break;
         }
@@ -68,7 +68,7 @@ public static class DictationRecoveryPrompts
     {
         var failure = await CoreApplication.RequestRestartAsync("");
         if (failure is not AppRestartFailureReason.RestartPending)
-            await ShowAsync("Muesli could not restart itself", "Quit Muesli from the tray icon, then open it again.", "", "", "OK");
+            await ShowAsync("muesli could not restart itself", "Quit muesli from the tray icon, then open it again.", "", "", "OK");
     }
 
     private static async Task<ContentDialogResult> ShowAsync(string title, string message, string primary, string secondary, string close)

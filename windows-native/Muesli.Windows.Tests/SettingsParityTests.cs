@@ -171,17 +171,17 @@ public sealed class SettingsParityTests
     }
 
     [Fact]
-    public void Edits_are_saved_before_the_microphone_check_finishes()
+    public void Only_the_test_button_on_settings_opens_the_microphone()
     {
         var page = Source("Pages", "SettingsPage.xaml.cs");
         var viewModel = Source("ViewModels", "SettingsPageViewModel.cs");
-        var load = viewModel[viewModel.IndexOf("public async Task LoadAsync()", StringComparison.Ordinal)..];
-        load = load[..load.IndexOf("private void ApplySnapshot", StringComparison.Ordinal)];
+        var test = viewModel[viewModel.IndexOf("private async Task TestMicrophoneAsync()", StringComparison.Ordinal)..];
+        test = test[..test.IndexOf("[RelayCommand]", StringComparison.Ordinal)];
 
-        Assert.DoesNotContain("ProbeAsync", load, StringComparison.Ordinal);
-        Assert.DoesNotContain("CheckMicrophonePermissionAsync", load, StringComparison.Ordinal);
-        Assert.True(page.IndexOf("ViewModel.BeginTracking()", StringComparison.Ordinal) <
-                    page.IndexOf("await ViewModel.CheckMicrophonePermissionAsync()", StringComparison.Ordinal));
+        Assert.Contains("ProbeAsync", test, StringComparison.Ordinal);
+        Assert.Equal(2, viewModel.Split("ProbeAsync(").Length);
+        Assert.Equal(2, page.Split("TestMicrophoneCommand").Length);
+        Assert.Contains("void TestMicrophone_Click(object sender, RoutedEventArgs e) => ViewModel.TestMicrophoneCommand", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -208,7 +208,7 @@ public sealed class SettingsParityTests
 
         Assert.Equal("code", Assert.Single(suggestions).AppId);
         Assert.Contains("DictationFormattingDismissals.Contains(settings.DismissedFormattingSuggestions, app.AppId)",
-            Source("Pages", "DictationFormattingPage.xaml.cs"), StringComparison.Ordinal);
+            Source("Pages", "AppFormattingSection.xaml.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -217,7 +217,7 @@ public sealed class SettingsParityTests
         var page = Source("Pages", "SettingsPage.xaml");
         var typeahead = Source("Pages", "SettingsPage.Cotypist.cs");
 
-        Assert.Contains("Text=\"AUTOTYPE (EXPERIMENTAL)\"", page, StringComparison.Ordinal);
+        Assert.Contains("Text=\"AUTOTYPE\"", page, StringComparison.Ordinal);
         Assert.Contains("Text=\"Vocabulary suggestions\"", page, StringComparison.Ordinal);
         Assert.DoesNotMatch("(Text|Name|ToolTip|Content|Header|PlaceholderText)=\"[^\"{]*\\b(Cotypist|COTYPIST|Dictionary)\\b", page);
         Assert.DoesNotMatch("\"[^\"\\r\\n]* Cotypist [^\"\\r\\n]*\"", typeahead);
@@ -244,8 +244,22 @@ public sealed class SettingsParityTests
         Assert.All(
             new[] { "IsRecording", "IsBusy", "IsTranscribing", "Recovery.RetryingId", "RetranscribingId" },
             work => Assert.InRange(clear.IndexOf("_dictation." + work, StringComparison.Ordinal), 0, asks));
-        Assert.Contains("ClearDictations(out var recordingsRemain)", clear, StringComparison.Ordinal);
+        Assert.Contains("ClearDictations(out recordingsRemain)", clear, StringComparison.Ordinal);
         Assert.Contains("if (recordingsRemain)", clear, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Clearing_meetings_waits_for_running_work_before_and_after_asking()
+    {
+        var viewModel = Source("ViewModels", "SettingsPageViewModel.cs");
+        var clear = viewModel[viewModel.IndexOf("Task ClearMeetingsAsync(", StringComparison.Ordinal)..];
+        var work = clear[clear.IndexOf("Task<bool> CanClearMeetingsAsync(", StringComparison.Ordinal)..];
+        clear = clear[..clear.IndexOf("ClearMeetings()", StringComparison.Ordinal)];
+
+        Assert.Equal(3, clear.Split("CanClearMeetingsAsync(").Length);
+        Assert.All(
+            new[] { "IsRecording", "IsPaused", "IsStarting", "IsBusy", "HasNotesInProgress", "Shared.IsRunning" },
+            state => Assert.Contains(state, work, StringComparison.Ordinal));
     }
 
     private static string Source(string folder, string file) => File.ReadAllText(TestRepositoryLayout.Combine(

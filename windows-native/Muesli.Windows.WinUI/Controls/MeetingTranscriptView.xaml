@@ -21,18 +21,50 @@
             <Setter Property="Margin" Value="80,0,0,0" />
             <Setter Property="HorizontalAlignment" Value="Right" />
         </Style>
-        <Style x:Key="SpeakerNameStyle" TargetType="Button" BasedOn="{StaticResource MuesliGhostButtonStyle}">
-            <Setter Property="MinHeight" Value="20" />
-            <Setter Property="MinWidth" Value="0" />
-            <Setter Property="Padding" Value="6,2" />
-            <Setter Property="Margin" Value="-6,-2,0,-2" />
-            <Setter Property="CornerRadius" Value="4" />
+        <Style x:Key="SpeakerNameStyle" TargetType="Button">
+            <Setter Property="Padding" Value="6,0,4,0" />
+            <Setter Property="Margin" Value="-6,0,-4,0" />
             <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="11" />
             <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="{ThemeResource ControlFillColorTransparentBrush}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Pill.Opacity" Value="0.75" />
+                                            <Setter Target="Pencil.Opacity" Value="1" />
+                                            <Setter Target="SpeakerName.Foreground" Value="{ThemeResource MuesliAccentTextBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Pill.Opacity" Value="1" />
+                                            <Setter Target="Pencil.Opacity" Value="1" />
+                                            <Setter Target="SpeakerName.Foreground" Value="{ThemeResource MuesliAccentTextBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled" />
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="Pill" Margin="0,-2" Opacity="0" CornerRadius="4" Background="{ThemeResource MuesliSelectedBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="4" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter x:Name="SpeakerName" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" />
+                                <FontIcon x:Name="Pencil" Opacity="0" Glyph="&#xE70F;" FontSize="9" Foreground="{ThemeResource MuesliAccentTextBrush}" />
+                            </StackPanel>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="FixedSpeakerNameStyle" TargetType="TextBlock" BasedOn="{StaticResource MuesliCaptionMediumStyle}">
+            <Setter Property="FontSize" Value="11" />
             <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />

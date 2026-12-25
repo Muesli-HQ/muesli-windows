@@ -4,7 +4,7 @@ namespace Muesli.Windows.Tests;
 
 /// <summary>
 /// L23 / MTG-03 service slice: transcript save/cancel with optimistic backup, and candidate-based
-/// retranscription that must not destroy the prior transcript on cancel, timeout, missing audio,
+/// retranscription that must not destroy the prior transcript on cancel, missing audio,
 /// corrupt audio, ASR failure, or crash recovery.
 /// </summary>
 public sealed class TranscriptEditServiceTests
@@ -287,7 +287,7 @@ public sealed class TranscriptEditServiceTests
     }
 
     [Fact]
-    public async Task AsrExceptionAndTimeoutDoNotDeleteOriginal()
+    public async Task AsrExceptionDoesNotDeleteOriginal()
     {
         using var failHarness = Harness();
         failHarness.Asr.Handler = (_, _) => throw new InvalidOperationException("native recognizer crashed");
@@ -297,20 +297,6 @@ public sealed class TranscriptEditServiceTests
         Assert.Equal(RetranscriptionOutcome.AsrFailed, failed.Outcome);
         Assert.Equal(OriginalTranscript, failHarness.Store.Find("meet_1")!.Transcript);
         Assert.Null(failHarness.Service.GetPendingCandidate("meet_1"));
-
-        using var timeoutHarness = Harness(timeout: TimeSpan.FromMilliseconds(40));
-        timeoutHarness.Asr.Handler = async (_, token) =>
-        {
-            await Task.Delay(Timeout.Infinite, token);
-            return new TranscriptionResult(CandidateTranscript);
-        };
-        var timedOut = await timeoutHarness.Service.RetranscribeAsync("meet_1");
-        Assert.False(timedOut.Succeeded);
-        Assert.False(timedOut.AppliedToMeeting);
-        Assert.Equal(RetranscriptionOutcome.TimedOut, timedOut.Outcome);
-        Assert.Contains("timed out", timedOut.Status, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(OriginalTranscript, timeoutHarness.Store.Find("meet_1")!.Transcript);
-        Assert.Null(timeoutHarness.Service.GetPendingCandidate("meet_1"));
     }
 
     [Fact]
@@ -868,8 +854,7 @@ public sealed class TranscriptEditServiceTests
 
     private static HarnessScope Harness(
         string? audioPath = "provided",
-        byte[]? audioBytes = null,
-        TimeSpan? timeout = null)
+        byte[]? audioBytes = null)
     {
         var directory = new TestDirectory();
         string? path = null;
@@ -886,7 +871,7 @@ public sealed class TranscriptEditServiceTests
             Handler = (_, _) => Task.FromResult(new TranscriptionResult(CandidateTranscript))
         };
         var log = new CollectingDiagnostics();
-        var service = CreateService(store, Path.Combine(directory.Path, "scratch"), asr, log, timeout);
+        var service = CreateService(store, Path.Combine(directory.Path, "scratch"), asr, log);
         return new HarnessScope(directory, store, service, asr, log, path, Path.Combine(directory.Path, "scratch"));
     }
 
@@ -895,15 +880,13 @@ public sealed class TranscriptEditServiceTests
         string scratchDirectory,
         IMeetingRetranscriptionAsr? asr = null,
         ITranscriptEditDiagnostics? log = null,
-        TimeSpan? timeout = null,
         TimeProvider? time = null) =>
         new(
             store,
             new RetranscriptionCandidateStore(scratchDirectory),
             asr,
             log,
-            time ?? TimeProvider.System,
-            timeout);
+            time ?? TimeProvider.System);
 
     private static PersistedMeeting Meeting(string? audioPath = null) => new()
     {
@@ -1041,15 +1024,15 @@ public sealed class TranscriptEditServiceTests
         public Func<string, CancellationToken, Task<TranscriptionResult>>? Handler { get; set; }
         public int Calls { get; private set; }
 
-        public Task<TranscriptionResult> TranscribeOwnedAudioAsync(
-            string filePath,
+        public Task<TranscriptionResult> TranscribeAsync(
+            IReadOnlyList<MeetingRecordingTracks> recordings,
             IProgress<TranscriptionProgress>? progress,
             CancellationToken cancellationToken)
         {
             Calls++;
             return Handler is null
                 ? Task.FromResult(new TranscriptionResult(CandidateTranscript))
-                : Handler(filePath, cancellationToken);
+                : Handler(recordings[0].MicrophonePath ?? recordings[0].SystemPath!, cancellationToken);
         }
     }
 

@@ -1,6 +1,8 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Muesli.Windows.Services.Chat;
 
 namespace Muesli.Windows.Services;
 
@@ -13,7 +15,7 @@ public static class GeminiTextClient
     private const string ModelPrefix = "models/";
 
     private static readonly HashSet<string> RefusedFinishReasons =
-        ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"];
+        ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "LANGUAGE"];
 
     public static string NormalizeModel(string? model)
     {
@@ -27,11 +29,24 @@ public static class GeminiTextClient
             ? fromEnvironment
             : settings.ResolvedGeminiApiKey.Trim();
 
-    public static HttpRequestMessage BuildRequest(string apiKey, string? model, string systemPrompt, string userPrompt, int? outputLimit = null)
+    public static HttpRequestMessage BuildModelRequest(string apiKey, string? model)
     {
+        var request = new HttpRequestMessage(HttpMethod.Get, new Uri(ModelsEndpoint + Uri.EscapeDataString(NormalizeModel(model))));
+        request.Headers.TryAddWithoutValidation(ApiKeyHeader, apiKey.Trim());
+        return request;
+    }
+
+    internal static bool IsInvalidKey(JsonObject error) =>
+        (error["details"] as JsonArray ?? []).OfType<JsonObject>().Any(detail => MeetingNativeToolTransport.Str(detail["reason"]) == "API_KEY_INVALID");
+
+    public static HttpRequestMessage BuildRequest(string apiKey, string? model, string systemPrompt, string userPrompt, int? outputLimit = null,
+        IReadOnlyList<JsonObject>? images = null)
+    {
+        var parts = TextParts(userPrompt);
+        foreach (var image in images ?? []) parts.Add(image);
         var body = new JsonObject
         {
-            ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = TextParts(userPrompt) })
+            ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = parts })
         };
         if (!string.IsNullOrWhiteSpace(systemPrompt)) body["systemInstruction"] = new JsonObject { ["parts"] = TextParts(systemPrompt) };
         if (outputLimit is { } limit) body["generationConfig"] = new JsonObject { ["maxOutputTokens"] = limit };
@@ -43,12 +58,14 @@ public static class GeminiTextClient
     }
 
     public static async Task<string> RespondAsync(HttpClient httpClient, string apiKey, string? model, string systemPrompt, string userPrompt,
-        int? outputLimit, CancellationToken cancellationToken)
+        int? outputLimit, CancellationToken cancellationToken, IReadOnlyList<JsonObject>? images = null)
     {
-        using var request = BuildRequest(apiKey, model, systemPrompt, userPrompt, outputLimit);
+        using var request = BuildRequest(apiKey, model, systemPrompt, userPrompt, outputLimit, images);
         using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) throw new SummaryProviderException($"http-{(int)response.StatusCode}");
-        return ReadText(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+        var reply = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode) return ReadText(reply);
+        throw new SummaryProviderException(response.StatusCode == HttpStatusCode.BadRequest && FinishedAnswer.Parse(reply)["error"] is JsonObject error && IsInvalidKey(error)
+            ? "http-401" : $"http-{(int)response.StatusCode}");
     }
 
     public static string ReadText(string json)
@@ -66,6 +83,7 @@ public static class GeminiTextClient
         var finishReason = Text(candidate, "finishReason");
         if (finishReason is "MAX_TOKENS" or "CONTINUATION") throw new SummaryProviderException("output-limit-reached");
         if (RefusedFinishReasons.Contains(finishReason)) throw new SummaryProviderException("refused");
+        if (finishReason is not ("" or "STOP")) throw new SummaryProviderException("incomplete-response");
 
         var visible = new List<string>();
         if (candidate.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Object &&

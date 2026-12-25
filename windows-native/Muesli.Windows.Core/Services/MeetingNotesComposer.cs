@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -26,7 +27,7 @@ public static class MeetingTitleService
         var candidate = FirstSubstantiveSentence(manualNotes) ?? FirstSubstantiveSentence(transcript);
         if (!string.IsNullOrWhiteSpace(candidate)) return Trim(candidate);
         if (!string.IsNullOrWhiteSpace(fallback)) return Trim(fallback!);
-        return $"Meeting {recordedAt:yyyy-MM-dd HH:mm}";
+        return string.Create(CultureInfo.InvariantCulture, $"Meeting {recordedAt:yyyy-MM-dd HH:mm}");
     }
 
     /// <summary>
@@ -133,12 +134,33 @@ public static class MeetingNotesComposer
         return meeting with
         {
             SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
-            Summary = regeneratedNotes ?? "",
+            Summary = MeetingNotesBlocks.CarryChecks(meeting.Summary ?? "", regeneratedNotes ?? ""),
             // Deliberately untouched by regeneration.
             ManualNotes = meeting.ManualNotes,
             TitleIsManual = meeting.TitleIsManual,
             Title = title,
             TemplateName = string.IsNullOrWhiteSpace(templateName) ? meeting.TemplateName : templateName
+        };
+    }
+
+    public static PersistedMeeting ApplyRecordingNotes(
+        PersistedMeeting meeting, SummaryGenerationResult result, string templateName, string generatedTitle)
+    {
+        if (result is not { UsedLocalFallback: true, SafeFailureReason: { } reason })
+            return ApplyResummarization(meeting, result.Summary, templateName, generatedTitle);
+        if (!MeetingSummaryService.HoldsNotes(meeting.Summary))
+            return ApplyResummarization(
+                meeting,
+                MeetingSummaryService.SummaryFailureNotes(meeting.Transcript, generatedTitle, result.Provider, reason),
+                templateName,
+                generatedTitle);
+        return meeting with
+        {
+            HealthWarnings =
+            [
+                .. meeting.HealthWarnings,
+                $"The notes do not cover the resumed recording yet: {ProviderFailureText.Describe(reason, result.Provider)} The earlier notes were kept."
+            ]
         };
     }
 

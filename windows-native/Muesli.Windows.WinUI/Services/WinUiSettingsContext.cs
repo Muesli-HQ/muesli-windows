@@ -29,11 +29,33 @@ public sealed class WinUiSettingsContext
 
     public event EventHandler<MuesliSettings>? Changed;
 
+    public event Action<string>? SaveFailed;
+
     /// <summary>The profile's protected credential store.</summary>
     public ISecretStore Secrets => _secrets;
 
     /// <summary>The current settings snapshot. No I/O after the first call.</summary>
     public MuesliSettings Load() => Volatile.Read(ref _snapshot) ?? LoadFromDisk();
+
+    public bool TrySave(Func<MuesliSettings, MuesliSettings> change, Action<string>? showProblem = null)
+    {
+        try
+        {
+            Save(change(Load()));
+            return true;
+        }
+        catch (Exception exception) when (IsSaveFailure(exception))
+        {
+            new AppLogService().Error("Settings could not be saved.", exception);
+            (showProblem ?? SaveFailed)?.Invoke(exception is InvalidOperationException
+                ? exception.Message
+                : $"That change could not be saved: {exception.Message}");
+            return false;
+        }
+    }
+
+    public static bool IsSaveFailure(Exception exception) =>
+        exception is InvalidOperationException or IOException or UnauthorizedAccessException;
 
     public void Save(MuesliSettings settings)
     {

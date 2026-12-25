@@ -18,6 +18,16 @@ public sealed class Win32ClipboardAdapter : IClipboardAdapter
     private static readonly uint ExcludeFromHistoryFormat =
         RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
 
+    private static readonly uint VisualStudioLineFormat = RegisterClipboardFormat("VisualStudioEditorOperationsLineCutCopyClipboardTag");
+    private static readonly uint ScintillaLineFormat = RegisterClipboardFormat("MSDEVLineSelect");
+    private static readonly uint ChromiumCustomFormat = RegisterClipboardFormat("Chromium Web Custom MIME Data Format");
+    private static readonly byte[] VisualStudioCodeLineMark = System.Text.Encoding.Unicode.GetBytes("\"isFromEmptySelection\":true");
+
+    public static bool IsLineCopiedWithoutSelection(ClipboardSnapshot snapshot) =>
+        snapshot.Data is List<(uint Format, byte[] Data)> formats && formats.Any(item =>
+            item.Format == VisualStudioLineFormat || item.Format == ScintillaLineFormat ||
+            item.Format == ChromiumCustomFormat && item.Data.AsSpan().IndexOf(VisualStudioCodeLineMark) >= 0);
+
     public uint Generation => GetClipboardSequenceNumber();
 
     public Task<ClipboardSnapshot> CaptureAsync(CancellationToken cancellationToken)

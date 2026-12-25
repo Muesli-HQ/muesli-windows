@@ -93,7 +93,7 @@ public sealed class MainPageViewModel(WinUiLibraryContext library, WinUiSettings
     public bool SaveFolderOrder(IReadOnlyList<string>? order)
     {
         if (order is null) return false;
-        settings.Save(settings.Load() with { MeetingFolderOrder = order });
+        if (!settings.TrySave(current => current with { MeetingFolderOrder = order })) return false;
         RefreshRows();
         return true;
     }

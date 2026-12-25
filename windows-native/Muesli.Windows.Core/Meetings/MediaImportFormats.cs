@@ -74,7 +74,7 @@ public static class MediaImportFormats
         var extension = ExtensionOf(path);
         if (extension is null)
         {
-            return "That file has no extension Muesli recognises. Convert it to WAV or MP3 and import again.";
+            return "That file has no extension muesli recognises. Convert it to WAV or MP3 and import again.";
         }
         if (IsSupported(path))
         {
@@ -85,7 +85,7 @@ public static class MediaImportFormats
             ? known
             : $"{extension} is not a qualified import format on Windows.";
         return $"{reason} Convert it to WAV (best quality) or MP3, then import the converted file. " +
-               $"Muesli imports: {string.Join(", ", Supported.Select(format => format.Extension))}. " +
+               $"muesli imports: {string.Join(", ", Supported.Select(format => format.Extension))}. " +
                "Your original file is never modified or deleted.";
     }
 

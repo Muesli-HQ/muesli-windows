@@ -27,6 +27,20 @@ public sealed class InsightsUsageTests
     }
 
     [Theory]
+    [InlineData("parakeet-tdt-0.6b-v3-int8", "On-device · Parakeet")]
+    [InlineData("medium.en", "On-device · Whisper")]
+    [InlineData("openai-realtime:gpt-realtime-whisper", "OpenAI · api.openai.com")]
+    [InlineData("gemini-stt:gemini-2.5-flash", "Gemini · generativelanguage.googleapis.com")]
+    [InlineData("openrouter-stt:openai/whisper-1", "OpenRouter · openrouter.ai")]
+    [InlineData("something-custom", null)]
+    public void EveryModelSaysWhereItsAudioWent(string modelProfile, string? expected) =>
+        Assert.Equal(expected, DictationModelRoute.For(modelProfile).Route);
+
+    [Fact]
+    public void TheSameModelReachedTwoWaysCountsAsTwo() =>
+        Assert.NotEqual(DictationModelRoute.For("openai-realtime:whisper-1").Id, DictationModelRoute.For("openrouter-stt:whisper-1").Id);
+
+    [Theory]
     [InlineData("parakeet-tdt-0.6b-v3-int8", "parakeet")]
     [InlineData("base", "Whisper Base")]
     [InlineData("medium.en", "Whisper Medium English")]

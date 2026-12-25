@@ -584,8 +584,6 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         : HasSelectedFolder ? "Choose another folder or move a meeting here from the browser."
         : "Start a Quick Note or import audio to create your first meeting.";
 
-    public string EmptyStateGlyph => HasSelectedFolder ? "\uE8B7" : "\uE716";
-
     [RelayCommand]
     private void Refresh() => Reload();
 
@@ -610,7 +608,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
             ShowNotice("");
             await _meetingRuntime.StartQuickNoteAsync(cancellationToken, SelectedFolderId);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
         }
         catch (Exception exception)
@@ -707,7 +705,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanStart))]
+    [RelayCommand(CanExecute = nameof(CanStart), AllowConcurrentExecutions = true)]
     private async Task DiscardRecoveryAsync(RecoverableMeetingListItem? item)
     {
         if (item is null) return;
@@ -737,7 +735,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
 
     public void AfterGranolaImport() => ReloadAfterChange();
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task DeleteMeetingAsync(MeetingListItem? item)
     {
         if (item is not { CanDelete: true }) return;
@@ -745,6 +743,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
             "Are you sure you want to delete this meeting? Saved notes, transcript, and any retained recording will be removed.",
             "Delete Meeting", "Delete", "Cancel");
         if (choice != AppDialogChoice.Primary) return;
+        await _meetingRuntime.DocumentWork.EndAsync(item.Id);
         ChangeLibrary(() => _library.DeleteMeeting(item.Id), "Could not delete the meeting");
     }
 
@@ -793,7 +792,6 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(EmptyStateTitle));
         OnPropertyChanged(nameof(EmptyStateInstruction));
-        OnPropertyChanged(nameof(EmptyStateGlyph));
     }
 
     private void ReloadAfterChange()
@@ -882,7 +880,11 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
                 string.IsNullOrWhiteSpace(session.Journal.Title) ? "Recoverable recording" : session.Journal.Title,
                 MeetingBrowser.Timestamp(session.Journal.StartedAtUtc.ToLocalTime().DateTime, System.Globalization.CultureInfo.CurrentCulture)))
             .ToList();
-        if (_imports.UnreadFailure is { } failure) ShowNotice(failure, isError: true);
+        if (_imports.UnreadFailure is { } failure)
+        {
+            _imports.ForgetFailure();
+            ShowNotice(failure, isError: true);
+        }
         if (!IsActive && (wasActive || _library.Revision != _loadedRevision)) ReloadAfterChange();
         foreach (var name in RuntimeDependentProperties) OnPropertyChanged(name);
         StartQuickNoteCommand.NotifyCanExecuteChanged();
@@ -902,7 +904,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     partial void OnNoticeChanged(string value) => OnPropertyChanged(nameof(HasNotice));
 }
 
-public sealed record MeetingSourceBadge(string Label, string Glyph, string Help, bool IsImported);
+public sealed record MeetingSourceBadge(string Label, string Help, bool IsImported);
 
 public sealed record MeetingListItem(
     string Id,
@@ -957,10 +959,7 @@ public sealed record MeetingListItem(
             item.Id,
             item.FolderId,
             string.IsNullOrWhiteSpace(item.Title) ? "Untitled meeting" : item.Title,
-            // macOS previewText: written notes for an unfinished meeting, else notes, else transcript.
-            MeetingPreviewText.Snippet(
-                !string.IsNullOrWhiteSpace(item.ManualNotes) && item.SessionState != MeetingSessionState.Completed ? item.ManualNotes
-                : string.IsNullOrWhiteSpace(item.Summary) ? item.Transcript : item.Summary),
+            MeetingPreviewText.For(item),
             granola ? $"Created {time}" : time,
             granola ? "" : MeetingBrowser.Duration(item.DurationMs),
             MeetingBrowser.StatusBadge(item.SessionState, item.RecoveredFromInterruption),
@@ -972,10 +971,10 @@ public sealed record MeetingListItem(
     }
 
     private static MeetingSourceBadge? SourceOf(PersistedMeeting item) =>
-        GranolaImport.IsImported(item.Id) ? new(GranolaImport.OriginLabel, "\uE896", GranolaImport.OriginHelp, true)
-        : item.SystemCaptureMode == "imported-media" ? new("Imported", "\uE896", "Imported audio", true)
+        GranolaImport.IsImported(item.Id) ? new(GranolaImport.OriginLabel, GranolaImport.OriginHelp, true)
+        : item.SystemCaptureMode == "imported-media" ? new("Imported", "Imported audio", true)
         : string.IsNullOrWhiteSpace(item.MicrophoneAudioPath) && string.IsNullOrWhiteSpace(item.SystemAudioPath) ? null
-        : new("Recording", "\uE8D6", "Saved recording available", false);
+        : new("Recording", "Saved recording available", false);
 }
 
 public sealed record RecoverableMeetingListItem(RecoverableMeetingSession Session, string Title, string Detail);

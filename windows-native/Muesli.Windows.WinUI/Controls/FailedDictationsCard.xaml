@@ -13,18 +13,18 @@
                        AutomationProperties.HeadingLevel="Level2" />
             <TextBlock Text="Failed recordings stay on this PC until recovered or discarded. Retry uses your selected local model and saves text to history."
                        Style="{StaticResource MuesliCaptionStyle}" />
-            <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer MaxHeight="200" Margin="-8,0,0,0" VerticalScrollBarVisibility="Auto">
                 <ItemsControl ItemsSource="{x:Bind ViewModel.Items}" IsTabStop="False">
                     <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                        <ItemsPanelTemplate><StackPanel Spacing="12" /></ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:FailedDictationRow">
                             <StackPanel Spacing="8">
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <Grid ColumnDefinitions="*,Auto,Auto">
                                     <Button Style="{StaticResource MuesliGhostButtonStyle}"
                                             Foreground="{ThemeResource MuesliTextPrimaryBrush}"
-                                            HorizontalAlignment="Left" Margin="-8,0,0,0"
+                                            HorizontalAlignment="Left"
                                             Click="Toggle_Click"
                                             AutomationProperties.Name="{x:Bind ExpandName, Mode=OneWay}"
                                             AutomationProperties.AutomationId="FailedDictationExpand">
@@ -50,7 +50,7 @@
                                                 AutomationProperties.AutomationId="FailedDictationCancel" />
                                     </StackPanel>
                                 </Grid>
-                                <StackPanel x:Name="Details" x:Load="{x:Bind IsExpanded, Mode=OneWay}" Spacing="8" Margin="17,0,0,4">
+                                <StackPanel x:Name="Details" x:Load="{x:Bind IsExpanded, Mode=OneWay}" Spacing="8" Margin="8,0,0,4">
                                     <TextBlock Text="{x:Bind FailureMessage}" Style="{StaticResource MuesliCaptionStyle}" />
                                     <StackPanel Spacing="4" Visibility="{x:Bind HasPartialTranscript}">
                                         <TextBlock Text="Available transcript (may be incomplete)" Style="{StaticResource MuesliCaptionStyle}"

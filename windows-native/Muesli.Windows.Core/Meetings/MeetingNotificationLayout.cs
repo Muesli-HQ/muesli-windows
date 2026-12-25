@@ -40,7 +40,7 @@ public static class MeetingNotificationLayout
 
     public const double TitleTop = 10;
     public const double SubtitleTop = 30;
-    public const double BadgeTop = (CardHeight - IconSize) / 2 + 1;
+    public const double BadgeTop = (CardHeight - IconSize) / 2 - 1;
 
     public const double SplitLabelHorizontalPadding = 12;
 

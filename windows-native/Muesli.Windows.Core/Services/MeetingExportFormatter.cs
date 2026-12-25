@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Muesli.Windows.Services;
@@ -29,7 +30,7 @@ public static class MeetingExportFormatter
         {
             $"# {meeting.Title}",
             "",
-            $"**Date:** {meeting.CreatedAt:yyyy-MM-dd HH:mm}",
+            string.Create(CultureInfo.InvariantCulture, $"**Date:** {meeting.CreatedAt:yyyy-MM-dd HH:mm}"),
             $"**Duration:** {meeting.DurationLabel}"
         };
         if (meeting.WordCount > 0)

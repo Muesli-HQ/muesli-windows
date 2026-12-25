@@ -99,6 +99,21 @@ public sealed class FeatureTourTests
     }
 
     [Fact]
+    public void Every_tour_picture_moves_and_has_a_still()
+    {
+        var pictures = Path.Combine(TestRepositoryLayout.Root, "windows-native", "Muesli.Windows.WinUI", "Assets", "Tour");
+        var used = FeatureTourCatalog.AllSteps.Select(step => step.Picture).OfType<FeatureTourPicture>().ToList();
+        Assert.NotEmpty(used);
+        Assert.All(used, picture =>
+        {
+            Assert.True(File.Exists(Path.Combine(pictures, picture.Name + ".gif")));
+            Assert.True(File.Exists(Path.Combine(pictures, picture.Name + ".png")));
+            Assert.True(picture.Length > System.TimeSpan.Zero);
+        });
+        Assert.Equal(used.Count * 2, Directory.GetFiles(pictures).Length);
+    }
+
+    [Fact]
     public void Following_a_control_never_resizes_the_tour_card()
     {
         var tour = File.ReadAllText(Path.Combine(

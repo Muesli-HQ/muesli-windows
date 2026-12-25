@@ -7,7 +7,7 @@ namespace Muesli.Windows.WinUI.Controls;
 
 public sealed partial class TranscriptTurn : ObservableObject
 {
-    private const double TurnGap = 12;
+    private const double TurnGap = 8;
     private const double SameSpeakerGap = 4;
     private readonly int _index;
 

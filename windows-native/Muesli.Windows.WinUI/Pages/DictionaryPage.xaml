@@ -116,12 +116,13 @@
                                         ToolTipService.ToolTip="Briefly reads focused app text after dictation to detect corrections.">
                                 <TextBlock Text="Vocabulary suggestions" Style="{StaticResource MuesliCaptionStyle}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" VerticalAlignment="Center" />
                                 <ToggleSwitch IsOn="{x:Bind ViewModel.SuggestionsEnabled, Mode=TwoWay}"
-                                              OnContent="" OffContent="" MinWidth="0" Width="44" VerticalAlignment="Center"
+                                              OnContent="" OffContent="" MinWidth="0" Width="44" Margin="0,-6" VerticalAlignment="Center"
                                               AutomationProperties.Name="Vocabulary suggestions"
                                               AutomationProperties.HelpText="Briefly reads focused app text after dictation to detect corrections."
                                               AutomationProperties.AutomationId="DictionarySuggestionsToggle" />
                             </StackPanel>
-                            <Button Style="{StaticResource VocabularyActionButtonStyle}"
+                            <Button x:Name="AddEntryButton"
+                                    Style="{StaticResource VocabularyActionButtonStyle}"
                                     Click="Add_Click"
                                     AutomationProperties.Name="{x:Bind ViewModel.AddLabel, Mode=OneWay}"
                                     AutomationProperties.AutomationId="DictionaryAddButton">
@@ -175,7 +176,7 @@
                         <StackPanel>
                             <StackPanel Padding="16,12" Spacing="3">
                                 <TextBlock Text="Suggested Corrections" Style="{StaticResource MuesliHeadlineStyle}" />
-                                <TextBlock Text="Corrections Muesli noticed by briefly reading focused app text after dictation."
+                                <TextBlock Text="Corrections muesli noticed by briefly reading focused app text after dictation."
                                            Style="{StaticResource MuesliCaptionStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                             <ListView ItemsSource="{x:Bind ViewModel.Suggestions, Mode=OneWay}"
@@ -282,7 +283,7 @@
                                             <TextBlock Text="{x:Bind ImportLabel}" Style="{StaticResource MuesliBadgeTextStyle}" />
                                         </Border>
                                         <Border Style="{StaticResource MuesliBadgeStyle}" Padding="6,2" CornerRadius="9"
-                                                Visibility="{x:Bind IsOff}" ToolTipService.ToolTip="This entry is turned off. Muesli keeps it but does not use it.">
+                                                Visibility="{x:Bind IsOff}" ToolTipService.ToolTip="This entry is turned off. muesli keeps it but does not use it.">
                                             <TextBlock Text="Off" Style="{StaticResource MuesliBadgeTextStyle}" />
                                         </Border>
                                     </StackPanel>

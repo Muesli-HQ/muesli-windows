@@ -1,3 +1,5 @@
+using Muesli.Windows.Services.Persistence;
+
 namespace Muesli.Windows.Services;
 
 public sealed class DictationAudioArchive(string directory)
@@ -36,9 +38,14 @@ public sealed class DictationAudioArchive(string directory)
         if (Find(dictationId) is { } path) File.Delete(path);
     }
 
-    public int DiscardExcept(IReadOnlySet<string> dictationIds)
+    public int DiscardOrphans(IReadOnlyList<PersistedDictation> dictations)
     {
-        var orphans = KeptIds().Where(id => !dictationIds.Contains(id)).ToList();
+        if (dictations.Count == 0) return 0;
+        var ids = dictations.Select(dictation => dictation.Id).ToHashSet(StringComparer.Ordinal);
+        var libraryStart = dictations.Min(dictation => PersistenceTime.Normalize(dictation.Timestamp)).UtcDateTime;
+        var orphans = KeptIds()
+            .Where(id => !ids.Contains(id) && File.GetLastWriteTimeUtc(PathFor(id)!) >= libraryStart)
+            .ToList();
         foreach (var id in orphans) Discard(id);
         return orphans.Count;
     }

@@ -84,10 +84,7 @@ public sealed class SupportBundleService
                 chunkLines = chunkLines[1..];
             }
 
-            foreach (var line in chunkLines)
-            {
-                lines.Add(line.TrimEnd('\r'));
-            }
+            lines.InsertRange(0, chunkLines.Select(line => line.TrimEnd('\r')));
         }
 
         if (lines.Count > lineBudget)

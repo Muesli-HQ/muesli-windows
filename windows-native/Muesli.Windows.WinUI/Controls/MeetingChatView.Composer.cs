@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -22,6 +23,9 @@ public sealed partial class MeetingChatView
 
     /// <summary>First pages and images of attached files, by content hash. A null entry has no preview.</summary>
     private static readonly Dictionary<string, BitmapImage?> Thumbnails = [];
+
+    private const double FieldInset = 15;
+    private const double CompactFieldInset = 5;
 
     private bool _syncingText;
     private bool _preparedIsDraft;
@@ -59,13 +63,14 @@ public sealed partial class MeetingChatView
 
         var disabled = ControlsDisabled;
         Footer.Visibility = Show(!IsCompact);
+        RenderField();
         AddButton.IsEnabled = ModelButton.IsEnabled = !disabled;
         var scope = ScopeLabel(chat);
         ToolTipService.SetToolTip(AddButton, "Add files, choose meeting context, or use an MCP connection. Current context: " + scope);
         // Attached meetings already have chips, so only their dates are repeated here.
         var dates = MeetingChatScopePresentation.DateLabel(chat.Scope);
-        ScopeText.Text = AttachedIds(chat) is { Count: > 0 } ? dates ?? "" : string.Join(" · ", new[] { scope, dates }.OfType<string>());
-        ToolTipService.SetToolTip(ScopeText, chat.IsGeneralChat ? "Ask anything. Saved meetings, dictations and chats are looked up when a question needs them." : ScopeText.Text);
+        ScopeText.Text = AttachedIds(chat) is not null ? dates ?? "" : string.Join(" · ", new[] { scope, dates }.OfType<string>());
+        ToolTipService.SetToolTip(ScopeText, ScopeText.Text);
         RenderModel();
 
         StopButton.Visibility = Show(chat.IsBusy);
@@ -73,6 +78,16 @@ public sealed partial class MeetingChatView
         SteerButton.Visibility = Show(chat.CanSteerSelection && chat.ComposerDraft.Trim().Length > 0);
         SendButton.IsEnabled = !disabled && (chat.ComposerDraft.Trim().Length > 0 || chat.ComposerFiles.Count > 0);
         RenderSuggestions(chat);
+    }
+
+    private void RenderField()
+    {
+        var focused = ComposerBox.FocusState != FocusState.Unfocused;
+        var border = focused ? 2 : 1;
+        var vertical = (IsCompact ? CompactFieldInset : FieldInset) - border;
+        Field.BorderBrush = Brush(focused ? "MuesliAccentTextBrush" : "MuesliBorderBrush");
+        Field.BorderThickness = new Thickness(border);
+        Field.Padding = new Thickness(FieldInset - border, vertical, FieldInset - border, vertical);
     }
 
     private void RenderModel()
@@ -255,7 +270,7 @@ public sealed partial class MeetingChatView
         SuggestionsEmpty.Visibility = Show(_suggestions.Count == 0);
         SuggestionsEmpty.Text = mention is null ? "No matching skills" : $"No meetings or connections match “{mention.Query}”.";
         MentionNote.Visibility = Show(mention is not null && _suggestions.Any(item => !item.Key.StartsWith(McpKey, StringComparison.Ordinal)) && AttachedIds(chat) is null);
-        SuggestionsCard.Width = skillQuery is not null ? 280 : Math.Max(280, Field.ActualWidth);
+        SuggestionsCard.Width = skillQuery is not null ? 248 : Math.Max(280, Field.ActualWidth);
         SuggestionsPopup.IsOpen = true;
     }
 
@@ -268,7 +283,7 @@ public sealed partial class MeetingChatView
     {
         var row = Columns("auto", "*", "auto", "auto");
         var chosenMark = Icon("\uE751", 11, Secondary);
-        Place(row, 0, Icon("\uE945", 12, Brush("MuesliAccentTextBrush")));
+        Place(row, 0, Icon(skill.Glyph, 12, Brush("MuesliAccentTextBrush")));
         Place(row, 3, chosenMark);
         Place(row, 1, Text(skill.Title, 13, Primary, maxLines: 1));
         if (skill.IsPersonal) Place(row, 2, Text("Personal", 11, Tertiary));
@@ -310,7 +325,7 @@ public sealed partial class MeetingChatView
         return connections.Concat(chat.SourceChoices.Where(item => mention.Query.Length == 0 || item.Title.Contains(mention.Query, StringComparison.CurrentCultureIgnoreCase)).Take(50).Select(meeting =>
         {
             var row = Columns("auto", "*", "auto");
-            var date = DateAndTime(meeting.StartDate);
+            var date = MeetingBrowser.Day(meeting.StartDate.LocalDateTime, CultureInfo.CurrentCulture);
             Place(row, 0, Icon("\uE8A5", 14, Secondary));
             var text = new StackPanel { Spacing = 2 };
             text.Children.Add(Text(meeting.Title, 13, Primary, maxLines: 1));
@@ -413,7 +428,7 @@ public sealed partial class MeetingChatView
         _chipsSignature = signature;
         ChipsList.Children.Clear();
         if (_skill is { } skill)
-            ChipsList.Children.Add(Chip("\uE945", skill.Title, "Remove skill " + skill.Title, true, () => SetDraft(chat, ComposerBox.Text, ComposerBox.SelectionStart, null)));
+            ChipsList.Children.Add(Chip(skill.Glyph, skill.Title, "Remove skill " + skill.Title, true, () => SetDraft(chat, ComposerBox.Text, ComposerBox.SelectionStart, null)));
         if (connection is not null)
             ChipsList.Children.Add(Chip("\uEA86", connection, $"Remove MCP connection {connection} from this message", !Locked, () => chat.ComposerMcp = null));
         foreach (var chip in chips)

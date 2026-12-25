@@ -169,10 +169,10 @@ public sealed partial class MeetingChatView
     /// <summary>macOS MeetingChatModelPicker: the provider, model and thinking level shared with meeting summaries.</summary>
     private void Model_Click(object sender, RoutedEventArgs e)
     {
-        var flyout = new Flyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
+        var flyout = new Flyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight, FlyoutPresenterStyle = (Style)Resources["ChatFlyoutPresenterStyle"] };
         flyout.Opened += Overlay_Opened;
         flyout.Closed += Overlay_Closed;
-        var panel = new StackPanel { Width = 280, Spacing = 12 };
+        var panel = new StackPanel { Width = 280, Padding = new Thickness(ModelPickerPadding), Spacing = 12 };
         FillModelPicker(panel, flyout);
         flyout.Content = panel;
         flyout.ShowAt(ModelButton);
@@ -187,7 +187,7 @@ public sealed partial class MeetingChatView
 
         void Apply(Func<MuesliSettings, MuesliSettings> change)
         {
-            App.Settings.Save(change(App.Settings.Load()));
+            App.Settings.TrySave(change);
             FillModelPicker(panel, flyout);
         }
 
@@ -229,7 +229,9 @@ public sealed partial class MeetingChatView
         panel.Children.Add(footer);
     }
 
-    private Border Line() => new() { Height = 1, Background = Brush("MuesliBorderBrush") };
+    private const double ModelPickerPadding = 12;
+
+    private Border Line() => new() { Height = 1, Margin = new Thickness(-ModelPickerPadding, 0, -ModelPickerPadding, 0), Background = Brush("MuesliBorderBrush") };
 
     private DropDownButton ProviderPicker(
         IReadOnlyList<ChatProviderChoice> providers, ChatProviderChoice? current, Action<Func<MuesliSettings, MuesliSettings>> apply, Action openSettings)
@@ -299,8 +301,8 @@ public sealed partial class MeetingChatView
         slider.ValueChanged += (_, _) =>
         {
             ShowEffort();
-            var latest = App.Settings.Load();
-            if (latest.MeetingSummaryReasoningEffort != efforts[(int)slider.Value]) App.Settings.Save(latest with { MeetingSummaryReasoningEffort = efforts[(int)slider.Value] });
+            var chosen = efforts[(int)slider.Value];
+            if (App.Settings.Load().MeetingSummaryReasoningEffort != chosen) App.Settings.TrySave(settings => settings with { MeetingSummaryReasoningEffort = chosen });
         };
         return new StackPanel { Spacing = 2, Children = { label, slider } };
     }

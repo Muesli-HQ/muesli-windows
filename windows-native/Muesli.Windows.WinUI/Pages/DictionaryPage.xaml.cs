@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.ViewModels;
 using Muesli.Windows.WinUI.Services;
@@ -25,6 +26,7 @@ public sealed partial class DictionaryPage : Page
             App.Settings.Changed += OnSettingsChanged;
         };
         Unloaded += (_, _) => App.Settings.Changed -= OnSettingsChanged;
+        ViewModel.RowRemoved += FocusRowAt;
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
     }
 
@@ -51,6 +53,18 @@ public sealed partial class DictionaryPage : Page
 
     private void SectionBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) =>
         ViewModel.SectionIndex = Math.Max(0, sender.Items.IndexOf(sender.SelectedItem));
+
+    private void FocusRowAt(int index)
+    {
+        if (ViewModel.SectionItems.Count == 0)
+        {
+            AddEntryButton.Focus(FocusState.Programmatic);
+            return;
+        }
+        EntryList.UpdateLayout();
+        var row = EntryList.ContainerFromIndex(Math.Min(index, ViewModel.SectionItems.Count - 1));
+        if (row is not null) (FocusManager.FindFirstFocusableElement(row) as Control)?.Focus(FocusState.Programmatic);
+    }
 
     private async void Add_Click(object sender, RoutedEventArgs e)
     {

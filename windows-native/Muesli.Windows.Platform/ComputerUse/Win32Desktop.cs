@@ -133,6 +133,12 @@ public static class Win32Desktop
     public static long RootWindowAt(double x, double y) =>
         GetAncestor(WindowFromPoint(new NativePoint { X = (int)Math.Round(x), Y = (int)Math.Round(y) }), GaRoot).ToInt64();
 
+    public static int ProcessOf(long windowId)
+    {
+        _ = GetWindowThreadProcessId(new IntPtr(windowId), out var processId);
+        return (int)processId;
+    }
+
     private const uint GaRoot = 2;
     /// <summary>True when the window hosts a WinUI 3 content island.</summary>
     public static bool HostsContentIsland(IntPtr handle) =>

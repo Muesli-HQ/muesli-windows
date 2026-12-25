@@ -245,6 +245,27 @@ public sealed class DictationRollingTranscriberTests
     }
 
     [Fact]
+    public async Task AFewSamplesLeftAfterTheLastCutAreNotDecodedAlone()
+    {
+        using var directory = new TestDirectory();
+        var recording = SilentRecording(directory, 30);
+        var lengths = new List<int>();
+        var rolling = new DictationRollingTranscriber(
+            wav =>
+            {
+                lock (lengths) lengths.Add(DurationMs(wav));
+                return Task.FromResult(new TranscriptionResult("part"));
+            },
+            _ => Task.FromResult(new TranscriptionResult("fallback")));
+
+        FeedSeconds(rolling, 0, 30.03);
+        var result = await rolling.FinishAsync(recording);
+
+        Assert.Equal([30_000], lengths);
+        Assert.Equal("part", result.Text);
+    }
+
+    [Fact]
     public async Task TheDetectorIsReleasedBeforeAnAbandonedFinishCompletes()
     {
         // Escape during transcription leaves FinishAsync running while a new dictation may

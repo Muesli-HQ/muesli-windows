@@ -61,7 +61,7 @@ public sealed partial class TimelinePage : Page
         if (ViewModel.IsReplacingRows) args.TryCancel();
     }
 
-    private void FormattingSetup_Requested(object? sender, EventArgs e) => Frame.Navigate(typeof(DictationFormattingPage));
+    private void FormattingSetup_Requested(object? sender, EventArgs e) => (App.Window as MainWindow)?.ShellPage?.OpenSettings(SettingsPage.AppFormattingLink);
 
     private bool _showingPrivacy;
 

@@ -17,6 +17,8 @@ public partial class App
     /// </summary>
     public static MeetingChatCoordinator? MeetingChat { get; private set; }
 
+    public static event Action? MeetingChatReplaced;
+
     /// <summary>The MCP servers the user connected to chat. Their credentials are in Windows Credential Manager.</summary>
     public static McpConnections McpConnections => field ??= new McpConnections(
         new McpConnectionStore(Library.Profile.RootDirectory, new WindowsCredentialSecretStore(Library.Profile.RootDirectory)), new McpProcessLauncher());
@@ -32,8 +34,8 @@ public partial class App
         var settings = new ChatSettingsCatalog(Settings.Load, Settings.Save);
         IReadOnlyList<ChatSkill>? skills = null;
         long skillsRevision = -1;
-        MeetingChat = new MeetingChatCoordinator(
-            new MeetingChatStore(history.Store.Database),
+        MeetingChatCoordinator Open(bool isPrivate) => new(
+            isPrivate ? MeetingChatStore.OpenPrivate(history.Store.Database) : new MeetingChatStore(history.Store.Database),
             () => new MeetingSummaryTextGenerator(Settings.Load()),
             action => UiDispatcher.TryEnqueue(action),
             new MeetingChatServices
@@ -55,6 +57,23 @@ public partial class App
                     return skills;
                 }
             });
+        void FollowPrivacy()
+        {
+            var isPrivate = Settings.Load().PrivateMode;
+            var previous = MeetingChat;
+            if (previous?.IsPrivate == isPrivate) return;
+            try { MeetingChat = Open(isPrivate); }
+            catch (Exception error) when (error is PersistenceException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                MeetingChat = null;
+                LogChat($"Chat could not open. private={isPrivate} reason={error.GetType().Name}");
+            }
+            previous?.Close();
+            MeetingChatReplaced?.Invoke();
+        }
+
+        FollowPrivacy();
+        Settings.Changed += (_, _) => UiDispatcher.TryEnqueue(FollowPrivacy);
         // An answer must not go on using a meeting or dictation that was edited or deleted meanwhile.
         Library.HistoryChanged += QueueChatRefresh;
         _chatActivity = new LibraryActivityWatcher(Library, Dictation, Meetings, UiDispatcher, QueueChatRefresh);

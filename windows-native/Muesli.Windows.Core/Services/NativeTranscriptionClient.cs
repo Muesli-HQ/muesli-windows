@@ -26,8 +26,6 @@ internal interface ITranscriptionModelSession : IDisposable
         throw new NotSupportedException("Live previews require a supported Parakeet, Whisper, or Bodhan model.");
 
     bool RunsOnGpu => false;
-
-    Task UnloadAsync() => Task.CompletedTask;
 }
 
 internal interface ITranscriptionModelSessionFactory
@@ -143,8 +141,6 @@ internal sealed class NativeTranscriptionModelSessionFactory : ITranscriptionMod
 
         public bool RunsOnGpu => Session.RunsOnGpu;
 
-        public Task UnloadAsync() => Session.UnloadAsync();
-
         private ITranscriptionModelSession Session
         {
             get
@@ -171,6 +167,7 @@ internal sealed class NativeTranscriptionModelSessionFactory : ITranscriptionMod
 public sealed class NativeTranscriptionClient : IDisposable
 {
     private readonly Action<string, Exception?> _report;
+    private readonly GpuDeviceHealth _gpu;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private readonly ITranscriptionModelSessionFactory _sessionFactory;
     private readonly Func<TranscriptionModelDefinition, bool> _isReady;
@@ -189,9 +186,11 @@ public sealed class NativeTranscriptionClient : IDisposable
         TranscriptionModelDefinition model,
         ITranscriptionModelSessionFactory sessionFactory,
         Func<TranscriptionModelDefinition, bool>? isReady = null,
-        Action<string, Exception?>? report = null)
+        Action<string, Exception?>? report = null,
+        GpuDeviceHealth? gpu = null)
     {
         _report = report ?? WriteToLog;
+        _gpu = gpu ?? GpuDeviceHealth.Shared;
         _model = model;
         _sessionFactory = sessionFactory;
         _isReady = isReady ?? TranscriptionModelReadiness.IsVerified;
@@ -212,7 +211,7 @@ public sealed class NativeTranscriptionClient : IDisposable
     public async Task SwitchModelAsync(string modelId, CancellationToken cancellationToken = default)
     {
         var next = TranscriptionModelCatalog.GetRequired(modelId);
-        await _operationGate.WaitAsync(cancellationToken);
+        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
@@ -232,7 +231,7 @@ public sealed class NativeTranscriptionClient : IDisposable
 
     public async Task ReleaseModelAsync(string modelId, CancellationToken cancellationToken = default)
     {
-        await _operationGate.WaitAsync(cancellationToken);
+        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
@@ -275,7 +274,7 @@ public sealed class NativeTranscriptionClient : IDisposable
     {
         // Waiting behind another transcription is itself part of the wait the user sees, so it has
         // to be cancellable too.
-        await _operationGate.WaitAsync(cancellationToken);
+        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
@@ -294,7 +293,7 @@ public sealed class NativeTranscriptionClient : IDisposable
             }
 
             _session ??= _sessionFactory.Create(_model);
-            return await RunRecoveringLostGpuAsync(_session, operation);
+            return await RunAgainAfterLossAsync(_session, operation).ConfigureAwait(false);
         }
         finally
         {
@@ -302,49 +301,32 @@ public sealed class NativeTranscriptionClient : IDisposable
         }
     }
 
-    private bool _gpuStayedLost;
-
-    private async Task<T> RunRecoveringLostGpuAsync<T>(
+    private async Task<T> RunAgainAfterLossAsync<T>(
         ITranscriptionModelSession session,
         Func<ITranscriptionModelSession, Task<T>> operation)
     {
+        Exception? failure = null;
         try
         {
-            var result = await operation(session);
-            _gpuStayedLost = false;
-            return result;
+            var result = await operation(session).ConfigureAwait(false);
+            if (!session.RunsOnGpu || !_gpu.CheckLost()) return result;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException && GpuDeviceLoss.IsLoss(exception, session.RunsOnGpu))
+        catch (Exception exception) when (exception is GpuResultLostException ||
+            exception is not OperationCanceledException && session.RunsOnGpu && _gpu.CheckLost(exception))
         {
-            _report($"The graphics device was lost; unloading the model. model={_model.Id}; retrying={!_gpuStayedLost}", exception);
-            await UnloadAfterLossAsync(session);
-            if (_gpuStayedLost) throw new GpuDeviceLostException(_model.DisplayName, exception);
+            failure = exception;
         }
 
-        try
-        {
-            var recovered = await operation(session);
-            _report($"The model runs again after the graphics device was lost. model={_model.Id}", null);
-            return recovered;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _gpuStayedLost = true;
-            await UnloadAfterLossAsync(session);
-            throw new GpuDeviceLostException(_model.DisplayName, exception);
-        }
+        _report($"The graphics device was lost; running again on the processor. model={_model.Id}", failure);
+        var recovered = await operation(session).ConfigureAwait(false);
+        _report($"The model runs on the processor until Muesli restarts. model={_model.Id}", null);
+        return recovered;
     }
 
     private static void WriteToLog(string message, Exception? exception)
     {
         if (exception is null) new AppLogService().Info(message);
         else new AppLogService().Error(message, exception);
-    }
-
-    private async Task UnloadAfterLossAsync(ITranscriptionModelSession session)
-    {
-        try { await session.UnloadAsync(); }
-        catch (Exception exception) { _report("The model could not be unloaded after the graphics device was lost.", exception); }
     }
 
     private void DisposeSession()

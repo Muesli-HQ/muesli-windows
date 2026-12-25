@@ -23,6 +23,10 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
+#include <wrl/client.h>
+
+using Microsoft::WRL::ComPtr;
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -216,7 +220,11 @@ static bool SendToMuesli(const std::string &line, DWORD timeoutMs, std::string *
     overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     auto io = [&](BOOL started, DWORD *count) {
         if (!started && GetLastError() != ERROR_IO_PENDING) return false;
-        if (WaitForSingleObject(overlapped.hEvent, timeoutMs) != WAIT_OBJECT_0) { CancelIo(pipe); return false; }
+        if (WaitForSingleObject(overlapped.hEvent, timeoutMs) != WAIT_OBJECT_0) {
+            CancelIo(pipe);
+            GetOverlappedResult(pipe, &overlapped, count, TRUE);
+            return false;
+        }
         return GetOverlappedResult(pipe, &overlapped, count, FALSE) != FALSE;
     };
     if (overlapped.hEvent && IsMuesli(pipe)) {
@@ -283,7 +291,7 @@ class TextService;
 // An edit session that runs a callback with its edit cookie.
 template <typename Body> class EditSession final : public ITfEditSession {
 public:
-    explicit EditSession(Body body) : _body(std::move(body)) {}
+    EditSession(IUnknown *service, ITfContext *context, Body body) : _service(service), _context(context), _body(std::move(body)) {}
     STDMETHODIMP QueryInterface(REFIID riid, void **out) override {
         if (riid == IID_IUnknown || riid == IID_ITfEditSession) { *out = this; AddRef(); return S_OK; }
         *out = nullptr;
@@ -293,13 +301,15 @@ public:
     STDMETHODIMP_(ULONG) Release() override { ULONG refs = --_refs; if (!refs) delete this; return refs; }
     STDMETHODIMP DoEditSession(TfEditCookie ec) override { _body(ec); return S_OK; }
 private:
+    ComPtr<IUnknown> _service;
+    ComPtr<ITfContext> _context;
     Body _body;
     std::atomic<ULONG> _refs{1};
 };
 
-template <typename Body> static HRESULT RunEdit(ITfContext *context, TfClientId client, DWORD flags, Body body) {
+template <typename Body> static HRESULT RunEdit(IUnknown *service, ITfContext *context, TfClientId client, DWORD flags, Body body) {
     if (!context) return E_FAIL;
-    auto session = new EditSession<Body>(std::move(body));
+    auto session = new EditSession<Body>(service, context, std::move(body));
     HRESULT result = E_FAIL;
     context->RequestEditSession(client, session, flags, &result);
     session->Release();
@@ -477,7 +487,7 @@ public:
             return S_OK;
         }
         if (_shown) FinishShown(L"ignored");
-        ClearGhost(context);
+        ClearGhost();
         wchar_t typed = TrackKey(key, flags);
         if (ModifierDown(VK_CONTROL) || ModifierDown(VK_MENU) || !typed) return S_OK;
         // Word boundary: suggest the next words almost at once. Inside a word: wait for a pause,
@@ -501,6 +511,7 @@ public:
             range->SetText(ec, 0, L"", 0);
             range->Release();
         }
+        if (composition != _composition) return S_OK;
         if (_composition) { _composition->Release(); _composition = nullptr; }
         if (!_accepting) {
             _ghost.clear();
@@ -517,6 +528,7 @@ public:
         if (record && SUCCEEDED(record->GetSelectionStatus(&changed)) && changed && now - _lastKeyTick > 150 && now - _lastOwnEditTick > 150) {
             _typed.clear();
             if (_shown) FinishShown(L"dismissed");
+            ClearGhost(TF_ES_ASYNC);
             _generation++;
         }
         return S_OK;
@@ -531,6 +543,8 @@ public:
     }
 
 private:
+    IUnknown *Self() { return static_cast<ITfTextInputProcessorEx *>(this); }
+
     static bool ModifierDown(int key) { return (GetKeyState(key) & 0x8000) != 0; }
 
     bool IsAcceptKey(WPARAM key) const {
@@ -667,7 +681,7 @@ private:
         ITfContext *context = FocusedContext();
         if (!context) return;
         UINT generation = _generation;
-        RunEdit(context, _clientId, TF_ES_ASYNCDONTCARE | TF_ES_READ, [this, context, generation](TfEditCookie ec) {
+        RunEdit(Self(), context, _clientId, TF_ES_ASYNCDONTCARE | TF_ES_READ, [this, context, generation](TfEditCookie ec) {
             if (generation != _generation) return;
             TF_SELECTION selection = {};
             ULONG fetched = 0;
@@ -769,8 +783,10 @@ private:
     void ShowGhost(ITfContext *context, const std::wstring &text) {
         _lastOwnEditTick = GetTickCount64();
         _ghost = text;
-        RunEdit(context, _clientId, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, [this, context, text](TfEditCookie ec) {
-            if (_ghost != text) return;
+        _ghostContext = context;
+        RunEdit(Self(), context, _clientId, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, [this, context, text](TfEditCookie ec) {
+            if (_ghost != text || _ghostContext.Get() != context) return;
+            _lastOwnEditTick = GetTickCount64();
             ITfRange *range = nullptr;
             if (_composition) _composition->GetRange(&range);
             else {
@@ -809,13 +825,13 @@ private:
     }
 
     // Inserts `text` from the ghost; `rest`, when given, stays on screen as the remaining suggestion.
-    void Accept(ITfContext *context, const std::wstring &text, const std::wstring &rest) {
+    void Accept(ITfContext *context, const std::wstring text, const std::wstring rest) {
         KillTimer(_window, kDebounceTimer);
         _acceptedSoFar += text;
         _typed += text;
         _ghost.clear();
         _lastOwnEditTick = GetTickCount64();
-        RunEdit(context, _clientId, TF_ES_SYNC | TF_ES_READWRITE, [this, context, text](TfEditCookie ec) {
+        RunEdit(Self(), context, _clientId, TF_ES_SYNC | TF_ES_READWRITE, [this, context, text](TfEditCookie ec) {
             if (!_composition) return;
             ITfRange *range = nullptr;
             _composition->GetRange(&range);
@@ -841,28 +857,31 @@ private:
         else ShowGhost(context, rest);
     }
 
-    void ClearGhost(ITfContext *context) {
+    void ClearGhost(DWORD timing = TF_ES_SYNC) {
         if (_window) KillTimer(_window, kDebounceTimer);
-        if (_ghost.empty() && !_composition) return;
         _ghost.clear();
+        ComPtr<ITfContext> context = std::move(_ghostContext);
+        ComPtr<ITfComposition> composition;
+        composition.Attach(std::exchange(_composition, nullptr));
+        if (!context || !composition) return;
         _lastOwnEditTick = GetTickCount64();
-        RunEdit(context, _clientId, TF_ES_SYNC | TF_ES_READWRITE, [this](TfEditCookie ec) {
-            if (!_composition) return;
+        auto clear = [this, composition](TfEditCookie ec) {
             ITfRange *range = nullptr;
-            if (SUCCEEDED(_composition->GetRange(&range)) && range) { range->SetText(ec, 0, L"", 0); range->Release(); }
+            if (FAILED(composition->GetRange(&range)) || !range) return;
+            range->SetText(ec, 0, L"", 0);
+            range->Release();
             _accepting = true;  // already emptied: nothing for OnCompositionTerminated to do
-            _composition->EndComposition(ec);
+            composition->EndComposition(ec);
             _accepting = false;
-            _composition->Release();
-            _composition = nullptr;
-        });
+            _lastOwnEditTick = GetTickCount64();
+        };
+        if (FAILED(RunEdit(Self(), context.Get(), _clientId, timing | TF_ES_READWRITE, clear)) && timing == TF_ES_SYNC)
+            RunEdit(Self(), context.Get(), _clientId, TF_ES_ASYNC | TF_ES_READWRITE, clear);
     }
 
     void Dismiss() {
         if (_shown) FinishShown(L"dismissed");
-        ITfContext *context = FocusedContext();
-        if (context) { ClearGhost(context); context->Release(); }
-        else _ghost.clear();
+        ClearGhost();
     }
 
     // "accepted" covers all of it; otherwise words taken one at a time make it "partial".
@@ -891,6 +910,7 @@ private:
     DWORD _editCookie = TF_INVALID_COOKIE;
     TfGuidAtom _ghostAtom = TF_INVALID_GUIDATOM;
     ITfComposition *_composition = nullptr;
+    ComPtr<ITfContext> _ghostContext;
     HWND _window = nullptr;
     std::wstring _clientName, _app;
     std::wstring _ghost;          // the suggestion on screen, empty when none

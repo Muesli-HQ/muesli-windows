@@ -58,7 +58,10 @@ public sealed class CuaInvalidToolCallException(string name, string arguments, s
     public string RawArguments { get; } = arguments;
 }
 
-public enum CuaResultStatus { Executed, Failed, Unsupported, NeedsConfirmation, Cancelled }
+public enum CuaResultStatus { Executed, Failed, Unsupported, NeedsConfirmation, Cancelled, WindowLost }
+
+public sealed class CuaWindowLostException() : InvalidOperationException(
+    "another window came to the front while muesli was working, so it did not go on.");
 
 public sealed record CuaResult(CuaResultStatus Status, string Message)
 {
@@ -75,7 +78,11 @@ public interface ICuaDesktop : IDisposable
     CuaWindowState Observe(string? app, long? windowId, bool includeScreenshot);
 
     CuaResult Execute(CuaToolCall call, CancellationToken cancellationToken);
+
+    CuaKeyboardTarget KeyboardTarget();
 }
+
+public sealed record CuaKeyboardTarget(string AppName, CuaFocusedElement? Focus);
 
 /// <summary>
 /// Windows apps Computer Use must never drive, following OpenAI's Windows computer-use rules:
@@ -95,9 +102,9 @@ public static class CuaSafety
     public static string? BlockReason(string appId, string windowTitle)
     {
         if (BlockedProcesses.Contains(appId))
-            return $"Muesli does not control {appId}: terminals, password managers, security tools and sign-in prompts are off limits.";
+            return $"muesli does not control {appId}: terminals, password managers, security tools and sign-in prompts are off limits.";
         if (appId.Equals("explorer", StringComparison.OrdinalIgnoreCase) && windowTitle.Equals("Run", StringComparison.OrdinalIgnoreCase))
-            return "Muesli does not use the Windows Run dialog.";
+            return "muesli does not use the Windows Run dialog.";
         return null;
     }
 

@@ -68,6 +68,11 @@
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
         </Style>
+        <Style x:Key="SearchHintIconStyle" TargetType="FontIcon">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
         <Style x:Key="SearchReturnIconStyle" TargetType="FontIcon">
             <Setter Property="FontFamily" Value="{ThemeResource SymbolThemeFontFamily}" />
             <Setter Property="FontSize" Value="14" />
@@ -96,6 +101,7 @@
                                  Content="Clear"
                                  FontSize="13"
                                  Padding="6,2"
+                                 Margin="0,0,-6,0"
                                  VerticalAlignment="Center"
                                  Click="Clear_Click"
                                  AutomationProperties.Name="Clear search"
@@ -202,16 +208,12 @@
                     <DataTemplate x:DataType="vm:SearchResultItem">
                         <Grid ColumnDefinitions="34,*,Auto" ColumnSpacing="12">
                             <Grid Height="40" VerticalAlignment="Top">
-                                <PathIcon Width="15" Height="14"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center"
-                                          Foreground="{ThemeResource MuesliAccentTextBrush}"
-                                          Visibility="{x:Bind local:SearchPage.ShownWhen(IsDictation)}"
-                                          AutomationProperties.AccessibilityView="Raw"
-                                          Data="M0,6 A0.75,0.75 0 0 1 1.5,6 V8 A0.75,0.75 0 0 1 0,8 Z M2.15,4.25 A0.75,0.75 0 0 1 3.65,4.25 V9.75 A0.75,0.75 0 0 1 2.15,9.75 Z M4.3,1.75 A0.75,0.75 0 0 1 5.8,1.75 V12.25 A0.75,0.75 0 0 1 4.3,12.25 Z M6.45,3.75 A0.75,0.75 0 0 1 7.95,3.75 V10.25 A0.75,0.75 0 0 1 6.45,10.25 Z M8.6,2.5 A0.75,0.75 0 0 1 10.1,2.5 V11.5 A0.75,0.75 0 0 1 8.6,11.5 Z M10.75,5 A0.75,0.75 0 0 1 12.25,5 V9 A0.75,0.75 0 0 1 10.75,9 Z M12.9,6.5 A0.75,0.75 0 0 1 14.4,6.5 V7.5 A0.75,0.75 0 0 1 12.9,7.5 Z">
-                                    <PathIcon.RenderTransform>
-                                        <ScaleTransform CenterX="7.5" CenterY="7" ScaleX="1.4" ScaleY="1.4" />
-                                    </PathIcon.RenderTransform>
-                                </PathIcon>
+                                <Viewbox Width="23" Height="23"
+                                         Visibility="{x:Bind local:SearchPage.ShownWhen(IsDictation)}">
+                                    <PathIcon Data="{StaticResource MuesliWaveformIconData}"
+                                              Foreground="{ThemeResource MuesliAccentTextBrush}"
+                                              AutomationProperties.AccessibilityView="Raw" />
+                                </Viewbox>
                                 <FontIcon Style="{StaticResource SearchKindIconStyle}"
                                           Glyph="{x:Bind local:SearchPage.KindGlyph(Kind)}"
                                           Visibility="{x:Bind local:SearchPage.HiddenWhen(IsDictation)}" />
@@ -255,7 +257,11 @@
                     <DataTemplate x:DataType="services:MeetingPerson">
                         <Grid ColumnDefinitions="34,*,Auto" ColumnSpacing="12">
                             <Grid Height="40" VerticalAlignment="Top">
-                                <FontIcon Style="{StaticResource SearchKindIconStyle}" Glyph="&#xE77B;" />
+                                <Viewbox Width="23" Height="23">
+                                    <PathIcon Data="{StaticResource MuesliPersonCircleIconData}"
+                                              Foreground="{ThemeResource MuesliAccentTextBrush}"
+                                              AutomationProperties.AccessibilityView="Raw" />
+                                </Viewbox>
                             </Grid>
                             <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource MuesliRowTitleStyle}" MaxLines="1" Text="{x:Bind Name}" />
@@ -290,6 +296,7 @@
                             AutomationProperties.AutomationId="SearchOpenInDictations" />
                     <Button Grid.Column="2"
                             Style="{StaticResource MuesliGhostButtonStyle}"
+                            Margin="0,0,-8,0"
                             Command="{x:Bind ViewModel.CopyPreviewCommand}"
                             Content="{x:Bind ViewModel.CopyLabel, Mode=OneWay}"
                             AutomationProperties.AutomationId="SearchCopyButton" />
@@ -354,11 +361,18 @@
                        Style="{StaticResource MuesliCaptionStyle}"
                        AutomationProperties.LiveSetting="Polite"
                        AutomationProperties.AutomationId="SearchResultCount" />
-            <TextBlock Grid.Column="1"
-                       Text="{x:Bind ViewModel.KeyHints, Mode=OneWay}"
-                       Style="{StaticResource MuesliCaptionStyle}"
-                       TextWrapping="NoWrap"
-                       AutomationProperties.AccessibilityView="Raw" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12"
+                        AutomationProperties.AccessibilityView="Raw">
+                <StackPanel Orientation="Horizontal" Spacing="4"
+                            Visibility="{x:Bind local:SearchPage.HiddenWhen(ViewModel.HasPreview), Mode=OneWay}">
+                    <FontIcon Glyph="&#xE74A;" Style="{StaticResource SearchHintIconStyle}" />
+                    <FontIcon Glyph="&#xE74B;" Style="{StaticResource SearchHintIconStyle}" />
+                    <TextBlock Text="Select" Style="{StaticResource MuesliCaptionStyle}" />
+                    <FontIcon Glyph="&#xE751;" Style="{StaticResource SearchHintIconStyle}" Margin="8,0,0,0" />
+                    <TextBlock Text="Open" Style="{StaticResource MuesliCaptionStyle}" />
+                </StackPanel>
+                <TextBlock Text="{x:Bind ViewModel.EscapeHint, Mode=OneWay}" Style="{StaticResource MuesliCaptionStyle}" />
+            </StackPanel>
         </Grid>
     </Grid>
 </Page>

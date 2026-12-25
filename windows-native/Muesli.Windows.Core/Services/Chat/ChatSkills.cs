@@ -8,8 +8,11 @@ namespace Muesli.Windows.Services.Chat;
 /// macOS MuesliHistoryTask (e4a58e1): one task the user can start with "/". The first five are built in; every
 /// meeting template, built in or custom, is offered too.
 /// </summary>
-public sealed record ChatSkill(string Id, string Title, string Summary, string Instructions, bool RequiresQuery = false, string? TemplateId = null)
+public sealed record ChatSkill(string Id, string Title, string Summary, string Instructions, bool RequiresQuery = false, string? TemplateId = null, string Glyph = ChatSkill.SparkleGlyph)
 {
+    private const string SparkleGlyph = "\uE734";
+    private const string SearchGlyph = "\uE721";
+
     /// <summary>One of the user's own meeting templates. <see cref="Id"/> is a tag made from its id and cannot be turned back into it.</summary>
     public bool IsPersonal => TemplateId is not null;
 
@@ -46,7 +49,7 @@ public sealed record ChatSkill(string Id, string Title, string Summary, string I
 
     public static ChatSkill FindMeetings { get; } = new("find-meetings", "Find meetings", "Find saved meetings by date or title.", """
         Use search_history with kind meeting and a title, date range, or limit for meeting discovery. List matching titles and dates with citations. For a topic in the notes or transcript, supply query to search_history and use read_history to open supporting passages. Respect the requested period and report partial coverage; do not substitute unrelated recent meetings.
-        """);
+        """, Glyph: SearchGlyph);
 
     public static IReadOnlyList<ChatSkill> BuiltIn { get; } = [DailyRecap, ResumeWork, ProjectBrief, FollowUps, FindMeetings];
 
@@ -54,9 +57,9 @@ public sealed record ChatSkill(string Id, string Title, string Summary, string I
     [
         .. BuiltIn,
         .. MeetingSummaryService.BuiltInTemplateNames.Select(name => new ChatSkill(TemplatePrefix + Slug(name), name == "Auto" ? "Meeting summary" : name,
-            "Meeting template", MeetingSummaryService.SummaryInstructions(name))),
+            "Meeting template", MeetingSummaryService.SummaryInstructions(name), Glyph: MeetingTemplateEditing.BuiltInIcon(name)?.Glyph ?? SparkleGlyph)),
         .. custom.Where(template => template.Prompt.Trim().Length > 0).Select(template =>
-            new ChatSkill(TemplatePrefix + Slug(template.Id), template.Name, "Your meeting template", template.Prompt, TemplateId: template.Id))
+            new ChatSkill(TemplatePrefix + Slug(template.Id), template.Name, "Your meeting template", template.Prompt, TemplateId: template.Id, Glyph: MeetingTemplateEditing.Icon(template.Icon).Glyph))
     ];
 
     private static string Slug(string value) =>

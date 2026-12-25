@@ -62,9 +62,6 @@ public sealed partial class MeetingRecordingPage : Page
 
     public static Visibility Either(bool first, bool second) => first || second ? Visibility.Visible : Visibility.Collapsed;
 
-    public static Visibility NeitherRecordingNorPaused(bool recording, bool paused) =>
-        recording || paused ? Visibility.Collapsed : Visibility.Visible;
-
     public static string RemoveLabel(string displayName) => $"Remove {displayName}";
 
     private void OnMeetingChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(UpdateLiveFeed);
@@ -73,7 +70,6 @@ public sealed partial class MeetingRecordingPage : Page
 
     private void ApplyResponsiveLayout(double width)
     {
-        ContentGrid.Padding = MuesliPageMetrics.ContentPadding(width);
         var stacked = width > 0 && width < StackedHeaderWidth;
         Grid.SetRow(RecordingControls, stacked ? 1 : 0);
         Grid.SetColumn(RecordingControls, stacked ? 0 : 1);
@@ -174,10 +170,10 @@ public sealed partial class MeetingRecordingPage : Page
 
     private void ShowPreviousNotes(string notes)
     {
-        if (PreviousNotes.Markdown == notes && PreviousNotes.Visibility == Visibility.Collapsed == string.IsNullOrWhiteSpace(notes)) return;
+        if (PreviousNotes.Markdown == notes) return;
         PreviousNotes.Markdown = notes;
         var hasNotes = !string.IsNullOrWhiteSpace(notes);
-        PreviousNotes.Visibility = hasNotes ? Visibility.Visible : Visibility.Collapsed;
+        PreviousNotesFrame.Visibility = hasNotes ? Visibility.Visible : Visibility.Collapsed;
         PreviousNotesRow.Height = hasNotes ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
         NotesRow.MaxHeight = hasNotes ? NotesHeightWithPreviousNotes : double.PositiveInfinity;
     }
@@ -204,38 +200,8 @@ public sealed partial class MeetingRecordingPage : Page
         if (sender is MenuFlyoutItem { Tag: string marker }) RecordingNotesEditor.Format(marker);
     }
 
-    private void TemplateMenu_Opening(object sender, object e)
-    {
-        TemplateMenu.Items.Clear();
-        var names = ViewModel.Meeting.TemplateNames;
-        var builtIn = MeetingSummaryService.BuiltInTemplateNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var custom = names.Where(name => !builtIn.Contains(name)).ToList();
-        AddTemplates(TemplateMenu.Items, names.Where(builtIn.Contains));
-        if (custom.Count > 0)
-        {
-            TemplateMenu.Items.Add(new MenuFlyoutSeparator());
-            AddTemplates(TemplateMenu.Items, custom);
-        }
-        TemplateMenu.Items.Add(new MenuFlyoutSeparator());
-        var manage = new MenuFlyoutItem { Text = "Manage Templates…" };
-        manage.Click += (_, _) => Frame.Navigate(typeof(MeetingTemplatesPage));
-        TemplateMenu.Items.Add(manage);
-    }
-
-    private void AddTemplates(IList<MenuFlyoutItemBase> items, IEnumerable<string> names)
-    {
-        foreach (var name in names)
-        {
-            var item = new RadioMenuFlyoutItem
-            {
-                Text = name,
-                GroupName = "MeetingRecordingTemplate",
-                IsChecked = string.Equals(name, ViewModel.TemplateName, StringComparison.OrdinalIgnoreCase)
-            };
-            item.Click += (_, _) => ViewModel.SelectTemplate(name);
-            items.Add(item);
-        }
-    }
+    private void TemplateMenu_Opening(object sender, object e) =>
+        MeetingTemplateMenu.Fill(TemplateMenu.Items, ViewModel.Meeting.TemplateNames, ViewModel.TemplateName, true, ViewModel.SelectTemplate, Frame);
 
     private void Details_Opening(object sender, object e)
     {

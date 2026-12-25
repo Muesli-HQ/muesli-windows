@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Muesli.Windows.Services;
+using Muesli.Windows.WinUI.Themes;
 using Muesli.Windows.WinUI.ViewModels;
 
 namespace Muesli.Windows.WinUI.Pages;
@@ -12,6 +13,8 @@ public sealed partial class ModelsPage : Page
 {
     public ModelsPageViewModel ViewModel { get; } = new(App.Models, App.Settings, App.UiDispatcher, App.Dialogs);
 
+    private const double CardSpacing = 12;
+    private const double DictationCardSpacing = 24;
     private static string? _nextTab;
 
     public static void OpenCleanupTabNext() => _nextTab = $"{ModelsPageViewModel.CleanupCategory}";
@@ -52,6 +55,12 @@ public sealed partial class ModelsPage : Page
     {
         ViewModel.SearchText = "";
         ModelSearchBox.Focus(FocusState.Programmatic);
+    }
+
+    private void SearchBox_FocusChanged(object sender, RoutedEventArgs e)
+    {
+        if (ModelSearchBox.FocusState == FocusState.Unfocused) ModelSearchField.ClearValue(Border.BorderBrushProperty);
+        else ModelSearchField.BorderBrush = ThemeBrushes.Get("MuesliAccentBrush", ActualTheme);
     }
 
     /// <summary>Persists a per-model language choice when the user changes the picker.</summary>
@@ -107,7 +116,6 @@ public sealed partial class ModelsPage : Page
     {
         if (width <= 0) return;
         ContentStack.Padding = MuesliPageMetrics.ContentPadding(width);
-        ContentStack.Width = Math.Min(width, ContentStack.MaxWidth);
     }
 
     private void UpdateCategoryState()
@@ -126,6 +134,9 @@ public sealed partial class ModelsPage : Page
             return;
         }
         ModelsPanel.Visibility = ViewModel.IsCleanupCategory ? Visibility.Collapsed : Visibility.Visible;
+        var isDictationCatalog = !ViewModel.IsMeetingCategory && !ViewModel.IsSearching;
+        ModelsPanel.Spacing = isDictationCatalog ? DictationCardSpacing : CardSpacing;
+        ModelList.ItemsPanel = (ItemsPanelTemplate)Resources[isDictationCatalog ? "DictationCardColumnTemplate" : "CardColumnTemplate"];
         CleanupPanel.Visibility = ViewModel.IsCleanupCategory ? Visibility.Visible : Visibility.Collapsed;
 
         if (CategoryBar.Items.Count == 0)

@@ -37,15 +37,17 @@ public sealed partial class SearchPageViewModel : ObservableObject
     private readonly WinUiLibraryContext _library;
     private readonly IClipboardService _clipboard;
     private readonly LibrarySearch _search;
+    private readonly IReadOnlyList<LibrarySearchKind> _kinds;
     private CancellationTokenSource? _running;
     private LibrarySearchResult _found = LibrarySearchResult.Empty;
     private string _peopleQuery = "";
 
-    public SearchPageViewModel(WinUiLibraryContext library, IClipboardService clipboard, bool includesAutoType)
+    public SearchPageViewModel(WinUiLibraryContext library, IClipboardService clipboard, bool includesAutoType, bool includesChat)
     {
         _library = library;
         _clipboard = clipboard;
         _search = new LibrarySearch((SqliteLibraryHistoryAdapter)library.History);
+        _kinds = [.. Enum.GetValues<LibrarySearchKind>().Where(kind => includesChat || kind != LibrarySearchKind.Chat)];
         KindFilters =
         [
             new("All", null) { IsSelected = true },
@@ -54,7 +56,7 @@ public sealed partial class SearchPageViewModel : ObservableObject
             new("People", null, isPeople: true),
             new("Commands", LibrarySearchKind.Command),
             .. includesAutoType ? new[] { new SearchKindFilter("AutoType", LibrarySearchKind.AutoType) } : [],
-            new("Chat", LibrarySearchKind.Chat)
+            .. includesChat ? new[] { new SearchKindFilter("Chat", LibrarySearchKind.Chat) } : []
         ];
         Filter = KindFilters[0];
     }
@@ -108,17 +110,14 @@ public sealed partial class SearchPageViewModel : ObservableObject
         : MatchCount > Results.Count ? $"Top {Results.Count:N0} matches · narrow your search for more"
         : Plural(Results.Count, "match", "matches");
 
-    public string KeyHints =>
-        HasPreview ? "Esc Back"
-        : HasSelectedPerson ? "↑ ↓ Select   ↵ Open   Esc Back"
-        : "↑ ↓ Select   ↵ Open   Esc Close";
+    public string EscapeHint => HasPreview || HasSelectedPerson ? "Esc Back" : "Esc Close";
 
     public string EmptyTitle =>
         IsSearching ? "Searching…"
         : ListsPeople ? "No people found."
-        : IsIdle ? "Search your words, meetings and chats"
+        : IsIdle ? _kinds.Contains(LibrarySearchKind.Chat) ? "Search your words, meetings and chats" : "Search your words and meetings"
         : MatchesOtherKinds ? $"No matching {KindName}"
-        : HasQuery ? $"No results for “{Query}”"
+        : HasQuery ? "No matches. Try another word or filter."
         : "No meetings in this period";
 
     public string EmptyBody =>
@@ -126,6 +125,7 @@ public sealed partial class SearchPageViewModel : ObservableObject
         : ListsPeople ? "People you add to a meeting appear here."
         : IsIdle ? "Type in the search box at the top of the sidebar to find anything you said, wrote or recorded."
         : MatchesOtherKinds ? "Other results match this search. Choose All to see them."
+        : HasQuery ? ""
         : "Try another word or filter.";
 
     public string ErrorMessage => ListsPeople ? "People couldn’t load. Try again." : "Search couldn’t load. Try again.";
@@ -136,14 +136,14 @@ public sealed partial class SearchPageViewModel : ObservableObject
 
     private int MatchCount => ShownKinds.Sum(_found.Count);
 
-    private bool MatchesOtherKinds => Filter.Kind is not null && Enum.GetValues<LibrarySearchKind>().Any(kind => _found.Count(kind) > 0);
+    private bool MatchesOtherKinds => Filter.Kind is not null && _kinds.Any(kind => _found.Count(kind) > 0);
 
     private string KindName => Filter.Kind == LibrarySearchKind.AutoType ? "AutoType text" : Filter.Label.ToLowerInvariant();
 
     private IReadOnlyList<LibrarySearchKind> ShownKinds =>
         HasSelectedPerson ? [LibrarySearchKind.Meeting]
         : Filter.Kind is { } only ? [only]
-        : Enum.GetValues<LibrarySearchKind>();
+        : _kinds;
 
     private static string Plural(int count, string one, string many) => $"{count:N0} {(count == 1 ? one : many)}";
 
@@ -307,7 +307,7 @@ public sealed partial class SearchPageViewModel : ObservableObject
             filter.Count = !HasQuery ? 0
                 : filter.IsPeople ? people.Count
                 : filter.Kind is { } kind ? found.Count(kind)
-                : Enum.GetValues<LibrarySearchKind>().Sum(found.Count);
+                : _kinds.Sum(found.Count);
         }
 
         var (chosen, person) = (SelectedResult, HighlightedPerson);
@@ -337,7 +337,7 @@ public sealed partial class SearchPageViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowRefinements));
         OnPropertyChanged(nameof(PageTitle));
         OnPropertyChanged(nameof(Status));
-        OnPropertyChanged(nameof(KeyHints));
+        OnPropertyChanged(nameof(EscapeHint));
         OnPropertyChanged(nameof(EmptyTitle));
         OnPropertyChanged(nameof(EmptyBody));
         OnPropertyChanged(nameof(ErrorMessage));
@@ -390,7 +390,7 @@ public sealed record SearchResultItem
             ? new SearchExcerpt(hit.Kind == LibrarySearchKind.Chat ? "New chat" : "Untitled meeting", [])
             : new SearchExcerpt(hit.Title, hit.TitleHighlights),
         _ when hit.Title.Length <= HeadingLength => hit.Excerpt,
-        _ => new SearchExcerpt(hit.Title[..HeadingLength].TrimEnd() + "…", [])
+        _ => new SearchExcerpt(ShortText.Shorten(hit.Title, HeadingLength), [])
     };
 
     private static string KindName(LibrarySearchKind kind) => kind switch

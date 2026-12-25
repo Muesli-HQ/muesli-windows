@@ -17,6 +17,9 @@ namespace Muesli.Windows.Services;
 public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 {
     internal const int MaxChunkSeconds = 25;
+    internal const int ShortestClipSamples = 1600;
+    private const int ShortestSenseVoiceSamples = 3200;
+    private const string NotLoaded = "not initialized";
     // MAC-28: one gate per model, so different models download in parallel (macOS
     // ModelDownloadCoordinator keys jobs per model); the per-model file lock covers other processes.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> DownloadGates =
@@ -30,7 +33,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     private static readonly TimeSpan PagedOutAfter = TimeSpan.FromMinutes(5);
     private CohereNanoRecognizer? _nano;
     private long? _lastNanoRun;
-    private string _provider = "not initialized";
+    private string _provider = NotLoaded;
     private long _modelLoadMs;
     private bool _disposed;
 
@@ -135,7 +138,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
             return new ModelOperationResult($"{_model.DisplayName} is not downloaded and verified.", _model.ModelPath);
         }
 
-        if (UsesWhisperCpp && (_whisperCppWarm || await TryWhisperCppAsync(new float[16000], CancellationToken.None) is not null))
+        if (await Task.Run(() => UsesWhisperCpp) &&
+            (_whisperCppWarm || await TryWhisperCppAsync(new float[16000], CancellationToken.None) is not null))
         {
             _whisperCppWarm = true;
             return new ModelOperationResult($"{_model.DisplayName} is ready on whisper.cpp GPU.", $"Model: {_model.DisplayName}{Environment.NewLine}Backend: whisper.cpp vulkan");
@@ -181,7 +185,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
             {
                 if (!WhisperCppPreviewDecoder.Supports(_model)) return false;
                 if (!WhisperCppPreviewDecoder.IsReady) WhisperCppPreviewDecoder.StartDownload(_ => { });
-                return WhisperCppPreviewDecoder.CanTranscribeFinal;
+                return WhisperCppPreviewDecoder.IsAvailable;
             }
             catch (TypeInitializationException)
             {
@@ -320,9 +324,10 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 var chunkSamples = sampleRate * (bodhan ? BodhanTranscriptMerger.WindowSeconds
                     : _nano is not null ? CohereNanoChunker.MaximumSeconds : MaxChunkSeconds);
                 var strideSamples = bodhan ? sampleRate * BodhanTranscriptMerger.StrideSeconds : chunkSamples;
-                var chunks = _nano is not null
-                    ? CohereNanoChunker.Split(samples)
-                    : FixedChunks(samples.Length, chunkSamples, strideSamples);
+                var chunks = samples.Length < ShortestClipSamples ? []
+                    : _nano is not null ? CohereNanoChunker.Split(samples)
+                    : bodhan ? OverlappingChunks(samples.Length, chunkSamples, strideSamples)
+                    : CohereNanoChunker.Split(samples, chunkSamples, chunkSamples);
                 var mergedWords = new List<string>();
                 var texts = new List<string>();
                 var segments = new List<TranscriptSegment>();
@@ -334,6 +339,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     // Decoding is chunked, so cancellation lands within one chunk rather than at the
                     // end of the file. Partial work is discarded: the caller gets no transcript at all.
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (chunkCount > 0) LetOthersDecode();
                     throttle.Report(TranscriptionStage.Transcribing, offset / (double)samples.Length);
                     var chunk = length == samples.Length ? samples : samples.AsSpan(offset, length).ToArray();
                     OfflineRecognizerResult? result = null;
@@ -348,11 +354,13 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     }
                     else
                     {
+                        using var use = GpuDeviceHealth.Shared.Use(RunsOnGpu);
                         using var stream = _recognizer!.CreateStream();
                         stream.AcceptWaveform(sampleRate, chunk);
                         _recognizer.Decode(stream);
+                        GpuDeviceHealth.Shared.ThrowIfLost(RunsOnGpu);
                         result = stream.Result;
-                        chunkText = result.Text?.Trim() ?? "";
+                        chunkText = SpokenText(result.Text);
                     }
                     if (!string.IsNullOrWhiteSpace(chunkText))
                     {
@@ -366,7 +374,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                         chunkText,
                         result?.Tokens,
                         result?.Timestamps,
-                        result?.Durations,
+                        null,
                         chunkDurationMs);
                     timestampModes.Add(chunkSegmentation.Mode);
                     foreach (var segment in chunkSegmentation.Segments)
@@ -383,7 +391,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 }
                 inference.Stop();
 
-                var text = _nano is not null ? CohereNanoChunker.Join(texts) : string.Join(" ", texts).Trim();
+                var text = CohereNanoChunker.Join(texts);
                 var inferenceMs = Math.Max(1, (int)inference.ElapsedMilliseconds);
                 return new TranscriptionResult(
                     text,
@@ -415,7 +423,10 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         }
     }
 
-    internal static IReadOnlyList<(int Start, int Length)> FixedChunks(int total, int chunk, int stride)
+    internal static string SpokenText(string? text) =>
+        text is not null && text.Any(char.IsLetterOrDigit) ? text.Trim() : "";
+
+    internal static IReadOnlyList<(int Start, int Length)> OverlappingChunks(int total, int chunk, int stride)
     {
         var chunks = new List<(int Start, int Length)>();
         for (var start = 0; start < total; start += stride)
@@ -428,15 +439,24 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         return chunks;
     }
 
+    private void LetOthersDecode()
+    {
+        _recognizerGate.Release();
+        _recognizerGate.Wait();
+        ThrowIfDisposed();
+        EnsureRecognizer();
+    }
+
     private bool HasRecognizer => _recognizer is not null || _bodhan is not null || _nano is not null;
 
     private void EnsureRecognizer()
     {
-        if (HasRecognizer)
+        if (HasRecognizer && !(RunsOnGpu && GpuDeviceHealth.Shared.IsLost))
         {
             return;
         }
 
+        DropRecognizer();
         if (_model.Kind is NativeAsrModelKind.Bodhan or NativeAsrModelKind.CohereNano)
         {
             EnsureOnnxGraphs();
@@ -452,6 +472,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
             var started = Stopwatch.StartNew();
             try
             {
+                using var loading = GpuDeviceHealth.Shared.UseToLoad(candidate.IsGpu);
                 ProviderEvidence? evidence = null;
                 if (candidate.IsGpu)
                 {
@@ -463,10 +484,9 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                         var probe = ExecutionProviderService.BeginWarmUp(candidate.Provider, _model.Id);
                         try
                         {
-                            using (var probeRecognizer = new OfflineRecognizer(BuildRecognizerConfig(probe.ProviderString)))
-                            {
-                                WarmUp(probeRecognizer);
-                            }
+                            var probeRecognizer = new OfflineRecognizer(BuildRecognizerConfig(probe.ProviderString));
+                            try { WarmUp(probeRecognizer); }
+                            finally { GpuDeviceHealth.Shared.Release(probeRecognizer, ranOnGpu: true); }
 
                             var probed = probe.Complete();
                             if (!probed.ConfirmedGpuInference)
@@ -508,6 +528,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
             catch (Exception exception)
             {
                 lastError = exception;
+                if (candidate.IsGpu) GpuDeviceHealth.Shared.CheckLost(exception);
                 ExecutionProviderService.RecordFailure(role, candidate.Provider, _model.Id, started.ElapsedMilliseconds, exception.Message);
                 if (ExecutionProviderService.Preference == ExecutionProviderPreference.Cuda && index + 1 < candidates.Count)
                 {
@@ -554,15 +575,43 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
             throw new InvalidOperationException(NativeSherpaRuntime.Diagnostic);
         }
 
+        if (!TranscriptionModelCatalog.IsSupportedOnThisPc(_model))
+        {
+            throw new InvalidOperationException($"{_model.DisplayName} {TranscriptionModelCatalog.UnsupportedOnThisPcMessage}");
+        }
+
+        var candidates = ExecutionProviderService.PreferredProviders(ExecutionProviderRole.OfflineTranscription, _model.Kind);
+        if (_model.NeedsGpu && candidates.FirstOrDefault(request => request.IsGpu) is { } card)
+        {
+            try
+            {
+                LoadOnnxGraphs(card);
+                return;
+            }
+            catch (Exception exception) when (GpuDeviceHealth.Shared.CheckLost(exception))
+            {
+                new AppLogService().Error($"The graphics device was lost while loading; loading on the processor. model={_model.Id}", exception);
+            }
+        }
+
+        try
+        {
+            LoadOnnxGraphs(candidates.First(request => !request.IsGpu));
+        }
+        catch (Exception exception) when (_model.NeedsGpu)
+        {
+            throw new GpuDeviceLostException(_model.DisplayName, exception);
+        }
+    }
+
+    private void LoadOnnxGraphs(ExecutionProviderRequest candidate)
+    {
         const ExecutionProviderRole role = ExecutionProviderRole.OfflineTranscription;
-        var gpu = _model.NeedsGpu;
-        var candidate = ExecutionProviderService.PreferredProviders(role, _model.Kind)
-            .FirstOrDefault(request => request.IsGpu == gpu)
-            ?? throw new InvalidOperationException(
-                $"{_model.DisplayName} {TranscriptionModelCatalog.UnsupportedOnThisPcMessage}");
+        var gpu = candidate.IsGpu;
         var started = Stopwatch.StartNew();
         try
         {
+            using var loading = GpuDeviceHealth.Shared.UseToLoad(gpu);
             ProviderEvidence? evidence = null;
             if (gpu && !ExecutionProviderService.TryGetQualifiedCudaEvidence(_model.Id, out evidence))
             {
@@ -618,13 +667,15 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     {
         if (_model.Kind == NativeAsrModelKind.CohereNano)
         {
-            using var nano = OpenNano(options, gpu);
-            nano.Recognize(new float[CohereNanoRecognizer.SampleRate], ModelLanguageSupport.AutomaticCode);
+            var nano = OpenNano(options, gpu);
+            try { nano.Recognize(new float[CohereNanoRecognizer.SampleRate], ModelLanguageSupport.AutomaticCode); }
+            finally { GpuDeviceHealth.Shared.Release(nano, gpu); }
             return;
         }
 
-        using var bodhan = OpenBodhan(options);
-        WarmUp(bodhan);
+        var bodhan = OpenBodhan(options);
+        try { WarmUp(bodhan); }
+        finally { GpuDeviceHealth.Shared.Release(bodhan, gpu); }
     }
 
     private SessionOptions OnnxSessionOptions(ExecutionProviderRequest candidate, string? profilePrefix)
@@ -662,9 +713,13 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 // Bodhan and sherpa Whisper report no word timings; they stream untimed (continuity) chunks.
                 if (_bodhan is not null) return new BufferedTranscriptionWindow(RecognizeBodhan(samples), []);
                 if (_nano is not null) return new BufferedTranscriptionWindow(RecognizeNano(samples), []);
+                var clip = PreviewClip(_model.Kind, samples);
+                if (clip.Length < ShortestClipSamples) return new BufferedTranscriptionWindow("", []);
+                using var use = GpuDeviceHealth.Shared.Use(RunsOnGpu);
                 using var stream = _recognizer!.CreateStream();
-                stream.AcceptWaveform(16000, samples);
+                stream.AcceptWaveform(16000, clip);
                 _recognizer.Decode(stream);
+                GpuDeviceHealth.Shared.ThrowIfLost(RunsOnGpu);
                 return BufferedPreviewWindows.FromSherpa(stream.Result, requiresWordTimings);
             }, cancellationToken);
         }
@@ -672,6 +727,13 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         {
             _recognizerGate.Release();
         }
+    }
+
+    internal static float[] PreviewClip(NativeAsrModelKind kind, float[] samples)
+    {
+        if (kind != NativeAsrModelKind.SenseVoice || samples.Length is 0 or >= ShortestSenseVoiceSamples) return samples;
+        Array.Resize(ref samples, ShortestSenseVoiceSamples);
+        return samples;
     }
 
     private void KeepNanoReady()
@@ -684,7 +746,9 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 
     private string RecognizeNano(float[] chunk)
     {
+        using var use = GpuDeviceHealth.Shared.Use(RunsOnGpu);
         var recognition = _nano!.Recognize(chunk, TranscriptionLanguageSelection.Resolve(_model));
+        GpuDeviceHealth.Shared.ThrowIfLost(RunsOnGpu);
         _lastNanoRun = Stopwatch.GetTimestamp();
         if (recognition.ReachedTokenLimit)
         {
@@ -698,12 +762,15 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     {
         var language = TranscriptionLanguageSelection.Resolve(_model);
         var mode = BodhanModels.OutputModeFor(_model);
-        return _bodhan!.Recognize(
+        using var use = GpuDeviceHealth.Shared.Use(RunsOnGpu);
+        var text = _bodhan!.Recognize(
             chunk,
             language == ModelLanguageSupport.AutomaticCode ? null : language,
             mode,
             BodhanModels.MaxTokens(mode),
             BodhanModels.Detectable(_model)).Text;
+        GpuDeviceHealth.Shared.ThrowIfLost(RunsOnGpu);
+        return text;
     }
 
     /// <summary>Runs the encoder and a few decoder steps so the provider executes both graphs.</summary>
@@ -1107,26 +1174,14 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 
     public bool RunsOnGpu => _provider.Equals("cuda", StringComparison.OrdinalIgnoreCase);
 
-    public async Task UnloadAsync()
-    {
-        await _recognizerGate.WaitAsync();
-        try
-        {
-            await Task.Run(DropRecognizer);
-        }
-        finally
-        {
-            _recognizerGate.Release();
-        }
-    }
-
     private void DropRecognizer()
     {
+        var ranOnGpu = RunsOnGpu;
         var (recognizer, bodhan, nano) = (_recognizer, _bodhan, _nano);
-        (_recognizer, _bodhan, _nano) = (null, null, null);
-        recognizer?.Dispose();
-        bodhan?.Dispose();
-        nano?.Dispose();
+        (_recognizer, _bodhan, _nano, _provider) = (null, null, null, NotLoaded);
+        GpuDeviceHealth.Shared.Release(recognizer, ranOnGpu);
+        GpuDeviceHealth.Shared.Release(bodhan, ranOnGpu);
+        GpuDeviceHealth.Shared.Release(nano, ranOnGpu);
     }
 
     private sealed record ModelVerificationStamp(string ArchiveSha256, List<ModelVerificationFile> Files);

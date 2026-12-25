@@ -6,7 +6,7 @@ namespace Muesli.Windows.ComputerUse;
 /// <summary>Synthetic mouse, keyboard and clipboard input. Coordinates are physical screen pixels.</summary>
 public static class WindowsInput
 {
-    public static void Click(double x, double y, string button = "left", int clicks = 1)
+    public static void Click(double x, double y, long window, string button = "left", int clicks = 1)
     {
         MoveTo(x, y);
         var (down, up) = button.ToLowerInvariant() switch
@@ -17,6 +17,7 @@ public static class WindowsInput
         };
         for (var click = 0; click < Math.Clamp(clicks, 1, 3); click++)
         {
+            RequireInFront(window);
             Send(Mouse(down), Mouse(up));
             Thread.Sleep(40);
         }
@@ -32,9 +33,10 @@ public static class WindowsInput
     }
 
     /// <summary>Scrolls at a point. <paramref name="notches"/> is positive for down/right.</summary>
-    public static void Scroll(double x, double y, int notches, bool horizontal)
+    public static void Scroll(double x, double y, long window, int notches, bool horizontal)
     {
         MoveTo(x, y);
+        RequireInFront(window);
         var flag = horizontal ? MouseHWheel : MouseWheel;
         // Wheel delta: positive scrolls up (vertical) or right (horizontal).
         var delta = horizontal ? notches * 120 : -notches * 120;
@@ -42,9 +44,10 @@ public static class WindowsInput
         Thread.Sleep(80);
     }
 
-    public static void Drag(double fromX, double fromY, double toX, double toY)
+    public static void Drag(double fromX, double fromY, double toX, double toY, long window)
     {
         MoveTo(fromX, fromY);
+        RequireInFront(window);
         Send(Mouse(MouseLeftDown));
         const int steps = 12;
         for (var step = 1; step <= steps; step++)
@@ -57,8 +60,9 @@ public static class WindowsInput
     }
 
     /// <summary>Presses a chord such as Ctrl+Shift+T: modifiers down in order, key, then release in reverse.</summary>
-    public static void PressChord(IReadOnlyList<ushort> keys)
+    public static void PressChord(IReadOnlyList<ushort> keys, long window)
     {
+        RequireInFront(window);
         var inputs = keys.Select(key => Key(key, down: true)).Concat(keys.Reverse().Select(key => Key(key, down: false))).ToArray();
         Send(inputs);
         Thread.Sleep(60);
@@ -71,32 +75,38 @@ public static class WindowsInput
     /// thread to catch up; otherwise a busy app reads every queued packet as the last one.
     /// Newlines and tabs become Enter and Tab.
     /// </summary>
-    public static void TypeText(string text, CancellationToken cancellationToken)
+    public static void TypeText(string text, long window, CancellationToken cancellationToken) =>
+        TypeText(text, () => GetForegroundWindow().ToInt64() == window, SendTyped, pauseMs => WaitForApp(new IntPtr(window), pauseMs), cancellationToken);
+
+    internal static void TypeText(string text, Func<bool> isInFront, Action<string> send, Action<int> waitForApp, CancellationToken cancellationToken)
     {
-        var target = GetForegroundWindow();
         for (var index = 0; index < text.Length; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var character = text[index];
-            if (character == '\r') continue;
-            if (character is '\n' or '\t')
-            {
-                var key = character == '\n' ? VkReturn : VkTab;
-                Send(Key(key, true), Key(key, false));
-                WaitForApp(target, 25);
-                continue;
-            }
-            if (char.IsHighSurrogate(character) && index + 1 < text.Length)
-            {
-                var low = text[++index];
-                Send(UnicodeKey(character, true), UnicodeKey(character, false), UnicodeKey(low, true), UnicodeKey(low, false));
-            }
-            else
-            {
-                Send(UnicodeKey(character, true), UnicodeKey(character, false));
-            }
-            WaitForApp(target, 4);
+            if (text[index] == '\r') continue;
+            if (!isInFront()) throw new CuaWindowLostException();
+            var length = char.IsHighSurrogate(text[index]) && index + 1 < text.Length ? 2 : 1;
+            var typed = text.Substring(index, length);
+            index += length - 1;
+            send(typed);
+            waitForApp(typed is "\n" or "\t" ? 25 : 4);
         }
+    }
+
+    private static void SendTyped(string typed)
+    {
+        if (typed is "\n" or "\t")
+        {
+            var key = typed == "\n" ? CuaKeys.Enter : CuaKeys.Tab;
+            Send(Key(key, true), Key(key, false));
+            return;
+        }
+        Send(typed.SelectMany(character => new[] { UnicodeKey(character, true), UnicodeKey(character, false) }).ToArray());
+    }
+
+    private static void RequireInFront(long window)
+    {
+        if (GetForegroundWindow().ToInt64() != window) throw new CuaWindowLostException();
     }
 
     /// <summary>Returns once the window's UI thread is pumping messages again, plus a short pause
@@ -113,7 +123,7 @@ public static class WindowsInput
     /// Losing it first (another app wrote) is reported as <see cref="ClipboardOwnershipLostException"/>, separately
     /// from a failed shortcut, and nothing is pasted or restored over the other app's data.
     /// </summary>
-    public static void PasteText(string text)
+    public static void PasteText(string text, long window)
     {
         var (saved, owned) = Sta.Run(() =>
         {
@@ -122,15 +132,20 @@ public static class WindowsInput
             return (previous, FocusedTextSelection.ClipboardSequence);
         });
         if (FocusedTextSelection.ClipboardSequence != owned) throw new ClipboardOwnershipLostException();
-        var target = GetForegroundWindow();
-        PressChord([VkControl, (ushort)'V']);
-        WaitForApp(target, 400);
-        if (FocusedTextSelection.ClipboardSequence != owned) return; // a newer owner keeps its clipboard
-        Sta.Run(() =>
+        try
         {
-            WriteClipboard(saved);
-            return true;
-        });
+            PressChord([CuaKeys.Control, (ushort)'V'], window);
+            WaitForApp(new IntPtr(window), 400);
+        }
+        finally
+        {
+            if (FocusedTextSelection.ClipboardSequence == owned)
+                Sta.Run(() =>
+                {
+                    WriteClipboard(saved);
+                    return true;
+                });
+        }
     }
 
     private const uint CfDib = 8, CfUnicodeText = 13;
@@ -207,95 +222,6 @@ public static class WindowsInput
     [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr memory);
     [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr memory);
 
-    // ---- Key names ----
-
-    public const ushort VkControl = 0x11, VkShift = 0x10, VkAlt = 0x12, VkReturn = 0x0D, VkTab = 0x09;
-
-    private static readonly Dictionary<string, ushort> NamedKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["enter"] = VkReturn, ["return"] = VkReturn, ["kp_enter"] = VkReturn, ["numpad_enter"] = VkReturn,
-        ["tab"] = VkTab, ["escape"] = 0x1B, ["esc"] = 0x1B, ["backspace"] = 0x08, ["back_space"] = 0x08,
-        ["delete"] = 0x2E, ["del"] = 0x2E, ["insert"] = 0x2D, ["space"] = 0x20, ["spacebar"] = 0x20,
-        ["up"] = 0x26, ["down"] = 0x28, ["left"] = 0x25, ["right"] = 0x27,
-        ["arrowup"] = 0x26, ["arrowdown"] = 0x28, ["arrowleft"] = 0x25, ["arrowright"] = 0x27,
-        ["home"] = 0x24, ["end"] = 0x23, ["pageup"] = 0x21, ["page_up"] = 0x21, ["prior"] = 0x21,
-        ["pagedown"] = 0x22, ["page_down"] = 0x22, ["next"] = 0x22, ["capslock"] = 0x14, ["caps_lock"] = 0x14,
-        ["menu"] = 0x5D, ["apps"] = 0x5D, ["contextmenu"] = 0x5D, ["printscreen"] = 0x2C, ["print"] = 0x2C,
-        ["numpad_add"] = 0x6B, ["kp_add"] = 0x6B, ["numpad_subtract"] = 0x6D, ["kp_subtract"] = 0x6D,
-        ["numpad_multiply"] = 0x6A, ["kp_multiply"] = 0x6A, ["numpad_divide"] = 0x6F, ["kp_divide"] = 0x6F,
-        ["numpad_decimal"] = 0x6E, ["kp_decimal"] = 0x6E,
-    };
-
-    private static readonly Dictionary<string, char> PunctuationKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["period"] = '.', ["dot"] = '.', ["comma"] = ',', ["slash"] = '/', ["backslash"] = '\\', ["semicolon"] = ';',
-        ["colon"] = ':', ["apostrophe"] = '\'', ["quote"] = '\'', ["quotedbl"] = '"', ["minus"] = '-', ["hyphen"] = '-',
-        ["equal"] = '=', ["equals"] = '=', ["plus"] = '+', ["bracketleft"] = '[', ["bracketright"] = ']',
-        ["braceleft"] = '{', ["braceright"] = '}', ["grave"] = '`', ["question"] = '?', ["greater"] = '>', ["less"] = '<',
-        ["exclam"] = '!', ["at"] = '@', ["numbersign"] = '#', ["dollar"] = '$', ["percent"] = '%', ["asterisk"] = '*',
-        ["underscore"] = '_', ["bar"] = '|', ["asciitilde"] = '~', ["parenleft"] = '(', ["parenright"] = ')',
-    };
-
-    private static readonly HashSet<string> WindowsKeyNames = new(StringComparer.OrdinalIgnoreCase)
-        { "win", "windows", "super", "super_l", "super_r", "os", "lwin", "rwin", "windows_l", "windows_r" };
-
-    /// <summary>
-    /// Parses a key plus modifiers into virtual-key codes. Accepts X keysym-style names
-    /// (<c>Control_L+a</c>, <c>Return</c>, <c>KP_5</c>), common aliases, and macOS planner
-    /// modifiers (command maps to Ctrl, option to Alt). The Windows key is refused.
-    /// </summary>
-    public static IReadOnlyList<ushort> ParseChord(string key, IEnumerable<string> modifiers)
-    {
-        var parts = modifiers.Concat(key.Split('+', StringSplitOptions.TrimEntries)).Where(part => part.Length > 0).ToList();
-        // "ctrl++" means the plus key.
-        if (key.EndsWith("++", StringComparison.Ordinal)) parts.Add("plus");
-        if (parts.Count == 0) throw new ArgumentException("No key was given.");
-        var result = new List<ushort>();
-        void Add(ushort vk) { if (!result.Contains(vk)) result.Add(vk); }
-        for (var index = 0; index < parts.Count; index++)
-        {
-            var part = parts[index];
-            if (WindowsKeyNames.Contains(part)) throw new ArgumentException("The Windows key is not allowed.");
-            var modifier = part.ToLowerInvariant() switch
-            {
-                "ctrl" or "control" or "control_l" or "control_r" or "ctl" or "command" or "cmd" or "meta" or "⌘" or "^" => VkControl,
-                "shift" or "shift_l" or "shift_r" or "⇧" => VkShift,
-                "alt" or "alt_l" or "alt_r" or "option" or "opt" or "menu_l" or "⌥" => VkAlt,
-                _ => (ushort)0,
-            };
-            if (modifier != 0 && index < parts.Count - 1) { Add(modifier); continue; }
-            if (modifier != 0) { Add(modifier); continue; } // A lone modifier press.
-            foreach (var vk in KeyCodes(part)) Add(vk);
-        }
-        // Modifiers first, then the key.
-        return result.Where(IsModifier).Concat(result.Where(vk => !IsModifier(vk))).ToArray();
-    }
-
-    private static bool IsModifier(ushort vk) => vk is VkControl or VkShift or VkAlt;
-
-    private static IEnumerable<ushort> KeyCodes(string name)
-    {
-        if (NamedKeys.TryGetValue(name, out var named)) return [named];
-        var lower = name.ToLowerInvariant();
-        if (lower.Length is >= 2 and <= 3 && lower[0] == 'f' && int.TryParse(lower[1..], out var function) && function is >= 1 and <= 24)
-            return [(ushort)(0x70 + function - 1)];
-        foreach (var prefix in new[] { "kp_", "numpad_", "numpad" })
-            if (lower.StartsWith(prefix, StringComparison.Ordinal) && lower.Length == prefix.Length + 1 && char.IsDigit(lower[^1]))
-                return [(ushort)(0x60 + lower[^1] - '0')];
-        var character = PunctuationKeys.TryGetValue(name, out var punctuation) ? punctuation : name.Length == 1 ? name[0] : '\0';
-        if (character == '\0') throw new ArgumentException($"Unknown key '{name}'.");
-        if (char.IsLetter(character)) return [(ushort)char.ToUpperInvariant(character)];
-        var scan = VkKeyScanW(character);
-        if (scan == -1) throw new ArgumentException($"Key '{name}' is not on this keyboard layout.");
-        var codes = new List<ushort>();
-        var shiftState = (scan >> 8) & 0xFF;
-        if ((shiftState & 1) != 0) codes.Add(VkShift);
-        if ((shiftState & 2) != 0) codes.Add(VkControl);
-        if ((shiftState & 4) != 0) codes.Add(VkAlt);
-        codes.Add((ushort)(scan & 0xFF));
-        return codes;
-    }
-
     // ---- SendInput ----
 
     private const uint MouseMove = 0x0001, MouseLeftDown = 0x0002, MouseLeftUp = 0x0004, MouseRightDown = 0x0008,
@@ -337,7 +263,6 @@ public static class WindowsInput
 
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern short VkKeyScanW(char character);
     [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint mapType);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]

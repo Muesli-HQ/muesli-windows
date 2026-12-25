@@ -130,15 +130,7 @@ public sealed partial class SettingsPage
     /// <summary>Saves straight to disk; the page's Save draft starts from disk, so it keeps these.</summary>
     private void UpdateCotypistSettings(Func<MuesliSettings, MuesliSettings> change)
     {
-        try
-        {
-            App.Settings.Save(change(App.Settings.Load()));
-        }
-        catch (InvalidOperationException error)
-        {
-            // The settings file couldn't be read cleanly; saving would overwrite it.
-            CotypistStatusText.Text = error.Message;
-        }
+        App.Settings.TrySave(change, problem => CotypistStatusText.Text = problem);
     }
 
     private void SetQuiet(string appId, bool quiet) => UpdateCotypistSettings(settings => settings with

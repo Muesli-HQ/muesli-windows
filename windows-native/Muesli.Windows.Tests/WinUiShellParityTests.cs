@@ -15,7 +15,7 @@ public sealed class WinUiShellParityTests
         Assert.Equal("You're all set", OnboardingStepCatalog.Get(99).Title);
         // macOS OnboardingFlow.Step order: welcome, model, hotkey, permissions, test, summaries.
         Assert.Equal(
-            ["Welcome to muesli", "Choose your transcription model", "Dictation Shortcut", "Microphone", "Test Dictation", "Meeting Summaries"],
+            ["Welcome to muesli", "Choose your transcription model", "Dictation shortcut", "Microphone", "Test Dictation", "Meeting Summaries"],
             OnboardingStepCatalog.Steps.Take(6).Select(step => step.Title));
         Assert.All(OnboardingStepCatalog.Steps, step => Assert.Equal(step, OnboardingStepCatalog.Steps[step.Step]));
     }
@@ -24,7 +24,8 @@ public sealed class WinUiShellParityTests
     [InlineData(OnboardingUseCases.Dictation, new[] { 0, 1, 2, 3, 4, 6 })]
     [InlineData(OnboardingUseCases.Meetings, new[] { 0, 1, 3, 5, 6 })]
     [InlineData(OnboardingUseCases.Everything, new[] { 0, 1, 2, 3, 4, 5, 6 })]
-    [InlineData("voice_notes", new[] { 0, 1, 2, 3, 4, 5, 6 })]
+    [InlineData(OnboardingUseCases.VoiceNotes, new[] { 0, 1, 2, 3, 4, 6 })]
+    [InlineData("something_newer", new[] { 0, 1, 2, 3, 4, 5, 6 })]
     public void The_use_case_decides_which_setup_steps_follow(string useCase, int[] expected)
     {
         Assert.Equal(expected, OnboardingUseCases.Steps(useCase));
@@ -33,8 +34,9 @@ public sealed class WinUiShellParityTests
     [Fact]
     public void Use_case_toggles_keep_one_workflow_and_skip_to_the_next_kept_step()
     {
-        Assert.Equal(OnboardingUseCases.Meetings, OnboardingUseCases.Toggle(OnboardingUseCases.Everything, OnboardingUseCases.Dictation));
-        Assert.Equal(OnboardingUseCases.Everything, OnboardingUseCases.Toggle(OnboardingUseCases.Meetings, OnboardingUseCases.Dictation));
+        Assert.Equal("voice_notes_and_meetings", OnboardingUseCases.Toggle(OnboardingUseCases.Everything, OnboardingUseCases.Dictation));
+        Assert.Equal(OnboardingUseCases.Default, OnboardingUseCases.Toggle(OnboardingUseCases.Meetings, OnboardingUseCases.Dictation));
+        Assert.Equal(OnboardingUseCases.Everything, OnboardingUseCases.Toggle(OnboardingUseCases.Default, OnboardingUseCases.VoiceNotes));
         Assert.Equal(OnboardingUseCases.Dictation, OnboardingUseCases.Toggle(OnboardingUseCases.Dictation, OnboardingUseCases.Dictation));
         Assert.Equal(OnboardingSteps.Summaries, OnboardingUseCases.Normalize(OnboardingSteps.Test, OnboardingUseCases.Meetings));
         Assert.Equal(OnboardingSteps.Ready, OnboardingUseCases.Normalize(OnboardingSteps.Summaries, OnboardingUseCases.Dictation));
@@ -186,7 +188,7 @@ public sealed class WinUiShellParityTests
         Assert.Contains(rows, row => row.Name == "Microphone" && row.Granted);
         Assert.DoesNotContain(rows, row => row.Name.Contains("Accessibility", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(rows, row => row.Name.Contains("Input Monitoring", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(rows, row => row.Name.Contains("Calendar", StringComparison.OrdinalIgnoreCase) && !row.Granted);
+        Assert.DoesNotContain(rows, row => row.Name.Contains("Calendar", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

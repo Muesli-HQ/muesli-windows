@@ -49,11 +49,10 @@
             Width="344"
             Height="60"
             Canvas.Left="12"
-            Canvas.Top="0"
+            Canvas.Top="12"
             Background="{StaticResource MeetingNotificationCardBrush}"
-            BorderBrush="{StaticResource MeetingNotificationBorderBrush}"
-            BorderThickness="1"
             CornerRadius="10">
+            <Grid>
             <Canvas x:Name="CardContent">
                 <!-- Bottom countdown; drains full width to zero, anchored at the left edge. -->
                 <Border
@@ -74,7 +73,7 @@
                     Width="26"
                     Height="26"
                     Canvas.Left="14"
-                    Canvas.Top="18"
+                    Canvas.Top="16"
                     CornerRadius="7">
                     <TextBlock
                         x:Name="PlatformGlyph"
@@ -91,8 +90,20 @@
                     Width="26"
                     Height="26"
                     Canvas.Left="14"
-                    Canvas.Top="18"
+                    Canvas.Top="16"
                     Stretch="Uniform"
+                    AutomationProperties.AccessibilityView="Raw"
+                    Visibility="Collapsed" />
+
+                <Path
+                    x:Name="ErrorTriangle"
+                    Width="26"
+                    Height="26"
+                    Canvas.Left="14"
+                    Canvas.Top="16"
+                    Stretch="Uniform"
+                    Fill="{StaticResource MeetingNotificationErrorCountdownBrush}"
+                    Data="F0 M11.3,2.9 C12.1,1.6 13.9,1.6 14.7,2.9 L24.6,20 C25.4,21.4 24.4,23 22.9,23 L3.1,23 C1.6,23 0.6,21.4 1.4,20 Z M13,8 C12.1,8 11.5,8.6 11.6,9.5 L11.9,14.9 C12,15.6 12.4,16 13,16 C13.6,16 14,15.6 14.1,14.9 L14.4,9.5 C14.5,8.6 13.9,8 13,8 Z M13,17.4 A1.4,1.4 0 1 0 13,20.2 A1.4,1.4 0 1 0 13,17.4 Z"
                     AutomationProperties.AccessibilityView="Raw"
                     Visibility="Collapsed" />
 
@@ -175,6 +186,13 @@
                     </Button>
                 </StackPanel>
             </Canvas>
+            <Border
+                x:Name="CardOutline"
+                BorderBrush="{StaticResource MeetingNotificationBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                IsHitTestVisible="False" />
+            </Grid>
         </Border>
 
         <!--

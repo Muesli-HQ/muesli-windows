@@ -78,7 +78,7 @@ public sealed class TextAndSummaryTests
         // A meeting's automatic notes say the summary failed (macOS summaryFailureNotes) and keep the transcript.
         var notes = MeetingSummaryService.SummaryFailureNotes("Transcript content.", "Test", result.Provider, result.SafeFailureReason!);
         Assert.StartsWith("## Summary failed\n\nMeeting: Test\n\n", notes);
-        Assert.Contains("openrouter summary failed (missing-key)", notes);
+        Assert.Contains("No key is saved for OpenRouter. Add it in Settings.", notes);
         Assert.EndsWith("## Raw Transcript\n\nTranscript content.", notes);
     }
 

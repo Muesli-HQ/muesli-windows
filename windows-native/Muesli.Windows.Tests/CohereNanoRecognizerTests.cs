@@ -45,12 +45,61 @@ public sealed class CohereNanoRecognizerTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Other_models_keep_their_fixed_windows()
+    public void Other_models_are_cut_at_a_quiet_point_inside_twenty_five_seconds()
     {
-        Assert.Equal([(0, 25), (25, 25), (50, 10)], NativeOfflineAsrClient.FixedChunks(60, 25, 25));
-        Assert.Equal([(0, 28), (27, 28)], NativeOfflineAsrClient.FixedChunks(55, 28, 27));
-        Assert.Equal([(0, 25)], NativeOfflineAsrClient.FixedChunks(25, 25, 25));
-        Assert.Empty(NativeOfflineAsrClient.FixedChunks(0, 25, 25));
+        var samples = Enumerable.Repeat(0.5f, 40 * Second).ToArray();
+        Array.Clear(samples, 22 * Second, Second / 10);
+        var limit = NativeOfflineAsrClient.MaxChunkSeconds * Second;
+
+        Assert.Equal([(0, 22 * Second), (22 * Second, 18 * Second)], CohereNanoChunker.Split(samples, limit, limit));
+        Assert.Equal([(0, limit)], CohereNanoChunker.Split(new float[limit], limit, limit));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(79)]
+    [InlineData(1_599)]
+    public void A_few_samples_past_the_limit_never_become_a_piece_of_their_own(int extra)
+    {
+        var limit = NativeOfflineAsrClient.MaxChunkSeconds * Second;
+        var samples = Enumerable.Repeat(0.5f, limit + extra).ToArray();
+
+        var pieces = CohereNanoChunker.Split(samples, limit, limit);
+
+        Assert.Equal(samples.Length, pieces.Sum(piece => piece.Length));
+        Assert.All(pieces, piece => Assert.InRange(piece.Length, NativeOfflineAsrClient.ShortestClipSamples, limit));
+    }
+
+    [Fact]
+    public void Bodhan_windows_overlap()
+    {
+        Assert.Equal([(0, 28), (27, 28)], NativeOfflineAsrClient.OverlappingChunks(55, 28, 27));
+        Assert.Equal([(0, 25)], NativeOfflineAsrClient.OverlappingChunks(25, 25, 25));
+        Assert.Empty(NativeOfflineAsrClient.OverlappingChunks(0, 25, 25));
+    }
+
+    [Theory]
+    [InlineData(".", "")]
+    [InlineData(" ?? ", "")]
+    [InlineData(null, "")]
+    [InlineData(" Yes. ", "Yes.")]
+    [InlineData("5", "5")]
+    [InlineData("好", "好")]
+    public void Punctuation_alone_counts_as_nothing_heard(string? recognized, string expected) =>
+        Assert.Equal(expected, NativeOfflineAsrClient.SpokenText(recognized));
+
+    [Fact]
+    public void Short_live_clips_are_padded_only_for_SenseVoice()
+    {
+        var clip = Enumerable.Repeat(0.5f, 800).ToArray();
+
+        var padded = NativeOfflineAsrClient.PreviewClip(NativeAsrModelKind.SenseVoice, clip);
+
+        Assert.Equal(3_200, padded.Length);
+        Assert.Equal(clip, padded[..800]);
+        Assert.All(padded[800..], sample => Assert.Equal(0, sample));
+        Assert.Same(clip, NativeOfflineAsrClient.PreviewClip(NativeAsrModelKind.Whisper, clip));
+        Assert.Empty(NativeOfflineAsrClient.PreviewClip(NativeAsrModelKind.SenseVoice, []));
     }
 
     [NanoModelFact]

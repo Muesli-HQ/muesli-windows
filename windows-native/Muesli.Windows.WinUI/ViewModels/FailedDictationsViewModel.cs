@@ -82,7 +82,7 @@ public partial class FailedDictationsViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task DiscardAsync(FailedDictationRow row)
     {
         var choice = await _dialogs.ConfirmDestructiveAsync(

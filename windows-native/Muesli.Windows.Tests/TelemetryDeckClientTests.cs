@@ -260,6 +260,7 @@ public sealed class TelemetryDeckClientTests
         File.WriteAllText(path, "{ damaged after the opt-out");
         var recovered = new SettingsStore(path, new InMemorySecretStore()).Load();
         Assert.False(recovered.ShareUsageAnalytics);
+        Assert.False(new SettingsStore(path, new InMemorySecretStore()).Load().ShareUsageAnalytics);
 
         File.WriteAllText(path, $$"""{"schemaVersion":{{MuesliSettings.CurrentSchemaVersion + 1}},"shareUsageAnalytics":false}""");
         Assert.False(new SettingsStore(path, new InMemorySecretStore()).Load().ShareUsageAnalytics);

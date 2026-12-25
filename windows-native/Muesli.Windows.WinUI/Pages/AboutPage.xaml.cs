@@ -8,8 +8,6 @@ namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class AboutPage : Page
 {
-    private const double StatusGap = 20;
-
     public AboutPageViewModel ViewModel { get; } = new(
         App.Library,
         App.Settings,
@@ -22,12 +20,7 @@ public sealed partial class AboutPage : Page
     public AboutPage()
     {
         InitializeComponent();
-        Loaded += async (_, _) =>
-        {
-            await ViewModel.LoadAsync();
-            ApplyResponsiveLayout(ActualWidth);
-        };
-        SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
+        Loaded += async (_, _) => await ViewModel.LoadAsync();
     }
 
     public static Visibility BoolToVisibility(bool value) =>
@@ -46,12 +39,4 @@ public sealed partial class AboutPage : Page
             DiagnosticIncident.Create(DiagnosticIncident.ManualReport, DiagnosticIncident.ManualReport),
             "Support Bundle…",
             () => ViewModel.ExportSupportBundleCommand.Execute(null));
-
-    private void ApplyResponsiveLayout(double pageWidth)
-    {
-        if (pageWidth <= 0) return;
-        var padding = MuesliPageMetrics.ContentPadding(pageWidth);
-        ContentRoot.Padding = padding;
-        StatusBar.Margin = new Thickness(padding.Left, 0, padding.Right, StatusGap);
-    }
 }

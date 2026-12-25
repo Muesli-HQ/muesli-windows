@@ -4,17 +4,18 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Muesli.Windows.Services.Appearance;
+using Muesli.Windows.Services.Shell;
 using Muesli.Windows.WinUI.ViewModels;
 
 namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class SettingsPage : Page
 {
-    /// <summary>Value controls that carry the responsive right-hand width, cached after first layout.</summary>
-    private List<FrameworkElement>? _valueControls;
+    public const string AppFormattingLink = "app-formatting";
 
     private static int _lastSection;
     private int? _linkedSection;
+    private bool _linkedToAppFormatting;
 
     public SettingsPageViewModel ViewModel { get; } = new(
         App.Settings,
@@ -25,11 +26,20 @@ public sealed partial class SettingsPage : Page
         App.Dictation,
         App.ApplyMeetingDetection);
 
+    private void NumberBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (double.IsNaN(args.NewValue)) sender.Value = args.OldValue;
+    }
+
     public SettingsPage()
     {
         InitializeComponent();
         SummaryProviderRows.Attach(ViewModel);
         CleanupProviderRows.Attach(ViewModel);
+        OpenAIDictationConnection.Attach(ViewModel);
+        GeminiDictationConnection.Attach(ViewModel);
+        AppFormatting.Used += MarkAppFormattingSeen;
+        AppFormattingNewBadge.Visibility = BoolToVisibility(NewFeatures.IsNew(App.Settings.Load(), NewFeatures.AppFormatting));
         InitializeCotypist();
         InitializeStorage();
         Unloaded += (_, _) => ViewModel.Dispose();
@@ -47,22 +57,21 @@ public sealed partial class SettingsPage : Page
             }
 
             if (args.PropertyName is nameof(ViewModel.RecordingColorIndex)) CheckSelectedAccent();
+            if (args.PropertyName is nameof(ViewModel.ThemeIndex)) CheckSelectedTheme();
         };
         Loaded += async (_, _) =>
         {
             await ViewModel.LoadAsync();
             ShowAccentSwatches();
+            CheckSelectedTheme();
             ViewModel.ReapplyPickerSelections();
             ViewModel.BeginTracking();
-            // Rebuild once the whole template is up, in case a SizeChanged fired against a
-            // partially realised tree before Loaded and cached an incomplete list.
-            _valueControls = null;
             ApplyResponsiveLayout(ActualWidth);
             // Loading applies the selection written in the markup, over the one a link to a section asked for.
             if (_linkedSection is { } section) SectionBar.SelectedItem = SectionBar.Items[section];
             _linkedSection = null;
             UpdateSections();
-            await ViewModel.CheckMicrophonePermissionAsync();
+            if (_linkedToAppFormatting) DispatcherQueue.TryEnqueue(ScrollToAppFormatting);
         };
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
         // LostFocus bubbles, so one handler covers every text and key field: leaving a field saves
@@ -81,8 +90,33 @@ public sealed partial class SettingsPage : Page
         };
     }
 
-    public static Brush PermissionDot(bool granted, bool missing) => Themes.ThemeBrushes.Get(
-        granted ? "MuesliSuccessBrush" : missing ? "MuesliErrorBrush" : "MuesliTextTertiaryBrush");
+    private void MarkAppFormattingSeen()
+    {
+        AppFormattingNewBadge.Visibility = Visibility.Collapsed;
+        if (NewFeatures.IsNew(App.Settings.Load(), NewFeatures.AppFormatting))
+            App.Settings.TrySave(settings => NewFeatures.MarkSeen(settings, NewFeatures.AppFormatting));
+    }
+
+    private void ScrollToAppFormatting()
+    {
+        _linkedToAppFormatting = false;
+        UpdateLayout();
+        var top = AppFormattingHeading.TransformToVisual(SettingsContent).TransformPoint(default).Y;
+        ContentScroller.ChangeView(null, top, null, disableAnimation: true);
+    }
+
+    private void Theme_Checked(object sender, RoutedEventArgs e) =>
+        ViewModel.ThemeIndex = AppThemes.IndexOf(ThemeOrder[ThemeChoices.Children.IndexOf((UIElement)sender)]);
+
+    private void CheckSelectedTheme()
+    {
+        var theme = AppThemes.All.ElementAtOrDefault(ViewModel.ThemeIndex) ?? AppThemes.FollowWindows;
+        ((RadioButton)ThemeChoices.Children[Array.IndexOf(ThemeOrder, theme)]).IsChecked = true;
+    }
+
+    private static readonly string[] ThemeOrder = [AppThemes.Light, AppThemes.FollowWindows, AppThemes.Dark, AppThemes.UltraDark];
+
+    private void TestMicrophone_Click(object sender, RoutedEventArgs e) => ViewModel.TestMicrophoneCommand.Execute(null);
 
     private void ShowAccentSwatches()
     {
@@ -105,12 +139,17 @@ public sealed partial class SettingsPage : Page
             swatch.Checked += (_, _) => ViewModel.RecordingColorIndex = choice;
             AccentSwatches.Children.Add(swatch);
         }
+        ShowIndicatorColor();
     }
 
     private void CheckSelectedAccent()
     {
+        ShowIndicatorColor();
         if (AccentSwatches.Children.ElementAtOrDefault(ViewModel.RecordingColorIndex) is RadioButton swatch) swatch.IsChecked = true;
     }
+
+    private void ShowIndicatorColor() => IndicatorStyles.ShowRecordingColor(
+        SettingsPageViewModel.RecordingColors.ElementAtOrDefault(ViewModel.RecordingColorIndex).Hex ?? App.Settings.Load().RecordingColorHex);
 
     private static global::Windows.UI.Color Opaque(int rgb) =>
         global::Windows.UI.Color.FromArgb(0xFF, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
@@ -129,8 +168,6 @@ public sealed partial class SettingsPage : Page
         (App.Window as MainWindow)?.ShellPage?.NavigateTo("models");
     }
 
-    private void ManageAppFormatting_Click(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(DictationFormattingPage));
-
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
@@ -143,7 +180,7 @@ public sealed partial class SettingsPage : Page
         var index = key switch
         {
             "general" => 0,
-            "dictation" => 1,
+            "dictation" or AppFormattingLink => 1,
             "computer-use" => 2,
             "meetings" => 3,
             "appearance" => 4,
@@ -151,6 +188,8 @@ public sealed partial class SettingsPage : Page
             _ => -1
         };
         OpenSection(index);
+        _linkedToAppFormatting = key == AppFormattingLink;
+        if (_linkedToAppFormatting && IsLoaded) DispatcherQueue.TryEnqueue(ScrollToAppFormatting);
     }
 
     private void OpenSection(int index)
@@ -180,12 +219,14 @@ public sealed partial class SettingsPage : Page
 
     public static string Minutes(int count) => count == 1 ? "minute" : "minutes";
 
+    public static string Seconds(int count) => count == 1 ? "second" : "seconds";
+
+    public static string Retries(int count) => count == 1 ? "retry" : "retries";
+
     private void SectionBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         ViewModel.SectionIndex = sender.SelectedItem is null ? 0 : sender.Items.IndexOf(sender.SelectedItem);
         UpdateSections();
-        // With the header pinned (P5-10), a retained scroll offset would open the next tab
-        // mid-page with no way to tell that you are not at its top.
         ContentScroller.ChangeView(null, 0, null, disableAnimation: true);
         if (ViewModel.ShowDictation || ViewModel.ShowMeetings)
         {
@@ -197,6 +238,7 @@ public sealed partial class SettingsPage : Page
     {
         GeneralPanel.Visibility = ViewModel.ShowGeneral ? Visibility.Visible : Visibility.Collapsed;
         DictationPanel.Visibility = ViewModel.ShowDictation ? Visibility.Visible : Visibility.Collapsed;
+        if (ViewModel.ShowDictation) AppFormatting.Open();
         ComputerUsePanel.Visibility = ViewModel.ShowComputerUse ? Visibility.Visible : Visibility.Collapsed;
         MeetingsPanel.Visibility = ViewModel.ShowMeetings ? Visibility.Visible : Visibility.Collapsed;
         AppearancePanel.Visibility = ViewModel.ShowAppearance ? Visibility.Visible : Visibility.Collapsed;
@@ -234,127 +276,10 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    /// <summary>
-    /// Gutter, reading-width column and value-control widths for the current *content* width.
-    /// </summary>
-    /// <remarks>
-    /// Two things are deliberate here.
-    /// <para>
-    /// The padding comes verbatim from <see cref="MuesliPageMetrics.ContentPadding"/> and the
-    /// header's horizontal margin from <see cref="MuesliPageMetrics.Gutter"/>, which App.xaml
-    /// documents as the sibling-alignment half of the same token. This page previously keyed its
-    /// own 840/1008/1280 breakpoints off the *window* width, which is why its gutter drifted from
-    /// the other pages (P1-04).
-    /// </para>
-    /// <para>
-    /// P5-03: the header and the scroll column are pinned to one computed width, so the tab strip
-    /// no longer tracks the widest card of whichever tab happens to be visible.
-    /// </para>
-    /// </remarks>
     private void ApplyResponsiveLayout(double contentWidth)
     {
-        if (contentWidth <= 0)
-        {
-            return;
-        }
-
-        var padding = MuesliPageMetrics.ContentPadding(contentWidth);
-        SettingsContent.Padding = padding;
-
-        var maxWidth = Token("MuesliPageContentMaxWidth", 1040d);
-        SettingsContent.Width = Math.Min(contentWidth, maxWidth);
-        SettingsHeader.Width = Math.Max(0, SettingsContent.Width - padding.Left - padding.Right);
-        SettingsHeader.Margin = new Thickness(
-            MuesliPageMetrics.Gutter(contentWidth),
-            HeaderTopMargin,
-            MuesliPageMetrics.Gutter(contentWidth),
-            HeaderBottomMargin);
-
-        var compact = MuesliPageMetrics.IsCompact(contentWidth);
-        var medium = MuesliPageMetrics.IsMedium(contentWidth);
-        var valueWidth = compact ? 196d : medium ? 240d : 300d;
-        foreach (var control in ValueControls())
-        {
-            control.MinWidth = valueWidth;
-            control.MaxWidth = Math.Max(valueWidth, 360);
-            PlaceControl(control, belowLabel: SettingsHeader.Width < StackedRowWidth);
-        }
-
-        DataActions.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
-        PushToTalkHost.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
-        ExportFolderHost.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
-        ExportFolderHost.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
-    }
-
-    private static void PlaceControl(FrameworkElement control, bool belowLabel)
-    {
-        if (control.Parent is not Grid { ColumnDefinitions.Count: 2 } row || row.Children.Count != 2) return;
-        if (belowLabel && row.RowDefinitions.Count == 0)
-        {
-            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        }
-
-        Grid.SetRow(control, belowLabel ? 1 : 0);
-        Grid.SetColumn(control, belowLabel ? 0 : 1);
-        Grid.SetColumnSpan(control, belowLabel ? 2 : 1);
-        control.HorizontalAlignment = belowLabel ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        control.Margin = new Thickness(0, belowLabel ? 8 : 0, 0, 0);
-    }
-
-    private const double StackedRowWidth = 540;
-    private const double HeaderTopMargin = 8;
-    private const double HeaderBottomMargin = 14;
-
-    /// <summary>
-    /// Every <see cref="ComboBox"/> plus the text boxes tagged as value controls. All six section
-    /// panels are declared inline and only collapsed, so one walk sees them all; the lazily
-    /// realised permission rows contain neither kind of control.
-    /// </summary>
-    private List<FrameworkElement> ValueControls()
-    {
-        if (_valueControls is { Count: > 0 })
-        {
-            return _valueControls;
-        }
-
-        _valueControls = [];
-        foreach (var element in Descendants(this))
-        {
-            switch (element)
-            {
-                case ComboBox picker:
-                    _valueControls.Add(picker);
-                    break;
-                case TextBox { Tag: "value" } box:
-                    _valueControls.Add(box);
-                    break;
-                case PasswordBox key:
-                    _valueControls.Add(key);
-                    break;
-            }
-        }
-
-        return _valueControls;
-    }
-
-    private static double Token(string key, double fallback) =>
-        Application.Current?.Resources is { } resources &&
-        resources.TryGetValue(key, out var value) &&
-        value is double typed
-            ? typed
-            : fallback;
-
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
-    {
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
-        {
-            var child = VisualTreeHelper.GetChild(root, index);
-            yield return child;
-            foreach (var descendant in Descendants(child))
-            {
-                yield return descendant;
-            }
-        }
+        if (contentWidth <= 0) return;
+        SettingsContent.Padding = MuesliPageMetrics.ContentPadding(contentWidth);
+        DataActions.Orientation = MuesliPageMetrics.IsCompact(contentWidth) ? Orientation.Vertical : Orientation.Horizontal;
     }
 }

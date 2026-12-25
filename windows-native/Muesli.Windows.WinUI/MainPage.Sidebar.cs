@@ -25,8 +25,6 @@ public sealed partial class MainPage
     private const double CreateFolderWidth = 40;
     private const double ChildSelectionStrength = 0.5;
     private const string DestinationDragFormat = "Muesli.SidebarDestination";
-    private const string OpenPaneGlyph = "\uE89F";
-    private const string ClosePaneGlyph = "\uE8A0";
 
     private readonly SidebarPresentation _sidebar = new(App.Settings.Load().SidebarWidth);
     private string? _draggedDestination;
@@ -108,9 +106,8 @@ public sealed partial class MainPage
 
     private void SaveSidebarOrder(string order)
     {
-        var current = App.Settings.Load();
-        if (current.SidebarOrder == order) return;
-        App.Settings.Save(current with { SidebarOrder = order });
+        if (App.Settings.Load().SidebarOrder == order) return;
+        App.Settings.TrySave(settings => settings with { SidebarOrder = order });
         ApplySidebarOrder();
     }
 
@@ -232,7 +229,6 @@ public sealed partial class MainPage
         Grid.SetColumnSpan(SidebarCollapseButton, compact ? 2 : 1);
         SidebarCollapseButton.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
         SidebarCollapseButton.Margin = compact ? new Thickness(0, 0, 0, 12) : default;
-        SidebarCollapseIcon.Glyph = compact ? OpenPaneGlyph : ClosePaneGlyph;
         var toggleLabel = compact ? "Expand sidebar" : "Collapse sidebar";
         AutomationProperties.SetName(SidebarCollapseButton, toggleLabel);
         ToolTipService.SetToolTip(SidebarCollapseButton, toggleLabel);
@@ -354,7 +350,7 @@ public sealed partial class MainPage
     }
 
     private void SaveSidebarWidth() =>
-        App.Settings.Save(App.Settings.Load() with { SidebarWidth = _sidebar.PreferredWidth });
+        App.Settings.TrySave(settings => settings with { SidebarWidth = _sidebar.PreferredWidth });
 
     private void MeetingsRow_PointerEntered(object sender, PointerRoutedEventArgs e) => ShowMeetingsRowHover(true);
 
@@ -389,7 +385,7 @@ public sealed partial class MainPage
         var current = App.Settings.Load();
         var updated = NewFeatures.MarkSeen(current, feature);
         if (ReferenceEquals(updated, current)) return;
-        App.Settings.Save(updated);
+        App.Settings.TrySave(_ => updated, static _ => { });
         RefreshNewBadges();
     }
 

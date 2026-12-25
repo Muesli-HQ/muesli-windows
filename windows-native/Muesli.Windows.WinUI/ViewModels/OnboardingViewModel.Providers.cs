@@ -6,7 +6,7 @@ using Muesli.Windows.Services.Shell;
 namespace Muesli.Windows.WinUI.ViewModels;
 
 // The meeting-summaries step shows what each provider needs right under the picker, as macOS
-// setup does: a sign-in button for ChatGPT, Connect OpenRouter or a pasted key, an API key for
+// setup does: a sign-in button for ChatGPT, Connect OpenRouter or a typed key, an API key for
 // OpenAI and Anthropic, the sign-in state for Claude Code, and a note for Ollama. Keys go straight
 // to Windows Credential Manager; nothing here is written to the settings file.
 public partial class OnboardingViewModel
@@ -17,20 +17,31 @@ public partial class OnboardingViewModel
 
     [NotifyPropertyChangedFor(nameof(IsChatGptSignedOut))]
     [ObservableProperty] public partial bool IsChatGptSignedIn { get; private set; }
+    [NotifyPropertyChangedFor(nameof(IsChatGptSignedOut))]
     [ObservableProperty] public partial bool IsChatGptSigningIn { get; private set; }
-    [ObservableProperty] public partial string ChatGptSetupStatus { get; private set; } = "";
 
     [NotifyPropertyChangedFor(nameof(IsOpenRouterDisconnected))]
     [ObservableProperty] public partial bool IsOpenRouterConnected { get; private set; }
+    [NotifyPropertyChangedFor(nameof(IsOpenRouterDisconnected))]
     [ObservableProperty] public partial bool IsOpenRouterConnecting { get; private set; }
-    [ObservableProperty] public partial string OpenRouterSetupStatus { get; private set; } = "";
+
+    [NotifyPropertyChangedFor(nameof(ShowApiKeySetup))]
+    [NotifyPropertyChangedFor(nameof(TypeKeyLabel))]
+    [ObservableProperty] public partial bool IsTypingOpenRouterKey { get; private set; }
+    public string TypeKeyLabel => IsTypingOpenRouterKey ? "Cancel manual key" : "Enter API key manually";
+
+    [NotifyPropertyChangedFor(nameof(HasProviderProblem))]
+    [ObservableProperty] public partial string ProviderProblem { get; private set; } = "";
+    public bool HasProviderProblem => ProviderProblem.Length > 0;
 
     [ObservableProperty] public partial string ClaudeCodeSetupStatus { get; private set; } = "";
     [ObservableProperty] public partial bool IsClaudeCodeSignedIn { get; private set; }
 
-    private bool SummariesReady => OnboardingPresentation.SummariesReady(
-        SetupProviderId,
-        !string.IsNullOrWhiteSpace(SetupApiKey),
+    private bool SummariesReady => IsProviderReady(SetupProviderId, SetupApiKey);
+
+    private bool IsProviderReady(string providerId, string apiKey) => OnboardingPresentation.SummariesReady(
+        providerId,
+        !string.IsNullOrWhiteSpace(apiKey),
         IsChatGptSignedIn,
         IsClaudeCodeSignedIn);
 
@@ -39,30 +50,29 @@ public partial class OnboardingViewModel
     partial void OnIsClaudeCodeSignedInChanged(bool value) => RefreshActions();
 
     /// <summary>The API key of the selected provider (OpenAI, Anthropic or OpenRouter).</summary>
+    [NotifyPropertyChangedFor(nameof(HasSetupApiKey))]
     [ObservableProperty] public partial string SetupApiKey { get; set; } = "";
+    public bool HasSetupApiKey => !string.IsNullOrWhiteSpace(SetupApiKey);
 
-    public bool IsChatGptSignedOut => !IsChatGptSignedIn;
-    public bool IsOpenRouterDisconnected => !IsOpenRouterConnected;
+    public bool IsChatGptSignedOut => !IsChatGptSignedIn && !IsChatGptSigningIn;
+    public bool IsOpenRouterDisconnected => !IsOpenRouterConnected && !IsOpenRouterConnecting;
 
-    private string SetupProviderId => SelectedSummaryProvider?.Id ?? SummaryProviderDisclosure.Local;
+    [ObservableProperty] public partial string SetupProviderId { get; set; } = SummaryProviderDisclosure.ChatGpt;
+
+    public bool IsClaudeCodeInstalled { get; }
+
+    partial void OnSetupProviderIdChanged(string value)
+    {
+        ProviderProblem = "";
+        IsTypingOpenRouterKey = false;
+        if (!_isRendering) RefreshProviderSetup();
+    }
 
     public bool ShowChatGptSetup => SetupProviderId == SummaryProviderDisclosure.ChatGpt;
     public bool ShowOpenRouterSetup => SetupProviderId == SummaryProviderDisclosure.OpenRouter;
     public bool ShowClaudeCodeSetup => SetupProviderId == SummaryProviderDisclosure.ClaudeCode;
     public bool ShowOllamaSetup => SetupProviderId == SummaryProviderDisclosure.Ollama;
-    public bool ShowApiKeySetup => SetupKeySecret is not null;
-
-    /// <summary>LM Studio and a custom endpoint need a server address and model, which live in Settings.</summary>
-    public bool ShowSummarySettingsLink =>
-        SetupProviderId is SummaryProviderDisclosure.LmStudio or SummaryProviderDisclosure.CustomLlm;
-
-    public string SetupApiKeyHeader => SetupProviderId switch
-    {
-        SummaryProviderDisclosure.Anthropic => "Anthropic API key",
-        SummaryProviderDisclosure.Gemini => "Gemini API key",
-        SummaryProviderDisclosure.OpenRouter => "Or paste an OpenRouter API key",
-        _ => "OpenAI API key"
-    };
+    public bool ShowApiKeySetup => SetupKeySecret is not null && (!ShowOpenRouterSetup || IsTypingOpenRouterKey);
 
     public string SetupApiKeyPlaceholder => SetupProviderId switch
     {
@@ -75,11 +85,12 @@ public partial class OnboardingViewModel
     public string SetupApiKeyHelp => SetupProviderId switch
     {
         SummaryProviderDisclosure.Anthropic =>
-            "Use an API key from the Claude Console. This is separate from Claude Code sign-in. Stored in Windows Credential Manager.",
+            "Use an Anthropic API key for Claude meeting summaries. This is separate from Claude Code sign-in.",
         SummaryProviderDisclosure.Gemini =>
-            "Use a Gemini API key from Google AI Studio for meeting summaries and optional Gemini dictation. Stored in Windows Credential Manager.",
-        _ => "Stored in Windows Credential Manager."
+            "Use a Gemini API key from Google AI Studio for meeting summaries and optional Gemini dictation.",
+        _ => ""
     };
+    public bool HasSetupApiKeyHelp => SetupApiKeyHelp.Length > 0;
 
     private string? SetupKeySecret => SetupProviderId switch
     {
@@ -90,7 +101,7 @@ public partial class OnboardingViewModel
         _ => null
     };
 
-    private string SavedSetupKey(MuesliSettings settings) => SetupProviderId switch
+    private static string SavedKey(string providerId, MuesliSettings settings) => providerId switch
     {
         SummaryProviderDisclosure.OpenAI => settings.ResolvedOpenAIApiKey,
         SummaryProviderDisclosure.Anthropic => settings.ResolvedAnthropicApiKey,
@@ -120,7 +131,7 @@ public partial class OnboardingViewModel
         _loadingSetupKey = true;
         try
         {
-            SetupApiKey = SavedSetupKey(current);
+            SetupApiKey = SavedKey(SetupProviderId, current);
         }
         finally
         {
@@ -132,8 +143,8 @@ public partial class OnboardingViewModel
         foreach (var name in new[]
                  {
                      nameof(ShowChatGptSetup), nameof(ShowOpenRouterSetup), nameof(ShowClaudeCodeSetup),
-                     nameof(ShowOllamaSetup), nameof(ShowApiKeySetup), nameof(ShowSummarySettingsLink),
-                     nameof(SetupApiKeyHeader), nameof(SetupApiKeyPlaceholder), nameof(SetupApiKeyHelp)
+                     nameof(ShowOllamaSetup), nameof(ShowApiKeySetup),
+                     nameof(SetupApiKeyPlaceholder), nameof(SetupApiKeyHelp), nameof(HasSetupApiKeyHelp)
                  })
         {
             OnPropertyChanged(name);
@@ -146,12 +157,12 @@ public partial class OnboardingViewModel
 
     partial void OnSetupApiKeyChanged(string value)
     {
-        RefreshActions();
         if (_loadingSetupKey || SetupKeySecret is not { } secret) return;
         try
         {
             _settings.SaveProviderKey(secret, value ?? "");
-            RefreshOpenRouterSetup();
+            if (!IsTypingOpenRouterKey) RefreshOpenRouterSetup();
+            RefreshActions();
         }
         catch (Exception exception)
         {
@@ -159,13 +170,15 @@ public partial class OnboardingViewModel
         }
     }
 
-    private void RefreshChatGptSetup(string? error = null)
+    [RelayCommand]
+    private void ToggleOpenRouterKey()
     {
-        IsChatGptSignedIn = ChatGptAuthManager.Shared?.IsSignedIn == true;
-        ChatGptSetupStatus = error ?? (IsChatGptSigningIn ? "Signing in… finish in your browser."
-            : IsChatGptSignedIn ? "Signed in to ChatGPT"
-            : "Use your ChatGPT Plus or Pro subscription. No API key needed.");
+        ProviderProblem = "";
+        if (IsTypingOpenRouterKey) SetupApiKey = "";
+        IsTypingOpenRouterKey = !IsTypingOpenRouterKey;
     }
+
+    private void RefreshChatGptSetup() => IsChatGptSignedIn = ChatGptAuthManager.Shared?.IsSignedIn == true;
 
     [RelayCommand]
     private async Task SignInChatGptAsync()
@@ -173,30 +186,26 @@ public partial class OnboardingViewModel
         if (ChatGptAuthManager.Shared is not { } auth || IsChatGptSigningIn) return;
         _chatGptSignIn = new CancellationTokenSource();
         IsChatGptSigningIn = true;
-        RefreshChatGptSetup();
-        string? error = null;
+        ProviderProblem = "";
+        var problem = "";
         try
         {
             await auth.SignInAsync(uri => global::Windows.System.Launcher.LaunchUriAsync(uri).AsTask(), _chatGptSignIn.Token);
         }
         catch (OperationCanceledException) { }
-        catch (ChatGptAuthException exception) { error = exception.Message; }
-        catch (Exception exception) { error = $"Sign-in failed: {exception.GetType().Name}"; }
+        catch (ChatGptAuthException exception) { problem = exception.Message; }
+        catch (Exception exception) { problem = $"Sign-in failed: {exception.GetType().Name}"; }
         finally
         {
             IsChatGptSigningIn = false;
             _chatGptSignIn = null;
-            RefreshChatGptSetup(error);
+            RefreshChatGptSetup();
+            if (ShowChatGptSetup) ProviderProblem = problem;
         }
     }
 
-    private void RefreshOpenRouterSetup(string? error = null)
-    {
+    private void RefreshOpenRouterSetup() =>
         IsOpenRouterConnected = !string.IsNullOrWhiteSpace(_settings.Load().ResolvedOpenRouterApiKey);
-        OpenRouterSetupStatus = error ?? (IsOpenRouterConnecting ? "Connecting… approve access in your browser."
-            : IsOpenRouterConnected ? "OpenRouter connected"
-            : "Connect OpenRouter in your browser. muesli receives its own API key after you approve access.");
-    }
 
     [RelayCommand]
     private async Task ConnectOpenRouterAsync()
@@ -204,8 +213,9 @@ public partial class OnboardingViewModel
         if (IsOpenRouterConnecting) return;
         _openRouterSignIn = new CancellationTokenSource();
         IsOpenRouterConnecting = true;
-        RefreshOpenRouterSetup();
-        string? error = null;
+        IsTypingOpenRouterKey = false;
+        ProviderProblem = "";
+        var problem = "";
         try
         {
             var key = await new OpenRouterAuthFlow().SignInAsync(
@@ -213,8 +223,8 @@ public partial class OnboardingViewModel
             _settings.SaveProviderKey(SettingsStore.OpenRouterSecretKey, key);
         }
         catch (OperationCanceledException) { }
-        catch (OpenRouterAuthException exception) { error = exception.Message; }
-        catch (Exception exception) { error = $"OpenRouter sign-in failed: {exception.GetType().Name}"; }
+        catch (OpenRouterAuthException exception) { problem = exception.Message; }
+        catch (Exception exception) { problem = $"OpenRouter sign-in failed: {exception.GetType().Name}"; }
         finally
         {
             IsOpenRouterConnecting = false;
@@ -226,7 +236,9 @@ public partial class OnboardingViewModel
                 finally { _loadingSetupKey = false; }
             }
 
-            RefreshOpenRouterSetup(error);
+            RefreshOpenRouterSetup();
+            RefreshActions();
+            if (ShowOpenRouterSetup) ProviderProblem = problem;
         }
     }
 

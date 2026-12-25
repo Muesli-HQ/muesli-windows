@@ -216,6 +216,7 @@
                 <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="ProgressBarForeground" Color="#6BA3F7" />
+                <SolidColorBrush x:Key="ProgressBarBackground" Color="#1FFFFFFF" />
                 <!-- macOS secondary button: surfacePrimary, textPrimary 6% hover / 11% pressed overlay, 1pt surfaceBorder. -->
                 <SolidColorBrush x:Key="ButtonBackground" Color="#262830" />
                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#33353C" />
@@ -232,6 +233,7 @@
                 <SolidColorBrush x:Key="MuesliFlyoutBackgroundBrush" Color="#202226" />
                 <SolidColorBrush x:Key="MuesliFlyoutBorderBrush" Color="#24FFFFFF" />
                 <SolidColorBrush x:Key="MuesliMenuHoverBrush" Color="#17FFFFFF" />
+                <SolidColorBrush x:Key="MuesliNeutralCardBrush" Color="#08FFFFFF" />
                 <SolidColorBrush x:Key="MuesliRowPressedBrush" Color="#2C2E31" />
                 <SolidColorBrush x:Key="MuesliAccentShadeHoverBrush" Color="#14FFFFFF" />
                 <SolidColorBrush x:Key="MuesliAccentShadePressedBrush" Color="#29FFFFFF" />
@@ -588,6 +590,7 @@
                 <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="ProgressBarForeground" Color="#6BA3F7" />
+                <SolidColorBrush x:Key="ProgressBarBackground" Color="#1FFFFFFF" />
                 <!-- macOS secondary button: surfacePrimary, textPrimary 6% hover / 11% pressed overlay, 1pt surfaceBorder. -->
                 <SolidColorBrush x:Key="ButtonBackground" Color="#262830" />
                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#33353C" />
@@ -604,6 +607,7 @@
                 <SolidColorBrush x:Key="MuesliFlyoutBackgroundBrush" Color="#202226" />
                 <SolidColorBrush x:Key="MuesliFlyoutBorderBrush" Color="#24FFFFFF" />
                 <SolidColorBrush x:Key="MuesliMenuHoverBrush" Color="#17FFFFFF" />
+                <SolidColorBrush x:Key="MuesliNeutralCardBrush" Color="#08FFFFFF" />
                 <SolidColorBrush x:Key="MuesliRowPressedBrush" Color="#2C2E31" />
                 <SolidColorBrush x:Key="MuesliAccentShadeHoverBrush" Color="#14FFFFFF" />
                 <SolidColorBrush x:Key="MuesliAccentShadePressedBrush" Color="#29FFFFFF" />
@@ -966,6 +970,7 @@
                 <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="ProgressBarForeground" Color="#2563EB" />
+                <SolidColorBrush x:Key="ProgressBarBackground" Color="#1F000000" />
                 <!-- macOS secondary button: surfacePrimary, textPrimary 6% hover / 11% pressed overlay, 1pt surfaceBorder. -->
                 <SolidColorBrush x:Key="ButtonBackground" Color="#E5E5EA" />
                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#D9D9DE" />
@@ -982,6 +987,7 @@
                 <SolidColorBrush x:Key="MuesliFlyoutBackgroundBrush" Color="#FFFFFF" />
                 <SolidColorBrush x:Key="MuesliFlyoutBorderBrush" Color="#1F000000" />
                 <SolidColorBrush x:Key="MuesliMenuHoverBrush" Color="#0F000000" />
+                <SolidColorBrush x:Key="MuesliNeutralCardBrush" Color="#08000000" />
                 <SolidColorBrush x:Key="MuesliRowPressedBrush" Color="#DFDFE3" />
                 <SolidColorBrush x:Key="MuesliAccentShadeHoverBrush" Color="#14000000" />
                 <SolidColorBrush x:Key="MuesliAccentShadePressedBrush" Color="#29000000" />
@@ -1238,6 +1244,7 @@
                 <StaticResource x:Key="MuesliFlyoutBackgroundBrush" ResourceKey="SystemColorWindowColorBrush" />
                 <StaticResource x:Key="MuesliFlyoutBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
                 <StaticResource x:Key="MuesliMenuHoverBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                <StaticResource x:Key="MuesliNeutralCardBrush" ResourceKey="SystemColorWindowColorBrush" />
                 <StaticResource x:Key="MuesliRowPressedBrush" ResourceKey="SystemColorHighlightColorBrush" />
                 <StaticResource x:Key="MuesliAccentShadeHoverBrush" ResourceKey="SystemColorHighlightColorBrush" />
                 <StaticResource x:Key="MuesliAccentShadePressedBrush" ResourceKey="SystemColorHighlightColorBrush" />

@@ -118,7 +118,7 @@ public sealed class SoundFeedbackTests
     [Fact]
     public void AppearanceSettingsExposeTheOgPlaySoundEffectsToggle()
     {
-        // Active WinUI settings surface: the "Recording sounds" toggle binds to the shared
+        // Active WinUI settings surface: the "Play sound effects" toggle binds to the shared
         // SoundEnabled setting, and dictation applies it to the sound feedback service.
         var xaml = File.ReadAllText(TestRepositoryLayout.Combine(
             "windows-native", "Muesli.Windows.WinUI", "Pages", "SettingsPage.xaml"));
@@ -129,7 +129,7 @@ public sealed class SoundFeedbackTests
         var dictation = File.ReadAllText(TestRepositoryLayout.Combine(
             "windows-native", "Muesli.Windows.WinUI", "Services", "WinUiDictationContext.cs"));
 
-        Assert.Contains("Recording sounds", xaml, StringComparison.Ordinal);
+        Assert.Contains("Play sound effects", xaml, StringComparison.Ordinal);
         Assert.Contains("SoundToggle", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.SoundEnabled", xaml, StringComparison.Ordinal);
         Assert.Contains("SoundEnabled", viewModel, StringComparison.Ordinal);

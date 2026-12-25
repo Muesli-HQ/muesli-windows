@@ -3,7 +3,6 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="using:Muesli.Windows.WinUI.Controls" Title="Live meeting transcript">
-    <Window.SystemBackdrop><DesktopAcrylicBackdrop /></Window.SystemBackdrop>
     <Border x:Name="RootBorder" Background="{ThemeResource MuesliBackgroundRaisedBrush}"
             BorderBrush="{ThemeResource MuesliBorderBrush}" BorderThickness="1" CornerRadius="8"
             PointerEntered="Panel_PointerEntered" PointerExited="Panel_PointerExited"

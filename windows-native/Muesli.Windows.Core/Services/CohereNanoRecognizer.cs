@@ -34,7 +34,7 @@ public sealed class CohereNanoRecognizer : IDisposable
         }
         catch
         {
-            _encoder.Dispose();
+            GpuDeviceHealth.Shared.Release(_encoder, usesCuda);
             throw;
         }
 
@@ -129,14 +129,17 @@ public static class CohereNanoChunker
     private const int SearchSamples = 5 * CohereNanoRecognizer.SampleRate;
     private const int EnergyWindow = CohereNanoRecognizer.SampleRate / 10;
 
-    public static IReadOnlyList<(int Start, int Length)> Split(ReadOnlySpan<float> samples)
+    public static IReadOnlyList<(int Start, int Length)> Split(ReadOnlySpan<float> samples) =>
+        Split(samples, SinglePassSamples, MaximumSamples);
+
+    public static IReadOnlyList<(int Start, int Length)> Split(ReadOnlySpan<float> samples, int singlePassSamples, int maximumSamples)
     {
-        if (samples.Length <= SinglePassSamples) return samples.IsEmpty ? [] : [(0, samples.Length)];
+        if (samples.Length <= singlePassSamples) return samples.IsEmpty ? [] : [(0, samples.Length)];
         var chunks = new List<(int Start, int Length)>();
         var start = 0;
-        while (start + MaximumSamples < samples.Length)
+        while (start + maximumSamples < samples.Length)
         {
-            var searchStart = start + MaximumSamples - SearchSamples;
+            var searchStart = start + maximumSamples - SearchSamples;
             var split = searchStart + QuietestWindow(samples.Slice(searchStart, SearchSamples));
             chunks.Add((start, split - start));
             start = split;

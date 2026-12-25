@@ -352,7 +352,7 @@ public sealed class MuesliCliTests
 
         Assert.Equal(5, result.ExitCode);
         Assert.Equal("database_unavailable", result.Error.GetProperty("code").GetString());
-        Assert.Contains("Update Muesli", result.Error.GetProperty("message").GetString());
+        Assert.Contains("Update muesli", result.Error.GetProperty("message").GetString());
         Assert.Equal(before, Hash(DatabasePath(profile)));
     }
 

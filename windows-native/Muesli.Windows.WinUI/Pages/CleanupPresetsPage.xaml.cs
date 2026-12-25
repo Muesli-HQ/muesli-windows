@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Navigation;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.Themes;
@@ -17,7 +18,6 @@ public sealed record CleanupPresetRow(string Id, string Name, string Prompt, boo
     public Thickness ActionsMargin => new(0, IsStacked ? 12 : 0, 0, 0);
     public bool IsCustom => !IsBuiltIn;
     public bool CanUse => !IsActive;
-    public string Glyph => IsBuiltIn ? "" : "";
 }
 
 /// <summary>
@@ -27,7 +27,10 @@ public sealed record CleanupPresetRow(string Id, string Name, string Prompt, boo
 /// </summary>
 public sealed partial class CleanupPresetsPage : Page
 {
+    private sealed record Draft(string? Id, string Name, string Prompt);
+
     private const double StackedRowWidth = 560;
+    private static Draft? _unsaved;
     private string? _editingId;
     private bool _editing;
     private bool _stacked;
@@ -39,6 +42,7 @@ public sealed partial class CleanupPresetsPage : Page
         {
             ApplyResponsiveLayout(ActualWidth);
             Reload();
+            if (_unsaved is { } draft) OpenEditor(draft.Id, draft.Name, draft.Prompt);
         };
         SizeChanged += (_, args) =>
         {
@@ -49,12 +53,17 @@ public sealed partial class CleanupPresetsPage : Page
         ActualThemeChanged += (_, _) => Reload();
     }
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        _unsaved = _editing ? new Draft(_editingId, NameBox.Text, PromptBox.Text) : null;
+    }
+
     private void ApplyResponsiveLayout(double width)
     {
         if (width <= 0) return;
         ContentRoot.Padding = MuesliPageMetrics.ContentPadding(width);
-        ContentRoot.Width = Math.Min(width, ContentRoot.MaxWidth);
-        _stacked = ContentRoot.Width - ContentRoot.Padding.Left - ContentRoot.Padding.Right < StackedRowWidth;
+        _stacked = width - ContentRoot.Padding.Left - ContentRoot.Padding.Right < StackedRowWidth;
     }
 
     public static Visibility BoolToVisibility(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
@@ -76,7 +85,7 @@ public sealed partial class CleanupPresetsPage : Page
         EmptyState.Visibility = BoolToVisibility(settings.CustomCleanupPrompts.Count == 0);
     }
 
-    private static void Save(Func<MuesliSettings, MuesliSettings> change) => App.Settings.Save(change(App.Settings.Load()));
+    private static bool Save(Func<MuesliSettings, MuesliSettings> change) => App.Settings.TrySave(change);
 
     private void Back_Click(object sender, RoutedEventArgs e)
     {
@@ -109,7 +118,7 @@ public sealed partial class CleanupPresetsPage : Page
             "This prompt preset will be permanently removed. Existing dictations are not affected.",
             $"Delete \"{row.Name}\"?");
         if (choice != AppDialogChoice.Primary) return;
-        Save(settings => CleanupPrompts.Delete(settings, row.Id));
+        if (!Save(settings => CleanupPrompts.Delete(settings, row.Id))) return;
         if (_editingId == row.Id) CloseEditor();
         Reload();
     }
@@ -192,7 +201,7 @@ public sealed partial class CleanupPresetsPage : Page
         }
 
         var id = _editingId;
-        Save(settings => id is null ? CleanupPrompts.Create(settings, name, prompt) : CleanupPrompts.Update(settings, id, name, prompt));
+        if (!Save(settings => id is null ? CleanupPrompts.Create(settings, name, prompt) : CleanupPrompts.Update(settings, id, name, prompt))) return;
         CloseEditor();
         Reload();
     }

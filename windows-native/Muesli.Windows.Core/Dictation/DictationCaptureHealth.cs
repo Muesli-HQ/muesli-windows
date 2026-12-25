@@ -11,7 +11,7 @@ public static class DictationCaptureHealth
     public const string StillConnectingTitle = "Microphone is still connecting";
     public const string MicrophoneStopped = "Microphone stopped. Check it and try again.";
     public const string MicrophoneStoppedPartway = "Microphone stopped; only what it heard was transcribed.";
-    public const string DiskFull = "Disk full. Muesli could not save the recording.";
+    public const string DiskFull = "Disk full. muesli could not save the recording.";
     public const string DiskFullPartway = "Disk full; the end of this dictation may be missing.";
     public static readonly TimeSpan SlowStartDelay = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan RouteChangeGrace = TimeSpan.FromMilliseconds(750);

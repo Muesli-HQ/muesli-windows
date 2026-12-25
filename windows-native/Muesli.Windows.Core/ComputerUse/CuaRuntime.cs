@@ -127,6 +127,7 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
             if (!string.IsNullOrWhiteSpace(plan.Text)) Trace("model_output", "Model", plan.Text!, step);
             var before = state;
             var acted = false;
+            var ranEarlierCall = false;
             var observed = false;
             var stepFailed = false;
             foreach (var call in plan.Calls)
@@ -175,20 +176,22 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
                     if (string.IsNullOrWhiteSpace(answer)) return End(CuaRunStatus.Cancelled, "You did not answer, so nothing more was done.", step);
                     Trace("answer", "Answer", answer, step);
                     history.Add(new CuaToolOutcome(step, call, CuaResultStatus.Executed, $"The user answered: {answer.Trim()}"));
+                    ranEarlierCall = true;
                     continue;
                 }
                 if (tool.Name == "wait_for")
                 {
-                    var found = WaitFor(call, cancellationToken);
+                    if (WaitFor(call, cancellationToken) is not { } found) return End(CuaRunStatus.Cancelled, "Cancelled.", step);
                     history.Add(new CuaToolOutcome(step, call, found.Status, found.Message));
                     acted = true; // Forces a fresh observation with a screenshot.
                     if (!found.Succeeded) stepFailed = true;
                     break;
                 }
 
-                if (RiskReason(call, before) is { } risk)
+                var target = ranEarlierCall && NeedsKeyboardFocus(call) ? WithKeyboardTarget(before) : before;
+                if (RiskReason(call, target) is { } risk)
                 {
-                    var question = $"Allow Muesli to {Summary(call, before)}? ({risk})";
+                    var question = $"Allow muesli to {Summary(call, target)}? ({risk})";
                     Trace("confirm", "Confirmation", question, step);
                     if (_options.Confirm is null) return End(CuaRunStatus.NeedsConfirmation, question, step);
                     Status("Waiting for your OK");
@@ -197,7 +200,7 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
                     try { approved = await _options.Confirm(question, cancellationToken); }
                     catch (OperationCanceledException) { return End(CuaRunStatus.Cancelled, "Cancelled.", step); }
                     finally { actionTime.Start(); }
-                    if (!approved) return End(CuaRunStatus.Cancelled, $"You declined: {Summary(call, before)}.", step);
+                    if (!approved) return End(CuaRunStatus.Cancelled, $"You declined: {Summary(call, target)}.", step);
                 }
 
                 Status(StatusFor(call, before));
@@ -205,14 +208,16 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
                 try
                 {
                     result = tool.Name is "get_muesli_settings" or "set_muesli_setting"
-                        ? _options.Settings?.Execute(call) ?? new CuaResult(CuaResultStatus.Unsupported, "Muesli settings are not available here.")
+                        ? _options.Settings?.Execute(call) ?? new CuaResult(CuaResultStatus.Unsupported, "muesli settings are not available here.")
                         : desktop.Execute(call, cancellationToken);
                 }
                 catch (OperationCanceledException) { return End(CuaRunStatus.Cancelled, "Cancelled.", step); }
                 Trace("tool_result", result.Status.ToString(), result.Message, step);
                 history.Add(new CuaToolOutcome(step, call, result.Status, result.Message));
                 if (result.Status == CuaResultStatus.Cancelled) return End(CuaRunStatus.Cancelled, "Cancelled.", step);
+                if (result.Status == CuaResultStatus.WindowLost) return End(CuaRunStatus.Failed, result.Message, step);
                 acted |= tool.Mutating;
+                ranEarlierCall = true;
                 if (!result.Succeeded)
                 {
                     stepFailed = true;
@@ -262,7 +267,23 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
         }
     }
 
-    private CuaResult WaitFor(CuaToolCall call, CancellationToken cancellationToken)
+    private CuaWindowState WithKeyboardTarget(CuaWindowState state)
+    {
+        Thread.Sleep(_options.SettleDelay);
+        var target = desktop.KeyboardTarget();
+        return state with { AppName = target.AppName, FocusedElement = target.Focus, Elements = target.Focus is null ? [] : state.Elements };
+    }
+
+    private static bool NeedsKeyboardFocus(CuaToolCall call) => CuaCatalog.Find(call.Name)?.Name switch
+    {
+        "press_key" => true,
+        "type_text" or "paste_text" => call.ElementIndex is null && ReachesTheNextControl(call.String("text")),
+        _ => false,
+    };
+
+    private static bool ReachesTheNextControl(string? text) => text?.AsSpan().IndexOfAny('\n', '\t') >= 0;
+
+    private CuaResult? WaitFor(CuaToolCall call, CancellationToken cancellationToken)
     {
         var text = call.String("text") ?? "";
         var timeout = TimeSpan.FromSeconds(Math.Clamp(call.Number("timeout_seconds") ?? 5, 0.5, 15));
@@ -270,7 +291,7 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
         var clock = Stopwatch.StartNew();
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested) return null;
             var state = Observe(call.App, null, false);
             if (Contains(state, text)) return CuaResult.Ok($"\"{text}\" appeared after {clock.Elapsed.TotalSeconds:0.0}s.");
             if (clock.Elapsed > timeout) return CuaResult.Fail($"\"{text}\" did not appear within {timeout.TotalSeconds:0}s.");
@@ -288,27 +309,65 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
     internal static string? RiskReason(CuaToolCall call, CuaWindowState state)
     {
         var tool = CuaCatalog.Find(call.Name)?.Name;
-        var element = call.ElementIndex is { } index ? state.Elements.FirstOrDefault(e => e.ElementIndex == index) : null;
         switch (tool)
         {
             case "click_element" or "click_point" or "perform_secondary_action" or "drag" or "set_value":
-                var name = $"{element?.Title} {call.String("label")}";
+                var element = ElementActedOn(call, state);
+                var name = $"{(element is { Title.Length: > 0 } ? element.Title : element?.Help)} {call.String("label")}";
                 if (Regex.IsMatch(name, @"\bdo(n['’]t| not) save\b", RegexOptions.IgnoreCase)) return "it throws away unsaved work";
-                var words = Words(name);
-                return words.FirstOrDefault(RiskyWords.Contains) is { } word ? $"it looks like \"{word}\"" : null;
+                return RiskyWord(name) is { } word ? $"it looks like \"{word}\"" : null;
             case "press_key":
-                var key = (call.String("key") ?? "").ToLowerInvariant();
-                var modifiers = call.Strings("modifiers").Select(m => m.ToLowerInvariant()).ToArray();
-                var closes = (key == "f4" && modifiers.Contains("alt"))
-                    || (key is "w" or "q" && modifiers.Any(m => m is "ctrl" or "control" or "cmd" or "command"));
-                if (closes) return "it closes a window or app";
-                var enter = key is "enter" or "return" && modifiers.All(m => m is "ctrl" or "control");
-                return enter && InMessageBox(element, state) ? "Enter may send the message" : null;
+                try { return KeyRisk(CuaKeys.Parse(call), InNamedApp(call, state)); }
+                catch (ArgumentException) { return null; }
             case "type_text" or "paste_text":
-                return (call.String("text") ?? "").Contains('\n') && InMessageBox(element, state) ? "a new line may send the message" : null;
+                var field = ElementActedOn(call, state);
+                if (field is not null && PressRisk(field.Role, field.Title) is { } pressed) return pressed;
+                if (!ReachesTheNextControl(call.String("text"))) return null;
+                var typedInto = InNamedApp(call, state);
+                return InMessageBox(field, typedInto) ? "a new line may send the message" : FocusedButtonRisk(typedInto);
             default:
                 return null;
         }
+    }
+
+    private static string? RiskyWord(string text) => Words(text).FirstOrDefault(RiskyWords.Contains);
+
+    private static string? KeyRisk(IReadOnlyList<ushort> keys, CuaWindowState state)
+    {
+        bool control = keys.Contains(CuaKeys.Control), alt = keys.Contains(CuaKeys.Alt), shift = keys.Contains(CuaKeys.Shift);
+        if (alt && keys.Contains(CuaKeys.F4) || control && !alt && (keys.Contains('W') || keys.Contains('Q') || keys.Contains(CuaKeys.F4)))
+            return "it closes a window or app";
+        if (alt && !control && keys.Contains(CuaKeys.Space)) return "it opens the menu that closes the window";
+        if (keys.Contains(CuaKeys.Delete) || control && !alt && !shift && keys.Contains('D')) return "it may delete something";
+        if (alt && !control && keys.Contains('S')) return "it may send the message";
+        if (control && keys.Contains(CuaKeys.Enter)) return "Ctrl+Enter may send the message";
+        if (alt || shift) return null;
+        if (keys.Contains(CuaKeys.Enter)) return InMessageBox(null, state) ? "Enter may send the message" : FocusedButtonRisk(state);
+        return keys.Contains(CuaKeys.Space) ? FocusedButtonRisk(state) : null;
+    }
+
+    private static string? FocusedButtonRisk(CuaWindowState state) =>
+        state.FocusedElement is { } focus ? PressRisk(focus.Role, focus.Title) : null;
+
+    private static string? PressRisk(string role, string title) =>
+        role is not ("Edit" or "Document" or "ComboBox") && RiskyWord(title) is { } word ? $"it presses \"{word}\"" : null;
+
+    private static CuaWindowState InNamedApp(CuaToolCall call, CuaWindowState state)
+    {
+        var sameWindow = call.Number("window_id") is not { } id || id <= 0 || id == state.WindowId;
+        var sameApp = call.App is not { } app || app.Equals(state.AppName, StringComparison.OrdinalIgnoreCase) || app.Equals(state.AppId, StringComparison.OrdinalIgnoreCase);
+        return sameWindow && sameApp ? state : state with { AppName = call.App ?? "another window", FocusedElement = null, Elements = [] };
+    }
+
+    private static CuaElement? ElementActedOn(CuaToolCall call, CuaWindowState state)
+    {
+        if (call.Name is not ("click_point" or "drag") && call.ElementIndex is { } index)
+            return state.Elements.FirstOrDefault(element => element.ElementIndex == index);
+        if (state.Screenshot is not { } shot || call.Number("x") is not { } x || call.Number("y") is not { } y) return null;
+        var (left, top) = (shot.WindowFrame.X + x / shot.ScaleX, shot.WindowFrame.Y + y / shot.ScaleY);
+        return state.Elements
+            .Where(element => element.Frame is { } frame && left >= frame.X && left < frame.X + frame.Width && top >= frame.Y && top < frame.Y + frame.Height)
+            .MinBy(element => element.Frame!.Width * element.Frame.Height);
     }
 
     /// <summary>Chat composers ("Type a message", "Message #general", "Reply…") send on Enter.
@@ -323,7 +382,7 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
         if (element is not null) return IsMessageBox($"{element.Title} {element.Label}");
         if (state.FocusedElement is { } focus) return IsMessageBox($"{focus.Title} {focus.Label}");
         // A window read in the background reports no focus, so any composer in it may be the one Enter reaches.
-        return state.Elements.Any(candidate => candidate.ActionNames.Contains("set_value") && IsMessageBox($"{candidate.Title} {candidate.Label}"));
+        return state.Elements.Count == 0 || state.Elements.Any(candidate => candidate.ActionNames.Contains("set_value") && IsMessageBox($"{candidate.Title} {candidate.Label}"));
     }
 
     private static IEnumerable<string> Words(string text) =>
@@ -348,15 +407,24 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
 
     private static string Summary(CuaToolCall call, CuaWindowState state)
     {
-        var element = call.ElementIndex is { } index ? state.Elements.FirstOrDefault(e => e.ElementIndex == index) : null;
+        var element = ElementActedOn(call, state);
         var target = element is { Title.Length: > 0 } ? $"\"{element.Title}\"" : call.String("label") is { } label ? $"\"{label}\"" : "the screen";
+        var app = InNamedApp(call, state).AppName;
         return CuaCatalog.Find(call.Name)?.Name switch
         {
-            "press_key" => $"press {string.Join("+", call.Strings("modifiers").Append(call.String("key") ?? ""))} in {state.AppName}",
+            "press_key" => $"press {string.Join("+", call.Strings("modifiers").Append(call.String("key") ?? ""))} in {app}",
+            "type_text" => $"type \"{Shortened(call.String("text"))}\" in {app}",
+            "paste_text" => $"paste \"{Shortened(call.String("text"))}\" in {app}",
             "set_value" => $"set {target} to \"{call.String("value")}\"",
             "drag" => $"drag {target}",
             _ => $"click {target} in {state.AppName}",
         };
+    }
+
+    private static string Shortened(string? text)
+    {
+        var line = string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return line.Length <= 80 ? line : line[..79].TrimEnd() + "…";
     }
 
     /// <summary>The step as the pill shows it: "Clicking Liked Songs", "Opening Spotify".</summary>
@@ -383,8 +451,8 @@ public sealed class CuaRuntime(ICuaDesktop desktop, ICuaPlanner planner, CuaRunt
             "page_get_text" => "Reading the page",
             "list_browser_tabs" => "Looking at your tabs",
             "activate_browser_tab" => "Switching tabs",
-            "get_muesli_settings" => "Reading Muesli settings",
-            "set_muesli_setting" => "Changing a Muesli setting",
+            "get_muesli_settings" => "Reading muesli settings",
+            "set_muesli_setting" => "Changing a muesli setting",
             _ => "Working",
         };
     }

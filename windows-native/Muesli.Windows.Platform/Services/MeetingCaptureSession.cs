@@ -88,6 +88,13 @@ internal sealed class MeetingCaptureSession : IDisposable
     /// <summary>Capture has stopped and the last pieces of the recording are being transcribed.</summary>
     public event Action? FinishingTranscript;
 
+    internal Func<CancellationToken, Task<string>> PrepareSpeechDetection { get; set; } = StreamingModelInstaller.PrepareMeetingVadAsync;
+    internal Func<AudioCaptureService, string?, Task> StartMicrophone { get; set; } =
+        static (capture, name) => capture.StartAsync(name);
+    internal Func<SystemAudioCaptureService, int?, CancellationToken, Task<SystemAudioCaptureStartResult>> StartSystemAudio { get; set; } =
+        static (capture, processId, token) => capture.StartAsync(processId, token);
+
+    internal bool HasLiveTranscript => _liveSession is not null || _rollingPreview is not null;
     public bool MicrophoneAvailable => _micAvailable;
     public bool SystemAvailable => _systemAvailable;
     public MeetingLiveTranscriptionResult? LiveResult => _liveResult;
@@ -142,7 +149,7 @@ internal sealed class MeetingCaptureSession : IDisposable
 
     public async Task StartLiveAsync(CancellationToken cancellationToken)
     {
-        if (_liveSession is not null || _rollingPreview is not null)
+        if (HasLiveTranscript)
         {
             return;
         }
@@ -188,7 +195,7 @@ internal sealed class MeetingCaptureSession : IDisposable
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            var path = await StreamingModelInstaller.PrepareMeetingVadAsync(timeout.Token).ConfigureAwait(false);
+            var path = await PrepareSpeechDetection(timeout.Token).ConfigureAwait(false);
             vad = new NativeSileroVad(path, maxSpeechDuration: 15);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -231,7 +238,7 @@ internal sealed class MeetingCaptureSession : IDisposable
         {
             try
             {
-                await _micCapture.StartAsync(_microphoneName).ConfigureAwait(false);
+                await StartMicrophone(_micCapture, _microphoneName).ConfigureAwait(false);
                 Interlocked.CompareExchange(ref _micPartStartedAtMs, ElapsedMeetingMs(), NotStarted);
                 _microphoneRecovery?.NoteCaptureStarted(DateTimeOffset.UtcNow);
                 _micAvailable = true;
@@ -247,7 +254,7 @@ internal sealed class MeetingCaptureSession : IDisposable
             try
             {
                 Interlocked.Exchange(ref _systemPartStartedAtMs, ElapsedMeetingMs());
-                systemStart = await _systemCapture.StartAsync(_targetProcessId, cancellationToken).ConfigureAwait(false);
+                systemStart = await StartSystemAudio(_systemCapture, _targetProcessId, cancellationToken).ConfigureAwait(false);
                 _systemAvailable = true;
             }
             catch (Exception exception)
@@ -544,6 +551,8 @@ internal sealed class MeetingCaptureSession : IDisposable
         {
         }
         await DisposeCaptureAsync(keepUnsecuredAudio: false).ConfigureAwait(false);
+        _micAvailable = false;
+        _systemAvailable = false;
     }
 
     public async Task CancelLiveAsync()
@@ -742,7 +751,7 @@ internal sealed class MeetingCaptureSession : IDisposable
         SubscribeMicrophone(replacement);
         try
         {
-            await replacement.StartAsync(_microphoneName).ConfigureAwait(false);
+            await StartMicrophone(replacement, _microphoneName).ConfigureAwait(false);
         }
         catch
         {
@@ -795,7 +804,7 @@ internal sealed class MeetingCaptureSession : IDisposable
         else
         {
             Interlocked.Exchange(ref _systemPartStartedAtMs, ElapsedMeetingMs());
-            result = await capture.StartAsync(_targetProcessId).ConfigureAwait(false);
+            result = await StartSystemAudio(capture, _targetProcessId, CancellationToken.None).ConfigureAwait(false);
         }
         _systemAvailable = true;
         UpdateSystemCaptureMode();

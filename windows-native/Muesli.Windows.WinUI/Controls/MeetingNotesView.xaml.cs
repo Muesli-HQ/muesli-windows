@@ -13,10 +13,10 @@ namespace Muesli.Windows.WinUI.Controls;
 
 public sealed partial class MeetingNotesView : UserControl
 {
-    private const double MarkerWidth = 22;
-    private const double NumberWidth = 30;
+    internal const double MarkerWidth = 22;
+    internal const double NumberWidth = 30;
     private const double NumberTextGap = 8;
-    private const double IndentWidth = 20;
+    internal const double IndentWidth = 20;
     private const double BlockGap = 4;
     private const double BlankLineGap = 10;
     private const double AfterHeadingGap = 6;

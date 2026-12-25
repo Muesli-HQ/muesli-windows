@@ -1,3 +1,6 @@
+using Muesli.Windows.Core.Profiles;
+using Muesli.Windows.WinUI.Services;
+
 namespace Muesli.Windows.Tests;
 
 public sealed class CapturePrivacyAndRuntimeTests
@@ -53,6 +56,54 @@ public sealed class CapturePrivacyAndRuntimeTests
         storage.DeleteOwnedMeetingAudio("meet_1", new[] { import, firstPaths.MicrophonePath! });
         Assert.True(File.Exists(import));
         Assert.False(File.Exists(firstPaths.MicrophonePath));
+    }
+
+    [Fact]
+    public void ClearingMeetingsDeletesTheirOwnAudioAndKeepsImportedOriginals()
+    {
+        using var directory = new TestDirectory();
+        using var library = new WinUiLibraryContext(MuesliProfilePaths.Isolated(directory.Path));
+        string[] owned =
+        [
+            Recording("meet_1", "microphone.wav"),
+            Recording("meet_1", "system-resume-meet_2.m4a"),
+            Recording("meet_deleted_earlier", "system.wav")
+        ];
+        var candidate = Written(Path.Combine(library.Profile.DataDirectory, "retranscription", "meet_1.json"));
+        var original = Written(directory.File("imported.mp3"));
+        library.SaveMeeting(new PersistedMeeting { Id = "meet_1", Title = "Recorded", CreatedAt = DateTime.UtcNow, MicrophoneAudioPath = owned[0] });
+        library.SaveMeeting(new PersistedMeeting { Id = "meet_3", Title = "Imported", CreatedAt = DateTime.UtcNow, SourcePath = original });
+
+        Assert.Equal(2, library.ClearMeetings());
+
+        Assert.Empty(library.History.LoadMeetings());
+        Assert.All(owned.Append(candidate), path => Assert.False(File.Exists(path), path));
+        Assert.True(File.Exists(original));
+
+        string Recording(string meeting, string name) =>
+            Written(Path.Combine(library.Profile.CaptureDirectory, "recordings", meeting, name));
+
+        static string Written(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "audio");
+            return path;
+        }
+    }
+
+    [Fact]
+    public void MeetingsStayWhenTheirAudioCannotBeDeleted()
+    {
+        using var directory = new TestDirectory();
+        using var library = new WinUiLibraryContext(MuesliProfilePaths.Isolated(directory.Path));
+        var audio = Path.Combine(library.Profile.CaptureDirectory, "recordings", "meet_1", "microphone.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(audio)!);
+        File.WriteAllText(audio, "audio");
+        library.SaveMeeting(new PersistedMeeting { Id = "meet_1", Title = "Recorded", CreatedAt = DateTime.UtcNow, MicrophoneAudioPath = audio });
+
+        using (File.OpenRead(audio)) Assert.Throws<IOException>(() => library.ClearMeetings());
+
+        Assert.Single(library.History.LoadMeetings());
     }
 
     [Fact]

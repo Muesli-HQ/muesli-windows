@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.QuillIcon"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False"
+    AutomationProperties.AccessibilityView="Raw">
+    <Viewbox>
+        <Path Width="64"
+              Height="64"
+              Stroke="{ThemeResource MuesliAccentBrush}"
+              StrokeThickness="4.5"
+              StrokeStartLineCap="Round"
+              StrokeEndLineCap="Round"
+              StrokeLineJoin="Round"
+              Data="M8 57C14 42 20 29 30 19C38 11 47 7 58 6C56 18 51 29 42 38C34 46 24 50 13 50M8 58C20 43 33 31 51 15M21 43L20 30M30 34L29 21M39 26L50 25M30 36L42 36" />
+    </Viewbox>
+</UserControl>

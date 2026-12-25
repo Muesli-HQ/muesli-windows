@@ -91,6 +91,26 @@ public sealed class CaptureStorageService
                 resumed is not null && IsValidMeetingId(resumed));
     }
 
+    public CaptureCleanupResult DeleteAllMeetingAudio()
+    {
+        if (!Directory.Exists(_recordingsDirectory)) return new CaptureCleanupResult(0, []);
+        var results = Directory.GetDirectories(_recordingsDirectory)
+            .Select(directory => DeleteMeetingAudio(Path.GetFileName(directory)))
+            .ToList();
+        return new CaptureCleanupResult(
+            results.Sum(result => result.DeletedCount),
+            results.SelectMany(result => result.FailedPaths).ToList());
+    }
+
+    public CaptureCleanupResult DeleteMeetingAudio(string meetingId)
+    {
+        if (!IsValidMeetingId(meetingId)) return new CaptureCleanupResult(0, []);
+        var directory = Path.Combine(_recordingsDirectory, meetingId);
+        return Directory.Exists(directory)
+            ? DeleteOwnedMeetingAudio(meetingId, Directory.GetFiles(directory))
+            : new CaptureCleanupResult(0, []);
+    }
+
     public CaptureCleanupResult DeleteOwnedMeetingAudio(string meetingId, IEnumerable<string> paths)
     {
         var deleted = 0;

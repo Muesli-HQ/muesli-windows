@@ -17,7 +17,7 @@
                 <Setter Property="MinHeight" Value="0" />
                 <Setter Property="VerticalAlignment" Value="Top" />
             </Style>
-            <Style x:Key="TemplateDestructiveActionStyle" TargetType="Button" BasedOn="{StaticResource MuesliDestructiveOutlineButtonStyle}">
+            <Style x:Key="TemplateDestructiveActionStyle" TargetType="Button" BasedOn="{StaticResource MuesliDestructiveButtonStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="FontSize" Value="13" />
@@ -50,9 +50,9 @@
                 <Setter Property="MinHeight" Value="0" />
                 <Setter Property="Margin" Value="0,0,6,6" />
                 <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-                <Setter Property="VerticalContentAlignment" Value="Center" />
-                <Setter Property="Background" Value="{ThemeResource MuesliBackgroundRaisedBrush}" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
                 <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
             </Style>
         </ResourceDictionary>
@@ -65,11 +65,11 @@
 
     <Grid Background="{ThemeResource MuesliBackgroundBrush}">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="ContentRoot" Padding="{StaticResource MuesliPageContentPadding}" Spacing="20">
+            <StackPanel MaxWidth="1044" Padding="{StaticResource MuesliPageContentPadding}" Spacing="20">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                     <StackPanel Spacing="4">
                         <TextBlock Text="Manage Templates" Style="{StaticResource MuesliPageTitleStyle}" TextWrapping="Wrap" />
-                        <TextBlock Text="Available in meeting summaries."
+                        <TextBlock Text="Available in Chat and meeting summaries."
                                    Style="{StaticResource MuesliCalloutStyle}"
                                    Foreground="{ThemeResource MuesliTextSecondaryBrush}"
                                    TextWrapping="Wrap" />
@@ -238,11 +238,23 @@
                                       AutomationProperties.AutomationId="MeetingTemplateIconPicker">
                                 <GridView.Resources>
                                     <x:Boolean x:Key="GridViewItemSelectionCheckMarkVisualEnabled">False</x:Boolean>
+                                    <CornerRadius x:Key="GridViewItemCornerRadius">6</CornerRadius>
+                                    <Thickness x:Key="GridViewItemSelectedBorderThickness">1</Thickness>
+                                    <StaticResource x:Key="GridViewItemBackgroundSelected" ResourceKey="MuesliAccentMutedBrush" />
+                                    <StaticResource x:Key="GridViewItemBackgroundSelectedPointerOver" ResourceKey="MuesliAccentMutedBrush" />
+                                    <StaticResource x:Key="GridViewItemBackgroundSelectedPressed" ResourceKey="MuesliAccentMutedBrush" />
+                                    <StaticResource x:Key="GridViewItemForegroundSelected" ResourceKey="MuesliAccentTextBrush" />
+                                    <StaticResource x:Key="GridViewItemSelectedBorderBrush" ResourceKey="MuesliAccentBorderHoverBrush" />
+                                    <StaticResource x:Key="GridViewItemSelectedPointerOverBorderBrush" ResourceKey="MuesliAccentBorderHoverBrush" />
+                                    <StaticResource x:Key="GridViewItemSelectedPressedBorderBrush" ResourceKey="MuesliAccentBorderHoverBrush" />
+                                    <StaticResource x:Key="GridViewItemSelectedInnerBorderBrush" ResourceKey="ControlFillColorTransparentBrush" />
                                 </GridView.Resources>
                                 <GridView.ItemContainerTransitions><TransitionCollection /></GridView.ItemContainerTransitions>
                                 <GridView.ItemTemplate>
                                     <DataTemplate x:DataType="svc:MeetingTemplateIcon">
-                                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" />
+                                        <Border CornerRadius="6" BorderThickness="1" BorderBrush="{ThemeResource MuesliBorderBrush}">
+                                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" />
+                                        </Border>
                                     </DataTemplate>
                                 </GridView.ItemTemplate>
                             </GridView>

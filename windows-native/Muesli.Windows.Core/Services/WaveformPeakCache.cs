@@ -305,11 +305,11 @@ public static class WaveformPeakSampler
     private static IReadOnlyList<double> Sample(string path, int buckets, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var reader = new AudioFileReader(path);
+        using var reader = ResampledAudio.OpenReader(path);
         var peaks = new double[buckets];
         var blockAlign = Math.Max(1, reader.WaveFormat.BlockAlign);
         var channels = Math.Max(1, reader.WaveFormat.Channels);
-        var totalFrames = reader.Length / blockAlign;
+        var totalFrames = ResampledAudio.DecodedLength(path, reader) / blockAlign;
         if (totalFrames <= 0)
         {
             return peaks;

@@ -21,6 +21,8 @@ public sealed partial class MeetingsPage : Page
     private const double FloatingButtonClearance = 96;
     private const double FloatingButtonBottom = 20;
     private const double StackedBannerWidth = 620;
+    private static readonly CornerRadius MeetingRowCorners = new(6);
+    private static readonly CornerRadius PersonRowCorners = new(8);
 
     public MeetingsPageViewModel ViewModel { get; } = new(
         App.Library,
@@ -36,6 +38,7 @@ public sealed partial class MeetingsPage : Page
         ActualThemeChanged += (_, _) =>
         {
             UpdatePills();
+            PaintQuickNote();
             ThemeBrushes.Rerealize(MeetingList);
         };
         Unloaded += (_, _) => ViewModel.Dispose();
@@ -67,7 +70,9 @@ public sealed partial class MeetingsPage : Page
 
     public static InfoBarSeverity NoticeSeverity(bool isError) => isError ? InfoBarSeverity.Error : InfoBarSeverity.Informational;
 
-    public static string FolderGlyph(string? folderId) => string.IsNullOrEmpty(folderId) ? "\uE8F4" : "\uE8B7";
+    public static Visibility FiledVisibility(string? folderId) => BoolToVisibility(!string.IsNullOrEmpty(folderId));
+
+    public static Visibility UnfiledVisibility(string? folderId) => BoolToVisibility(string.IsNullOrEmpty(folderId));
 
     public static Brush StatusTint(MeetingStatusBadge? status) => Tint(status?.Tone switch
     {
@@ -104,7 +109,7 @@ public sealed partial class MeetingsPage : Page
     private void ApplyResponsiveLayout(double width)
     {
         if (width <= 0) return;
-        var page = MuesliPageMetrics.ContentPadding(width);
+        var page = (Thickness)Application.Current.Resources["MuesliPageContentPadding"];
         var side = Math.Max(page.Left, (width - MaxContentWidth) / 2);
         MeetingList.Padding = new Thickness(side, page.Top, side, FloatingButtonClearance);
         QuickNoteHost.Margin = new Thickness(0, 0, page.Right, FloatingButtonBottom);
@@ -154,6 +159,7 @@ public sealed partial class MeetingsPage : Page
         container.LostFocus -= Row_Hide;
         AutomationProperties.SetName(container, args.InRecycleQueue ? "" : args.Item?.ToString() ?? "");
         if (args.InRecycleQueue) return;
+        container.CornerRadius = args.Item is MeetingListItem ? MeetingRowCorners : PersonRowCorners;
         container.PointerEntered += Row_Reveal;
         container.PointerExited += Row_Hide;
         container.GotFocus += Row_Reveal;
@@ -183,8 +189,9 @@ public sealed partial class MeetingsPage : Page
             delete.Opacity = visible ? 1 : 0;
             delete.IsHitTestVisible = visible;
         }
-        if (row?.FindName("FolderButton") is Button folder)
-            folder.Foreground = ThemeBrushes.Get(visible ? "MuesliTextSecondaryBrush" : "MuesliTextTertiaryBrush");
+        if (row?.FindName("FolderButton") is Button { Tag: MeetingListItem meeting } folder)
+            folder.Foreground = ThemeBrushes.Get(!string.IsNullOrEmpty(meeting.FolderId) ? "MuesliAccentTextBrush"
+                : visible ? "MuesliTextSecondaryBrush" : "MuesliTextTertiaryBrush");
     }
 
     private void MeetingList_ItemClick(object sender, ItemClickEventArgs e)
@@ -217,11 +224,11 @@ public sealed partial class MeetingsPage : Page
                 if (meeting.CanDelete)
                 {
                     menu.Items.Add(new MenuFlyoutSeparator());
-                    menu.Items.Add(MenuItem("Delete", "\uE74D", () => ViewModel.DeleteMeetingCommand.Execute(meeting)));
+                    menu.Items.Add(DeleteItem("Delete", () => ViewModel.DeleteMeetingCommand.Execute(meeting)));
                 }
                 break;
             case MeetingPersonListItem person:
-                menu.Items.Add(MenuItem("Delete Person", "\uE74D", () => ViewModel.People.DeleteCommand.Execute(person)));
+                menu.Items.Add(DeleteItem("Delete Person", () => ViewModel.People.DeleteCommand.Execute(person)));
                 break;
             default: return;
         }
@@ -253,6 +260,13 @@ public sealed partial class MeetingsPage : Page
     {
         var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
         item.Click += (_, _) => action();
+        return item;
+    }
+
+    private static MenuFlyoutItem DeleteItem(string text, Action action)
+    {
+        var item = MenuItem(text, "\uE74D", action);
+        item.Foreground = item.Icon.Foreground = ThemeBrushes.Get("MuesliDestructiveTextBrush");
         return item;
     }
 
@@ -325,6 +339,9 @@ public sealed partial class MeetingsPage : Page
 
     private void QuickNote_Highlight(object sender, RoutedEventArgs e) => ShowQuickNoteLabel(QuickNoteButton.IsEnabled);
 
+    private void QuickNote_GotFocus(object sender, RoutedEventArgs e) =>
+        ShowQuickNoteLabel(QuickNoteButton.IsEnabled && (QuickNoteButton.FocusState == FocusState.Keyboard || QuickNoteButton.IsPointerOver));
+
     private void QuickNote_Rest(object sender, RoutedEventArgs e) => ShowQuickNoteLabel(false);
 
     private void QuickNote_IsEnabledChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -336,9 +353,11 @@ public sealed partial class MeetingsPage : Page
     private void ShowQuickNoteLabel(bool visible)
     {
         QuickNoteLabel.Visibility = BoolToVisibility(visible);
-        if (visible && QuickNoteButton.IsPointerOver) QuickNoteButton.Foreground = ThemeBrushes.Get("MuesliOnJoinActionBrush");
-        else QuickNoteButton.ClearValue(Control.ForegroundProperty);
+        PaintQuickNote();
     }
+
+    private void PaintQuickNote() => QuickNoteButton.Foreground = ThemeBrushes.Get(
+        QuickNoteButton.IsEnabled && QuickNoteButton.IsPointerOver ? "MuesliOnJoinActionBrush" : "MuesliOnAccentBrush");
 
     /// <summary>
     /// Compact sort pill matching MeetingsView.swift: the flyout lists both orders and checks the

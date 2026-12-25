@@ -10,14 +10,13 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public sealed class TranscriptEditService : IDisposable
 {
-    public static readonly TimeSpan DefaultRetranscribeTimeout = TimeSpan.FromMinutes(10);
+    private static readonly DateTime ImportedTimelineStart = DateTime.MinValue;
 
     private readonly ITranscriptMeetingStore _store;
     private readonly RetranscriptionCandidateStore _candidates;
     private readonly IMeetingRetranscriptionAsr? _asr;
     private readonly ITranscriptEditDiagnostics? _log;
     private readonly TimeProvider _time;
-    private readonly TimeSpan _retranscribeTimeout;
     private readonly CaptureStorageService? _captureStorage;
     private readonly ConcurrentDictionary<string, InFlightRetranscribe> _flights = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TranscriptEditSession> _edits = new(StringComparer.Ordinal);
@@ -30,7 +29,6 @@ public sealed class TranscriptEditService : IDisposable
         IMeetingRetranscriptionAsr? asr = null,
         ITranscriptEditDiagnostics? diagnostics = null,
         TimeProvider? time = null,
-        TimeSpan? retranscribeTimeout = null,
         CaptureStorageService? captureStorage = null)
     {
         _store = store;
@@ -38,9 +36,6 @@ public sealed class TranscriptEditService : IDisposable
         _asr = asr;
         _log = diagnostics;
         _time = time ?? TimeProvider.System;
-        _retranscribeTimeout = retranscribeTimeout is { } timeout && timeout > TimeSpan.Zero
-            ? timeout
-            : DefaultRetranscribeTimeout;
         _captureStorage = captureStorage;
     }
 
@@ -262,13 +257,13 @@ public sealed class TranscriptEditService : IDisposable
                 original);
         }
 
-        var audio = ResolveRetainedAudio(meeting);
+        var audio = ResolveRetainedAudio(meeting, _captureStorage);
         if (audio.Kind == AudioResolveKind.Missing)
         {
             _log?.Info($"Retranscribe failed closed. meetingId={meetingId}; reason=missing-audio");
             return RetranscribeClosed(
                 RetranscriptionOutcome.MissingAudio,
-                "Re-transcription failed: the retained recording is missing. The original transcript was not changed.",
+                "Re-transcription failed: the recording, or part of it, is missing. The original transcript was not changed.",
                 original,
                 "missing-audio");
         }
@@ -297,7 +292,6 @@ public sealed class TranscriptEditService : IDisposable
         };
 
         using var flightCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        flightCts.CancelAfter(_retranscribeTimeout);
         var flight = new InFlightRetranscribe(candidateId, flightCts);
         Exception? admissionException = null;
         var admitted = false;
@@ -348,15 +342,11 @@ public sealed class TranscriptEditService : IDisposable
             TranscriptionResult asrResult;
             try
             {
-                asrResult = await _asr.TranscribeOwnedAudioAsync(audio.Path!, progress, flightCts.Token)
+                asrResult = await _asr.TranscribeAsync(audio.Recordings, progress, flightCts.Token)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                var current = _candidates.TryLoad(meetingId);
-                var abandoned = current is null ||
-                    !string.Equals(current.CandidateId, candidateId, StringComparison.Ordinal) ||
-                    !string.Equals(current.Status, nameof(RetranscriptionCandidateStatus.InFlight), StringComparison.Ordinal);
                 AssertOriginalIntact(meetingId, original, flight);
                 if (cancellationToken.IsCancellationRequested)
                 {
@@ -369,23 +359,13 @@ public sealed class TranscriptEditService : IDisposable
                         "cancelled");
                 }
 
-                if (abandoned)
-                {
-                    _log?.Info($"Retranscribe discarded after in-flight recovery. meetingId={meetingId}; candidate={candidateId}");
-                    return RetranscribeClosed(
-                        RetranscriptionOutcome.RecoveredInFlight,
-                        "An in-progress retranscription was interrupted and was not completed. The original transcript was not changed.",
-                        original,
-                        "recovered-in-flight");
-                }
-
-                AbandonScratch(meetingId, candidateId, "timeout");
-                _log?.Info($"Retranscribe timed out. meetingId={meetingId}; candidate={candidateId}");
+                AbandonScratch(meetingId, candidateId, "interrupted");
+                _log?.Info($"Retranscribe interrupted. meetingId={meetingId}; candidate={candidateId}");
                 return RetranscribeClosed(
-                    RetranscriptionOutcome.TimedOut,
-                    "Re-transcription timed out. The original transcript was not changed.",
+                    RetranscriptionOutcome.RecoveredInFlight,
+                    "An in-progress retranscription was interrupted and was not completed. The original transcript was not changed.",
                     original,
-                    "timeout");
+                    "recovered-in-flight");
             }
             catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException or IOException)
             {
@@ -424,7 +404,7 @@ public sealed class TranscriptEditService : IDisposable
                     "abandoned-after-recovery");
             }
 
-            var transcript = asrResult.Text?.Trim() ?? "";
+            var transcript = SpeakerLabelContinuity.KeepLabels(asrResult.Text?.Trim() ?? "", original.Transcript ?? "");
             if (transcript.Length == 0)
             {
                 AssertOriginalIntact(meetingId, original, flight);
@@ -499,6 +479,7 @@ public sealed class TranscriptEditService : IDisposable
                         AppliedToMeeting = false,
                         Outcome = RetranscriptionOutcome.CandidateReady,
                         Status = "Re-transcription produced a candidate. Accept it to replace the current transcript, or reject it to keep the original.",
+                        Warning = asrResult.Diagnostic,
                         Meeting = Clone(original),
                         Candidate = ToCandidate(ready)
                     };
@@ -1017,78 +998,33 @@ public sealed class TranscriptEditService : IDisposable
         return IsActiveCandidate(scratch);
     }
 
-    private AudioResolve ResolveRetainedAudio(PersistedMeeting meeting) =>
-        ResolveRetainedAudio(meeting, _captureStorage);
-
-    private static AudioResolve ResolveRetainedAudio(PersistedMeeting meeting, CaptureStorageService? captureStorage)
+    private static RetainedAudio ResolveRetainedAudio(PersistedMeeting meeting, CaptureStorageService? captureStorage)
     {
-        var candidates = EnumerateAudioPaths(meeting).ToList();
-        if (candidates.Count == 0)
-        {
-            return new AudioResolve(AudioResolveKind.Missing, null, null, 0);
-        }
-
-        IEnumerable<string> ordered = candidates;
-        if (captureStorage is not null)
-        {
-            var owned = candidates
-                .Where(path => captureStorage.IsOwnedMeetingAudioPath(meeting.Id, path))
-                .ToList();
-            if (owned.Count == 0)
-            {
-                // Imported SourcePath values and arbitrary user-selected files are deliberately
-                // excluded from production retranscription. Only audio copied into the retained
-                // per-meeting capture directory is eligible when the ownership guard is present.
-                return new AudioResolve(AudioResolveKind.Missing, null, null, 0);
-            }
-
-            ordered = owned;
-        }
-
-        string? missingPath = null;
-        foreach (var path in ordered)
-        {
-            if (!File.Exists(path))
-            {
-                missingPath ??= path;
-                continue;
-            }
-
-            var info = new FileInfo(path);
-            var fileName = info.Name;
-            if (info.Length <= 0)
-            {
-                return new AudioResolve(AudioResolveKind.Corrupt, path, fileName, 0);
-            }
-
-            return new AudioResolve(AudioResolveKind.Ok, path, fileName, info.Length);
-        }
-
-        return new AudioResolve(AudioResolveKind.Missing, missingPath, missingPath is null ? null : Path.GetFileName(missingPath), 0);
+        var recordings = Recordings(meeting, captureStorage).ToList();
+        var files = recordings
+            .SelectMany(recording => new[] { recording.MicrophonePath, recording.SystemPath }.OfType<string>())
+            .Select(path => new FileInfo(path))
+            .ToList();
+        if (files.Count == 0 || files.Any(file => !file.Exists)) return new RetainedAudio(AudioResolveKind.Missing, [], null, 0);
+        var names = string.Join("; ", files.Select(file => file.Name));
+        return files.Any(file => file.Length == 0)
+            ? new RetainedAudio(AudioResolveKind.Corrupt, [], names, 0)
+            : new RetainedAudio(AudioResolveKind.Ok, recordings, names, files.Sum(file => file.Length));
     }
 
-    private static IEnumerable<string> EnumerateAudioPaths(PersistedMeeting meeting)
+    private static IEnumerable<MeetingRecordingTracks> Recordings(PersistedMeeting meeting, CaptureStorageService? captureStorage)
     {
-        if (!string.IsNullOrWhiteSpace(meeting.MicrophoneAudioPath))
-        {
-            yield return meeting.MicrophoneAudioPath;
-        }
-
-        if (!string.IsNullOrWhiteSpace(meeting.SystemAudioPath))
-        {
-            yield return meeting.SystemAudioPath;
-        }
-
-        if (string.IsNullOrWhiteSpace(meeting.SourcePath))
-        {
-            yield break;
-        }
-
-        foreach (var path in meeting.SourcePath.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-        {
-            yield return path;
-        }
+        var microphone = NullIfBlank(meeting.MicrophoneAudioPath);
+        var system = NullIfBlank(meeting.SystemAudioPath);
+        foreach (var path in (meeting.SourcePath ?? "").Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            if (!SamePath(path, microphone) && !SamePath(path, system) && captureStorage?.IsOwnedMeetingAudioPath(meeting.Id, path) != true)
+                yield return new MeetingRecordingTracks(null, path, ImportedTimelineStart);
+        if (microphone is not null || system is not null) yield return new MeetingRecordingTracks(microphone, system, meeting.CreatedAt);
     }
+
+    private static string? NullIfBlank(string? path) => string.IsNullOrWhiteSpace(path) ? null : path;
+
+    private static bool SamePath(string path, string? other) => string.Equals(path, other, StringComparison.OrdinalIgnoreCase);
 
     private static PersistedMeeting WithTranscript(PersistedMeeting meeting, string transcript)
     {
@@ -1203,5 +1139,6 @@ public sealed class TranscriptEditService : IDisposable
         Corrupt
     }
 
-    private sealed record AudioResolve(AudioResolveKind Kind, string? Path, string? FileName, long ByteLength);
+    private sealed record RetainedAudio(
+        AudioResolveKind Kind, IReadOnlyList<MeetingRecordingTracks> Recordings, string? FileName, long ByteLength);
 }

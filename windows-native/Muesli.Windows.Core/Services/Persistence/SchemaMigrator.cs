@@ -45,7 +45,7 @@ public static class SchemaMigrator
         {
             throw new PersistenceSchemaException(
                 $"The database is at schema version {current}, which is newer than the version {target} " +
-                "this build understands. Update Muesli to open it.");
+                "this build understands. Update muesli to open it.");
         }
 
         foreach (var migration in ordered.Where(migration => migration.Version > current))

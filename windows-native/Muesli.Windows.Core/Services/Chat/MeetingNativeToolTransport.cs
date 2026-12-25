@@ -26,6 +26,7 @@ public sealed class MeetingNativeToolTransportException(string message) : Except
 public static class MeetingNativeToolTransport
 {
     public const int MaximumResponseBytes = 2_097_152;
+    public const int ReasoningOutputTokens = 32_768;
 
     /// <summary>For request bodies: text stays readable UTF-8 instead of growing sixfold as \u escapes.</summary>
     internal static readonly JsonSerializerOptions Wire = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -40,8 +41,7 @@ public static class MeetingNativeToolTransport
         var input = (JsonArray)request.InputItems.DeepClone();
         if (request.Base.Images.Count > 0 && input.OfType<JsonObject>().FirstOrDefault(item => Str(item["role"]) == "user")?["content"] is JsonArray content)
             foreach (var image in request.Base.Images) content.Add(image.ResponsesContent());
-        var requestedBudget = effort is not null and not "none" ? Math.Max(request.Base.MaxOutputTokens, 32_768) : request.Base.MaxOutputTokens;
-        var budget = Math.Min(requestedBudget, Math.Max(1, request.Base.OutputTokenLimit ?? requestedBudget));
+        var budget = request.Base.OutputTokens(reasons: effort is not null and not "none");
         var body = new JsonObject
         {
             ["model"] = model, ["instructions"] = request.Base.System, ["input"] = input,

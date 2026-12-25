@@ -20,7 +20,7 @@ public sealed class MeetingTitleLayoutTests
             (string?)e.Attributes().FirstOrDefault(a => a.Name.LocalName == "Key") == "MeetingTitleEditorStyle");
         string? Setter(string property) => style.Elements().FirstOrDefault(e => (string?)e.Attribute("Property") == property)?.Attribute("Value")?.Value;
         Assert.Equal("NoWrap", Setter("TextWrapping"));
-        Assert.Equal("40", Setter("Height"));
+        Assert.Equal("44", Setter("Height"));
         Assert.Null(Setter("MinHeight"));
 
         var block = page.Descendants().Single(e => (string?)e.Attributes().FirstOrDefault(a => a.Name.LocalName == "Name") == "TitleBlock");

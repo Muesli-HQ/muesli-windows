@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Pages.AppFormattingSection"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Pages/SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <StackPanel x:Name="Sections" Spacing="16">
+        <TextBlock Text="Set a writing style for each app." Style="{StaticResource MuesliCalloutStyle}" TextWrapping="Wrap" />
+
+        <StackPanel x:Name="RulesPanel" Spacing="12" Visibility="Collapsed" AutomationProperties.AutomationId="DictationFormattingApps" />
+
+        <StackPanel x:Name="SuggestionsPanel" Spacing="16" Visibility="Collapsed">
+            <StackPanel Spacing="4">
+                <TextBlock Text="Most-used apps" Style="{StaticResource MuesliCalloutStyle}" />
+                <TextBlock Text="Based on your last 30 days of dictation." Style="{StaticResource MuesliCaptionStyle}" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel x:Name="SuggestionsList" Spacing="16" AutomationProperties.AutomationId="DictationFormattingSuggestions" />
+        </StackPanel>
+        <TextBlock x:Name="EmptyText" Visibility="Collapsed" Style="{StaticResource MuesliCalloutStyle}" TextWrapping="Wrap" />
+
+        <Button x:Name="AddAppButton" Content="Add App…" HorizontalAlignment="Left" Style="{StaticResource CompactActionStyle}" Click="AddApp_Click"
+                AutomationProperties.Name="Add app" AutomationProperties.AutomationId="DictationFormattingAddApp" />
+
+        <Expander x:Name="TemplatesExpander" Visibility="Collapsed" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                  AutomationProperties.AutomationId="DictationFormattingMyTemplates">
+            <StackPanel Spacing="12">
+                <TextBlock Text="Removing a template keeps the formatting already applied to apps." Style="{StaticResource MuesliCaptionStyle}" TextWrapping="Wrap" />
+                <StackPanel x:Name="TemplatesList" Spacing="12" />
+            </StackPanel>
+        </Expander>
+
+        <TextBlock Text="Formatting changes capitalization and punctuation, not wording or tone. Browser rules apply to every website."
+                   Style="{StaticResource MuesliCaptionStyle}" TextWrapping="Wrap" />
+        <TextBlock x:Name="LiveCaption" Visibility="Collapsed" Style="{StaticResource MuesliCaptionStyle}" TextWrapping="Wrap"
+                   Text="Starting dictation in a formatted app delays insertion until you stop, using the receiving app's rule. Sessions started elsewhere stay live and keep their original formatting, even if you switch apps." />
+    </StackPanel>
+</UserControl>

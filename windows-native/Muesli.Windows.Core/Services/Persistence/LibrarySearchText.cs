@@ -40,7 +40,7 @@ public sealed class LibrarySearchText
 
     public static LibrarySearchText? Parse(string? text)
     {
-        var words = (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var words = (text ?? "").Replace("\0", "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var joined = string.Join(' ', words);
         if (joined.Length > MaximumCharacters) return null;
         var terms = words.Where(word => word.Any(char.IsLetterOrDigit)).Select(word => Fold(TrimPunctuation(word))).ToArray();

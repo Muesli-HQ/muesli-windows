@@ -324,7 +324,7 @@ public sealed class NativeTextCleanupService : IDisposable
             generated++;
         }
 
-        if (!trained) return ExtractCleanedText(builder.ToString());
+        if (!trained) return FinishedReplyOr(text, builder.ToString(), generated < maxTokens);
         // A turn that ends without its end-of-turn marker ran out of budget: keep the dictation, never its prefix.
         var raw = builder.ToString();
         var completed = raw.Contains(MuesliCleanupV2Prompt.EndOfTurn, StringComparison.Ordinal) || generated < maxTokens;
@@ -458,6 +458,9 @@ public sealed class NativeTextCleanupService : IDisposable
                 CLEANED TEXT:
                 """;
     }
+
+    internal static string FinishedReplyOr(string original, string reply, bool finished) =>
+        finished ? ExtractCleanedText(reply) : original;
 
     private static string ExtractCleanedText(string text)
     {

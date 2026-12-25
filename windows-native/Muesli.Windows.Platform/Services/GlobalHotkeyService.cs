@@ -236,7 +236,7 @@ public sealed class GlobalHotkeyService : IDisposable
                 if (action.HasFlag(ModifierHoldAction.SendMenuMask)) SendMaskKey();
                 if (action.HasFlag(ModifierHoldAction.Start)) _onDown?.Invoke();
                 else if (action.HasFlag(ModifierHoldAction.Stop)) _onUp?.Invoke();
-                else if (action.HasFlag(ModifierHoldAction.Cancel)) _onOtherKey?.Invoke();
+                else if (action.HasFlag(ModifierHoldAction.Cancel)) EndHoldOnOtherKey();
                 // Never swallowed: Right Ctrl must still work as Ctrl for every other shortcut.
                 return CallNextHookEx(_hookId, nCode, wParam, lParam);
             }
@@ -265,13 +265,15 @@ public sealed class GlobalHotkeyService : IDisposable
                 !HotkeyGestureParser.IsGestureModifier(virtualKey))
             {
                 _isDown = false;
-                _onOtherKey?.Invoke();
+                EndHoldOnOtherKey();
                 return (IntPtr)1;
             }
         }
 
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
+
+    private void EndHoldOnOtherKey() => (_onOtherKey ?? _onUp)?.Invoke();
 
     private const int LlkhfInjected = 0x10;
     private const ushort MenuMaskKey = 0xE8; // unassigned virtual key, as AutoHotkey's #MenuMaskKey

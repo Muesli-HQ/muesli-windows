@@ -2,9 +2,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Muesli.Windows.Services.Chat;
 
 namespace Muesli.Windows.Services;
 
@@ -14,19 +12,6 @@ public static class MeetingSummaryService
     {
         Timeout = TimeSpan.FromSeconds(90)
     };
-
-    /// <summary>
-    /// The signed-in ChatGPT account (token, account id) for the <c>chatgpt</c> provider. The app
-    /// sets it to the Computer Use sign-in; null means nobody is signed in.
-    /// </summary>
-    public static Func<CancellationToken, Task<(string Token, string AccountId)>>? ChatGptCredentials { get; set; }
-
-    internal static async Task<(string Token, string AccountId)> MeetingChatGptAccountAsync(CancellationToken cancellationToken)
-    {
-        var auth = ChatGptAuthManager.Shared ?? throw new SummaryProviderException("not-signed-in");
-        var credential = await auth.GetValidCredentialAsync(cancellationToken);
-        return (credential.AccessToken, credential.AccountId);
-    }
 
     // A local model may need to load several GB into GPU memory before it can process
     // a long transcript. Keep a finite limit, but do not apply the cloud request limit.
@@ -299,7 +284,7 @@ public static class MeetingSummaryService
 
     private static Task<string> SummarizeWithAnthropicAsync(
         string systemPrompt, string userPrompt, MuesliSettings settings, HttpClient httpClient,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int? outputLimit)
     {
         var apiKey = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -315,7 +300,7 @@ public static class MeetingSummaryService
         return AnthropicMessagesClient.RespondAsync(
             httpClient, apiKey, settings.AnthropicModel, systemPrompt, userPrompt,
             briefTask: settings.MeetingSummaryPromptOverride.StartsWith(TitlePromptPrefix, StringComparison.Ordinal),
-            cancellationToken);
+            cancellationToken, outputLimit);
     }
 
     private static Task<string> SummarizeWithGeminiAsync(
@@ -361,8 +346,9 @@ public static class MeetingSummaryService
         CancellationToken cancellationToken = default,
         int? outputLimit = null) => provider switch
     {
-        SummaryProviderDisclosure.ChatGpt => SummarizeWithChatGptAsync(systemPrompt, userPrompt, settings, httpClient, cancellationToken),
-        SummaryProviderDisclosure.Anthropic => SummarizeWithAnthropicAsync(systemPrompt, userPrompt, settings, httpClient ?? AnthropicHttp, cancellationToken),
+        SummaryProviderDisclosure.ChatGpt => CompleteWithChatGptAsync(systemPrompt, userPrompt, httpClient, cancellationToken,
+            settings.ChatGptModel, settings.MeetingSummaryReasoningEffort),
+        SummaryProviderDisclosure.Anthropic => SummarizeWithAnthropicAsync(systemPrompt, userPrompt, settings, httpClient ?? AnthropicHttp, cancellationToken, outputLimit),
         SummaryProviderDisclosure.Gemini => SummarizeWithGeminiAsync(systemPrompt, userPrompt, settings, httpClient ?? AnthropicHttp, cancellationToken, outputLimit),
         SummaryProviderDisclosure.ClaudeCode => ClaudeCodeSummarizer.RunAsync(
             systemPrompt, userPrompt, settings.ClaudeCodeModel, settings.ClaudeCodeExecutablePath, ClaudeCodeRunTimeout(settings), cancellationToken),
@@ -380,11 +366,16 @@ public static class MeetingSummaryService
     /// <summary>macOS <c>summaryFailureNotes</c>: when the chosen provider fails after a meeting, say so
     /// and keep the raw transcript instead of passing local keyword notes off as the summary.
     /// Written notes live in their own field, so they are not repeated here.</summary>
+    public static bool HoldsNotes(string? summary) =>
+        !string.IsNullOrWhiteSpace(summary) && !summary.StartsWith(SummaryFailedHeading, StringComparison.Ordinal);
+
+    private const string SummaryFailedHeading = "## Summary failed";
+
     public static string SummaryFailureNotes(string transcript, string meetingTitle, string provider, string reason)
     {
-        var sections = new List<string> { "## Summary failed" };
+        var sections = new List<string> { SummaryFailedHeading };
         if (!string.IsNullOrWhiteSpace(meetingTitle)) sections.Add($"Meeting: {meetingTitle.Trim()}");
-        sections.Add($"Muesli could not generate structured meeting notes.\n\n{provider} summary failed ({reason}). Use Generate Notes to try again.");
+        sections.Add($"Muesli could not generate structured meeting notes.\n\n{ProviderFailureText.Describe(reason, provider)}\n\nUse Generate Notes to try again.");
         sections.Add($"## Raw Transcript\n\n{transcript}");
         return string.Join("\n\n", sections);
     }
@@ -462,109 +453,21 @@ public static class MeetingSummaryService
         }
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        using var document = JsonDocument.Parse(json);
-        var text = ExtractOpenAIText(document.RootElement);
-        return string.IsNullOrWhiteSpace(text)
-            ? throw new SummaryProviderException("empty-response")
-            : text.Trim();
+        return FinishedAnswer.FromResponses(FinishedAnswer.Parse(json));
     }
 
-    /// <summary>
-    /// macOS summarizeWithChatGPT: the ChatGPT account's Codex Responses endpoint, which only
-    /// streams, so the text is read from the output_text deltas.
-    /// </summary>
-    // Meeting notes use the ChatGPT account signed in from Settings (main's ChatGptAuthManager).
-    // ponytail: Quill and Computer Use still go through ChatGptCredentials; fold both onto one sign-in.
-    private static async Task<string> SummarizeWithChatGptAsync(
-        string systemPrompt, string userPrompt, MuesliSettings settings, HttpClient? httpClient,
-        CancellationToken cancellationToken)
+    public static async Task<string> CompleteWithChatGptAsync(
+        string systemPrompt, string userPrompt, HttpClient? httpClient, CancellationToken cancellationToken,
+        string? model = null, string? effort = "low", TimeSpan? answerLimit = null)
     {
         var auth = ChatGptAuthManager.Shared ?? throw new SummaryProviderException("not-signed-in");
-        var credential = await auth.GetValidCredentialAsync(cancellationToken);
+        ChatGptCredential credential;
+        try { credential = await auth.GetValidCredentialAsync(cancellationToken); }
+        catch (ChatGptAuthException) { throw new SummaryProviderException("not-signed-in"); }
         var version = typeof(MeetingSummaryService).Assembly.GetName().Version?.ToString(3) ?? "0";
         return await ChatGptResponsesClient.RespondAsync(
-            httpClient ?? ChatGptHttp, credential, ChatGptResponsesClient.NormalizeModel(settings.ChatGptModel),
-            systemPrompt, userPrompt, version, cancellationToken, settings.MeetingSummaryReasoningEffort);
-    }
-
-    /// <summary>
-    /// One instruction + user turn through the signed-in ChatGPT account (summaries and Quill).
-    /// Throws <see cref="SummaryProviderException"/> with a safe reason on any failure.
-    /// </summary>
-    public static async Task<string> CompleteWithChatGptAsync(
-        string instructions,
-        string userText,
-        HttpClient? httpClient,
-        CancellationToken cancellationToken,
-        string? model = null,
-        string? preferredEffort = null,
-        Func<string, Task>? onReasoningSummary = null,
-        Func<CancellationToken, Task<(string Token, string AccountId)>>? account = null)
-    {
-        httpClient ??= Http;
-        model ??= Muesli.Windows.ComputerUse.ResponsesPlanner.DefaultModel;
-        // Quill passes no summary preference and keeps the low effort it always used.
-        var effort = preferredEffort is null ? "low" : ReasoningEffortPolicy.Resolved(model, preferredEffort);
-        if ((account ?? ChatGptCredentials) is not { } credentials) throw new SummaryProviderException("not-signed-in");
-        (string Token, string AccountId) signIn;
-        try { signIn = await credentials(cancellationToken); }
-        catch (Exception exception) when (exception is not OperationCanceledException) { throw new SummaryProviderException("not-signed-in"); }
-
-        var body = new
-        {
-            model,
-            store = false,
-            stream = true,
-            instructions,
-            input = new object[]
-            {
-                new { role = "user", content = new object[] { new { type = "input_text", text = userText } } }
-            },
-            reasoning = effort is null ? null : new { effort, summary = onReasoningSummary is not null && effort != "none" ? "auto" : null }
-        };
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://chatgpt.com/backend-api/codex/responses");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", signIn.Token);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-        if (!string.IsNullOrEmpty(signIn.AccountId)) request.Headers.Add("ChatGPT-Account-Id", signIn.AccountId);
-        request.Headers.Add("originator", "muesli");
-        request.Headers.Add("session_id", Guid.NewGuid().ToString());
-        request.Content = JsonContent(body);
-
-        using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw new SummaryProviderException($"http-{(int)response.StatusCode}");
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var text = await ReadResponsesStreamTextAsync(stream, cancellationToken, onReasoningSummary);
-        return string.IsNullOrWhiteSpace(text) ? throw new SummaryProviderException("empty-response") : text.Trim();
-    }
-
-    /// <summary>Concatenates a Responses event stream's output text.</summary>
-    internal static async Task<string> ReadResponsesStreamTextAsync(Stream stream, CancellationToken cancellationToken,
-        Func<string, Task>? onReasoningSummary = null)
-    {
-        using var reader = new StreamReader(stream);
-        var text = new StringBuilder();
-        var summary = new ReasoningSummaryAccumulator();
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
-        {
-            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
-            var data = line[5..].Trim();
-            if (data == "[DONE]") break;
-            try
-            {
-                using var json = JsonDocument.Parse(data);
-                var type = json.RootElement.TryGetProperty("type", out var kind) ? kind.GetString() : null;
-                if (type is "error" or "response.failed") throw new SummaryProviderException("provider-error");
-                if (type == "response.output_text.delta" && json.RootElement.TryGetProperty("delta", out var delta))
-                    text.Append(delta.GetString());
-                if (onReasoningSummary is not null && JsonNode.Parse(data) is JsonObject payload && summary.Apply(payload))
-                    await onReasoningSummary(summary.Text);
-            }
-            catch (JsonException)
-            {
-                // Keep-alive comments and partial lines carry no text.
-            }
-        }
-        return text.ToString();
+            httpClient ?? ChatGptHttp, credential, ChatGptResponsesClient.NormalizeModel(model),
+            systemPrompt, userPrompt, version, cancellationToken, effort, answerLimit);
     }
 
     /// <summary>
@@ -616,14 +519,7 @@ public static class MeetingSummaryService
         }
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        using var document = JsonDocument.Parse(json);
-        var text = document.RootElement.TryGetProperty("message", out var message) &&
-                   message.TryGetProperty("content", out var content)
-            ? content.GetString()
-            : null;
-        return string.IsNullOrWhiteSpace(text)
-            ? throw new SummaryProviderException("empty-response")
-            : text.Trim();
+        return FinishedAnswer.FromOllama(FinishedAnswer.Parse(json));
     }
 
     /// <summary>
@@ -719,7 +615,7 @@ public static class MeetingSummaryService
         int? outputLimit)
     {
         // OpenAI's newer models require max_completion_tokens; other compatible servers use max_tokens.
-        var isOpenAI = uri.Host.Contains("openai.com", StringComparison.OrdinalIgnoreCase);
+        var isOpenAI = IsOpenAI(uri);
         var body = new
         {
             model,
@@ -751,11 +647,7 @@ public static class MeetingSummaryService
         }
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        using var document = JsonDocument.Parse(json);
-        var text = ExtractOpenRouterText(document.RootElement);
-        return string.IsNullOrWhiteSpace(text)
-            ? throw new SummaryProviderException("empty-response")
-            : text.Trim();
+        return FinishedAnswer.FromChatCompletion(FinishedAnswer.Parse(json));
     }
 
     private static bool TryCreateHttpUri(string endpoint, out Uri uri)
@@ -770,6 +662,8 @@ public static class MeetingSummaryService
         uri = null!;
         return false;
     }
+
+    internal static bool IsOpenAI(Uri uri) => uri.Host.Contains("openai.com", StringComparison.OrdinalIgnoreCase);
 
     internal static bool TryResolveCustomLlmUri(string? endpoint, out Uri uri)
     {
@@ -830,11 +724,7 @@ public static class MeetingSummaryService
         }
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        using var document = JsonDocument.Parse(json);
-        var text = ExtractOpenRouterText(document.RootElement);
-        return string.IsNullOrWhiteSpace(text)
-            ? throw new SummaryProviderException("empty-response")
-            : text.Trim();
+        return FinishedAnswer.FromChatCompletion(FinishedAnswer.Parse(json));
     }
 
     private static readonly JsonSerializerOptions RequestJson = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
@@ -1543,75 +1433,6 @@ public static class MeetingSummaryService
             ? fallback : title;
     }
 
-    private static string ExtractOpenAIText(JsonElement root)
-    {
-        if (root.TryGetProperty("output_text", out var outputText) &&
-            outputText.ValueKind == JsonValueKind.String)
-        {
-            return outputText.GetString() ?? "";
-        }
-
-        if (!root.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array)
-        {
-            return "";
-        }
-
-        foreach (var item in output.EnumerateArray())
-        {
-            if (!item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
-            {
-                continue;
-            }
-
-            foreach (var entry in content.EnumerateArray())
-            {
-                if (entry.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
-                {
-                    return text.GetString() ?? "";
-                }
-            }
-        }
-
-        return "";
-    }
-
-    private static string ExtractOpenRouterText(JsonElement root)
-    {
-        if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array)
-        {
-            return "";
-        }
-
-        var first = choices.EnumerateArray().FirstOrDefault();
-        if (first.ValueKind == JsonValueKind.Undefined ||
-            !first.TryGetProperty("message", out var message) ||
-            !message.TryGetProperty("content", out var content))
-        {
-            return "";
-        }
-
-        if (content.ValueKind == JsonValueKind.String)
-        {
-            return content.GetString() ?? "";
-        }
-
-        if (content.ValueKind != JsonValueKind.Array)
-        {
-            return "";
-        }
-
-        var parts = new List<string>();
-        foreach (var part in content.EnumerateArray())
-        {
-            if (part.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
-            {
-                parts.Add(text.GetString() ?? "");
-            }
-        }
-
-        return string.Join(Environment.NewLine, parts.Where(part => !string.IsNullOrWhiteSpace(part)));
-    }
-
     private sealed record MeetingTurn(string Speaker, string Text, string CanonicalText);
 
     private sealed record SummaryModel(
@@ -1667,12 +1488,13 @@ public static class MeetingSummaryRetryPolicy
     {
         var retries = Clamp(configured);
         if (retries == 0 || !IsTransient(error)) return 0;
+        if (provider == SummaryProviderDisclosure.ClaudeCode && error is SummaryProviderException { SafeReason: "timeout" }) return 0;
         return provider is "ollama" or "lmstudio" ? Math.Min(retries, 1) : retries;
     }
 
     public static bool IsTransient(Exception error) => error switch
     {
-        SummaryProviderException { SafeReason: var reason } => reason is "empty-response" or "provider-error"
+        SummaryProviderException { SafeReason: var reason } => reason is "empty-response" or "provider-error" or "incomplete-response" or "malformed-response" or "timeout"
             || (reason.StartsWith("http-", StringComparison.Ordinal)
                 && int.TryParse(reason.AsSpan(5), out var status)
                 && (status is 408 or 409 or 425 or 429 || status is >= 500 and < 600)),

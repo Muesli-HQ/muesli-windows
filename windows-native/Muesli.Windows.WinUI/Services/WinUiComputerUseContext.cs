@@ -25,6 +25,7 @@ public sealed class WinUiComputerUseContext : IDisposable
     private bool _listening;
     private bool _running;
     private bool _shortcutRegistered;
+    private bool _privateAtStart;
     private Stopwatch? _listenClock;
     private int _disposed;
 
@@ -34,13 +35,12 @@ public sealed class WinUiComputerUseContext : IDisposable
         _library = library;
         _settings = settings;
         _dictation = dictation;
-        ChatGpt = new ChatGptAuth(settings.Secrets, _http);
         _dictation.Changed += OnDictationChanged;
         _settings.Changed += OnSettingsChanged;
         Status = $"Press {Shortcut}, say what to do, then press it again.";
     }
 
-    public ChatGptAuth ChatGpt { get; }
+    public ChatGptAuthManager ChatGpt => ChatGptAuthManager.Shared!;
     public Action? CaptureStarted { get; set; }
     /// <summary>Asks the user to approve a risky step; returns false when declined.</summary>
     public Func<string, CancellationToken, Task<bool>>? ConfirmActionAsync { get; set; }
@@ -90,10 +90,10 @@ public sealed class WinUiComputerUseContext : IDisposable
         try
         {
             Report("Finish signing in to ChatGPT in your browser.");
-            await ChatGpt.SignInAsync(CancellationToken.None);
+            await ChatGpt.SignInAsync(uri => global::Windows.System.Launcher.LaunchUriAsync(uri).AsTask());
             Report("Signed in to ChatGPT.");
         }
-        catch (Exception exception) when (exception is Muesli.Windows.ComputerUse.ChatGptAuthException or HttpRequestException)
+        catch (ChatGptAuthException exception)
         {
             Report(exception.Message);
         }
@@ -139,6 +139,7 @@ public sealed class WinUiComputerUseContext : IDisposable
         if (_dictation.IsRecording || _dictation.IsBusy || _dictation.IsTranscribing) { Report("Finish the active dictation first."); return; }
         try
         {
+            _privateAtStart = settings.PrivateMode;
             await _dictation.StartAuxiliaryAsync(settings.MicrophoneName);
             _listening = _dictation.IsRecording;
             if (!_listening) throw new InvalidOperationException("The microphone did not start.");
@@ -203,7 +204,7 @@ public sealed class WinUiComputerUseContext : IDisposable
             Timeout = TimeSpan.FromSeconds(settings.ComputerUseTimeoutSeconds),
             Confirm = ConfirmActionAsync,
             Ask = AskAsync,
-            Settings = new CuaMuesliSettings(_settings.Load, saved => _dispatcher.EnqueueAsync(() => _settings.Save(saved), CancellationToken.None).GetAwaiter().GetResult(),
+            Settings = new CuaMuesliSettings(_settings.Load, change => _dispatcher.EnqueueAsync(() => _settings.Save(change(_settings.Load())), CancellationToken.None).GetAwaiter().GetResult(),
                 HotkeyConflictProbe.IsAdvisoryRegistrationAvailable, ReapplyDictationShortcut),
             OnStatus = status => Report(status),
         };
@@ -215,7 +216,7 @@ public sealed class WinUiComputerUseContext : IDisposable
                 using var desktop = new WindowsDesktop();
                 return await new CuaRuntime(desktop, planner, options).RunAsync(command, cancellation.Token);
             });
-            SaveRun(command, spokenMs, result);
+            if (!DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode)) SaveRun(command, spokenMs, result);
             var message = result.Status switch
             {
                 CuaRunStatus.Done => result.Message,

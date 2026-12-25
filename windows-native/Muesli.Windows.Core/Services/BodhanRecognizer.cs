@@ -46,7 +46,7 @@ public sealed class BodhanRecognizer : IDisposable
         }
         catch
         {
-            _encoder.Dispose();
+            GpuDeviceHealth.Shared.Release(_encoder, ranOnGpu: true);
             throw;
         }
     }

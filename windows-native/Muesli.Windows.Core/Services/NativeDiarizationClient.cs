@@ -121,7 +121,7 @@ public sealed class NativeDiarizationClient : IDisposable
                 {
                     throw new InvalidOperationException($"Native diarization expected {_diarizer.SampleRate} Hz audio.");
                 }
-                return (IReadOnlyList<LocalSpeakerSegment>)_diarizer.Process(samples)
+                return (IReadOnlyList<LocalSpeakerSegment>)Diarize(samples)
                     .Select(segment => new LocalSpeakerSegment(segment.Start, segment.End, segment.Speaker))
                     .ToList();
             });
@@ -160,7 +160,7 @@ public sealed class NativeDiarizationClient : IDisposable
         }
 
         var processing = System.Diagnostics.Stopwatch.StartNew();
-        var segments = _diarizer.Process(samples)
+        var segments = Diarize(samples)
             .Select(segment => new DiarizedSegment(
                 $"speaker_{segment.Speaker}",
                 (int)(segment.Start * 1000),
@@ -192,11 +192,12 @@ public sealed class NativeDiarizationClient : IDisposable
 
     private void EnsureDiarizer()
     {
-        if (_diarizer is not null)
+        if (_diarizer is not null && !(RunsOnGpu && GpuDeviceHealth.Shared.IsLost))
         {
             return;
         }
 
+        DropDiarizer();
         const ExecutionProviderRole role = ExecutionProviderRole.Diarization;
         var candidates = ExecutionProviderService.PreferredProviders(role);
         Exception? lastError = null;
@@ -211,10 +212,9 @@ public sealed class NativeDiarizationClient : IDisposable
                     var probe = ExecutionProviderService.BeginWarmUp(candidate.Provider, "diarization");
                     try
                     {
-                        using (var probeDiarizer = new OfflineSpeakerDiarization(BuildConfig(probe.ProviderString)))
-                        {
-                            WarmUp(probeDiarizer);
-                        }
+                        var probeDiarizer = new OfflineSpeakerDiarization(BuildConfig(probe.ProviderString));
+                        try { WarmUp(probeDiarizer); }
+                        finally { GpuDeviceHealth.Shared.Release(probeDiarizer, ranOnGpu: true); }
 
                         var evidence = probe.Complete();
                         if (!evidence.ConfirmedGpuInference)
@@ -244,8 +244,7 @@ public sealed class NativeDiarizationClient : IDisposable
             catch (Exception exception)
             {
                 lastError = exception;
-                _diarizer?.Dispose();
-                _diarizer = null;
+                if (candidate.IsGpu) GpuDeviceHealth.Shared.CheckLost(exception);
                 ExecutionProviderService.RecordFailure(role, candidate.Provider, "diarization", attempt.ElapsedMilliseconds, exception.Message);
                 if (ExecutionProviderService.IsProviderForcedByEnvironment(role))
                 {
@@ -257,6 +256,31 @@ public sealed class NativeDiarizationClient : IDisposable
         }
 
         throw new InvalidOperationException("No native diarization provider could initialize.", lastError);
+    }
+
+    private bool RunsOnGpu => _provider == ExecutionProviderService.CudaProvider;
+
+    private void DropDiarizer()
+    {
+        var diarizer = _diarizer;
+        _diarizer = null;
+        GpuDeviceHealth.Shared.Release(diarizer, RunsOnGpu);
+    }
+
+    private OfflineSpeakerDiarizationSegment[] Diarize(float[] samples)
+    {
+        try
+        {
+            var segments = _diarizer!.Process(samples);
+            if (!RunsOnGpu || !GpuDeviceHealth.Shared.CheckLost()) return segments;
+        }
+        catch (Exception exception) when (RunsOnGpu && GpuDeviceHealth.Shared.CheckLost(exception))
+        {
+            new AppLogService().Error("The graphics device was lost; separating speakers again on the processor.", exception);
+        }
+
+        EnsureDiarizer();
+        return _diarizer!.Process(samples);
     }
 
     /// <summary>Real warm-up segmentation so a GPU claim is backed by executed graph nodes.</summary>
@@ -615,8 +639,7 @@ public sealed class NativeDiarizationClient : IDisposable
         {
             return;
         }
-        _diarizer?.Dispose();
-        _diarizer = null;
+        DropDiarizer();
         // Released, not disposed: a caller already waiting would otherwise hang forever. Every
         // native call rechecks _disposed under the gate and throws ObjectDisposedException.
         _gate.Release();

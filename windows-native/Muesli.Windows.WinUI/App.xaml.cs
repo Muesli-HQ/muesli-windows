@@ -98,6 +98,7 @@ public partial class App : Application
     private bool _silenceNoticeShown;
     private DispatcherTimer? _meetingEndMonitor;
     private bool _exiting;
+    private bool _showsSettingsProblem;
     private readonly AppLogService _log = new();
     private CotypistPipeServer? _cotypistServer;
 
@@ -292,6 +293,7 @@ public partial class App : Application
         Settings.Changed += (_, settings) => DispatcherQueue.TryEnqueue(() => Themes.AccentPalette.Apply(settings.RecordingColorHex));
         _desktopInstance.StartListening(() => UiDispatcher.TryEnqueue(() => ((MainWindow)Window).ShowDashboard()));
         Meetings = new WinUiMeetingContext(Library, Settings, UiDispatcher);
+        Meetings.SettleInterruptedMeetings();
         ScreenRecording = new MeetingScreenRecording(
             (Library.History as Muesli.Windows.Services.Persistence.SqliteLibraryHistoryAdapter)?.Store.Database, () => Meetings, _log);
         Meetings.ScreenRecordingFinishing = discard => discard
@@ -312,7 +314,6 @@ public partial class App : Application
         Dictation = new WinUiDictationContext(Library, Settings, UiDispatcher, () => Meetings.IsRecording);
         ComputerUse = new WinUiComputerUseContext(Library, Settings, Dictation, UiDispatcher);
         Quill = new WinUiQuillContext(Settings, Dictation, ComputerUse, UiDispatcher);
-        MeetingSummaryService.ChatGptCredentials = token => ComputerUse.ChatGpt.GetAccessTokenAsync(token);
         ComputerUse.ConfirmActionAsync = ConfirmComputerUseActionAsync;
         ComputerUse.AskAsync = AskComputerUseQuestionAsync;
         ComputerUse.CaptureStarted = () => ((MainWindow)Window).HideDashboard();
@@ -327,6 +328,7 @@ public partial class App : Application
             () => Meetings.IsRecording || Meetings.IsPaused,
             () => Meetings.IsBusy);
         Dialogs = new WinUiDialogService(() => Window.Content as FrameworkElement);
+        Settings.SaveFailed += problem => UiDispatcher.TryEnqueue(() => _ = ShowSettingsProblemAsync(problem));
         Clipboard = new WinUiClipboardService();
         FilePickers = new WinUiFilePickerService(() => WindowHandle);
         Share = new WinUiShareService(() => WindowHandle);
@@ -353,9 +355,9 @@ public partial class App : Application
             Path.Combine(AppContext.BaseDirectory, "Assets", "TrayIconLightTaskbar.ico"),
             // macOS "Recent Dictations": the last ten, clicking one copies it.
             () => Library.RecentDictations(10).Select(dictation => dictation.Text).ToList(),
-            text =>
+            async text =>
             {
-                try { _ = Clipboard.SetTextAsync(text); }
+                try { await Clipboard.SetTextAsync(text); }
                 catch (Exception exception) { _log.Error("Could not copy a recent dictation.", exception); }
             });
         Dictation.Changed += (_, _) =>
@@ -460,7 +462,13 @@ public partial class App : Application
                 var missing = tracker.Observe(scan.DetectedMeeting?.Key, DateTimeOffset.UtcNow,
                     scan.DetectedMeeting?.Platform, scan.DetectedMeeting?.BrowserUrl, scan.SourceAudio,
                     scan.DetectedMeeting?.Presence?.CandidateMicrophoneInUse == true);
-                if (missing && !Meetings.IsSourceMissing)
+                if (tracker.ShouldStop(Settings.Load().MeetingAutoStopEnabled))
+                {
+                    tracker.DismissWarning();
+                    CloseMeetingEndSuggestion();
+                    _ = StopDetectedMeetingAsync();
+                }
+                else if (missing && !Meetings.IsSourceMissing)
                     PresentMeetingEndSuggestion(sourceMissing: true, tracker.MovedToAnotherMeeting ? scan.DetectedMeeting?.Key : null, tracker.CallEnded);
                 else if (!missing && Meetings.IsSourceMissing)
                 {
@@ -627,9 +635,15 @@ public partial class App : Application
         }
         if (Meetings.IsBusy) return;
         try { await Meetings.StartQuickNoteAsync(); }
+        catch (OperationCanceledException) { return; }
         catch (MeetingModelNotReadyException exception)
         {
             await ShowMeetingModelNeededAsync(exception);
+            return;
+        }
+        catch (Exception exception)
+        {
+            await ShowMeetingStartFailedAsync(exception);
             return;
         }
         ((MainWindow)Window).ShowDashboard(MainPage.RecordingRoute);
@@ -640,6 +654,13 @@ public partial class App : Application
     {
         (Window as MainWindow)?.ShowDashboard("models");
         await Dialogs.ShowWarningAsync(exception.Message, "Transcription model needed");
+    }
+
+    private async Task ShowMeetingStartFailedAsync(Exception exception)
+    {
+        _log.Error("The meeting could not be started.", exception);
+        (Window as MainWindow)?.ShowDashboard("meetings");
+        await Dialogs.ShowWarningAsync(exception.Message, "Meeting failed to start");
     }
 
     private async Task StopDetectedMeetingAsync(string? otherMeetingKey = null)
@@ -679,7 +700,7 @@ public partial class App : Application
             if (!Meetings.IsRecording || Meetings.IsBusy) return;
             _log.Info("Meeting recording stopped because the capture drive has less than 1 GB free.");
             var (message, title) = (
-                "Less than 1 GB of disk space remains. Muesli stopped and saved the meeting.",
+                "Less than 1 GB of disk space remains. muesli stopped and saved the meeting.",
                 "Recording stopped");
             try { await Meetings.StopAndSaveAsync(); }
             catch (Exception exception)
@@ -781,18 +802,38 @@ public partial class App : Application
         _exiting = true;
         try
         {
-            if (Meetings.IsBusy)
+            if (Meetings.IsBusy && MeetingMediaImports.Shared.IsRunning)
+            {
+                ((MainWindow)Window).ShowDashboard("meetings");
+                if (await Dialogs.ConfirmAsync(
+                        "An audio file is still being imported. If you quit now, that file is not imported.",
+                        "Import in progress", "Cancel import and quit", "Keep muesli open") != AppDialogChoice.Primary)
+                    return;
+                MeetingMediaImports.Shared.Cancel();
+            }
+            else if (Meetings.IsBusy)
             {
                 ((MainWindow)Window).ShowDashboard(MainPage.RecordingRoute);
                 await Dialogs.ShowInfoAsync("Wait for the current meeting operation to finish before quitting.", "Meeting in progress");
                 return;
             }
             // Notes are written after Stop; quitting stops them, but the transcript is already saved.
-            if (Meetings.HasNotesInProgress &&
-                await Dialogs.ConfirmAsync(
-                    "Meeting notes are still being written. If you quit now the transcript is kept, and you can generate the notes again from the meeting.",
-                    "Notes in progress", "Quit anyway", "Keep Muesli open") != AppDialogChoice.Primary)
-                return;
+            if (Meetings.HasNotesInProgress)
+            {
+                ((MainWindow)Window).BringToFront();
+                if (await Dialogs.ConfirmAsync(
+                        "Meeting notes are still being written. If you quit now the transcript is kept, and you can generate the notes again from the meeting.",
+                        "Notes in progress", "Quit anyway", "Keep muesli open") != AppDialogChoice.Primary)
+                    return;
+            }
+            if (Meetings.DocumentWork.IsRunning)
+            {
+                ((MainWindow)Window).BringToFront();
+                if (await Dialogs.ConfirmAsync(
+                        "muesli is still working on a meeting's transcript or notes. If you quit now the current ones are kept, and you can start again from the meeting.",
+                        "Meeting in progress", "Quit anyway", "Keep muesli open") != AppDialogChoice.Primary)
+                    return;
+            }
             // macOS 4a36479f: wait at most 8 s for shutdown, then quit anyway and log the step it was stuck on.
             // Each step runs even if the one before it failed, so a dictation fault can't skip the meeting checkpoint.
             var step = "starting";
@@ -816,7 +857,7 @@ public partial class App : Application
         }
         catch (Exception exception)
         {
-            _log.Error("Muesli could not finish shutdown.", exception);
+            _log.Error("muesli could not finish shutdown.", exception);
         }
         finally { _exiting = false; }
     }
@@ -948,7 +989,7 @@ public partial class App : Application
         await UiDispatcher.EnqueueAsync(() =>
         {
             _computerUseConfirmation?.Close();
-            var window = new ComputerUseConfirmationWindow(question, "Only this step is allowed. Muesli asks again before any other risky step.");
+            var window = new ComputerUseConfirmationWindow(question, "Only this step is allowed. muesli asks again before any other risky step.");
             TrackTheme(window);
             _computerUseConfirmation = window;
             window.Closed += (_, _) =>
@@ -990,6 +1031,17 @@ public partial class App : Application
         }
     }
 
+    private async Task ShowSettingsProblemAsync(string problem)
+    {
+        if (_showsSettingsProblem) return;
+        _showsSettingsProblem = true;
+        try { await Dialogs.ShowWarningAsync(problem, "Settings Not Saved"); }
+        catch (Exception exception) { _log.Error("The settings problem could not be shown.", exception); }
+        finally { _showsSettingsProblem = false; }
+    }
+
+    private static bool SettingsCanBeSaved() => Settings.TrySave(static settings => settings);
+
     private void ShowOnboardingCore(bool explicitResume)
     {
         if (Settings.Load().OnboardingCompleted && !explicitResume)
@@ -1009,6 +1061,8 @@ public partial class App : Application
         {
             return;
         }
+
+        if (!SettingsCanBeSaved()) return;
 
         if (explicitResume && progress.Deferred)
         {
@@ -1100,9 +1154,10 @@ public partial class App : Application
         {
             await ShowMeetingModelNeededAsync(exception);
         }
+        catch (OperationCanceledException) { }
         catch (Exception exception)
         {
-            _log.Error("Meeting notification action failed.", exception);
+            await ShowMeetingStartFailedAsync(exception);
         }
     }
 

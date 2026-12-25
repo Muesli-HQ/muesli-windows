@@ -8,12 +8,17 @@ namespace Muesli.Windows.WinUI.Services;
 /// (MuesliController.swift, 2f10b23d): one hands-free dictation's live session, cursor target and
 /// preview delivery. Without a safe target the dictation keeps the normal paste-on-stop path.
 /// </summary>
-internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string> log)
+internal sealed class WinUiLiveDictation(
+    Action<string> setStatus,
+    Action<string> log,
+    NativeTranscriptionClient transcription,
+    Func<string, bool, string> prepareAppendedText)
 {
     private readonly object _gate = new();
     private BufferedDictationPreviewDelivery? _delivery;
     private bool _stopped;
     private volatile bool _transcriptionFailed;
+    private BufferedAppendOnlyText? _appended;
 
     public BufferedDictationCaptureAudio Audio { get; } = new();
     public BufferedTranscriptionSession? Session { get; private set; }
@@ -21,7 +26,7 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
 
     /// <summary>Capture runs concurrently with recording; <see cref="Audio"/> holds the first PCM meanwhile.</summary>
     /// <param name="fallback">Starts normal chunked recognition when there is no live target.</param>
-    public void BeginCapture(IntPtr window, NativeTranscriptionClient transcription, Func<Action<float[]>> fallback) => _ = Task.Run(async () =>
+    public void BeginCapture(IntPtr window, Func<Action<float[]>> fallback) => _ = Task.Run(async () =>
     {
         ILiveDictationTarget? target = null;
         try
@@ -39,7 +44,7 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
                 setStatus("Live updates unavailable here; text will paste when you stop");
                 return;
             }
-            Complete(target, transcription, fallback);
+            Complete(target, fallback);
         }
     });
 
@@ -48,9 +53,10 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
         if (!Audio.Attach(fallback())) Audio.Detach();
     }
 
-    private void Complete(ILiveDictationTarget target, NativeTranscriptionClient transcription, Func<Action<float[]>> fallback)
+    internal void Complete(ILiveDictationTarget target, Func<Action<float[]>> fallback)
     {
         target.OnSuspended = ShowInsertionStopped;
+        _appended = target is AppendOnlyLiveDictationTarget ? new BufferedAppendOnlyText(prepareAppendedText) : null;
         var delivery = new BufferedDictationPreviewDelivery(
             update => target.UpdateAsync(update.CommittedText, update.Tail),
             (update, accepted) =>
@@ -58,14 +64,15 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
                 log($"buffered_preview revision={update.Revision} committed={update.CommittedText.Length} draft={update.Tail.Length} accepted={accepted}");
                 // Delivery closes itself; recognition keeps decoding for history.
                 if (!accepted && target.IsSuspended) ShowInsertionStopped();
-            });
+            },
+            _appended is null ? null : _appended.Advance);
         try
         {
             var model = transcription.SelectedModel;
             var kind = model.Kind;
             // Sherpa Whisper has no word timings; whisper.cpp supplies them for Large Turbo once its model is
             // downloaded. Until then (and for other Whisper sizes) Whisper streams untimed continuity chunks.
-            var whisperCpp = WhisperCppPreviewDecoder.Supports(model) && WhisperCppPreviewDecoder.IsReady;
+            var whisperCpp = WhisperCppPreviewDecoder.Supports(model) && WhisperCppPreviewDecoder.IsAvailable;
             if (WhisperCppPreviewDecoder.Supports(model) && WhisperCppPreviewDecoder.StartDownload(message => log($"buffered_{message}")))
                 setStatus($"Downloading live Whisper model ({WhisperCppPreviewDecoder.SizeLabel}) · live text is basic until it finishes");
             var language = TranscriptionLanguageSelection.Resolve(model);
@@ -95,6 +102,9 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
             if (!Audio.Attach(session.Enqueue))
             {
                 CancelCore();
+                Session = null;
+                Target = null;
+                _delivery = null;
                 setStatus("Live updates unavailable; text will paste when you stop");
                 return;
             }
@@ -137,25 +147,23 @@ internal sealed class WinUiLiveDictation(Action<string> setStatus, Action<string
         }
     }
 
-    /// <summary>Reuses the streamed transcript; an incomplete stream is preserved for recovery, never re-run.</summary>
-    public async Task<TranscriptionResult> TranscribeAsync(string wavPath, CancellationToken cancellationToken)
+    public Task<TranscriptionResult> TranscribeAsync(string wavPath, CancellationToken cancellationToken) =>
+        BufferedDictationFinalizer.TranscribeOrRepeatAsync(
+            Session!,
+            BufferedDictationFinalizer.RecordedSampleCount(wavPath),
+            text => Task.FromResult(new TranscriptionResult(text, "ASR during capture: live dictation")),
+            () => transcription.TranscribeFileAsync("Dictation", wavPath, null, cancellationToken),
+            decision => log($"buffered_finalizer {decision}"),
+            cancellationToken: cancellationToken);
+
+    public Task<bool> FinishAsync(string cleanedText, string transcript)
     {
-        try
-        {
-            return await BufferedDictationFinalizer.TranscribeAsync(
-                Session,
-                BufferedDictationFinalizer.RecordedSampleCount(wavPath),
-                text => Task.FromResult(new TranscriptionResult(text, "ASR during capture: live dictation")),
-                () => throw new InvalidOperationException("Live dictation has no session."),
-                decision => log($"buffered_finalizer {decision}"),
-                cancellationToken: cancellationToken);
-        }
-        catch (BufferedDictationFinalizer.IncompleteStream)
-        {
-            // Do not replace the safe visible prefix with an incomplete hypothesis.
-            Target?.Cancel();
-            throw;
-        }
+        var target = Target!;
+        var finished = _appended is not null && target.HasAttemptedWrite ? _appended.Finish(transcript) : cleanedText;
+        if (finished is not null) return target.FinishAsync(finished + DictationPasteSpacing.TrailingSeparator(finished));
+        log("buffered_final:end_does_not_join");
+        target.Cancel();
+        return Task.FromResult(false);
     }
 
     /// <summary>Cancellation leaves already inserted text in place.</summary>

@@ -129,7 +129,7 @@ public sealed class MeetingScreenRecording
 
     private async Task BeginClipAsync(Guid attempt)
     {
-        if (_store is not { } store) throw new InvalidOperationException("Meeting video storage is unavailable. Please restart Muesli and try again.");
+        if (_store is not { } store) throw new InvalidOperationException("Meeting video storage is unavailable. Please restart muesli and try again.");
         if (_token != attempt || _recorder is not null || _item is not { } item || RecordingMeetingId is not { } meetingId || PauseState.IsPaused) return;
         if (FreeBytes(store.Root) <= 2_000_000_000L) throw new InvalidOperationException("Screen recording needs at least 2 GB of free disk space.");
         var meetings = _meetings();

@@ -83,13 +83,124 @@ public sealed class CuaRuntimeTests
 
     [Theory]
     [InlineData("f4", "alt", true)]
+    [InlineData("F4", "option", true)]
+    [InlineData("f4", "alt_l", true)]
+    [InlineData("alt+f4", null, true)]
+    [InlineData("Alt + F4", null, true)]
+    [InlineData("f4", "ctrl", true)]
     [InlineData("w", "ctrl", true)]
+    [InlineData("w", "control_l", true)]
+    [InlineData("W", "ctl", true)]
+    [InlineData("ctrl+w", null, true)]
+    [InlineData("ctrl+shift+w", null, true)]
+    [InlineData("control+q", null, true)]
+    [InlineData("alt+space", null, true)]
+    [InlineData("spacebar", "alt", true)]
+    [InlineData("delete", null, true)]
+    [InlineData("Del", null, true)]
+    [InlineData("shift+delete", null, true)]
+    [InlineData("d", "ctrl", true)]
+    [InlineData("alt+s", null, true)]
+    [InlineData("ctrl+enter", null, true)]
+    [InlineData("return", "ctrl", true)]
+    [InlineData("kp_enter", "control", true)]
+    [InlineData("ctrl+shift+enter", null, true)]
     [InlineData("s", "ctrl", false)]
+    [InlineData("f4", null, false)]
+    [InlineData("a", null, false)]
     [InlineData("enter", null, false)]
-    public void ClosingShortcutsNeedConfirmation(string key, string? modifier, bool risky)
+    [InlineData("shift+tab", null, false)]
+    public void ClosingDeletingAndSendingKeysNeedConfirmationHoweverTheyAreSpelled(string key, string? modifier, bool risky)
     {
         var call = Call("press_key", new { key, modifiers = modifier is null ? Array.Empty<string>() : [modifier] });
         Assert.Equal(risky, CuaRuntime.RiskReason(call, FakeDesktop.State(0)) is not null);
+    }
+
+    [Theory]
+    [InlineData("enter")]
+    [InlineData("Return")]
+    [InlineData("kp_enter")]
+    [InlineData("numpad_enter")]
+    [InlineData("space")]
+    public void AKeyThatPressesARiskyButtonNeedsConfirmation(string key)
+    {
+        var press = Call("press_key", new { key });
+        var state = FakeDesktop.State(0);
+        Assert.NotNull(CuaRuntime.RiskReason(press, state with { FocusedElement = new CuaFocusedElement("Button", "Send", "", "", null, 1) }));
+        Assert.Null(CuaRuntime.RiskReason(press, state with { FocusedElement = new CuaFocusedElement("Button", "Bold", "", "", null, 1) }));
+    }
+
+    [Fact]
+    public async Task EnterAfterAClickInTheSameStepIsJudgedByWhereTheClickPutTheFocus()
+    {
+        var desktop = new FakeDesktop { Focus = new CuaFocusedElement("Edit", "Type a message", "", "", null, 1) };
+        var questions = new List<string>();
+        var planner = new ScriptedPlanner(
+            [Call("click_element", new { element_index = 2 }), Call("type_text", new { text = "On my way" }), Call("press_key", new { key = "enter" })]);
+        var options = Fast with { Confirm = (question, _) => { questions.Add(question); return Task.FromResult(false); } };
+
+        var result = await new CuaRuntime(desktop, planner, options).RunAsync("tell them", default);
+
+        Assert.Equal(CuaRunStatus.Cancelled, result.Status);
+        Assert.Contains("Enter may send the message", Assert.Single(questions));
+        Assert.Equal(["click_element", "type_text"], desktop.Executed);
+    }
+
+    [Fact]
+    public async Task TheQuestionShowsTheTextThatWouldBeSent()
+    {
+        var desktop = new FakeDesktop();
+        var questions = new List<string>();
+        var state = FakeDesktop.State(0) with { FocusedElement = new CuaFocusedElement("Edit", "Type a message", "", "", null, 1) };
+        var planner = new ScriptedPlanner([Call("type_text", new { text = "Running late\n" })]);
+        var options = Fast with { Confirm = (question, _) => { questions.Add(question); return Task.FromResult(false); } };
+
+        await new CuaRuntime(new FakeDesktop { Shown = state }, planner, options).RunAsync("tell them", default);
+
+        Assert.Contains("type \"Running late\" in Notepad", Assert.Single(questions));
+        Assert.Empty(desktop.Executed);
+    }
+
+    [Fact]
+    public void AClickOnAPointIsJudgedByTheButtonUnderIt()
+    {
+        var shot = new CuaScreenshot("shot", 400, 300, new CuaRect(100, 100, 800, 600), 0.5, 0.5);
+        var state = FakeDesktop.State(0) with { Screenshot = shot, Elements = [FakeDesktop.State(0).Elements[0] with { Frame = new CuaRect(110, 110, 50, 20) }] };
+        Assert.NotNull(CuaRuntime.RiskReason(Call("click_point", new { screenshot_id = "shot", x = 10, y = 10, label = "blue arrow" }), state));
+        Assert.Null(CuaRuntime.RiskReason(Call("click_point", new { screenshot_id = "shot", x = 200, y = 200, label = "blue arrow" }), state));
+    }
+
+    [Fact]
+    public async Task LosingTheWindowEndsTheRun()
+    {
+        var desktop = new FakeDesktop { LoseWindowOn = "type_text" };
+        var planner = new ScriptedPlanner([Call("type_text", new { text = "a" })], [Call("finish", new { reason = "ok" })]);
+
+        var result = await new CuaRuntime(desktop, planner, Fast).RunAsync("x", default);
+
+        Assert.Equal(CuaRunStatus.Failed, result.Status);
+        Assert.Contains("came to the front", result.Message);
+        Assert.Single(planner.Requests);
+    }
+
+    [Fact]
+    public async Task StoppingDuringAWaitCancelsTheRun()
+    {
+        using var stop = new CancellationTokenSource();
+        var planner = new ScriptedPlanner([Call("wait_for", new { text = "never", timeout_seconds = 15 })]);
+        var options = Fast with { OnStatus = status => { if (status.StartsWith("Waiting", StringComparison.Ordinal)) stop.CancelAfter(50); } };
+
+        var result = await Task.Run(() => new CuaRuntime(new FakeDesktop(), planner, options).RunAsync("x", stop.Token)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(CuaRunStatus.Cancelled, result.Status);
+    }
+
+    [Fact]
+    public void TypingStopsAsSoonAsAnotherWindowIsInFront()
+    {
+        var sent = new List<string>();
+        Assert.Throws<CuaWindowLostException>(() => WindowsInput.TypeText("abcdef", () => sent.Count < 2, sent.Add, _ => { }, default));
+        Assert.Equal(["a", "b"], sent);
     }
 
     [Fact]
@@ -243,7 +354,7 @@ public sealed class CuaRuntimeTests
     public async Task VoiceCommandChangesAMuesliSetting()
     {
         var saved = new MuesliSettings { Theme = "dark", SoundEnabled = true };
-        var settings = new CuaMuesliSettings(() => saved, value => saved = value);
+        var settings = new CuaMuesliSettings(() => saved, change => saved = change(saved));
         var planner = new ScriptedPlanner(
             [Call("get_muesli_settings", new { })],
             [Call("set_muesli_setting", new { setting = "theme", value = "Light" }), Call("set_muesli_setting", new { setting = "sounds", value = "off" })],
@@ -258,16 +369,30 @@ public sealed class CuaRuntimeTests
     }
 
     [Fact]
+    public void AVoiceChangeKeepsWhatWasSavedMeanwhile()
+    {
+        var saved = new MuesliSettings { Theme = "dark" };
+        var settings = new CuaMuesliSettings(() => saved, change => saved = change(saved with { UserName = "Changed meanwhile" }));
+
+        Assert.True(settings.Execute(Call("set_muesli_setting", new { setting = "theme", value = "light" })).Succeeded);
+
+        Assert.Equal("light", saved.Theme);
+        Assert.Equal("Changed meanwhile", saved.UserName);
+    }
+
+    [Fact]
     public void DictationShortcutChangesByVoiceAndRollsBackWhenWindowsRefuses()
     {
         var saved = new MuesliSettings { Hotkey = "F8" };
         string? refuse = null;
-        var settings = new CuaMuesliSettings(() => saved, value => saved = value, name => name != "F10", () => refuse);
+        var settings = new CuaMuesliSettings(() => saved, change => saved = change(saved), name => name != "F10", () => refuse);
         bool set(string value) => settings.Execute(Call("set_muesli_setting", new { setting = "dictation_shortcut", value })).Succeeded;
 
         Assert.True(set("ctrl+space"));
         Assert.Equal("Ctrl+Space", saved.Hotkey);
         Assert.False(set("Escape"));
+        Assert.False(set("A"));
+        Assert.Equal("Ctrl+Space", saved.Hotkey);
         Assert.False(set("Ctrl+Shift+F8"));
         Assert.False(set("F10")); // Held by another app.
         Assert.False(set("banana"));
@@ -281,7 +406,7 @@ public sealed class CuaRuntimeTests
     public void SettingsRefuseUnknownSettingsAndMissingModels()
     {
         var saved = new MuesliSettings();
-        var settings = new CuaMuesliSettings(() => saved, value => saved = value);
+        var settings = new CuaMuesliSettings(() => saved, change => saved = change(saved));
         Assert.False(settings.Execute(Call("set_muesli_setting", new { setting = "openai_api_key", value = "x" })).Succeeded);
         Assert.False(settings.Execute(Call("set_muesli_setting", new { setting = "theme", value = "purple" })).Succeeded);
         var missing = TranscriptionModelCatalog.Models.FirstOrDefault(model => !model.IsCached && model.Id != saved.DictationModelId);
@@ -346,7 +471,12 @@ public sealed class CuaRuntimeTests
         public List<string> Executed { get; } = [];
         public bool Frozen { get; init; }
         public string? FailTool { get; init; }
+        public string? LoseWindowOn { get; init; }
+        public CuaFocusedElement? Focus { get; init; } = State(0).FocusedElement;
+        public CuaWindowState? Shown { get; init; }
         public (int After, string Title)? TitleAfterObservations { get; init; }
+
+        public CuaKeyboardTarget KeyboardTarget() => new("Notepad", Focus);
 
         public static CuaWindowState State(int version, string title = "Untitled - Notepad") => new(
             CuaWindowState.NewStateId(), "Notepad", "Notepad", 1, title, new CuaRect(0, 0, 800, 600), null, null,
@@ -363,12 +493,15 @@ public sealed class CuaRuntimeTests
         {
             if (ThrowOnObservations-- > 0) throw new System.ComponentModel.Win32Exception("UIA failed");
             _observations++;
+            if (Shown is not null) return Shown;
             return TitleAfterObservations is { } change && _observations >= change.After ? State(_version, change.Title) : State(_version);
         }
 
         public CuaResult Execute(CuaToolCall call, CancellationToken cancellationToken)
         {
             Executed.Add(call.Name);
+            if (call.Name == LoseWindowOn)
+                return new CuaResult(CuaResultStatus.WindowLost, new CuaWindowLostException().Message);
             if (call.Name == FailTool) return CuaResult.Fail($"{call.Name} failed.");
             if (!Frozen) _version++;
             return CuaResult.Ok($"{call.Name} done.");

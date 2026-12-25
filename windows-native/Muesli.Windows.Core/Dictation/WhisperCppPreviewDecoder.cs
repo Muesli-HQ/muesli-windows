@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Whisper.net;
 
 namespace Muesli.Windows.Services;
@@ -9,7 +10,7 @@ namespace Muesli.Windows.Services;
 /// whisper.cpp. Sherpa Whisper reports no word timings, so live Whisper previews decode here with DTW token
 /// timestamps and token probabilities.
 /// </summary>
-public static class WhisperCppPreviewDecoder
+public static partial class WhisperCppPreviewDecoder
 {
     private const string FileName = "ggml-large-v3-turbo-q5_0.bin";
     private const string Url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + FileName;
@@ -22,11 +23,10 @@ public static class WhisperCppPreviewDecoder
     // model switch if GPU memory becomes a problem.
     private static WhisperFactory? s_factory;
     private static WhisperFactory? s_finalFactory;
-    private static bool s_finalUnavailable;
-    private const string DiscreteVulkanDevice = "ggml_vulkan: 0 = ";
-    private const string DiscreteMemoryMarker = "uma: 0";
+    private static WhisperProcessor? s_failedProcessor;
+    private static readonly Lazy<int?> DiscreteDevice = new(FindDiscreteDevice);
 
-    public static bool CanTranscribeFinal => IsReady && !s_finalUnavailable;
+    public static bool IsAvailable => IsReady && s_failedProcessor is null && DiscreteDevice.Value is not null;
 
     public static async Task<IReadOnlyList<(string Text, TimeSpan Start, TimeSpan End)>> TranscribeAsync(
         float[] samples, string language, CancellationToken cancellationToken)
@@ -34,16 +34,17 @@ public static class WhisperCppPreviewDecoder
         await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (s_finalUnavailable) throw new NotSupportedException("whisper.cpp found no discrete GPU.");
-            s_finalFactory ??= CreateFinalFactory();
-            await using var processor = s_finalFactory.CreateBuilder()
+            s_finalFactory ??= OpenModel(new WhisperFactoryOptions { UseFlashAttention = true });
+            var builder = s_finalFactory.CreateBuilder()
                 .WithLanguage(string.IsNullOrEmpty(language) ? ModelLanguageSupport.AutomaticCode : language)
-                .WithNoContext()
-                .Build();
-            var segments = new List<(string Text, TimeSpan Start, TimeSpan End)>();
-            await foreach (var segment in processor.ProcessAsync(samples, cancellationToken).ConfigureAwait(false))
-                segments.Add((segment.Text.Trim(), segment.Start, segment.End));
-            return segments;
+                .WithNoContext();
+            return await RunAsync(builder, async processor =>
+            {
+                var segments = new List<(string Text, TimeSpan Start, TimeSpan End)>();
+                await foreach (var segment in processor.ProcessAsync(samples, cancellationToken).ConfigureAwait(false))
+                    segments.Add((segment.Text.Trim(), segment.Start, segment.End));
+                return segments;
+            }).ConfigureAwait(false);
         }
         finally
         {
@@ -51,24 +52,53 @@ public static class WhisperCppPreviewDecoder
         }
     }
 
-    private static volatile bool s_discreteGpuSeen;
-    private static readonly IDisposable s_deviceProbe = Whisper.net.Logger.LogProvider.AddLogger((_, message) =>
+    private static async Task<T> RunAsync<T>(WhisperProcessorBuilder builder, Func<WhisperProcessor, Task<T>> decode)
     {
-        if (message is not null && message.Contains(DiscreteVulkanDevice, StringComparison.Ordinal) &&
-            message.Contains(DiscreteMemoryMarker, StringComparison.Ordinal)) s_discreteGpuSeen = true;
-    });
-
-    static WhisperCppPreviewDecoder() { }
-
-    private static WhisperFactory CreateFinalFactory()
-    {
-        GC.KeepAlive(s_deviceProbe);
-        var factory = WhisperFactory.FromPath(ModelPath, new WhisperFactoryOptions { UseGpu = true, UseFlashAttention = true });
-        if (s_discreteGpuSeen) return factory;
-        factory.Dispose();
-        s_finalUnavailable = true;
-        throw new NotSupportedException("whisper.cpp found no discrete GPU.");
+        if (s_failedProcessor is not null) throw new NotSupportedException("whisper.cpp stopped working on the graphics card.");
+        var processor = builder.Build();
+        try
+        {
+            return await decode(processor).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or BufferedTranscriptionPreviewDeferral))
+        {
+            s_failedProcessor = processor;
+            throw;
+        }
+        finally
+        {
+            if (!ReferenceEquals(s_failedProcessor, processor)) await processor.DisposeAsync().ConfigureAwait(false);
+        }
     }
+
+    private static WhisperFactory OpenModel(WhisperFactoryOptions options)
+    {
+        options.UseGpu = true;
+        options.GpuDevice = DiscreteDevice.Value ?? throw new NotSupportedException("whisper.cpp found no discrete GPU.");
+        return WhisperFactory.FromPath(ModelPath, options);
+    }
+
+    private static int? FindDiscreteDevice()
+    {
+        int? found = null;
+        try
+        {
+            using var devices = Whisper.net.Logger.LogProvider.AddLogger((_, message) => found ??= DiscreteDeviceIn(message));
+            WhisperFactory.GetRuntimeInfo();
+        }
+        catch (Exception exception)
+        {
+            new AppLogService().Error("whisper.cpp could not list the graphics cards.", exception);
+        }
+
+        return found;
+    }
+
+    internal static int? DiscreteDeviceIn(string? message) =>
+        DiscreteDeviceLine().Match(message ?? "") is { Success: true } line ? int.Parse(line.Groups["index"].ValueSpan) : null;
+
+    [GeneratedRegex(@"ggml_vulkan: (?<index>\d+) = .*\| uma: 0\b")]
+    private static partial Regex DiscreteDeviceLine();
 
     public static string ModelPath => Path.Combine(TranscriptionModelCatalog.ModelCacheDirectory, "whisper-cpp", FileName);
     public static bool Supports(TranscriptionModelDefinition model) => model.Id == "whisper-large-turbo-multilingual";
@@ -78,6 +108,7 @@ public static class WhisperCppPreviewDecoder
     /// <summary>True when a new background download began; until it finishes live Whisper uses untimed chunks.</summary>
     public static bool StartDownload(Action<string> log)
     {
+        if (IsReady || DiscreteDevice.Value is null) return false;
         lock (DownloadLock)
         {
             if (IsReady || s_download is { IsCompleted: false }) return false;
@@ -158,33 +189,34 @@ public static class WhisperCppPreviewDecoder
         await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            s_factory ??= WhisperFactory.FromPath(ModelPath, new WhisperFactoryOptions
+            s_factory ??= OpenModel(new WhisperFactoryOptions
             {
-                UseGpu = true,
                 UseDtwTimeStamps = true,
                 HeadsPreset = WhisperAlignmentHeadsPreset.LargeV3Turbo
             });
             // macOS makePreviewDecodeOptions: a preview gets another hypothesis as audio arrives, so no
             // temperature fallback.
-            await using var processor = s_factory.CreateBuilder()
+            var builder = s_factory.CreateBuilder()
                 .WithLanguage(string.IsNullOrEmpty(language) ? ModelLanguageSupport.AutomaticCode : language)
                 .WithTokenTimestamps().WithProbabilities().WithNoContext().WithSingleSegment()
-                .WithTemperature(0).WithTemperatureInc(0)
-                .Build();
-            var text = new StringBuilder();
-            var tokens = new List<(string Text, double Time, float Probability)>();
-            await foreach (var segment in processor.ProcessAsync(samples, cancellationToken).ConfigureAwait(false))
+                .WithTemperature(0).WithTemperatureInc(0);
+            return await RunAsync(builder, async processor =>
             {
-                text.Append(segment.Text);
-                foreach (var token in segment.Tokens ?? [])
+                var text = new StringBuilder();
+                var tokens = new List<(string Text, double Time, float Probability)>();
+                await foreach (var segment in processor.ProcessAsync(samples, cancellationToken).ConfigureAwait(false))
                 {
-                    // Special, timestamp and language tokens are bracketed by whisper.cpp.
-                    if (string.IsNullOrEmpty(token.Text) || token.Text.StartsWith("[_", StringComparison.Ordinal) ||
-                        token.Text.StartsWith("<|", StringComparison.Ordinal)) continue;
-                    tokens.Add((token.Text, token.DtwTimestamp / 100.0, token.Probability));
+                    text.Append(segment.Text);
+                    foreach (var token in segment.Tokens ?? [])
+                    {
+                        // Special, timestamp and language tokens are bracketed by whisper.cpp.
+                        if (string.IsNullOrEmpty(token.Text) || token.Text.StartsWith("[_", StringComparison.Ordinal) ||
+                            token.Text.StartsWith("<|", StringComparison.Ordinal)) continue;
+                        tokens.Add((token.Text, token.DtwTimestamp / 100.0, token.Probability));
+                    }
                 }
-            }
-            return Window(text.ToString().Trim(), tokens, samples.Length / 16_000.0);
+                return Window(text.ToString().Trim(), tokens, samples.Length / 16_000.0);
+            }).ConfigureAwait(false);
         }
         finally
         {

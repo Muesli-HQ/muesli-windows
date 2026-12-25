@@ -1,19 +1,26 @@
 # L09 Windows UI Automation
 
-This project launches the built production 'Muesli.exe' out of process and
-drives the dashboard through Windows UI Automation. It is an explicit opt-in
-gate for an interactive desktop. Each run creates a deterministic seed profile
-under the OS temporary directory and passes it to the production shell through
-'MUESLI_PROFILE_ROOT', so the developer's '%APPDATA%\\muesli' history is never
-parked, modified, or used by the test process.
+This project starts the packaged WinUI app out of process and drives it through
+Windows UI Automation. It is an explicit opt-in gate for an interactive desktop:
+the tests bring windows to the front, so run them when nobody is using the PC.
+Each run creates a deterministic seed profile under the OS temporary directory
+and passes it to the app as `--profile-root`, so neither the '%APPDATA%\muesli'
+history nor the slot's own profile is touched.
 
-Run only on a disposable or otherwise approved interactive desktop:
+The app under test is a development slot, not the normal Muesli. Register it once
+for the build you want to test, close it, then run the tests:
 
+    .\scripts\run-windows-dev.ps1 -Slot A
     $env:MUESLI_UI_AUTOMATION = '1'
     dotnet test windows-native\Muesli.Windows.UITests\Muesli.Windows.UITests.csproj -c Debug --no-build
 
-The harness never terminates a pre-existing 'Muesli.exe'; it refuses to run
-when the matching executable is already running. It terminates only the primary
+Set `MUESLI_UI_SLOT` to use another slot letter. `PackagedDictationShortcutTests`
+presses F8 and Escape for the whole PC and records the microphone, so every
+running Muesli reacts to it. It runs only with `MUESLI_UI_REAL_KEYS=1` as well.
+
+The harness never terminates a running Muesli. It refuses to run while the same
+slot is open and ignores every other Muesli; the three tests of the unpackaged
+build refuse to run while any Muesli is open. It terminates only the primary
 and secondary processes that it started. The app only opens a SQLite library, so
 fixtures authored as JSON are imported into `data\muesli.db` by the harness
 (`MuesliCleanProfile.ImportSeededHistory`, through the same adapter the app uses)
@@ -22,11 +29,8 @@ before the app is launched.
 Shell navigation relies on the production controls' stable
 'AutomationProperties.Name' values, and the meeting-detail controls now expose
 stable accessible names (with explicit AutomationIds where practical) for edit,
-save, cancel, retranscribe, accept, and reject. `MeetingDetailProductionTests`
-covers the edit/save-cancel, retranscription candidate reject/accept,
-navigation, and restart flows. The full Windows UI suite currently passes 6/6
-with 0 skipped and 0 failed; live OS detection, paste, microphone,
-accessibility, and physical qualification remain outside this harness.
+save, cancel, retranscribe, accept, and reject. Live OS detection, paste,
+microphone, accessibility, and physical qualification remain outside this harness.
 
 The WinUI qualification flow uses `MuesliWinUiSession.LaunchPopulated()` for a
 truthful local library fixture (six dictations, three meetings, three folders,

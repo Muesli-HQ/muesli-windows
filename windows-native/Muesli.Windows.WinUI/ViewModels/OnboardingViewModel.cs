@@ -180,7 +180,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             .Select(model => new OnboardingModelChoice(model, isRecommended: false))
             .ToList();
         LiveModels = [OnboardingLiveChoice.Off, .. StreamingModelCatalog.Models.Select(model => new OnboardingLiveChoice(model.Id, model.PickerLabel))];
-        SummaryProviders = SummaryProviderDisclosure.Available;
+        IsClaudeCodeInstalled = ClaudeCodeSummarizer.LocateExecutable(_draft.ClaudeCodeExecutablePath) is not null;
+        _dictation.RecordingLevelChanged += OnTestLevel;
 
         var startupSnapshots = OfflineSnapshotsById();
         if (OnboardingModelDefault.Applies(_draft, _progress, id => OfflineReady(id, startupSnapshots)))
@@ -224,8 +225,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial IReadOnlyList<OnboardingLiveChoice> LiveModels { get; private set; } = [];
     [ObservableProperty] public partial OnboardingLiveChoice SelectedLiveModel { get; set; } = OnboardingLiveChoice.Off;
     [ObservableProperty] public partial string SelectedHotkey { get; set; } = "F8";
-    [ObservableProperty] public partial IReadOnlyList<SummaryProviderInfo> SummaryProviders { get; private set; } = [];
-    [ObservableProperty] public partial SummaryProviderInfo? SelectedSummaryProvider { get; set; }
     [ObservableProperty] public partial bool StartAtLogin { get; set; }
     [ObservableProperty] public partial bool ShowIndicator { get; set; } = true;
     [ObservableProperty] public partial bool IsStartupAvailable { get; private set; } = true;
@@ -237,13 +236,11 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsPipelineRunning { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<OnboardingStepNavItem> StepNavItems { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<OnboardingPermissionItem> Permissions { get; private set; } = [];
-    [ObservableProperty] public partial string CloudKeyStatus { get; private set; } = "";
 
     public ObservableCollection<OnboardingModelRoleItem> ModelRoles => _modelRoles;
     public int StepCount => OnboardingUseCases.Steps(UseCase).Count;
     public int ProgressMaximum => OnboardingProgress.LastStep;
     public double ProgressValue => Step;
-    public string SummaryDisclosure => SummaryProviderDisclosure.DisclosureFor(SelectedSummaryProvider?.Id, _draft.OllamaEndpoint);
     public bool ShowStartupNotice => !IsStartupAvailable && !string.IsNullOrWhiteSpace(StartupAvailabilityNotice);
     public bool ShowStatus => !string.IsNullOrWhiteSpace(Status);
     public bool ShowStatusError => ShowStatus && StatusIsError;
@@ -268,9 +265,17 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             key.IsSelected = key.Gesture.Equals(SelectedHotkey, StringComparison.OrdinalIgnoreCase);
         }
 
+        if (!ModifierKeys.Any(key => key.IsSelected)) ShowMoreShortcuts = true;
         OnPropertyChanged(nameof(ShowOtherShortcut));
         RefreshHeading();
     }
+
+    [NotifyPropertyChangedFor(nameof(MoreShortcutsGlyph))]
+    [ObservableProperty] public partial bool ShowMoreShortcuts { get; private set; }
+    public string MoreShortcutsGlyph => ShowMoreShortcuts ? "\uE70D" : "\uE76C";
+
+    [RelayCommand]
+    private void ToggleMoreShortcuts() => ShowMoreShortcuts = !ShowMoreShortcuts;
 
     /// <summary>macOS "Change Shortcut" turns into a listening control until a key is pressed.</summary>
     [ObservableProperty] public partial bool IsRecordingHotkey { get; private set; }
@@ -296,16 +301,14 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     /// <summary>A key the recorder captured becomes the shortcut and is checked straight away.</summary>
     public void ApplyRecordedHotkey(string gesture)
     {
-        IsRecordingHotkey = false;
-        try
+        var parsed = HotkeyGestureParser.Parse(gesture);
+        if (!GlobalShortcutPolicy.Allows(parsed))
         {
-            SelectedHotkey = HotkeyGestureParser.Parse(gesture).DisplayName;
-        }
-        catch (Exception exception)
-        {
-            ApplyStatus(exception.Message, isError: true);
+            ApplyStatus($"Shortcut not accepted. {GlobalShortcutPolicy.Format}", isError: true);
             return;
         }
+        IsRecordingHotkey = false;
+        SelectedHotkey = parsed.DisplayName;
         CheckHotkey();
     }
 
@@ -359,7 +362,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     public bool CanContinue => OnboardingPresentation.CanContinue(Step, UserName, _progress.PipelineVerified, SummariesReady);
 
     public bool EverythingReady =>
-        MicrophoneOk && _progress.ModelsVerified && (!UsesDictation || (_progress.HotkeyVerified && _progress.PipelineVerified));
+        MicrophoneOk && _progress.ModelsVerified && (!UsesShortcut || (_progress.HotkeyVerified && _progress.PipelineVerified));
 
     private OnboardingSecondaryAction SecondaryAction =>
         OnboardingPresentation.SecondaryAction(Step, _progress.PipelineVerified, EverythingReady);
@@ -383,7 +386,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         (Title, Description) = Step switch
         {
             OnboardingSteps.Shortcut => (definition.Title, OnboardingPresentation.ShortcutPrompt(SelectedHotkey, IsRecordingHotkey)),
-            OnboardingSteps.Test => (definition.Title, OnboardingPresentation.TestPrompt(SelectedHotkey, PipelineModelLabel, _testModelReady, _modelRoles.Any(role => role.IsBusy))),
+            OnboardingSteps.Test => (OnboardingPresentation.TestTitle(OnboardingUseCases.IsVoiceNotesOnly(UseCase)), OnboardingPresentation.TestPrompt(SelectedHotkey, PipelineModelLabel, _testModelReady, _modelRoles.Any(role => role.IsBusy), OnboardingUseCases.IsVoiceNotesOnly(UseCase))),
             OnboardingSteps.Ready => OnboardingPresentation.ReadyHeading(EverythingReady),
             _ => (definition.Title, definition.Description)
         };
@@ -398,27 +401,32 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     public bool ShowReady => Step == OnboardingSteps.Ready;
 
     /// <summary>macOS "What will you use muesli for?": the answer decides which steps follow.</summary>
-    public string UseCase { get; private set; } = OnboardingUseCases.Everything;
-    public bool UsesDictation => OnboardingUseCases.IncludesDictation(UseCase);
-    public bool UsesMeetings => OnboardingUseCases.IncludesMeetings(UseCase);
-    public bool UsesEverything => UsesDictation && UsesMeetings;
+    public string UseCase { get; private set; } = OnboardingUseCases.Default;
+    private string _useCaseBeforeEverything = OnboardingUseCases.Default;
+    public bool UsesShortcut => OnboardingUseCases.UsesShortcut(UseCase);
 
     public IReadOnlyList<OnboardingUseCaseCard> UseCaseCards { get; } =
     [
+        new(OnboardingUseCases.VoiceNotes, "\uE720", "Voice Notes", "Record in muesli"),
         new(OnboardingUseCases.Dictation, "", "Dictation", "Paste into apps"),
-        new(OnboardingUseCases.Meetings, "", "Meetings", "Notes and summaries"),
+        new(OnboardingUseCases.Meetings, "", "Meetings", "Notes and summaries")
+    ];
+
+    public IReadOnlyList<OnboardingUseCaseCard> EverythingCards { get; } =
+    [
         new(OnboardingUseCases.Everything, "", "Everything", "All workflows")
     ];
 
     private void RefreshUseCaseCards()
     {
-        foreach (var card in UseCaseCards)
+        foreach (var card in UseCaseCards.Concat(EverythingCards))
         {
             card.IsSelected = card.Id switch
             {
-                OnboardingUseCases.Dictation => UsesDictation,
-                OnboardingUseCases.Meetings => UsesMeetings,
-                _ => UsesEverything
+                OnboardingUseCases.VoiceNotes => OnboardingUseCases.IncludesVoiceNotes(UseCase),
+                OnboardingUseCases.Dictation => OnboardingUseCases.IncludesDictation(UseCase),
+                OnboardingUseCases.Meetings => OnboardingUseCases.IncludesMeetings(UseCase),
+                _ => UseCase == OnboardingUseCases.Everything
             };
         }
     }
@@ -427,9 +435,10 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private void ToggleUseCase(string? workflow)
     {
         var next = workflow == OnboardingUseCases.Everything
-            ? OnboardingUseCases.Everything
+            ? UseCase == OnboardingUseCases.Everything ? _useCaseBeforeEverything : OnboardingUseCases.Everything
             : OnboardingUseCases.Toggle(UseCase, workflow ?? "");
         if (next == UseCase) return;
+        if (UseCase != OnboardingUseCases.Everything) _useCaseBeforeEverything = UseCase;
         UseCase = next;
         _draft = _draft with { OnboardingUseCase = next };
         SaveDraft();
@@ -497,6 +506,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     {
         if (_progress.Step >= OnboardingProgress.LastStep || !CanContinue) return;
         if (_progress.Step == OnboardingSteps.Shortcut && !ConfirmShortcut()) return;
+        if (_progress.Step == OnboardingSteps.Summaries) _draft = _draft with { MeetingSummaryProvider = SetupProviderId };
         Advance();
     }
 
@@ -516,9 +526,9 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void SkipStep()
     {
-        if (Step == OnboardingSteps.Summaries && !SummariesReady)
+        if (Step == OnboardingSteps.Summaries && !IsProviderReady(_draft.MeetingSummaryProvider, SavedKey(_draft.MeetingSummaryProvider, _settings.Load())))
         {
-            SelectedSummaryProvider = SummaryProviderDisclosure.For(SummaryProviderDisclosure.Local);
+            _draft = _draft with { MeetingSummaryProvider = SummaryProviderDisclosure.Local };
         }
 
         Advance();
@@ -526,7 +536,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void Advance()
     {
-        PersistDraft();
+        if (!PersistDraft()) return;
         if (_progress.Step == OnboardingSteps.Model && _activeModelOperation is null &&
             _modelRoles.FirstOrDefault(role => !role.IsLive && role.CanPrepare && !role.IsReady) is { } pending)
         {
@@ -556,7 +566,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task FinishAsync()
     {
-        PersistDraft();
+        if (!PersistDraft()) return;
         if (!EverythingReady)
         {
             ApplyStatus("Complete each required check before finishing setup.", isError: true);
@@ -564,24 +574,9 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         }
 
         CancelActiveOperations();
+        if (!_settings.TrySave(OnboardingSettings.Finish, ShowSaveProblem)) return;
         _progress = _progress with { Completed = true, Deferred = false, LastStatus = "Setup finished." };
         PersistProgress();
-        var withMicrophone = WithMicrophone(_settings.Load(), _draft.MicrophoneName);
-        var current = withMicrophone with
-        {
-            OnboardingCompleted = true,
-            UserName = _draft.UserName,
-            OnboardingUseCase = UseCase,
-            DictationModelId = _draft.DictationModelId,
-            FinalMeetingModelId = _draft.FinalMeetingModelId,
-            LiveMeetingModelId = _draft.LiveMeetingModelId,
-            Hotkey = _draft.Hotkey,
-            StartAtLogin = StartAtLogin,
-            ShowFloatingIndicator = ShowIndicator,
-            IndicatorAnchor = _draft.IndicatorAnchor,
-            MeetingSummaryProvider = SelectedSummaryProvider?.Id ?? _draft.MeetingSummaryProvider
-        };
-        _settings.Save(current);
         _dictation.PrepareMicrophone();
         if (IsStartupAvailable)
         {
@@ -693,6 +688,10 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void OnTestLevel(object? sender, float loudness) => OnMeterLevel(MicrophoneLevelMonitor.Normalize(loudness));
+
+    partial void OnIsPipelineRunningChanged(bool value) => MicrophoneLevel = 0;
+
     private readonly object _meterGate = new();
 
     private void ApplyMeterLevel()
@@ -704,9 +703,9 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             level = _pendingLevel;
             _pendingLevel = 0;
         }
-        if (_meter is null || _disposed) return;
+        if (_disposed || (_meter is null && !IsPipelineRunning)) return;
         MicrophoneLevel = Math.Max(level, MicrophoneLevel * 0.8);
-        if (level < SpeechLevel || _progress.MicrophoneVerified) return;
+        if (_meter is null || level < SpeechLevel || _progress.MicrophoneVerified) return;
         if (++_speechBuffers < SpeechBuffersToPass) return;
         _progress = _progress with
         {
@@ -903,21 +902,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         item.NotifyProgressBindings();
     }
 
-    [RelayCommand]
-    private void OpenSummaryProviderSettings()
-    {
-        PersistDraft();
-        if (App.Window is MainWindow mainWindow)
-        {
-            mainWindow.ShowDashboard("settings");
-            ApplyStatus("Set up the provider in Settings, then come back here.");
-        }
-        else
-        {
-            ApplyStatus("Add summary keys in Settings.");
-        }
-    }
-
     private static string MicrophoneFailureText(MicrophoneProbeFailure failure) => failure switch
     {
         MicrophoneProbeFailure.Denied => "Windows is blocking the microphone. Allow it in Settings, then test again.",
@@ -939,6 +923,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         _liveLifecycle.Dispose();
         _testArmed = false;
         _dictation.RouteHotkeyToTest(null);
+        _dictation.RecordingLevelChanged -= OnTestLevel;
         if (IsRecordingHotkey) _dictation.PauseHotkey(false);
         StopMicrophoneMeter();
         StopReadyNotice();
@@ -947,7 +932,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     partial void OnSelectedMicrophoneChanged(string? value)
     {
         if (_isRendering) return;
-        ApplySelectionChange(WithMicrophone(_draft, value));
+        ApplySelectionChange(_draft with { MicrophoneName = NormalizeMicrophone(value) });
         if (_meter is not null) StartMicrophoneMeter();
     }
 
@@ -974,15 +959,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         RefreshShortcutKeys();
         if (_isRendering || string.IsNullOrWhiteSpace(value)) return;
         ApplySelectionChange(_draft with { Hotkey = value });
-    }
-
-    partial void OnSelectedSummaryProviderChanged(SummaryProviderInfo? value)
-    {
-        if (_isRendering || value is null) return;
-        _draft = _draft with { MeetingSummaryProvider = value.Id };
-        SaveDraft();
-        OnPropertyChanged(nameof(SummaryDisclosure));
-        RefreshCloudKeyStatus();
     }
 
     partial void OnStartAtLoginChanged(bool value)
@@ -1025,18 +1001,18 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             SelectedLiveModel = LiveModels.FirstOrDefault(choice => string.Equals(choice.Id, _draft.LiveMeetingModelId, StringComparison.OrdinalIgnoreCase))
                 ?? OnboardingLiveChoice.Off;
             SelectedHotkey = string.IsNullOrWhiteSpace(_draft.Hotkey) ? "F8" : _draft.Hotkey;
-            SelectedSummaryProvider = SummaryProviderDisclosure.For(_draft.MeetingSummaryProvider);
+            SetupProviderId = OnboardingPresentation.SummaryTab(_draft.MeetingSummaryProvider, IsClaudeCodeInstalled);
             StartAtLogin = _draft.StartAtLogin;
             ShowIndicator = _draft.ShowFloatingIndicator;
-            RefreshCloudKeyStatus();
         }
         finally { _isRendering = false; }
     }
 
-    private void PersistDraft()
+    private bool PersistDraft()
     {
-        _draft = WithMicrophone(_draft, SelectedMicrophone) with
+        _draft = _draft with
         {
+            MicrophoneName = NormalizeMicrophone(SelectedMicrophone),
             UserName = UserName.Trim(),
             OnboardingUseCase = UseCase,
             DictationModelId = SelectedDictationModel?.Id ?? _draft.DictationModelId,
@@ -1044,24 +1020,34 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             LiveMeetingModelId = SelectedLiveModel.Id,
             Hotkey = SelectedHotkey,
             StartAtLogin = StartAtLogin,
-            ShowFloatingIndicator = ShowIndicator,
-            IndicatorAnchor = _draft.IndicatorAnchor,
-            MeetingSummaryProvider = SelectedSummaryProvider?.Id ?? _draft.MeetingSummaryProvider
+            ShowFloatingIndicator = ShowIndicator
         };
-        SaveDraft();
+        return SaveDraft();
     }
 
-    /// <summary>
-    /// Saves the setup draft. The draft was copied when setup opened, so the analytics choice is
-    /// re-read first: an opt-out made in Settings while setup is open must never be undone here.
-    /// </summary>
-    private void SaveDraft()
+    private bool SaveDraft()
     {
-        _draft = _draft with { ShareUsageAnalytics = _settings.Load().ShareUsageAnalytics };
-        _settings.Save(_draft);
+        var saved = _settings.Load();
+        var savedMeetingMicrophone = saved.MeetingMicrophoneName ?? "";
+        var meetingMicrophoneChosenInSettings = !string.Equals(savedMeetingMicrophone, _followedMeetingMicrophone, StringComparison.OrdinalIgnoreCase);
+        if (meetingMicrophoneChosenInSettings) _meetingsFollowDictation = false;
+        var meetingMicrophone = _meetingsFollowDictation ? _draft.MicrophoneName ?? "" : savedMeetingMicrophone;
+        _draft = OnboardingSettings.Apply(saved, _draft with { MeetingMicrophoneName = meetingMicrophone });
+        if (!_settings.TrySave(_ => _draft, ShowSaveProblem)) return false;
+        _followedMeetingMicrophone = meetingMicrophone;
+        return true;
     }
 
-    private void PersistProgress() => _progressStore.Save(_progress);
+    private void ShowSaveProblem(string problem) => ApplyStatus(problem, isError: true);
+
+    private void PersistProgress()
+    {
+        try { _progressStore.Save(_progress); }
+        catch (Exception exception) when (WinUiSettingsContext.IsSaveFailure(exception))
+        {
+            ShowSaveProblem($"Setup progress could not be saved: {exception.Message}");
+        }
+    }
 
     private void Render()
     {
@@ -1085,14 +1071,12 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
                 step == Step,
                 index < position))
             .ToList();
-        OnPropertyChanged(nameof(UsesDictation));
-        OnPropertyChanged(nameof(UsesMeetings));
-        OnPropertyChanged(nameof(UsesEverything));
+        OnPropertyChanged(nameof(UsesShortcut));
         RefreshUseCaseCards();
         RefreshShortcutKeys();
         RefreshPermissionsFromProgress();
         RefreshModelRoles();
-        RefreshCloudKeyStatus();
+        RefreshProviderSetup();
         OnPropertyChanged(nameof(ShowName));
         OnPropertyChanged(nameof(ShowMicrophone));
         OnPropertyChanged(nameof(ShowModels));
@@ -1108,7 +1092,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ProgressValue));
         UpdateTestArming();
         UpdateMicrophoneMeter();
-        OnPropertyChanged(nameof(SummaryDisclosure));
         NotifyReadyBindings();
     }
 
@@ -1369,20 +1352,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             IsLast: index == rows.Count - 1)).ToList();
     }
 
-    private void RefreshCloudKeyStatus()
-    {
-        RefreshProviderSetup();
-        var current = _settings.Load();
-        var keys = new[]
-        {
-            string.IsNullOrWhiteSpace(current.ResolvedOpenAIApiKey) ? null : "OpenAI",
-            string.IsNullOrWhiteSpace(current.ResolvedOpenRouterApiKey) ? null : "OpenRouter"
-        }.OfType<string>().ToList();
-        CloudKeyStatus = keys.Count == 0
-            ? "This provider's server address and model are set in Settings."
-            : $"{string.Join(" and ", keys)} key added.";
-    }
-
     private async Task RefreshStartupAvailabilityAsync()
     {
         try
@@ -1434,22 +1403,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         }
 
         return selected;
-    }
-
-    /// <summary>The dictation microphone setup chose, and the meeting one with it when meetings follow.</summary>
-    private MuesliSettings WithMicrophone(MuesliSettings settings, string? choice)
-    {
-        // Setup links to the live Settings page. A meeting microphone chosen there since setup last
-        // wrote one is the user's own choice: stop following and keep it.
-        var saved = _settings.Load().MeetingMicrophoneName ?? "";
-        if (_meetingsFollowDictation && !string.Equals(saved, _followedMeetingMicrophone, StringComparison.OrdinalIgnoreCase))
-            _meetingsFollowDictation = false;
-        if (!_meetingsFollowDictation)
-            return settings with { MicrophoneName = NormalizeMicrophone(choice), MeetingMicrophoneName = saved };
-
-        var microphone = NormalizeMicrophone(choice);
-        _followedMeetingMicrophone = microphone ?? "";
-        return settings with { MicrophoneName = microphone, MeetingMicrophoneName = _followedMeetingMicrophone };
     }
 
     private static string? NormalizeMicrophone(string? name)

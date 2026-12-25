@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Muesli.Windows.Services;
 
 namespace Muesli.Windows.ComputerUse;
 
@@ -20,10 +21,11 @@ public sealed class CuaPlannerException(string message, bool transient = false) 
 /// </summary>
 public sealed class ResponsesPlanner : ICuaPlanner
 {
-    public const string DefaultModel = Muesli.Windows.Services.ChatGptResponsesClient.DefaultModel;
+    public const string DefaultModel = ChatGptResponsesClient.DefaultModel;
     private const string CodexUrl = "https://chatgpt.com/backend-api/codex/responses";
     private const string ApiUrl = "https://api.openai.com/v1/responses";
     private const int MaxOtherAppChars = 6000;
+    private static readonly TimeSpan DefaultAnswerLimit = TimeSpan.FromMinutes(3);
 
     private readonly HttpClient _http;
     private readonly Func<CancellationToken, Task<(string Token, string? AccountId)>> _credentials;
@@ -32,8 +34,9 @@ public sealed class ResponsesPlanner : ICuaPlanner
     private readonly string? _reasoningEffort;
     private readonly string _sessionId = Guid.NewGuid().ToString();
     private readonly string _appVersion;
+    private readonly TimeSpan _answerLimit;
 
-    private ResponsesPlanner(HttpClient http, Func<CancellationToken, Task<(string, string?)>> credentials, bool chatGpt, string? model, string? reasoningEffort, string appVersion)
+    private ResponsesPlanner(HttpClient http, Func<CancellationToken, Task<(string, string?)>> credentials, bool chatGpt, string? model, string? reasoningEffort, string appVersion, TimeSpan? answerLimit = null)
     {
         _http = http;
         _credentials = credentials;
@@ -41,10 +44,22 @@ public sealed class ResponsesPlanner : ICuaPlanner
         _model = string.IsNullOrWhiteSpace(model) ? DefaultModel : model.Trim();
         _reasoningEffort = string.IsNullOrWhiteSpace(reasoningEffort) ? null : reasoningEffort;
         _appVersion = appVersion;
+        _answerLimit = answerLimit ?? DefaultAnswerLimit;
     }
 
-    public static ResponsesPlanner WithChatGpt(HttpClient http, ChatGptAuth auth, string? model = null, string? reasoningEffort = null, string appVersion = "1.0") =>
-        new(http, async token => await auth.GetAccessTokenAsync(token), true, model, reasoningEffort, appVersion);
+    public static ResponsesPlanner WithChatGpt(HttpClient http, ChatGptAuthManager auth, string? model = null, string? reasoningEffort = null, string appVersion = "1.0", TimeSpan? answerLimit = null) =>
+        new(http, token => ChatGptAccountAsync(auth, token), true, model, reasoningEffort, appVersion, answerLimit);
+
+    private static async Task<(string, string?)> ChatGptAccountAsync(ChatGptAuthManager auth, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var credential = await auth.GetValidCredentialAsync(cancellationToken);
+            return (credential.AccessToken, credential.AccountId);
+        }
+        catch (ChatGptAuthException) { throw new CuaPlannerException("Sign in to ChatGPT in Settings, then try again."); }
+        catch (HttpRequestException) { throw new CuaPlannerException("ChatGPT could not be reached.", transient: true); }
+    }
 
     public static ResponsesPlanner WithApiKey(HttpClient http, string apiKey, string? model = null, string? reasoningEffort = null) =>
         new(http, _ => Task.FromResult<(string, string?)>((apiKey, null)), false, model, reasoningEffort, "1.0");
@@ -56,17 +71,31 @@ public sealed class ResponsesPlanner : ICuaPlanner
         // (planning time does not count against the run's timeout).
         for (var attempt = 0; ; attempt++)
         {
-            try { return await Send(body, cancellationToken); }
+            try { return await SendWithinLimit(body, cancellationToken); }
             catch (CuaPlannerException exception) when (exception.Transient && attempt < 4)
             {
                 await Task.Delay(TimeSpan.FromSeconds(2 << attempt), cancellationToken);
             }
             catch (CuaPlannerException exception) when (exception.Transient)
             {
-                throw new CuaPlannerException("ChatGPT is overloaded right now. Try again in a minute.");
+                throw new CuaPlannerException("ChatGPT is overloaded or could not be reached. Try again in a minute.");
             }
         }
     }
+
+    private async Task<CuaPlan> SendWithinLimit(JsonObject body, CancellationToken cancellationToken)
+    {
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limited.CancelAfter(_answerLimit);
+        try { return await Send(body, limited.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new CuaPlannerException("ChatGPT took too long to answer. Try again.");
+        }
+        catch (IOException) { throw AnswerCutOff(); }
+    }
+
+    private static CuaPlannerException AnswerCutOff() => new("ChatGPT's answer was cut off.", transient: true);
 
     private async Task<CuaPlan> Send(JsonObject body, CancellationToken cancellationToken)
     {
@@ -96,7 +125,7 @@ public sealed class ResponsesPlanner : ICuaPlanner
                 var status = (int)response.StatusCode;
                 var detail = ErrorMessage(error) ?? response.ReasonPhrase ?? "";
                 throw response.StatusCode == HttpStatusCode.Unauthorized
-                    ? new CuaPlannerException(_chatGpt ? "ChatGPT rejected the sign-in. Sign in again in Muesli settings." : "OpenAI rejected the API key.")
+                    ? new CuaPlannerException(_chatGpt ? "ChatGPT rejected the sign-in. Sign in again in muesli settings." : "OpenAI rejected the API key.")
                     : new CuaPlannerException($"The planner failed ({status}). {detail}".Trim(), transient: status is 408 or 429 or >= 500);
             }
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -110,6 +139,7 @@ public sealed class ResponsesPlanner : ICuaPlanner
         using var reader = new StreamReader(stream);
         var calls = new Dictionary<string, (int Order, string Name, string Arguments)>();
         var text = new StringBuilder();
+        var completed = false;
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
@@ -127,6 +157,8 @@ public sealed class ResponsesPlanner : ICuaPlanner
                     // "Our servers are currently overloaded. Please try again later." passes in seconds.
                     throw new CuaPlannerException(reason,
                         transient: reason.Contains("overloaded", StringComparison.OrdinalIgnoreCase) || reason.Contains("try again", StringComparison.OrdinalIgnoreCase));
+                case "response.incomplete":
+                    throw new CuaPlannerException("ChatGPT stopped before its answer was complete. Try a shorter task.");
                 case "response.output_text.delta":
                     text.Append(json["delta"]?.GetValue<string>());
                     break;
@@ -134,10 +166,12 @@ public sealed class ResponsesPlanner : ICuaPlanner
                     AddCall(json["item"] as JsonObject);
                     break;
                 case "response.completed" or "response.done":
+                    completed = true;
                     foreach (var item in json["response"]?["output"] as JsonArray ?? []) AddCall(item as JsonObject);
                     break;
             }
         }
+        if (!completed) throw AnswerCutOff();
         if (calls.Count == 0)
         {
             var said = text.ToString().Trim();

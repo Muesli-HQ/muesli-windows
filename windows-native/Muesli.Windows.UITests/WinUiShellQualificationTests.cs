@@ -82,7 +82,7 @@ public sealed class WinUiShellQualificationTests
                 Path.Combine(UiScreenshot.ArtifactDirectory, "winui-qualification-capabilities.json"),
                 JsonSerializer.Serialize(new
                 {
-                    launchHost = "packaged (winapp run --no-restore --detach --json --property Platform=x64; isolated profile via --profile-root)",
+                    launchHost = "packaged (development slot activated by AUMID; isolated profile via --profile-root)",
                     requestedEffectiveDips = new[] { new[] { 1280, 820 }, new[] { 1440, 900 }, new[] { 1600, 900 } },
                     observedDpiScale = session.CurrentDpiScale,
                     highContrast = session.HighContrastAutomationAvailable,
@@ -162,7 +162,7 @@ public sealed class WinUiShellQualificationTests
     {
         session.NavigateTo("settings", "NavSettings", "SettingsUserName");
         session.SelectAutomationId("SettingsAppearanceTab");
-        session.SelectComboBoxItem("ThemePicker", theme);
+        session.SelectAutomationId($"Theme{theme}");
 
         session.NavigateTo("timeline", "NavTimeline", "TimelineList");
         session.CaptureReference($"winui-populated-{theme.ToLowerInvariant()}-timeline", "timeline", "TimelineList");
@@ -341,7 +341,7 @@ public sealed class WinUiShellQualificationTests
     {
         session.NavigateTo("settings", "NavSettings", "SettingsSectionPicker");
         session.SelectAutomationId("SettingsAppearanceTab");
-        session.SelectComboBoxItem("ThemePicker", theme);
+        session.SelectAutomationId($"Theme{theme}");
 
         session.NavigateTo("timeline", "NavTimeline", "TimelineRefreshButton");
         return MeanLuminance(session.CaptureReference(slug, "timeline", "TimelineRefreshButton"));

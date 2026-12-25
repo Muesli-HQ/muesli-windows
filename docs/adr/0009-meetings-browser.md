@@ -29,7 +29,6 @@ list.
 ## Differences from macOS
 
 - Row times leave out seconds, and previews leave out section headings such as "Summary".
-- Folder icons in rows are outlined and grey. Accent colour is kept for the folder a meeting is in.
 - The number of meetings shares a line with the sort and date filters.
 - "Recovered" is an extra badge, for meetings rebuilt after an interruption.
 - Import accepts video files, because Windows already took the sound track from them.

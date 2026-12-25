@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -24,7 +25,7 @@ public sealed class AppLogService
     public string LogDirectory =>
         Muesli.Windows.Core.Profiles.MuesliProfilePaths.Current().LogDirectory;
 
-    public string CurrentLogPath => Path.Combine(LogDirectory, $"muesli-{DateTime.Now:yyyy-MM-dd}.log");
+    public string CurrentLogPath => Path.Combine(LogDirectory, string.Create(CultureInfo.InvariantCulture, $"muesli-{DateTime.Now:yyyy-MM-dd}.log"));
 
     public void Info(string message) => Write("INFO", message);
 
@@ -53,7 +54,7 @@ public sealed class AppLogService
                 Directory.CreateDirectory(LogDirectory);
                 File.AppendAllText(
                     CurrentLogPath,
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {level} {Redact(message)}{Environment.NewLine}");
+                    string.Create(CultureInfo.InvariantCulture, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {level} {Redact(message)}{Environment.NewLine}"));
             }
         }
         catch

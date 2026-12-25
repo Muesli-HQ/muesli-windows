@@ -269,6 +269,7 @@ public sealed class BufferedTranscriptionSession
     private readonly List<TaskCompletionSource> _waiters = [];
     private CancellationTokenSource? _drainCancellation;
     private readonly Configuration _configuration;
+    private readonly bool _startedWithWordTimes;
     private readonly Func<float[], CancellationToken, Task<BufferedTranscriptionWindow>> _decode;
     private readonly Func<float[], CancellationToken, Task<string>>? _decodeWithoutTimings;
     private readonly Action<BufferedTranscriptionUpdate> _onUpdate;
@@ -303,6 +304,12 @@ public sealed class BufferedTranscriptionSession
         _onDiagnostic = onDiagnostic ?? (_ => { });
         // Untimed backends own disjoint PCM chunks from the first update.
         _state.Continuity = decode is null;
+        _startedWithWordTimes = decode is not null;
+    }
+
+    public bool SwitchedToPieces
+    {
+        get { lock (_lock) return _startedWithWordTimes && _state.Continuity; }
     }
 
     public ReuseFallbackReason? KnownReuseFallbackReason

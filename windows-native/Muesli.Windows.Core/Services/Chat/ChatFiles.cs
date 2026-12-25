@@ -17,7 +17,7 @@ public sealed class ChatFileException(string message) : Exception(message)
     public static ChatFileException UnreadablePdf() => new("This PDF is locked or has no readable text. Choose an unlocked document or an image.");
     public static ChatFileException UnreadableImage() => new("Windows could not open this image. Save it as PNG or JPEG and attach it again.");
     public static ChatFileException UnreadableText() => new("This text file is empty or unreadable. Save it as UTF-8 and attach it again.");
-    public static ChatFileException UnsupportedProvider() => new("Image attachments need a vision-capable model through ChatGPT, OpenAI, OpenRouter or Anthropic. PDF, Markdown and plain text work with your current provider.");
+    public static ChatFileException UnsupportedProvider() => new("Image attachments need a vision-capable model through ChatGPT, OpenAI, OpenRouter, Anthropic or Gemini. PDF, Markdown and plain text work with your current provider.");
 }
 
 public sealed record ChatImageInput(string Name, byte[] Data, string MediaType = "image/jpeg")
@@ -25,6 +25,7 @@ public sealed record ChatImageInput(string Name, byte[] Data, string MediaType =
     private string Base64 => Convert.ToBase64String(Data);
     internal JsonObject ResponsesContent() => new() { ["type"] = "input_image", ["image_url"] = $"data:{MediaType};base64,{Base64}", ["detail"] = "auto" };
     internal JsonObject ChatContent() => new() { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = $"data:{MediaType};base64,{Base64}" } };
+    internal JsonObject GeminiContent() => new() { ["inlineData"] = new JsonObject { ["mimeType"] = MediaType, ["data"] = Base64 } };
     internal JsonObject AnthropicContent() => new()
     {
         ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = MediaType, ["data"] = Base64 }
@@ -79,7 +80,7 @@ public static class ChatFileReader
         [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".pdf", ".md", ".markdown", ".txt"];
 
     public static bool SupportsImages(string provider) => provider is SummaryProviderDisclosure.ChatGpt or SummaryProviderDisclosure.OpenAI
-        or SummaryProviderDisclosure.OpenRouter or SummaryProviderDisclosure.Anthropic;
+        or SummaryProviderDisclosure.OpenRouter or SummaryProviderDisclosure.Anthropic or SummaryProviderDisclosure.Gemini;
 
     public static async Task<List<ChatFileReference>> ReferencesAsync(IEnumerable<string> paths, IReadOnlyList<ChatFileReference> existing, CancellationToken cancellationToken = default)
     {

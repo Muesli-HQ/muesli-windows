@@ -37,7 +37,7 @@ public sealed class MsixPayloadContractTests
     {
         var script = PackageScript();
         Assert.Contains("Test-ForeignRidPath", script, StringComparison.Ordinal);
-        Assert.Contains("win-arm64", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("Stop-Process", script, StringComparison.Ordinal);
         Assert.Contains("THIRD-PARTY-NOTICES.md", script, StringComparison.Ordinal);
         Assert.Contains("WINDOWS-PRIVACY.md", script, StringComparison.Ordinal);
         Assert.Contains("licenses", script, StringComparison.Ordinal);

@@ -40,7 +40,7 @@ public sealed partial class OnboardingWindow : Window
     // so a shorter display still gets a window that fits and the ScrollViewer keeps the overflow
     // reachable.
     private const double DefaultHeightDip = 600;
-    private const double MinimumWidthDip = 560;
+    private const double MinimumWidthDip = DefaultWidthDip;
     private const double MinimumHeightDip = 520;
     private const double RailWidthDip = 236;
 
@@ -73,7 +73,7 @@ public sealed partial class OnboardingWindow : Window
             Title = Muesli.Windows.Core.Profiles.MuesliDevSlot.AppDisplayName;
         }
         RootGrid.DataContext = ViewModel;
-        MoreBelowFade.Fill = FadeToBackground();
+        SummaryTabs.SelectedItem = SummaryTabs.Items.First(item => Equals(item.Tag, ViewModel.SetupProviderId));
         ViewModel.Completed += (_, finished) =>
         {
             Completed = finished;
@@ -87,7 +87,6 @@ public sealed partial class OnboardingWindow : Window
                 // above, the same reason Prompt 5 reset the Settings scroller on tab change.
                 ContentScroller.ChangeView(null, 0, null, true);
                 AlignStep();
-                UpdateScrollAffordance();
                 ViewModel.CancelHotkeyRecording();
             }
             else if (args.PropertyName == nameof(ViewModel.IsRecordingHotkey))
@@ -97,6 +96,11 @@ public sealed partial class OnboardingWindow : Window
             else if (args.PropertyName == nameof(ViewModel.MicrophoneLevel))
             {
                 ApplyMicrophoneLevel(ViewModel.MicrophoneLevel);
+                ShowTestLevel();
+            }
+            else if (args.PropertyName is nameof(ViewModel.IsPipelineRunning) or nameof(ViewModel.PipelineReady))
+            {
+                ShowTestLevel();
             }
         };
         RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
@@ -118,6 +122,14 @@ public sealed partial class OnboardingWindow : Window
         }
 
         AppWindow.Changed += AppWindow_Changed;
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated) ViewModel.CancelHotkeyRecording();
+        };
+        VisibilityChanged += (_, args) =>
+        {
+            if (!args.Visible) ViewModel.CancelHotkeyRecording();
+        };
         Closed += (_, _) => ViewModel.Dispose();
         RootGrid.ActualThemeChanged += (_, _) => App.ApplyCaptionButtonColors(AppWindow, RootGrid.ActualTheme);
         RootGrid.Loaded += (_, _) =>
@@ -125,13 +137,9 @@ public sealed partial class OnboardingWindow : Window
             App.ApplyCaptionButtonColors(AppWindow, RootGrid.ActualTheme);
             ResizeForDpi(GetDpiForWindow(_hwnd), forceDefaultSize: false);
             ApplyCompactLayout(RootGrid.ActualWidth);
-            UpdateScrollAffordance();
             UserNameBox.SelectionStart = UserNameBox.Text.Length;
         };
         AlignStep();
-        // The ScrollViewer's own SizeChanged does not fire when the step swaps one card stack for a
-        // taller one, so the content panel drives the same re-evaluation.
-        ContentColumn.SizeChanged += ContentScroller_SizeChanged;
     }
 
     public bool Completed { get; private set; }
@@ -154,6 +162,10 @@ public sealed partial class OnboardingWindow : Window
         failed ? "MuesliDestructiveTextBrush" : ready ? "MuesliSuccessTextBrush" : "MuesliTextSecondaryBrush", ElementTheme.Dark);
 
     public static Visibility TestDownloadVisibility(bool testing, bool modelReady) => ToVisibility(testing && !modelReady);
+
+    public static Visibility EitherVisibility(bool first, bool second) => ToVisibility(first || second);
+
+    public static string MicrophoneChooserName(string microphone) => $"Select microphone, {microphone}";
 
     public static Visibility TestVisibility(bool testing, bool modelReady) => ToVisibility(testing && modelReady);
 
@@ -178,15 +190,24 @@ public sealed partial class OnboardingWindow : Window
         NextButton.Focus(FocusState.Keyboard);
     }
 
-    private static Microsoft.UI.Xaml.Media.LinearGradientBrush FadeToBackground()
+    private void SummaryTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        var solid = ((Microsoft.UI.Xaml.Media.SolidColorBrush)ThemeBrushes.Get("MuesliBackgroundBrush", ElementTheme.Dark)).Color;
-        var clear = solid;
-        clear.A = 0;
-        var fade = new Microsoft.UI.Xaml.Media.LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
-        fade.GradientStops.Add(new() { Color = clear, Offset = 0 });
-        fade.GradientStops.Add(new() { Color = solid, Offset = 0.75 });
-        return fade;
+        if (sender.SelectedItem?.Tag is string provider) ViewModel.SetupProviderId = provider;
+    }
+
+    private void ShowTestLevel() =>
+        TestMeter.Show(ViewModel.MicrophoneLevel, ViewModel.IsPipelineRunning, ViewModel.PipelineReady);
+
+    private void TestMicrophone_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
+        foreach (var name in ViewModel.Microphones)
+        {
+            var item = new RadioMenuFlyoutItem { Text = name, IsChecked = name == ViewModel.SelectedMicrophone };
+            item.Click += (_, _) => ViewModel.SelectedMicrophone = name;
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(TestMicrophoneButton);
     }
 
     private void AlignStep() =>
@@ -286,49 +307,6 @@ public sealed partial class OnboardingWindow : Window
         SkipButton.HorizontalAlignment = stackedFooter ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         NextButton.HorizontalAlignment = stackedFooter ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         FinishButton.HorizontalAlignment = stackedFooter ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-    }
-
-    // P8-02: the permissions step is taller than the window, and a WinUI ScrollViewer offers no
-    // persistent cue that content continues below the fold — its ScrollBar stays in the NoIndicator
-    // visual state until the pointer enters the region, so with a fixed footer bar the cut last row
-    // reads as a layout bug rather than as scrollable content. MoreBelowButton is an explicit,
-    // focusable, screen-reader-visible affordance driven by these members: shown only while the
-    // scroller genuinely has unseen content below, and invoking it pages down.
-    private void ContentScroller_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e) =>
-        UpdateScrollAffordance();
-
-    private void ContentScroller_SizeChanged(object sender, SizeChangedEventArgs e) =>
-        UpdateScrollAffordance();
-
-    private void MoreBelow_Click(object sender, RoutedEventArgs e)
-    {
-        var viewport = ContentScroller.ViewportHeight;
-        var advance = viewport > 0 ? viewport * 0.85 : 240;
-        var target = Math.Min(ContentScroller.ScrollableHeight, ContentScroller.VerticalOffset + advance);
-        ContentScroller.ChangeView(null, target, null);
-    }
-
-    private void UpdateScrollAffordance()
-    {
-        // One DIP of slack: both figures are doubles and a fully scrolled viewer can land a
-        // fraction short of the end, which would otherwise leave the cue permanently visible.
-        var hasMoreBelow = ContentScroller.ScrollableHeight > 1 &&
-                           ContentScroller.VerticalOffset < ContentScroller.ScrollableHeight - 1;
-        var visibility = hasMoreBelow ? Visibility.Visible : Visibility.Collapsed;
-        if (MoreBelowButton.Visibility == visibility)
-        {
-            return;
-        }
-
-        // Never collapse the control that currently holds keyboard focus: hand focus to the footer
-        // action the user would have reached next instead of stranding it on a hidden element.
-        if (!hasMoreBelow && MoreBelowButton.FocusState != FocusState.Unfocused)
-        {
-            var next = NextButton.Visibility == Visibility.Visible ? NextButton : FinishButton;
-            next.Focus(FocusState.Programmatic);
-        }
-
-        MoreBelowButton.Visibility = visibility;
     }
 
     private void GrantPermission_Click(object sender, RoutedEventArgs e)

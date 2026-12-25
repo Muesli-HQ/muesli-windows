@@ -12,6 +12,7 @@ internal sealed class MeetingRollingTranscriber
 {
     private const int SampleRate = 16000;
     private const int ChunkSamples = 16 * SampleRate;
+    private const int KeptSilence = SampleRate;
 
     /// <summary>Pieces waiting for the model; beyond this a piece becomes a gap instead of growing memory.</summary>
     internal const int QueuedChunkLimit = 16;
@@ -88,20 +89,17 @@ internal sealed class MeetingRollingTranscriber
                 buffer.Samples.AddRange(samples);
                 offset += count;
                 buffer.VadAccepted += count;
-                if (_vad is not null) DrainSpeech(packet.Channel, buffer, _vad.Feed(packet.Channel, samples));
-                if (buffer.Samples.Count < ChunkSamples) continue;
                 if (_vad is not null)
                 {
-                    // Silero rotates at 15 seconds; retain its next utterance's leading audio while bounding silence.
-                    var remove = buffer.Samples.Count - SampleRate;
-                    buffer.Samples.RemoveRange(0, remove);
-                    buffer.Start += remove;
-                    continue;
+                    DrainSpeech(packet.Channel, buffer, _vad.Feed(packet.Channel, samples));
+                    if (!_vad.IsSpeaking(packet.Channel)) RemoveFirst(buffer, buffer.Samples.Count - KeptSilence);
                 }
-                var boundary = DictationRollingTranscriber.QuietBoundary(buffer.Samples);
+                if (buffer.Samples.Count < ChunkSamples) continue;
+                var boundary = _vad is null
+                    ? DictationRollingTranscriber.QuietBoundary(buffer.Samples)
+                    : DictationRollingTranscriber.QuietBoundary(buffer.Samples, ChunkSamples / 2, ChunkSamples);
                 Enqueue(packet.Channel, buffer.Start, buffer.Samples.GetRange(0, boundary).ToArray());
-                buffer.Samples.RemoveRange(0, boundary);
-                buffer.Start += boundary;
+                RemoveFirst(buffer, boundary);
             }
         }
     }
@@ -145,11 +143,17 @@ internal sealed class MeetingRollingTranscriber
     {
         foreach (var span in spans)
         {
-            if (SpeechChunk(channel, buffer, span) is { } chunk) Enqueue(channel, chunk.Start, chunk.Samples);
-            var remove = (int)Math.Clamp(span.EndSample + buffer.VadOffset - buffer.Start, 0, buffer.Samples.Count);
-            buffer.Samples.RemoveRange(0, remove);
-            buffer.Start += remove;
+            if (SpeechChunk(channel, buffer, span) is not { } chunk) continue;
+            Enqueue(channel, chunk.Start, chunk.Samples);
+            RemoveFirst(buffer, (int)(chunk.Start + chunk.Samples.Length - buffer.Start));
         }
+    }
+
+    private static void RemoveFirst(Buffer buffer, int samples)
+    {
+        if (samples <= 0) return;
+        buffer.Samples.RemoveRange(0, samples);
+        buffer.Start += samples;
     }
 
     private void Enqueue(LiveTranscriptChannel channel, long start, float[] samples)

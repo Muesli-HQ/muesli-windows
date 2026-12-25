@@ -31,6 +31,7 @@ public sealed partial class FormattingSetupCard : UserControl
         try
         {
             App.Settings.Save(App.Settings.Load() with { DictationFormattingSetupDismissed = true });
+            if (sender is Control { FocusState: not FocusState.Keyboard }) (App.Window as MainWindow)?.ShellPage?.FocusPageWithoutRing();
             ShowWhenNeeded();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)

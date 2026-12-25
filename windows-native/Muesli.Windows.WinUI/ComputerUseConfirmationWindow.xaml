@@ -44,7 +44,7 @@
                         TextWrapping="Wrap" />
                     <TextBlock
                         Style="{StaticResource MuesliBodyStyle}"
-                        Text="Muesli is ready to interact with another app." />
+                        Text="muesli is ready to interact with another app." />
                 </StackPanel>
             </Grid>
 

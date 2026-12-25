@@ -145,6 +145,16 @@ does not replace the applicable license texts in `licenses/` or upstream terms.
 - Use: application typography.
 - Included text: `Assets/fonts/NunitoSans-OFL.txt`.
 
+## Icons
+
+### Fluent UI System Icons 1.1.348
+
+- Copyright: Microsoft Corporation.
+- Source: https://github.com/microsoft/fluentui-system-icons
+- License: MIT.
+- Use: path data of the icons in `Themes/MuesliIcons.xaml`.
+- Included text: `licenses/MIT.txt`.
+
 ## Downloaded model artifacts
 
 The following models are downloaded on demand into the user's model cache. They are not

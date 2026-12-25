@@ -45,7 +45,7 @@ public static class AnthropicMessagesClient
     /// </param>
     public static HttpRequestMessage BuildRequest(
         string apiKey, string model, string systemPrompt, string userPrompt, bool briefTask = false,
-        IReadOnlyList<System.Text.Json.Nodes.JsonObject>? images = null)
+        IReadOnlyList<System.Text.Json.Nodes.JsonObject>? images = null, int? outputLimit = null)
     {
         object content = images is { Count: > 0 }
             ? images.Cast<object>().Append(new Dictionary<string, object?> { ["type"] = "text", ["text"] = userPrompt }).ToArray()
@@ -53,7 +53,7 @@ public static class AnthropicMessagesClient
         var body = new Dictionary<string, object?>
         {
             ["model"] = NormalizeModel(model),
-            ["max_tokens"] = MaxOutputTokens,
+            ["max_tokens"] = outputLimit ?? MaxOutputTokens,
             ["system"] = systemPrompt,
             ["messages"] = new object[] { new Dictionary<string, object?> { ["role"] = "user", ["content"] = content } },
         };
@@ -62,18 +62,27 @@ public static class AnthropicMessagesClient
             body["output_config"] = new Dictionary<string, object?> { ["effort"] = "low" };
         }
 
-        var request = new HttpRequestMessage(HttpMethod.Post, Endpoint);
+        var request = Authorized(HttpMethod.Post, Endpoint, apiKey);
+        request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        return request;
+    }
+
+    public static HttpRequestMessage BuildModelRequest(string apiKey, string? model) =>
+        Authorized(HttpMethod.Get, new Uri($"https://api.anthropic.com/v1/models/{Uri.EscapeDataString(NormalizeModel(model))}"), apiKey);
+
+    private static HttpRequestMessage Authorized(HttpMethod method, Uri address, string apiKey)
+    {
+        var request = new HttpRequestMessage(method, address);
         request.Headers.TryAddWithoutValidation("x-api-key", apiKey.Trim());
         request.Headers.TryAddWithoutValidation("anthropic-version", ApiVersion);
-        request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         return request;
     }
 
     public static async Task<string> RespondAsync(
         HttpClient httpClient, string apiKey, string model, string systemPrompt, string userPrompt,
-        bool briefTask, CancellationToken cancellationToken)
+        bool briefTask, CancellationToken cancellationToken, int? outputLimit = null)
     {
-        using var request = BuildRequest(apiKey, model, systemPrompt, userPrompt, briefTask);
+        using var request = BuildRequest(apiKey, model, systemPrompt, userPrompt, briefTask, outputLimit: outputLimit);
         using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -105,6 +114,7 @@ public static class AnthropicMessagesClient
             case "max_tokens": throw new SummaryProviderException("output-limit-reached");
             case "model_context_window_exceeded": throw new SummaryProviderException("context-window-exceeded");
             case "refusal": throw new SummaryProviderException("refused");
+            case not (null or "end_turn" or "stop_sequence"): throw new SummaryProviderException("incomplete-response");
         }
 
         var parts = new List<string>();

@@ -56,7 +56,7 @@ internal static class TrayMenuModel
     public static string RecentDictationLabel(string text)
     {
         var line = string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        if (line.Length > 54) line = line[..53].TrimEnd() + "…";
+        if (line.Length > 54) line = ShortText.Shorten(line, 53);
         // Escaped after cutting: an ampersand would underline the next letter as a menu accelerator.
         return line.Replace("&", "&&", StringComparison.Ordinal);
     }
@@ -71,7 +71,7 @@ internal static class TrayMenuModel
     {
         var entries = new List<TrayMenuEntry>
         {
-            new(TrayCommand.Open, "Open Muesli"),
+            new(TrayCommand.Open, "Open muesli"),
             new(TrayCommand.ToggleDictation, dictationRecording ? "Stop dictation" : "Start dictation")
         };
         if (meetingPaused)
@@ -126,7 +126,7 @@ public sealed class WindowsTrayIconService : IDisposable
     private readonly Func<bool> _meetingRecording;
     private readonly Func<Task> _toggleDictation;
     private readonly Func<Task> _toggleMeeting;
-    private readonly Action<string> _show;
+    private readonly Action<string?> _show;
     private readonly Action _quit;
     private readonly Func<bool>? _meetingPaused;
     private readonly Func<Task>? _pauseMeeting;
@@ -150,7 +150,7 @@ public sealed class WindowsTrayIconService : IDisposable
         Func<bool> meetingRecording,
         Func<Task> toggleDictation,
         Func<Task> toggleMeeting,
-        Action<string> show,
+        Action<string?> show,
         Action quit,
         string? iconPath = null,
         Func<bool>? meetingPaused = null,
@@ -410,7 +410,7 @@ public sealed class WindowsTrayIconService : IDisposable
     {
         switch (command)
         {
-            case TrayCommand.Open: Show("timeline"); break;
+            case TrayCommand.Open: Show(null); break;
             case TrayCommand.ToggleDictation: _dispatcher.TryEnqueue(() => _ = _toggleDictation()); break;
             case TrayCommand.ResumeMeeting:
                 _dispatcher.TryEnqueue(() => _ = _resumeMeeting?.Invoke() ?? Task.CompletedTask);
@@ -439,7 +439,7 @@ public sealed class WindowsTrayIconService : IDisposable
     // "Muesli Dev A" in a development slot, so its tray icon is not mistaken for the main build.
     private static string AppName => Muesli.Windows.Core.Profiles.MuesliDevSlot.AppDisplayName;
 
-    private void Show(string destination) => _dispatcher.TryEnqueue(() => _show(destination));
+    private void Show(string? destination) => _dispatcher.TryEnqueue(() => _show(destination));
 
     private (nint Icon, bool Owned) LoadThemedIcon() =>
         LoadIcon(_lightTaskbarIconPath is not null && TaskbarUsesLightTheme() ? _lightTaskbarIconPath : _iconPath);

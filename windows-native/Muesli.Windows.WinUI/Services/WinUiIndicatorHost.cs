@@ -294,7 +294,7 @@ public sealed class WinUiIndicatorHost : IDisposable
             HotkeyLabel = string.IsNullOrWhiteSpace(settings.Hotkey) ? "shortcut" : settings.Hotkey,
             Message = _owner == IndicatorOwnerKind.ComputerUse && _state == FloatingIndicatorState.Transcribing
                 ? _status
-                : ComposeMessage(_state, _dictation.Status ?? "", _owner switch
+                : ComposeMessage(_state, _status, _owner switch
                 {
                     IndicatorOwnerKind.Meeting => _meetings.ProcessingStage,
                     IndicatorOwnerKind.MeetingNotes => string.IsNullOrEmpty(_meetings.NotesStage) ? "Writing Notes" : _meetings.NotesStage,

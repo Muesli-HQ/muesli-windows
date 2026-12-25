@@ -223,7 +223,7 @@ internal static partial class ParakeetTimestampSegmenter
     }
 
     private static void AddSegment(
-        ICollection<TranscriptSegment> segments,
+        List<TranscriptSegment> segments,
         string speaker,
         int startMs,
         int endMs,
@@ -237,7 +237,13 @@ internal static partial class ParakeetTimestampSegmenter
 
         if (segments.Count > 0)
         {
-            startMs = Math.Max(startMs, segments.Last().EndMs);
+            var previous = segments[^1];
+            if (normalizedText.All(char.IsPunctuation))
+            {
+                segments[^1] = previous with { Text = previous.Text + normalizedText };
+                return;
+            }
+            startMs = Math.Max(startMs, previous.EndMs);
         }
 
         segments.Add(new TranscriptSegment(

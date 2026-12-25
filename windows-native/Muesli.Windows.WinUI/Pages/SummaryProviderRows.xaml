@@ -13,28 +13,28 @@
     </UserControl.Resources>
     <StackPanel>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'chatgpt'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'chatgpt'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'chatgpt'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Account" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="{x:Bind ViewModel.ChatGptAccountStatus, Mode=OneWay}" Style="{StaticResource RowHelpStyle}"
                            AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ChatGptAccountStatus" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                 <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsChatGptSigningIn, Mode=OneWay}"
                               Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsChatGptSigningIn), Mode=OneWay}" />
-                <Button Content="Sign in with ChatGPT" Style="{StaticResource MuesliPrimaryButtonStyle}"
+                <Button Content="Sign in with ChatGPT" Style="{StaticResource CompactActionStyle}"
                         Command="{x:Bind ViewModel.SignInChatGptCommand}"
                         Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsChatGptSignedOut), Mode=OneWay}"
                         AutomationProperties.AutomationId="ChatGptSignInButton" />
-                <Button Content="Sign Out" Style="{StaticResource MuesliSecondaryButtonStyle}"
+                <Button Content="Sign Out" Style="{StaticResource CompactActionStyle}"
                         Command="{x:Bind ViewModel.SignOutChatGptCommand}"
                         Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsChatGptSignedIn), Mode=OneWay}"
                         AutomationProperties.AutomationId="ChatGptSignOutButton" />
             </StackPanel>
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'chatgpt'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'chatgpt'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'chatgpt'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="Use your ChatGPT Plus or Pro subscription." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -45,10 +45,10 @@
                       DisplayMemberPath="Label"
                       AutomationProperties.Name="ChatGPT model"
                       AutomationProperties.AutomationId="ChatGptModelBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Account" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="{x:Bind ViewModel.ClaudeCodeAccountStatus, Mode=OneWay}" Style="{StaticResource RowHelpStyle}"
                            AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ClaudeCodeAccountStatus" />
@@ -58,7 +58,7 @@
                     in. Pointing at it (or focusing it) turns it back into "Check
                     again", so a re-check stays one click away without a second button.
                 -->
-                <Button x:Name="ClaudeCodeCheckButton" Grid.Column="1" Style="{StaticResource MuesliSecondaryButtonStyle}" VerticalAlignment="Center"
+                <Button x:Name="ClaudeCodeCheckButton" Grid.Column="1" Style="{StaticResource CompactActionStyle}"
                         MinWidth="118"
                         Command="{x:Bind ViewModel.CheckClaudeCodeCommand}"
                         PointerEntered="ClaudeCodeCheckButton_HoverChanged"
@@ -74,10 +74,10 @@
                         <TextBlock x:Name="ClaudeCodeCheckLabel" Text="Check again" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="Uses your Claude Code model preference, or your account's default." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -88,12 +88,12 @@
                       DisplayMemberPath="Label"
                       AutomationProperties.Name="Claude Code model"
                       AutomationProperties.AutomationId="ClaudeCodeModelBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'claude_code'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Custom executable path" Style="{StaticResource RowTitleStyle}" />
-                <TextBlock Text="Override the Claude Code CLI Muesli detected." Style="{StaticResource RowHelpStyle}" />
+                <TextBlock Text="Override the Claude Code CLI muesli detected." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
             <TextBox Grid.Column="1"
                      Style="{StaticResource ValueBoxStyle}"
@@ -101,23 +101,24 @@
                      PlaceholderText="Optional path"
                      AutomationProperties.Name="Claude Code executable path"
                      AutomationProperties.AutomationId="ClaudeCodePathBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
-                <TextBlock Text="API key" Style="{StaticResource RowTitleStyle}" />
-                <TextBlock Text="Stored in Windows Credential Manager. Clear the field to remove the key." Style="{StaticResource RowHelpStyle}" />
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
+                <TextBlock Text="API Key" Style="{StaticResource RowTitleStyle}" />
             </StackPanel>
-            <PasswordBox Grid.Column="1"
-                         Style="{StaticResource KeyBoxStyle}"
-                         Password="{x:Bind ViewModel.OpenAIApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         PlaceholderText="sk-..."
-                         AutomationProperties.Name="OpenAI API key"
-                         AutomationProperties.AutomationId="OpenAIApiKeyBox" />
-        </Grid>
+            <StackPanel Grid.Column="1" Spacing="4">
+                <PasswordBox Style="{StaticResource KeyBoxStyle}"
+                             Password="{x:Bind ViewModel.OpenAIApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="sk-..."
+                             AutomationProperties.Name="OpenAI API key"
+                             AutomationProperties.AutomationId="OpenAIApiKeyBox" />
+                <local:ProviderKeyStatus Key="{x:Bind ViewModel.OpenAIApiKey, Mode=OneWay}" />
+            </StackPanel>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model" Style="{StaticResource RowTitleStyle}" />
             </StackPanel>
             <ComboBox Grid.Column="1"
@@ -127,10 +128,10 @@
                       DisplayMemberPath="Label"
                       AutomationProperties.Name="OpenAI model"
                       AutomationProperties.AutomationId="OpenAIModelBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Custom model ID" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="For OpenAI models not in the list." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -140,23 +141,26 @@
                      PlaceholderText="Optional model ID"
                      AutomationProperties.Name="Custom OpenAI model ID"
                      AutomationProperties.AutomationId="OpenAICustomModelBox" />
-        </Grid>
+        </local:SettingsRow>
+        <local:ProviderConnectionRow x:Name="OpenAIConnection" ProviderId="openai" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openai'), Mode=OneWay}" />
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
-                <TextBlock Text="API key" Style="{StaticResource RowTitleStyle}" />
-                <TextBlock Text="Use an Anthropic API key from the Claude Console. Stored in Windows Credential Manager. Clear the field to remove the key." Style="{StaticResource RowHelpStyle}" />
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
+                <TextBlock Text="API Key" Style="{StaticResource RowTitleStyle}" />
+                <TextBlock Text="Use an Anthropic API key from the Claude Console." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
-            <PasswordBox Grid.Column="1"
-                         Style="{StaticResource KeyBoxStyle}"
-                         Password="{x:Bind ViewModel.AnthropicApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         PlaceholderText="sk-ant-api..."
-                         AutomationProperties.Name="Anthropic API key"
-                         AutomationProperties.AutomationId="AnthropicApiKeyBox" />
-        </Grid>
+            <StackPanel Grid.Column="1" Spacing="4">
+                <PasswordBox Style="{StaticResource KeyBoxStyle}"
+                             Password="{x:Bind ViewModel.AnthropicApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="sk-ant-api..."
+                             AutomationProperties.Name="Anthropic API key"
+                             AutomationProperties.AutomationId="AnthropicApiKeyBox" />
+                <local:ProviderKeyStatus Key="{x:Bind ViewModel.AnthropicApiKey, Mode=OneWay}" />
+            </StackPanel>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model" Style="{StaticResource RowTitleStyle}" />
             </StackPanel>
             <ComboBox Grid.Column="1"
@@ -166,10 +170,10 @@
                       DisplayMemberPath="Label"
                       AutomationProperties.Name="Anthropic model"
                       AutomationProperties.AutomationId="AnthropicModelBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Custom model ID" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="For Claude API models not in the list." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -179,23 +183,26 @@
                      PlaceholderText="Optional model ID"
                      AutomationProperties.Name="Custom Anthropic model ID"
                      AutomationProperties.AutomationId="AnthropicCustomModelBox" />
-        </Grid>
+        </local:SettingsRow>
+        <local:ProviderConnectionRow x:Name="AnthropicConnection" ProviderId="anthropic" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'anthropic'), Mode=OneWay}" />
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
-                <TextBlock Text="API key" Style="{StaticResource RowTitleStyle}" />
-                <TextBlock Text="Use a Gemini API key from Google AI Studio. Stored in Windows Credential Manager. Clear the field to remove the key." Style="{StaticResource RowHelpStyle}" />
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
+                <TextBlock Text="API Key" Style="{StaticResource RowTitleStyle}" />
+                <TextBlock Text="Use a Gemini API key from Google AI Studio." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
-            <PasswordBox Grid.Column="1"
-                         Style="{StaticResource KeyBoxStyle}"
-                         Password="{x:Bind ViewModel.GeminiApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         PlaceholderText="AIza... or AQ..."
-                         AutomationProperties.Name="Gemini API key"
-                         AutomationProperties.AutomationId="GeminiApiKeyBox" />
-        </Grid>
+            <StackPanel Grid.Column="1" Spacing="4">
+                <PasswordBox Style="{StaticResource KeyBoxStyle}"
+                             Password="{x:Bind ViewModel.GeminiApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="AIza... or AQ..."
+                             AutomationProperties.Name="Gemini API key"
+                             AutomationProperties.AutomationId="GeminiApiKeyBox" />
+                <local:ProviderKeyStatus Key="{x:Bind ViewModel.GeminiApiKey, Mode=OneWay}" />
+            </StackPanel>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model" Style="{StaticResource RowTitleStyle}" />
             </StackPanel>
             <ComboBox Grid.Column="1"
@@ -205,10 +212,10 @@
                       DisplayMemberPath="Label"
                       AutomationProperties.Name="Gemini model"
                       AutomationProperties.AutomationId="GeminiModelBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Custom model ID" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="For Gemini API models not in the list." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -218,43 +225,45 @@
                      PlaceholderText="Optional model ID"
                      AutomationProperties.Name="Custom Gemini model ID"
                      AutomationProperties.AutomationId="GeminiCustomModelBox" />
-        </Grid>
+        </local:SettingsRow>
+        <local:ProviderConnectionRow x:Name="GeminiConnection" ProviderId="gemini" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'gemini'), Mode=OneWay}" />
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Account" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="{x:Bind ViewModel.OpenRouterAccountStatus, Mode=OneWay}" Style="{StaticResource RowHelpStyle}"
                            AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="SummaryOpenRouterAccountStatus" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                 <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsOpenRouterConnecting, Mode=OneWay}"
                               Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsOpenRouterConnecting), Mode=OneWay}" />
-                <Button Content="Connect OpenRouter" Style="{StaticResource MuesliPrimaryButtonStyle}"
+                <Button Content="Connect OpenRouter" Style="{StaticResource CompactActionStyle}"
                         Command="{x:Bind ViewModel.ConnectOpenRouterCommand}"
                         Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsOpenRouterDisconnected), Mode=OneWay}"
                         AutomationProperties.AutomationId="SummaryOpenRouterConnectButton" />
-                <Button Content="Disconnect" Style="{StaticResource MuesliSecondaryButtonStyle}"
+                <Button Content="Disconnect" Style="{StaticResource CompactActionStyle}"
                         Command="{x:Bind ViewModel.DisconnectOpenRouterCommand}"
                         Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsOpenRouterConnected), Mode=OneWay}"
                         AutomationProperties.AutomationId="SummaryOpenRouterDisconnectButton" />
             </StackPanel>
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
-                <TextBlock Text="API key" Style="{StaticResource RowTitleStyle}" />
-                <TextBlock Text="Stored in Windows Credential Manager. Clear the field to remove the key." Style="{StaticResource RowHelpStyle}" />
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
+                <TextBlock Text="API Key" Style="{StaticResource RowTitleStyle}" />
             </StackPanel>
-            <PasswordBox Grid.Column="1"
-                         Style="{StaticResource KeyBoxStyle}"
-                         Password="{x:Bind ViewModel.OpenRouterApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         PlaceholderText="sk-or-..."
-                         AutomationProperties.Name="OpenRouter API key"
-                         AutomationProperties.AutomationId="OpenRouterApiKeyBox" />
-        </Grid>
+            <StackPanel Grid.Column="1" Spacing="4">
+                <PasswordBox Style="{StaticResource KeyBoxStyle}"
+                             Password="{x:Bind ViewModel.OpenRouterApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="sk-or-..."
+                             AutomationProperties.Name="OpenRouter API key"
+                             AutomationProperties.AutomationId="OpenRouterApiKeyBox" />
+                <local:ProviderKeyStatus Key="{x:Bind ViewModel.OpenRouterApiKey, Mode=OneWay}" />
+            </StackPanel>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model ID" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="An OpenRouter text model, written as provider/model." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -264,10 +273,11 @@
                      PlaceholderText="provider/model"
                      AutomationProperties.Name="OpenRouter model"
                      AutomationProperties.AutomationId="OpenRouterModelBox" />
-        </Grid>
+        </local:SettingsRow>
+        <local:ProviderConnectionRow x:Name="OpenRouterConnection" ProviderId="openrouter" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'openrouter'), Mode=OneWay}" />
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'ollama'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'ollama'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'ollama'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Ollama URL" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="A localhost address keeps your text on this PC." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -277,10 +287,10 @@
                      PlaceholderText="http://localhost:11434"
                      AutomationProperties.Name="Ollama URL"
                      AutomationProperties.AutomationId="OllamaEndpointBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'ollama'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'ollama'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'ollama'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="The model tag pulled on that server." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -289,10 +299,11 @@
                      Text="{x:Bind ViewModel.OllamaModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      AutomationProperties.Name="Ollama model"
                      AutomationProperties.AutomationId="OllamaModelBox" />
-        </Grid>
+        </local:SettingsRow>
+        <local:ProviderConnectionRow x:Name="OllamaConnection" ProviderId="ollama" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'ollama'), Mode=OneWay}" />
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'lmstudio'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'lmstudio'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'lmstudio'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="LM Studio URL" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="A localhost address keeps your text on this PC." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -302,10 +313,10 @@
                      PlaceholderText="http://localhost:1234"
                      AutomationProperties.Name="LM Studio URL"
                      AutomationProperties.AutomationId="LmStudioEndpointBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'lmstudio'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'lmstudio'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'lmstudio'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="The model loaded in LM Studio." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -315,10 +326,11 @@
                      PlaceholderText="Loaded LM Studio model"
                      AutomationProperties.Name="LM Studio model"
                      AutomationProperties.AutomationId="LmStudioModelBox" />
-        </Grid>
+        </local:SettingsRow>
+        <local:ProviderConnectionRow x:Name="LmStudioConnection" ProviderId="lmstudio" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'lmstudio'), Mode=OneWay}" />
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Endpoint" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="An OpenAI-compatible /v1/chat/completions URL. A localhost address keeps your text on this PC." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -328,23 +340,25 @@
                      PlaceholderText="http://localhost:8080/v1/chat/completions"
                      AutomationProperties.Name="Custom endpoint"
                      AutomationProperties.AutomationId="CustomLlmEndpointBox" />
-        </Grid>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
-                <TextBlock Text="API key" Style="{StaticResource RowTitleStyle}" />
-                <TextBlock Text="Stored in Windows Credential Manager. Leave empty if the server needs no key." Style="{StaticResource RowHelpStyle}" />
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
+                <TextBlock Text="API Key" Style="{StaticResource RowTitleStyle}" />
+                <TextBlock Text="Leave empty if the server needs no key." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
-            <PasswordBox Grid.Column="1"
-                         Style="{StaticResource KeyBoxStyle}"
-                         Password="{x:Bind ViewModel.CustomLlmApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         PlaceholderText="Optional for local servers"
-                         AutomationProperties.Name="Custom endpoint API key"
-                         AutomationProperties.AutomationId="CustomLlmApiKeyBox" />
-        </Grid>
+            <StackPanel Grid.Column="1" Spacing="4">
+                <PasswordBox Style="{StaticResource KeyBoxStyle}"
+                             Password="{x:Bind ViewModel.CustomLlmApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="Optional for local servers"
+                             AutomationProperties.Name="Custom endpoint API key"
+                             AutomationProperties.AutomationId="CustomLlmApiKeyBox" />
+                <local:ProviderKeyStatus Key="{x:Bind ViewModel.CustomLlmApiKey, Mode=OneWay}" />
+            </StackPanel>
+        </local:SettingsRow>
         <Border Style="{StaticResource DividerStyle}" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}" />
-        <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}">
-            <StackPanel MinWidth="0" VerticalAlignment="Center">
+        <local:SettingsRow Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}">
+            <StackPanel MinWidth="0">
                 <TextBlock Text="Model" Style="{StaticResource RowTitleStyle}" />
                 <TextBlock Text="The model name that endpoint expects." Style="{StaticResource RowHelpStyle}" />
             </StackPanel>
@@ -353,11 +367,12 @@
                      Text="{x:Bind ViewModel.CustomLlmModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      AutomationProperties.Name="Custom endpoint model"
                      AutomationProperties.AutomationId="CustomLlmModelBox" />
-        </Grid>
+        </local:SettingsRow>
+        <local:ProviderConnectionRow x:Name="CustomConnection" ProviderId="custom" Visibility="{x:Bind local:SummaryProviderRows.Shows(ProviderId, 'custom'), Mode=OneWay}" />
         <StackPanel Visibility="{x:Bind local:SummaryProviderRows.ShowsThinking(IsForCleanup, ViewModel.ShowSummaryThinking), Mode=OneWay}">
             <Border Style="{StaticResource DividerStyle}" />
-            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
-                <StackPanel MinWidth="0" VerticalAlignment="Center">
+            <local:SettingsRow>
+                <StackPanel MinWidth="0">
                     <TextBlock Text="Thinking" Style="{StaticResource RowTitleStyle}" />
                     <TextBlock Text="More thinking is slower and handles longer meetings better." Style="{StaticResource RowHelpStyle}" />
                 </StackPanel>
@@ -367,7 +382,7 @@
                           SelectedIndex="{x:Bind ViewModel.SummaryEffortIndex, Mode=TwoWay}"
                           AutomationProperties.Name="Summary thinking"
                           AutomationProperties.AutomationId="SummaryThinkingPicker" />
-            </Grid>
+            </local:SettingsRow>
         </StackPanel>
     </StackPanel>
 </UserControl>

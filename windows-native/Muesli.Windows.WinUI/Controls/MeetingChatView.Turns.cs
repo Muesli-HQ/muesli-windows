@@ -333,6 +333,10 @@ public sealed partial class MeetingChatView
                     EndText();
                     panel.Children.Add(TableView(chat, table, citations));
                     break;
+                case ChatMarkdownBlock.Quote quote:
+                    EndText();
+                    panel.Children.Add(QuoteView(chat, quote.Text, citations, small));
+                    break;
                 case ChatMarkdownBlock.Line line when line.Text.Trim() is "---" or "***" or "___":
                     EndText();
                     panel.Children.Add(new Border { Height = 1, Background = Brush("MuesliBorderBrush") });
@@ -350,6 +354,17 @@ public sealed partial class MeetingChatView
         return panel;
     }
 
+    private Grid QuoteView(MeetingChatCoordinator chat, string quote, IReadOnlyList<MeetingChatCitation> citations, bool small)
+    {
+        var text = RichText(small);
+        text.Foreground = Secondary;
+        foreach (var line in quote.Split('\n')) text.Blocks.Add(Paragraph(chat, line, citations, text, small));
+        var view = Columns("auto", "*");
+        Place(view, 0, new Border { Width = 3, CornerRadius = new CornerRadius(2), Background = Brush("MuesliBorderBrush") });
+        Place(view, 1, text);
+        return view;
+    }
+
     private RichTextBlock RichText(bool small) => new()
     {
         // Unlike TextBlock, it does not take the app's font from the theme.
@@ -360,13 +375,23 @@ public sealed partial class MeetingChatView
     {
         // Placeholders survive the inline parser, which would read [[S1]] as text and links as links.
         source = MeetingChatClient.ReplaceMarkers(source, key => MeetingChatExport.CitationIndex(citations, key) is { } index ? $"[{index + 1}](citation:{index})" : null);
-        var (line, indent) = ChatMarkdown.ParseLine(source);
-        var paragraph = new Paragraph { Margin = new Thickness(indent * 18, line.Heading > 0 ? 8 : 0, 0, line.Heading > 0 ? 6 : 2) };
-        if (line.Heading > 0 && !small)
+        var (line, indent, marker) = ChatMarkdown.ParseLine(source);
+        var markerWidth = marker.Length switch { 0 => 0, 1 => BulletWidth, _ => NumberWidth };
+        var paragraph = new Paragraph
         {
-            paragraph.FontSize = Math.Max(15, 21 - (line.Heading - 1) * 2);
-            paragraph.LineHeight = 28;
+            Margin = new Thickness(indent * ListIndent + markerWidth, line.Heading > 0 ? 8 : 0, 0, line.Heading > 0 ? 6 : 2), TextIndent = -markerWidth
+        };
+        if (line.Heading == 1 && !small)
+        {
+            paragraph.FontSize = 18;
+            paragraph.LineHeight = 26;
         }
+        else if (string.IsNullOrWhiteSpace(source))
+        {
+            paragraph.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            paragraph.LineHeight = BlankLineHeight;
+        }
+        if (marker.Length > 0) paragraph.Inlines.Add(new InlineUIContainer { Child = ListMarker(marker, markerWidth, small) });
         foreach (var run in line.Runs)
         {
             var citation = run.Link is { } link && link.StartsWith("citation:", StringComparison.Ordinal) && int.TryParse(link["citation:".Length..], out var number)
@@ -388,6 +413,18 @@ public sealed partial class MeetingChatView
         }
         return paragraph;
     }
+
+    private const double BlankLineHeight = 10;
+    private const double ListIndent = 16;
+    private const double BulletWidth = 22;
+    private const double NumberWidth = 30;
+    private const double MarkerGap = 8;
+
+    private TextBlock ListMarker(string marker, double width, bool small) => new()
+    {
+        Text = marker, FontSize = small ? 12 : 15, Foreground = Secondary, TextAlignment = TextAlignment.Right, IsColorFontEnabled = false,
+        Width = width - MarkerGap, Margin = new Thickness(0, 0, MarkerGap, 0)
+    };
 
     private Border CodeView(string code)
     {

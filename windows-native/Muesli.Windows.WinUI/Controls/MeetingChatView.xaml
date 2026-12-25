@@ -22,6 +22,9 @@
             <Setter Property="Height" Value="32" />
             <Setter Property="Padding" Value="0" />
         </Style>
+        <Style x:Key="ChatFlyoutPresenterStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+            <Setter Property="Padding" Value="0" />
+        </Style>
     </UserControl.Resources>
 
     <Border x:Name="Surface" BorderBrush="{ThemeResource MuesliBorderBrush}">
@@ -58,15 +61,16 @@
                             AutomationProperties.AutomationId="ChatHistoryButton">
                         <FontIcon Glyph="&#xE81C;" FontSize="14" />
                         <Button.Flyout>
-                            <Flyout x:Name="HistoryFlyout" Placement="BottomEdgeAlignedLeft" Opening="HistoryFlyout_Opening"
+                            <Flyout x:Name="HistoryFlyout" Placement="BottomEdgeAlignedLeft"
+                                    FlyoutPresenterStyle="{StaticResource ChatFlyoutPresenterStyle}" Opening="HistoryFlyout_Opening"
                                     Opened="Overlay_Opened" Closed="Overlay_Closed">
                                 <StackPanel Width="280" Spacing="10">
-                                    <TextBlock Text="Conversations" FontSize="11" Margin="8,4,0,0"
+                                    <TextBlock Text="Conversations" FontSize="11" Margin="14,16,14,0"
                                                Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                                     <TextBlock x:Name="HistoryEmpty" Text="Your conversations will appear here." FontSize="12"
-                                               Margin="8,0,0,8" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
+                                               Margin="14,0,14,16" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                                     <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
-                                        <StackPanel x:Name="HistoryList" Spacing="3" />
+                                        <StackPanel x:Name="HistoryList" Margin="6,0,6,12" Spacing="3" />
                                     </ScrollViewer>
                                 </StackPanel>
                             </Flyout>
@@ -105,7 +109,7 @@
 
             <!-- Recent chats -->
             <ScrollViewer x:Name="IndexView" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                <StackPanel x:Name="IndexContent" Padding="{StaticResource MuesliPageContentPadding}" Spacing="12">
+                <StackPanel x:Name="IndexContent" HorizontalAlignment="Center" Padding="24,8,24,24" Spacing="12">
                     <Grid>
                         <TextBlock Text="Chat" Style="{StaticResource MuesliPageTitleStyle}" />
                         <DropDownButton x:Name="SuggestedPrompts" Content="Suggested prompts" HorizontalAlignment="Right"
@@ -137,7 +141,7 @@
                                     AutomationProperties.AutomationId="ChatSelectButton" />
                         </StackPanel>
                     </Grid>
-                    <StackPanel x:Name="RecentList" Margin="-8,0" Spacing="2" />
+                    <StackPanel x:Name="RecentList" Margin="-8,4,-8,0" Spacing="16" />
                 </StackPanel>
             </ScrollViewer>
 
@@ -149,7 +153,7 @@
             </ScrollViewer>
 
             <!-- Composer -->
-            <StackPanel x:Name="Composer" Grid.Row="2" HorizontalAlignment="Center" Padding="24,8,24,12" Spacing="6">
+            <StackPanel x:Name="Composer" Grid.Row="2" Padding="24,8,24,12" Spacing="6">
                 <Grid x:Name="ErrorRow" ColumnSpacing="8" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -189,7 +193,7 @@
                         </StackPanel>
                     </Border>
                 </Popup>
-                <Border x:Name="Field" CornerRadius="16" BorderThickness="1" Padding="10,8" AllowDrop="True"
+                <Border x:Name="Field" CornerRadius="24" BorderThickness="1" Padding="14" AllowDrop="True"
                         DragOver="Field_DragOver" Drop="Field_Drop"
                         BorderBrush="{ThemeResource MuesliBorderBrush}" Background="{ThemeResource MuesliBackgroundRaisedBrush}">
                     <StackPanel Spacing="6">

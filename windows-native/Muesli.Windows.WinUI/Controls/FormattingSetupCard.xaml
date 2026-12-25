@@ -4,7 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsTabStop="False">
-    <Border Background="{ThemeResource MuesliSurfacePrimaryBrush}" CornerRadius="12" Padding="16">
+    <Border Background="{ThemeResource MuesliNeutralCardBrush}" CornerRadius="12" Padding="16">
         <StackPanel Spacing="8">
             <TextBlock Text="Your words, formatted for each app" Style="{StaticResource MuesliHeadlineStyle}" />
             <TextBlock Text="Prefer lowercase messages or fewer final periods? Set up formatting for your most-used apps."

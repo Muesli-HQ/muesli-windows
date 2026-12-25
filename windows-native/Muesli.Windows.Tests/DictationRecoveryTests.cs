@@ -84,7 +84,7 @@ public sealed class DictationRecoveryTests : IDisposable
         Assert.True(File.Exists(_store.AudioPath(failure.Recovery.Id)));
         Assert.Contains("graphics driver was reset", failure.Reason);
         Assert.DoesNotContain("CUDA", failure.Reason + failure.Recovery.FailureMessage + DictationFailureText.PillStatus(failure));
-        Assert.Contains("Restart Muesli", DictationFailureText.PillStatus(failure));
+        Assert.Contains("Restart muesli", DictationFailureText.PillStatus(failure));
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public sealed class DictationRecoveryTests : IDisposable
         Assert.Null(failure.Recovery);
         Assert.Null(failure.KeptRecordingPath);
         Assert.Empty(_store.Recordings());
-        Assert.Contains("Restart Muesli", DictationFailureText.PillStatus(failure));
+        Assert.Contains("Restart muesli", DictationFailureText.PillStatus(failure));
         Assert.DoesNotContain("saved", DictationFailureText.PillStatus(failure));
     }
 
@@ -239,6 +239,74 @@ public sealed class DictationRecoveryTests : IDisposable
         Assert.Empty(queue.Items);
     }
 
+    [Fact]
+    public void ARecordingLeftByACrashIsOfferedForRetry()
+    {
+        Recording("dictation-tmp-crash.wav", seconds: 2);
+        Recording("dictation-tmp-tap.wav", samples: 1_600);
+        Recording("meeting-mic-other.wav", seconds: 2);
+
+        DictationTemporaryAudioPolicy.KeepInterruptedRecordings(_root, _store, "Cohere Nano", (_, _) => Assert.Fail("reported"));
+
+        var kept = Assert.Single(_store.Recordings());
+        Assert.Equal(2, kept.DurationSeconds, precision: 1);
+        Assert.Equal(DictationFailureText.Interrupted, kept.FailureMessage);
+    }
+
+    [Fact]
+    public void ARecordingThatCouldNotBeFinishedKeepsEveryReadablePart()
+    {
+        var parts = new[] { Recording("dictation-tmp-one.wav", seconds: 2), Recording("dictation-tmp-two.wav", seconds: 3) };
+
+        var failure = UnfinishedDictation.Keep(
+            new CaptureFinalizationException(parts, new IOException("disk")), _store, "Cohere Nano", (_, _) => { });
+
+        Assert.True(failure.RecordingIsSaved);
+        Assert.Equal(DictationFailureText.CouldNotFinishRecording, failure.Reason);
+        Assert.Equal([2, 3], _store.Recordings().Select(recording => (int)Math.Round(recording.DurationSeconds)).Order());
+        Assert.All(parts, part => Assert.False(File.Exists(part)));
+    }
+
+    [Fact]
+    public void AnUnfinishedPrivateRecordingIsRemoved()
+    {
+        var part = Recording("dictation-tmp-private.wav");
+
+        var failure = UnfinishedDictation.Keep(
+            new CaptureFinalizationException([part], new IOException("disk")), null, "Cohere Nano", (_, _) => { });
+
+        Assert.False(failure.RecordingIsSaved);
+        Assert.False(File.Exists(part));
+        Assert.Empty(_store.Recordings());
+    }
+
+    [Fact]
+    public void AnOpenLatestDictationFileDoesNotStopTheNewOne()
+    {
+        var recording = Recording("dictation-tmp-new.wav", seconds: 2);
+        var latest = Recording("last-dictation.wav");
+        using (File.Open(latest, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.False(AudioCaptureService.TryLinkOrCopyCapture(recording, latest));
+
+        Assert.True(File.Exists(recording));
+        Assert.True(AudioCaptureService.TryLinkOrCopyCapture(recording, latest));
+        Assert.Equal(new FileInfo(recording).Length, new FileInfo(latest).Length);
+    }
+
+    [Fact]
+    public void AnUnreadablePartDoesNotLoseTheOthers()
+    {
+        var good = Recording("dictation-tmp-good.wav", seconds: 2);
+        var broken = Path.Combine(_root, "dictation-tmp-broken.wav");
+        File.WriteAllBytes(broken, [1, 2, 3]);
+        var merged = Path.Combine(_root, "dictation-merged-1.wav");
+
+        AudioCaptureService.MergeSegments([good, broken], merged);
+
+        Assert.Equal(2, DictationRecoveryStore.DurationSeconds(merged), precision: 1);
+        Assert.Throws<InvalidDataException>(() => AudioCaptureService.MergeSegments([broken], merged));
+    }
+
     private DictationRecoveryQueue Queue(Func<string, CancellationToken, Task<string>> transcribe, Action<FailedDictation, string> save)
     {
         var queue = new DictationRecoveryQueue(_store, transcribe, save, () => "Cohere Nano");
@@ -251,11 +319,11 @@ public sealed class DictationRecoveryTests : IDisposable
 
     private FailedDictation Save(string wav) => _store.Save(wav, StartedAt, 20.9, "Cohere Nano", "The graphics driver was reset.");
 
-    private string Recording(string name, int seconds = 1)
+    private string Recording(string name, int seconds = 1, int? samples = null)
     {
         var path = Path.Combine(_root, name);
         using var writer = new WaveFileWriter(path, new WaveFormat(16_000, 16, 1));
-        writer.Write(new byte[32_000 * seconds]);
+        writer.Write(new byte[2 * (samples ?? 16_000 * seconds)]);
         return path;
     }
 }

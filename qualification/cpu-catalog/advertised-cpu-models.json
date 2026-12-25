@@ -47,7 +47,7 @@
     },
     {
       "id": "parakeet-unified-en-int8",
-      "displayName": "Parakeet Unified English INT8",
+      "displayName": "Parakeet Unified",
       "kind": "ParakeetTransducer",
       "allowedRoles": ["dictation", "final-meeting-import"],
       "defaultForRoles": [],
@@ -70,7 +70,7 @@
     },
     {
       "id": "parakeet-v2-en-int8",
-      "displayName": "Parakeet v2 English INT8",
+      "displayName": "Parakeet v2",
       "kind": "ParakeetTransducer",
       "allowedRoles": ["dictation", "final-meeting-import"],
       "defaultForRoles": [],
@@ -225,7 +225,7 @@
     },
     {
       "id": "sensevoice-small-int8",
-      "displayName": "SenseVoice Small INT8",
+      "displayName": "SenseVoice Small",
       "kind": "SenseVoice",
       "allowedRoles": ["dictation", "final-meeting-import"],
       "defaultForRoles": [],
@@ -246,7 +246,7 @@
     },
     {
       "id": "qwen3-asr-0.6b-int8",
-      "displayName": "Qwen3-ASR 0.6B INT8",
+      "displayName": "Qwen3 ASR",
       "kind": "Qwen3Asr",
       "allowedRoles": ["dictation", "final-meeting-import"],
       "defaultForRoles": [],
@@ -270,7 +270,7 @@
     },
     {
       "id": "cohere-transcribe-int8-en",
-      "displayName": "Cohere Transcribe INT8",
+      "displayName": "Cohere Transcribe",
       "kind": "CohereTranscribe",
       "allowedRoles": ["dictation", "final-meeting-import"],
       "defaultForRoles": [],

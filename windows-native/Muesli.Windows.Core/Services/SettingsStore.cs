@@ -42,7 +42,7 @@ public sealed class SettingsStore
         {
             _saveSuppressedToPreserveUnreadableOrFutureData = true;
             LastWarning =
-                $"Settings schema {settings.SchemaVersion} is newer than this app supports. The file was left unchanged and settings changes will not be saved by this version.";
+                $"Your settings were saved by a newer version of muesli (settings schema {settings.SchemaVersion}). This version shows default settings and does not save changes. The file was left unchanged. Update muesli to use it again.";
             // The saved analytics choice cannot be read, so it must not default back to sharing.
             return new MuesliSettings { ShareUsageAnalytics = false };
         }
@@ -123,6 +123,10 @@ public sealed class SettingsStore
             {
                 SaveSanitized(settings, AtomicJsonSaveMode.PrivacySensitive);
             }
+            else if (result.HadCorruption)
+            {
+                TrySaveRecovered(settings);
+            }
             return settings;
         }
         catch (Exception)
@@ -148,6 +152,12 @@ public sealed class SettingsStore
             return null;
         }
         return SaveSanitized(settings, AtomicJsonSaveMode.Recoverable);
+    }
+
+    private void TrySaveRecovered(MuesliSettings settings)
+    {
+        try { SaveSanitized(settings, AtomicJsonSaveMode.Recoverable); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
     }
 
     private static MuesliSettings FoldBranchSettingNames(MuesliSettings settings) => settings with
@@ -535,7 +545,7 @@ public sealed record MuesliSettings
     public string UserName { get; init; } = "";
 
     /// <summary>What setup was told muesli is for (macOS onboarding_use_case values).</summary>
-    public string OnboardingUseCase { get; init; } = OnboardingUseCases.Everything;
+    public string OnboardingUseCase { get; init; } = OnboardingUseCases.Default;
     public string Hotkey { get; init; } = "F8";
     /// <summary>
     /// Read by nothing: insertion always pastes into the window focused when dictation started.
@@ -711,6 +721,7 @@ public sealed record MuesliSettings
     public bool OpenDashboardOnLaunch { get; init; } = true;
     /// <summary>macOS diarize_microphone_audio: opt-in split of the mic track into "Local speaker N".</summary>
     public bool DiarizeMicrophoneAudio { get; init; }
+    public bool MeetingAutoStopEnabled { get; init; }
     // macOS cotypist_* settings (2f10b23d), with the same raw values. Used only when the Cotypist
     // helper is bundled (Muesli.Windows.Cotypist.CotypistAvailability).
     public string CotypistSuggestionLength { get; init; } = "sentence";

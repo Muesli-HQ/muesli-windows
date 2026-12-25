@@ -51,10 +51,10 @@ public sealed class GeminiDictationTests : IDisposable
     [Fact]
     public async Task ALongRecordingIsUploadedAndThenDeleted()
     {
-        var deleted = new TaskCompletionSource();
+        var deleted = false;
         var service = new FakeGemini(request =>
         {
-            if (request.Method == HttpMethod.Delete) deleted.SetResult();
+            deleted |= request.Method == HttpMethod.Delete;
             return request.Uri.Contains("/upload/")
                 ? """{"file":{"name":"files/abc123","uri":"https://generativelanguage.googleapis.com/v1beta/files/abc123"}}"""
                 : """{"outputs":[{"type":"text","text":"long words"}]}""";
@@ -62,8 +62,8 @@ public sealed class GeminiDictationTests : IDisposable
 
         var text = await new GeminiTranscriptionClient(new HttpClient(service)).TranscribeAsync(
             new byte[GeminiTranscriptionClient.InlineAudioLimitBytes + 1], Key, null, CancellationToken.None);
-        await deleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+        Assert.True(deleted);
         Assert.Equal("long words", text);
         Assert.Contains("files/abc123", service.Requests[1].Body);
         Assert.Equal("https://generativelanguage.googleapis.com/v1beta/files/abc123", service.Requests[2].Uri);
@@ -132,6 +132,7 @@ public sealed class GeminiDictationTests : IDisposable
                 string.Join(",", request.Headers.GetValues(GeminiTextClient.ApiKeyHeader)),
                 request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken));
             Requests.Add(sent);
+            if (request.Method == HttpMethod.Delete) await Task.Delay(100, cancellationToken);
             if (NeverAnswers) await Task.Delay(Timeout.Infinite, cancellationToken);
             return new HttpResponseMessage(status) { Content = new StringContent(answer(sent), Encoding.UTF8, "application/json") };
         }

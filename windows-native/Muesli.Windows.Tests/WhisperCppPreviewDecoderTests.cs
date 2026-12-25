@@ -27,4 +27,13 @@ public sealed class WhisperCppPreviewDecoderTests
             Assert.Throws<BufferedTranscriptionPreviewDeferral>(() => WhisperCppPreviewDecoder.Window("a b c d",
                 [(" a", 0.5, 1f), (" b", 0.5, 1f), (" c", 0.5, 1f), (" d", 0.5, 1f)], 2)).Reason);
     }
+
+    [Theory]
+    [InlineData("ggml_vulkan: 0 = Intel(R) UHD Graphics (Intel Corporation) | uma: 1 | fp16: 1 | bf16: 0 | warp size: 32", null)]
+    [InlineData("ggml_vulkan: 1 = NVIDIA GeForce RTX 4070 Laptop GPU (NVIDIA) | uma: 0 | fp16: 1 | bf16: 0 | warp size: 32", 1)]
+    [InlineData("ggml_vulkan: 0 = AMD Radeon RX 7800 XT (AMD proprietary driver) | uma: 0 | fp16: 1", 0)]
+    [InlineData("ggml_vulkan: Found 2 Vulkan devices:", null)]
+    [InlineData(null, null)]
+    public void OnlyACardWithItsOwnMemoryIsChosen(string? line, int? device) =>
+        Assert.Equal(device, WhisperCppPreviewDecoder.DiscreteDeviceIn(line));
 }

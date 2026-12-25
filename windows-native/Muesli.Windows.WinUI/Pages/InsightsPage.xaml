@@ -67,12 +67,22 @@
             <Setter Property="HorizontalAlignment" Value="Right" />
             <Setter Property="Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
         </Style>
+        <Style x:Key="InsightRouteStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilyMedium}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="MaxLines" Value="1" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextTertiaryBrush}" />
+        </Style>
         <DataTemplate x:Key="InsightUsageRowTemplate" x:DataType="vm:InsightsUsageItem">
             <StackPanel Spacing="5" Margin="0,0,0,12" AutomationProperties.Name="{x:Bind Name}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBlock Text="{x:Bind Name}" FontSize="13" MaxLines="1" TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Name}" />
-                    <TextBlock Grid.Column="1" Text="{x:Bind Detail}" FontSize="11" VerticalAlignment="Center"
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind Name}" FontSize="14" MaxLines="1" TextTrimming="CharacterEllipsis"
+                                   ToolTipService.ToolTip="{x:Bind Name}" />
+                        <TextBlock Text="{x:Bind Route}" Style="{StaticResource InsightRouteStyle}" Visibility="{x:Bind HasRoute}" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{x:Bind Detail}" FontSize="12" VerticalAlignment="Center"
                                Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                 </Grid>
                 <ProgressBar Value="{x:Bind Percent}" Maximum="100" />
@@ -85,9 +95,9 @@
                         <FontIcon Glyph="&#xECAA;" FontSize="16" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
                         <Image Source="{x:Bind svc:AppIcons.Source(AppId)}" Stretch="Uniform" Loaded="AppIcon_Loaded" ImageOpened="AppIcon_Opened" />
                     </Grid>
-                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" MaxLines="1" TextTrimming="CharacterEllipsis"
+                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="14" MaxLines="1" TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Name}" />
-                    <TextBlock Grid.Column="2" Text="{x:Bind Detail}" FontSize="11" VerticalAlignment="Center"
+                    <TextBlock Grid.Column="2" Text="{x:Bind Detail}" FontSize="12" VerticalAlignment="Center"
                                Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                 </Grid>
                 <ProgressBar Value="{x:Bind Percent}" Maximum="100" />
@@ -95,9 +105,12 @@
         </DataTemplate>
         <DataTemplate x:Key="InsightMoreUsageRowTemplate" x:DataType="vm:InsightsUsageItem">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Padding="0,4" AutomationProperties.Name="{x:Bind Name}">
-                <TextBlock Text="{x:Bind Name}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Name}" />
-                <TextBlock Grid.Column="1" Text="{x:Bind Detail}" FontSize="11" VerticalAlignment="Center"
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Name}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis"
+                               ToolTipService.ToolTip="{x:Bind Name}" />
+                    <TextBlock Text="{x:Bind Route}" Style="{StaticResource InsightRouteStyle}" Visibility="{x:Bind HasRoute}" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{x:Bind Detail}" FontSize="12" VerticalAlignment="Center"
                            Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
             </Grid>
         </DataTemplate>
@@ -107,9 +120,9 @@
                     <FontIcon Glyph="&#xECAA;" FontSize="16" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
                     <Image Source="{x:Bind svc:AppIcons.Source(AppId)}" Stretch="Uniform" Loaded="AppIcon_Loaded" ImageOpened="AppIcon_Opened" />
                 </Grid>
-                <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis"
+                <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Name}" />
-                <TextBlock Grid.Column="2" Text="{x:Bind Detail}" FontSize="11" VerticalAlignment="Center"
+                <TextBlock Grid.Column="2" Text="{x:Bind Detail}" FontSize="12" VerticalAlignment="Center"
                            Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
             </Grid>
         </DataTemplate>
@@ -141,6 +154,11 @@
     </Page.KeyboardAccelerators>
 
     <Grid Background="{ThemeResource MuesliBackgroundBrush}">
+        <Border Margin="0,-32,0,0" IsHitTestVisible="False">
+            <Border.Background>
+                <LinearGradientBrush x:Name="PageGradient" StartPoint="0,0" EndPoint="1,1" />
+            </Border.Background>
+        </Border>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel x:Name="ContentStack" Padding="{StaticResource MuesliPageContentPadding}" Spacing="24" MaxWidth="1240">
                 <!--
@@ -171,10 +189,10 @@
                             <SelectorBar x:Name="RangeBar" SelectionChanged="RangeBar_SelectionChanged"
                                          AutomationProperties.Name="Insights time range"
                                          AutomationProperties.AutomationId="InsightsRangePicker">
-                                <SelectorBarItem Text="30 days" Tag="0" AutomationProperties.Name="Last 30 days" />
-                                <SelectorBarItem Text="90 days" Tag="1" IsSelected="True" AutomationProperties.Name="Last 90 days" />
-                                <SelectorBarItem Text="12 months" Tag="2" AutomationProperties.Name="Last 12 months" />
-                                <SelectorBarItem Text="All time" Tag="3" AutomationProperties.Name="All time" />
+                                <SelectorBarItem Width="84" Text="30 days" Tag="0" AutomationProperties.Name="Last 30 days" />
+                                <SelectorBarItem Width="84" Text="90 days" Tag="1" IsSelected="True" AutomationProperties.Name="Last 90 days" />
+                                <SelectorBarItem Width="84" Text="12 months" Tag="2" AutomationProperties.Name="Last 12 months" />
+                                <SelectorBarItem Width="84" Text="All time" Tag="3" AutomationProperties.Name="All time" />
                             </SelectorBar>
                         </Border>
                         <Button Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind Not(ViewModel.IsUpdating), Mode=OneWay}"
@@ -245,7 +263,7 @@
                         </Border>
                         <StackPanel Spacing="22">
                             <StackPanel Spacing="6">
-                                <TextBlock Text="Your time with Muesli" FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="18" FontWeight="SemiBold" CharacterSpacing="-20" />
+                                <TextBlock Text="Your time with muesli" FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="18" FontWeight="SemiBold" CharacterSpacing="-20" />
                                 <TextBlock Text="{x:Bind ViewModel.LifetimeDictationWords, Mode=OneWay}" FontSize="58" FontWeight="Bold" CharacterSpacing="-40" LineHeight="66" LineStackingStrategy="BlockLineHeight" AutomationProperties.Name="Words dictated, all time" />
                                 <TextBlock Text="Words dictated · all time" FontFamily="{StaticResource MuesliFontFamilyMedium}" FontSize="15" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                             </StackPanel>
@@ -287,8 +305,8 @@
                             </StackPanel>
                             <Border Grid.Column="1" Style="{StaticResource MuesliSegmentedContainerStyle}" VerticalAlignment="Top">
                                 <SelectorBar x:Name="ActivityModeBar" SelectionChanged="ActivityModeBar_SelectionChanged" AutomationProperties.Name="Daily activity measure" AutomationProperties.AutomationId="InsightsActivityModePicker">
-                                    <SelectorBarItem Text="Dictated" Tag="0" IsSelected="True" AutomationProperties.Name="Show dictated words activity" />
-                                    <SelectorBarItem Text="Meetings" Tag="1" AutomationProperties.Name="Show meetings activity" />
+                                    <SelectorBarItem Width="103" Text="Dictated" Tag="0" IsSelected="True" AutomationProperties.Name="Show dictated words activity" />
+                                    <SelectorBarItem Width="103" Text="Meetings" Tag="1" AutomationProperties.Name="Show meetings activity" />
                                 </SelectorBar>
                             </Border>
                         </Grid>
@@ -518,7 +536,7 @@
                             </StackPanel>
                             <StackPanel x:Name="AppsRanking" Grid.Column="1" Spacing="12" MinWidth="260">
                                 <TextBlock Text="Apps" FontSize="15" FontWeight="SemiBold" />
-                                <TextBlock Text="No dictations in this period" FontSize="13" Foreground="{ThemeResource MuesliTextSecondaryBrush}"
+                                <TextBlock Text="No dictations in this period" FontSize="14" Foreground="{ThemeResource MuesliTextSecondaryBrush}"
                                            Visibility="{x:Bind InvertBoolToVisibility(ViewModel.Apps.HasRows), Mode=OneWay}" />
                                 <ItemsControl ItemsSource="{x:Bind ViewModel.Apps.Top, Mode=OneWay}" ItemTemplate="{StaticResource InsightAppRowTemplate}" IsTabStop="False" AutomationProperties.Name="Apps" />
                                 <Expander Style="{StaticResource InsightMoreExpanderStyle}" Margin="0,-12,0,0" AutomationProperties.Name="{x:Bind ViewModel.Apps.MoreLabel, Mode=OneWay}"
@@ -553,7 +571,9 @@
                         <Border Style="{StaticResource InsightPanelStyle}" AutomationProperties.Name="Dictations, most-used words" AutomationProperties.AutomationId="InsightsDictationWords">
                             <StackPanel Spacing="16">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE720;" FontSize="11" Foreground="{ThemeResource MuesliTextTertiaryBrush}" VerticalAlignment="Center" />
+                                    <Viewbox Width="13" Height="13" VerticalAlignment="Center">
+                                        <PathIcon Data="{StaticResource MuesliWaveformIconData}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+                                    </Viewbox>
                                     <TextBlock Text="DICTATIONS" FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="10" FontWeight="Bold" CharacterSpacing="150" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
                                 </StackPanel>
                                 <Grid MinHeight="120" Visibility="{x:Bind InvertBoolToVisibility(ViewModel.HasDictationWords), Mode=OneWay}">
@@ -569,7 +589,9 @@
                         <Border x:Name="MeetingWordsPanel" Grid.Column="1" Style="{StaticResource InsightPanelStyle}" AutomationProperties.Name="Meetings, most-used words" AutomationProperties.AutomationId="InsightsMeetingWords">
                             <StackPanel Spacing="16">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE716;" FontSize="11" Foreground="{ThemeResource MuesliTextTertiaryBrush}" VerticalAlignment="Center" />
+                                    <Viewbox Width="13" Height="13" VerticalAlignment="Center">
+                                        <PathIcon Data="{StaticResource MuesliMeetingGroupIconData}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+                                    </Viewbox>
                                     <TextBlock Text="MEETINGS" FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="10" FontWeight="Bold" CharacterSpacing="150" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
                                 </StackPanel>
                                 <Grid MinHeight="120" Visibility="{x:Bind InvertBoolToVisibility(ViewModel.HasMeetingWords), Mode=OneWay}">

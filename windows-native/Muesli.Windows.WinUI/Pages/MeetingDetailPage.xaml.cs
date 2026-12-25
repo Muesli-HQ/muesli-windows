@@ -14,9 +14,14 @@ namespace Muesli.Windows.WinUI.Pages;
 public sealed partial class MeetingDetailPage : Page
 {
     private const double ShortPageHeight = 620;
-    private const double NarrowActionsWidth = 520;
-    private const double NoticeBottomPadding = 14;
-    private const double DocumentTopPadding = 20;
+    private const double StackedActionsWidth = 640;
+    private const double StackedTabsWidth = 760;
+    private const double WidePillsWidth = 900;
+    private const double WidePillNameWidth = 170;
+    private const double NarrowPillNameWidth = 100;
+    private const double StackedActionsSpacing = 12;
+    private const double StackedTabsSpacing = 8;
+    private const double DocumentPlayerSpacing = 20;
 
     public MeetingDetailViewModel ViewModel { get; } = new(
         App.Library,
@@ -49,11 +54,16 @@ public sealed partial class MeetingDetailPage : Page
         Loaded += (_, _) =>
         {
             RenderVideo();
-            ApplyLayout(ActualWidth, ActualHeight);
+            ApplyLayout(ActualWidth);
+            PlacePlayer();
             SyncTabs();
             UpdateStatusSeverity();
         };
-        SizeChanged += (_, args) => ApplyLayout(args.NewSize.Width, args.NewSize.Height);
+        SizeChanged += (_, args) =>
+        {
+            ApplyLayout(args.NewSize.Width);
+            PlacePlayer();
+        };
         Unloaded += (_, _) =>
         {
             Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRenderingFrame;
@@ -73,7 +83,16 @@ public sealed partial class MeetingDetailPage : Page
     public static Visibility ShowsEmail(string? email, string displayName) =>
         Shown(!string.IsNullOrEmpty(email) && email != displayName);
 
+    public static Visibility ShowsText(string text) => Shown(text.Length > 0);
+
     public static string RemoveLabel(string displayName) => $"Remove {displayName}";
+
+    public static string FolderGlyph(bool hasFolder) => hasFolder ? "\uE8D5" : "\uE8F4";
+
+    public static string FolderHint(bool hasFolder) => hasFolder ? "Change folder" : "Add to folder";
+
+    private Style FolderPillStyle(bool hasFolder) =>
+        (Style)Resources[hasFolder ? "MeetingFolderPillStyle" : "MeetingAddFolderPillStyle"];
 
     private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
@@ -93,6 +112,9 @@ public sealed partial class MeetingDetailPage : Page
             case nameof(ViewModel.SelectedTab):
                 SyncTabs();
                 Reader.ChangeView(null, 0, null, true);
+                break;
+            case nameof(ViewModel.ShowsEditor):
+                PlacePlayer();
                 break;
             case nameof(ViewModel.ShowsCandidate):
                 SyncTabs();
@@ -275,26 +297,32 @@ public sealed partial class MeetingDetailPage : Page
         StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error
             : ViewModel.IsStatusWarning ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
 
-    private void ApplyLayout(double width, double height)
+    private void ApplyLayout(double width)
     {
-        if (width <= 0 || height <= 0) return;
-        var page = MuesliPageMetrics.ContentPadding(width);
-        HeaderHost.Padding = new Thickness(page.Left, page.Top, page.Right, 0);
-        NoticeHost.Padding = new Thickness(page.Left, NoticeBottomPadding, page.Right, 0);
-        ReaderHost.Padding = new Thickness(page.Left, DocumentTopPadding, page.Right, page.Bottom);
-        EditorHost.Padding = new Thickness(page.Left, DocumentTopPadding, page.Right, 0);
+        if (width <= 0) return;
+        Stack(TitleRow, HeaderActions, width < StackedActionsWidth, StackedActionsSpacing);
+        Stack(ContextStrip, TabWell, width < StackedTabsWidth, StackedTabsSpacing);
+        FolderName.MaxWidth = PeopleLabel.MaxWidth = width < WidePillsWidth ? NarrowPillNameWidth : WidePillNameWidth;
+    }
 
-        var compact = MuesliPageMetrics.IsCompact(width);
-        Grid.SetRow(TabWell, compact ? 1 : 0);
-        Grid.SetColumn(TabWell, compact ? 0 : 1);
-        var labels = Shown(width >= NarrowActionsWidth);
-        CopyText.Visibility = ExportText.Visibility = ResumeText.Visibility = labels;
+    private static void Stack(Grid row, FrameworkElement trailing, bool stacked, double spacing)
+    {
+        Grid.SetRow(trailing, stacked ? 1 : 0);
+        Grid.SetColumn(trailing, stacked ? 0 : 1);
+        row.RowSpacing = stacked ? spacing : 0;
+    }
 
-        var slot = height < ShortPageHeight ? DocumentPlayerSlot : HeaderPlayerSlot;
-        if (AudioHost.Parent == slot) return;
-        ((Grid)AudioHost.Parent).Children.Remove(AudioHost);
-        slot.Children.Add(AudioHost);
-        AudioHost.Margin = slot == HeaderPlayerSlot ? new Thickness(0, 10, 0, 0) : new Thickness(0, 0, 0, DocumentTopPadding);
+    private void PlacePlayer()
+    {
+        if (ActualHeight <= 0) return;
+        var slot = ActualHeight < ShortPageHeight && !ViewModel.ShowsEditor ? DocumentPlayerSlot : HeaderPlayerSlot;
+        if (AudioHost.Parent != slot)
+        {
+            ((Grid)AudioHost.Parent).Children.Remove(AudioHost);
+            slot.Children.Add(AudioHost);
+            AudioHost.Margin = slot == HeaderPlayerSlot ? default : new Thickness(0, 0, 0, DocumentPlayerSpacing);
+        }
+        HeaderPlayerSlot.Visibility = Shown(slot == HeaderPlayerSlot && AudioHost.Visibility == Visibility.Visible);
     }
 
     private void Folder_Click(object sender, RoutedEventArgs e) =>
@@ -307,27 +335,9 @@ public sealed partial class MeetingDetailPage : Page
         if (sender is MenuFlyout menu) FillTemplates(menu.Items);
     }
 
-    private void FillTemplates(IList<MenuFlyoutItemBase> items)
-    {
-        items.Clear();
-        foreach (var name in ViewModel.BuiltInTemplates) items.Add(TemplateItem(name));
-        if (ViewModel.CustomTemplates.Count > 0) items.Add(new MenuFlyoutSeparator());
-        foreach (var name in ViewModel.CustomTemplates) items.Add(TemplateItem(name));
-        items.Add(new MenuFlyoutSeparator());
-        var manage = new MenuFlyoutItem { Text = "Manage Templates…" };
-        manage.Click += (_, _) => Frame.Navigate(typeof(MeetingTemplatesPage));
-        items.Add(manage);
-    }
-
-    private RadioMenuFlyoutItem TemplateItem(string name)
-    {
-        var item = new RadioMenuFlyoutItem
-        {
-            Text = name, GroupName = "MeetingTemplate", IsChecked = name == ViewModel.SelectedTemplate, IsEnabled = ViewModel.CanGenerateSummary
-        };
-        item.Click += (_, _) => ViewModel.ChooseTemplate(name);
-        return item;
-    }
+    private void FillTemplates(IList<MenuFlyoutItemBase> items) =>
+        MeetingTemplateMenu.Fill(items, ViewModel.BuiltInTemplates.Concat(ViewModel.CustomTemplates), ViewModel.SelectedTemplate,
+            ViewModel.CanGenerateSummary, ViewModel.ChooseTemplate, Frame);
 
     private async void Transcript_RenameRequested(object? sender, SpeakerRenameRequest request)
     {
@@ -356,6 +366,8 @@ public sealed partial class MeetingDetailPage : Page
         var help = people.Count == 0 ? "Add people to this meeting" : $"Show {description}";
         ToolTipService.SetToolTip(PeopleButton, help);
         AutomationProperties.SetName(PeopleButton, people.Count == 0 ? help : $"{description} in this meeting");
+        AddPeopleIcon.Visibility = Shown(people.Count == 0);
+        PeopleIcon.Visibility = Shown(people.Count > 0);
         PeopleCount.Text = people.Count == 0 ? "" : description;
         PeopleEmpty.Visibility = Shown(people.Count == 0);
         PeopleList.ItemsSource = people;
@@ -428,7 +440,8 @@ public sealed partial class MeetingDetailPage : Page
         var selected = clips.FirstOrDefault(clip => clip.Id == _selectedClipId) ?? clips.FirstOrDefault();
         var showVideo = selected is not null && (_videoMode == "Video" || !hasAudio);
         var key = $"{string.Join(',', clips.Select(clip => clip.Id))}|{hasAudio}|{_videoMode}|{selected?.Id}";
-        AudioHost.Visibility = showVideo ? Visibility.Collapsed : Visibility.Visible;
+        AudioHost.Visibility = Shown(hasAudio && !showVideo);
+        PlacePlayer();
         if (showVideo && ViewModel.IsPlaying) ViewModel.PauseCommand.Execute(null);
         if (key == _renderedVideo) return;
         _renderedVideo = key;

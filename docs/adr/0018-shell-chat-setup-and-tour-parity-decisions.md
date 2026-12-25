@@ -44,8 +44,13 @@ could end in a `LayoutCycleException` that closed the app.
   passed, and the last step then names what is missing and keeps Finish disabled.
 - "Skip" passes the optional steps. "Set up later" closes setup on the required steps, and About
   offers "Resume setup".
-- A provider that was chosen but not finished goes back to "Local" on Skip, so summaries never point
-  at a provider without a key or sign-in.
+- The summary step has one tab for each provider. The open tab is saved on Continue, not when it is
+  opened. Skip puts a saved provider without a key or sign-in back to "Local", so summaries never
+  point at a provider that cannot work.
+- "Voice notes" alone makes the shortcut save a note instead of pasting. An answer with Dictation in
+  it makes the shortcut paste. Meetings alone changes nothing.
+- The test step shows the microphone level only while the shortcut is held, because arriving on a
+  step must not open the microphone.
 - The chosen shortcut is checked on Continue. A shortcut that Windows refuses is reported on the
   step where it can be changed.
 - Setup offers hold-to-talk only, because the setup test can record only while the key is held.
@@ -54,5 +59,5 @@ could end in a `LayoutCycleException` that closed the app.
 
 ## Chat
 
-The Chat title sits on the same gutter and line as every other page title, while the conversation and
-the composer keep their narrower centred column.
+The Chat title sits on the same gutter and line as every other page title, while the conversation
+keeps its narrower centred column. The composer spans the page (0024).

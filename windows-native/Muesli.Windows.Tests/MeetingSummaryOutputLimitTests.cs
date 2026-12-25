@@ -12,6 +12,7 @@ public sealed class MeetingSummaryOutputLimitTests
         MeetingSummaryRetryCount = 0,
         ResolvedOpenAIApiKey = "test-key",
         ResolvedOpenRouterApiKey = "test-key",
+        ResolvedAnthropicApiKey = "test-key",
         OllamaEndpoint = "http://localhost:11434",
         OllamaModel = "llama3",
         LmStudioEndpoint = "http://localhost:1234",
@@ -45,6 +46,13 @@ public sealed class MeetingSummaryOutputLimitTests
         Assert.False(unlimited.TryGetProperty(field, out _));
         Assert.False(unlimited.TryGetProperty("max_completion_tokens", out _));
         Assert.Equal(10_000, (await RequestBody(provider, 10_000)).GetProperty(field).GetInt32());
+    }
+
+    [Fact]
+    public async Task AnthropicFollowsTheLimitChosenInSettings()
+    {
+        Assert.Equal(AnthropicMessagesClient.MaxOutputTokens, (await RequestBody("anthropic", null)).GetProperty("max_tokens").GetInt32());
+        Assert.Equal(5_000, (await RequestBody("anthropic", 5_000)).GetProperty("max_tokens").GetInt32());
     }
 
     [Fact]

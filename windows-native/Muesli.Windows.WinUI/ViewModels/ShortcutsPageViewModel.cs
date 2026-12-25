@@ -50,14 +50,18 @@ public partial class ShortcutsPageViewModel(
     Func<string?>? reapplyComputerUseHotkey = null,
     Func<string?>? reapplyQuillHotkey = null) : ObservableObject
 {
-    private MuesliSettings _settings = new();
     private string _captureTarget = "push";
+
+    private MuesliSettings Settings => settingsContext.Load();
+
+    private bool Save(ShortcutMessage target, Func<MuesliSettings, MuesliSettings> change) =>
+        settingsContext.TrySave(change, problem => ShowMessage(target, problem, isError: true));
 
     [ObservableProperty] public partial string Hotkey { get; private set; } = "F8";
     [ObservableProperty] public partial IReadOnlyList<string> HotkeyParts { get; private set; } = ["F8"];
     [ObservableProperty] public partial string CapturePrompt { get; private set; } = "Change…";
     [NotifyPropertyChangedFor(nameof(IsCapturingPush), nameof(IsCapturingMeeting), nameof(IsCapturingComputerUse), nameof(IsCapturingQuill))]
-    [NotifyPropertyChangedFor(nameof(DictationHint), nameof(MeetingHint), nameof(QuillHint))]
+    [NotifyPropertyChangedFor(nameof(DictationHint), nameof(MeetingHint), nameof(QuillHint), nameof(ComputerUseShortcutState))]
     [ObservableProperty] public partial bool IsCapturing { get; private set; }
     [ObservableProperty] public partial bool MeetingHotkeyEnabled { get; private set; }
     [ObservableProperty] public partial string MeetingHotkey { get; private set; } = MeetingRecordingShortcut.DefaultGesture;
@@ -80,15 +84,14 @@ public partial class ShortcutsPageViewModel(
     public ShortcutMessage HandsFreeMessage { get; } = new();
     public ShortcutMessage ResetMessage { get; } = new();
 
-    private const string AnyShortcutHint = "Press a key, a modifier + key, or tap Right Ctrl, Alt, Shift or Win on its own.";
     private const string CombinationHint = "Press a modifier + key, such as Ctrl+Shift+D.";
     private const string MeetingShortcutHint = "Press a modifier + key, such as Ctrl+Shift+R.";
     private bool _enableToggleAfterCapture;
     private bool _captureRejected;
 
-    public string DictationHint => Hint(_enableToggleAfterCapture ? CombinationHint : AnyShortcutHint, IsCapturingPush);
+    public string DictationHint => Hint(_enableToggleAfterCapture ? CombinationHint : GlobalShortcutPolicy.Format, IsCapturingPush);
     public string MeetingHint => Hint(MeetingShortcutHint, IsCapturingMeeting);
-    public string QuillHint => Hint(AnyShortcutHint, IsCapturingQuill);
+    public string QuillHint => Hint(GlobalShortcutPolicy.Format, IsCapturingQuill);
 
     private string Hint(string format, bool capturing) =>
         !capturing ? format : (_captureRejected ? "Shortcut not accepted. " : "") + format + " Esc to cancel.";
@@ -98,7 +101,7 @@ public partial class ShortcutsPageViewModel(
     [ObservableProperty] public partial bool ComputerUseConfigured { get; private set; }
     [NotifyPropertyChangedFor(nameof(ComputerUseShortcutState))]
     [ObservableProperty] public partial string ComputerUseConfigurationReason { get; private set; } = "";
-    [ObservableProperty] public partial int HoldThresholdMs { get; set; } = HotkeyTriggerTiming.DefaultThresholdMilliseconds;
+    [ObservableProperty] public partial int HoldThresholdMs { get; private set; } = HotkeyTriggerTiming.DefaultThresholdMilliseconds;
     [NotifyPropertyChangedFor(nameof(PushToTalkDescription))]
     [ObservableProperty] public partial bool HandsFreeEnabled { get; private set; }
 
@@ -138,9 +141,7 @@ public partial class ShortcutsPageViewModel(
     /// </summary>
     public void SetPushToTalkEnabled(bool enabled)
     {
-        if (enabled == PushToTalkEnabled) return;
-        _settings = settingsContext.Load() with { EnablePushToTalk = enabled };
-        settingsContext.Save(_settings);
+        if (enabled == PushToTalkEnabled || !Save(DictationMessage, settings => settings with { EnablePushToTalk = enabled })) return;
         PushToTalkEnabled = enabled;
         ShowMessage(DictationMessage, enabled
             ? $"Dictation shortcut on. {DictationRecordingModes.StartVerb(IsPressToToggle)} {Hotkey} to dictate."
@@ -154,7 +155,7 @@ public partial class ShortcutsPageViewModel(
     public void ResetToDefaults()
     {
         var defaults = new MuesliSettings();
-        _settings = settingsContext.Load() with
+        if (!Save(ResetMessage, settings => settings with
         {
             Hotkey = defaults.Hotkey,
             DictationRecordingMode = defaults.DictationRecordingMode,
@@ -162,13 +163,12 @@ public partial class ShortcutsPageViewModel(
             MeetingRecordingHotkey = defaults.MeetingRecordingHotkey,
             ComputerUseHotkey = defaults.ComputerUseHotkey,
             QuillHotkey = defaults.QuillHotkey
-        };
-        settingsContext.Save(_settings);
-        ApplyHotkey(_settings.Hotkey);
-        ApplyMeetingHotkey(_settings.MeetingRecordingHotkey);
+        })) return;
+        ApplyHotkey(defaults.Hotkey);
+        ApplyMeetingHotkey(defaults.MeetingRecordingHotkey);
         ShowOtherHotkeys();
-        IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
-        HoldThresholdMs = _settings.HotkeyTriggerThresholdMs;
+        IsPressToToggle = DictationRecordingModes.IsToggleActive(defaults);
+        HoldThresholdMs = defaults.HotkeyTriggerThresholdMs;
         RefreshCanReset();
         var failures = new[] { reapplyHotkey?.Invoke(), reapplyMeetingHotkey?.Invoke(), reapplyComputerUseHotkey?.Invoke(), reapplyQuillHotkey?.Invoke() };
         var failure = failures.FirstOrDefault(item => item is not null);
@@ -181,13 +181,14 @@ public partial class ShortcutsPageViewModel(
     private void RefreshCanReset()
     {
         var defaults = new MuesliSettings();
+        var settings = Settings;
         CanResetToDefaults = !IsCapturing && (
-            !string.Equals(_settings.Hotkey, defaults.Hotkey, StringComparison.OrdinalIgnoreCase) ||
-            !SameKeys(_settings.MeetingRecordingHotkey, defaults.MeetingRecordingHotkey) ||
-            !SameKeys(_settings.ComputerUseHotkey, defaults.ComputerUseHotkey) ||
-            !SameKeys(_settings.QuillHotkey, defaults.QuillHotkey) ||
-            DictationRecordingModes.Normalize(_settings.DictationRecordingMode) != defaults.DictationRecordingMode ||
-            _settings.HotkeyTriggerThresholdMs != defaults.HotkeyTriggerThresholdMs);
+            !string.Equals(settings.Hotkey, defaults.Hotkey, StringComparison.OrdinalIgnoreCase) ||
+            !SameKeys(settings.MeetingRecordingHotkey, defaults.MeetingRecordingHotkey) ||
+            !SameKeys(settings.ComputerUseHotkey, defaults.ComputerUseHotkey) ||
+            !SameKeys(settings.QuillHotkey, defaults.QuillHotkey) ||
+            DictationRecordingModes.Normalize(settings.DictationRecordingMode) != defaults.DictationRecordingMode ||
+            settings.HotkeyTriggerThresholdMs != defaults.HotkeyTriggerThresholdMs);
     }
 
     partial void OnIsCapturingChanged(bool value)
@@ -211,7 +212,7 @@ public partial class ShortcutsPageViewModel(
     public void SetRecordingMode(bool pressToToggle)
     {
         if (pressToToggle == IsPressToToggle) return;
-        if (pressToToggle && !DictationRecordingModes.IsCombination(_settings.Hotkey))
+        if (pressToToggle && !DictationRecordingModes.IsCombination(Settings.Hotkey))
         {
             BeginCapture();
             _enableToggleAfterCapture = true;
@@ -220,9 +221,8 @@ public partial class ShortcutsPageViewModel(
         }
 
         var mode = pressToToggle ? DictationRecordingModes.PressToToggle : DictationRecordingModes.HoldToTalk;
-        _settings = settingsContext.Load() with { DictationRecordingMode = mode };
-        settingsContext.Save(_settings);
-        IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
+        if (!Save(DictationMessage, settings => settings with { DictationRecordingMode = mode })) return;
+        IsPressToToggle = pressToToggle;
         RefreshCanReset();
         ShowMessage(DictationMessage, pressToToggle
             ? $"Press to toggle: press {Hotkey} to start dictating and again to stop."
@@ -236,6 +236,7 @@ public partial class ShortcutsPageViewModel(
     {
         get
         {
+            if (IsCapturingComputerUse) return Hint(GlobalShortcutPolicy.Format, capturing: true);
             if (!ComputerUseConfigured)
             {
                 return string.IsNullOrWhiteSpace(ComputerUseConfigurationReason)
@@ -265,27 +266,25 @@ public partial class ShortcutsPageViewModel(
     /// </summary>
     public void SetMeetingHotkeyEnabled(bool enabled)
     {
-        _settings = settingsContext.Load();
-        if (enabled == _settings.MeetingRecordingHotkeyEnabled)
+        var saved = Settings;
+        if (enabled == saved.MeetingRecordingHotkeyEnabled)
         {
             MeetingHotkeyEnabled = enabled;
             return;
         }
-        if (enabled && (MeetingRecordingShortcut.Problem(_settings.MeetingRecordingHotkey, _settings.Hotkey)
-                ?? Clash("meeting", _settings.MeetingRecordingHotkey)) is { } problem)
+        if (enabled && (MeetingRecordingShortcut.Problem(saved.MeetingRecordingHotkey, saved.Hotkey)
+                ?? Clash("meeting", saved.MeetingRecordingHotkey)) is { } problem)
         {
             MeetingHotkeyEnabled = false;
             ShowMessage(MeetingMessage, problem, isError: true);
             return;
         }
 
-        _settings = _settings with { MeetingRecordingHotkeyEnabled = enabled };
-        settingsContext.Save(_settings);
+        if (!Save(MeetingMessage, settings => settings with { MeetingRecordingHotkeyEnabled = enabled })) return;
         var failure = reapplyMeetingHotkey?.Invoke();
         if (enabled && failure is not null)
         {
-            _settings = _settings with { MeetingRecordingHotkeyEnabled = false };
-            settingsContext.Save(_settings);
+            Save(MeetingMessage, settings => settings with { MeetingRecordingHotkeyEnabled = false });
             reapplyMeetingHotkey?.Invoke();
             MeetingHotkeyEnabled = false;
             ShowMessage(MeetingMessage, $"The meeting shortcut could not be turned on: {failure}", isError: true);
@@ -305,6 +304,13 @@ public partial class ShortcutsPageViewModel(
 
     public bool NeedsQuillModel => QuillUnavailable() is not null && QuillBackendIndex == 0;
     public bool NeedsQuillSignIn => QuillUnavailable() is not null && QuillBackendIndex == 1;
+    public bool CanSignOutOfChatGpt => QuillBackendIndex == 1 && App.ComputerUse.ChatGpt.IsSignedIn;
+
+    public void SignOutOfChatGpt()
+    {
+        App.ComputerUse.SignOutOfChatGpt();
+        NotifyQuillSetup();
+    }
 
     public async Task SignInForQuillAsync()
     {
@@ -319,40 +325,29 @@ public partial class ShortcutsPageViewModel(
         OnPropertyChanged(nameof(QuillState));
         OnPropertyChanged(nameof(NeedsQuillModel));
         OnPropertyChanged(nameof(NeedsQuillSignIn));
+        OnPropertyChanged(nameof(CanSignOutOfChatGpt));
     }
 
-    private string? QuillUnavailable() => WinUiQuillContext.Unavailable(_settings, App.ComputerUse.ChatGpt.IsSignedIn);
+    private string? QuillUnavailable() => WinUiQuillContext.Unavailable(Settings, App.ComputerUse.ChatGpt.IsSignedIn);
 
     /// <summary>macOS Quill writing model: 0 = on this PC (Qwen Basic), 1 = ChatGPT.</summary>
     [ObservableProperty] public partial int QuillBackendIndex { get; private set; }
 
-    public void SetQuillBackend(int index)
-    {
-        var backend = index == 1 ? QuillBackends.ChatGpt : QuillBackends.Local;
-        if (QuillBackends.Normalize(_settings.QuillBackend) == backend) return;
-        _settings = _settings with { QuillBackend = backend };
-        settingsContext.Save(_settings);
-        QuillBackendIndex = index == 1 ? 1 : 0;
-        NotifyQuillSetup();
-        ShowMessage(QuillMessage, QuillUnavailable() ?? (backend == QuillBackends.Local ? "Quill now writes on this PC." : "Quill now writes with ChatGPT."),
-            isError: QuillUnavailable() is not null);
-    }
-
     public void Load()
     {
-        _settings = settingsContext.Load();
-        ApplyHotkey(_settings.Hotkey);
-        ApplyMeetingHotkey(_settings.MeetingRecordingHotkey);
-        MeetingHotkeyEnabled = _settings.MeetingRecordingHotkeyEnabled;
+        var settings = Settings;
+        ApplyHotkey(settings.Hotkey);
+        ApplyMeetingHotkey(settings.MeetingRecordingHotkey);
+        MeetingHotkeyEnabled = settings.MeetingRecordingHotkeyEnabled;
         ShowOtherHotkeys();
-        QuillEnabled = _settings.QuillEnabled;
-        QuillBackendIndex = QuillBackends.Normalize(_settings.QuillBackend) == QuillBackends.ChatGpt ? 1 : 0;
+        QuillEnabled = settings.QuillEnabled;
+        QuillBackendIndex = QuillBackends.Normalize(settings.QuillBackend) == QuillBackends.ChatGpt ? 1 : 0;
         NotifyQuillSetup();
-        ComputerUseEnabled = _settings.ComputerUseEnabled;
-        HandsFreeEnabled = _settings.EnableDoubleTapDictation;
-        IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
-        HoldThresholdMs = _settings.HotkeyTriggerThresholdMs;
-        PushToTalkEnabled = _settings.EnablePushToTalk;
+        ComputerUseEnabled = settings.ComputerUseEnabled;
+        HandsFreeEnabled = settings.EnableDoubleTapDictation;
+        IsPressToToggle = DictationRecordingModes.IsToggleActive(settings);
+        HoldThresholdMs = settings.HotkeyTriggerThresholdMs;
+        PushToTalkEnabled = settings.EnablePushToTalk;
         RefreshCanReset();
         RefreshComputerUseConfiguration();
     }
@@ -360,9 +355,8 @@ public partial class ShortcutsPageViewModel(
     /// <summary>Re-reads the shared Computer Use configuration and the exact validation reason.</summary>
     public void RefreshComputerUseConfiguration()
     {
-        _settings = settingsContext.Load();
         ComputerUseConfigured = ComputerUseConfiguration.TryValidate(
-            _settings, App.ComputerUse.ChatGpt.IsSignedIn, out var reason);
+            Settings, App.ComputerUse.ChatGpt.IsSignedIn, out var reason);
         ComputerUseConfigurationReason = ComputerUseConfigured ? "" : reason;
         OnPropertyChanged(nameof(ComputerUseNeedsConfiguration));
         OnPropertyChanged(nameof(ComputerUseShortcutState));
@@ -375,7 +369,7 @@ public partial class ShortcutsPageViewModel(
     public void SetComputerUseEnabled(bool enabled)
     {
         RefreshComputerUseConfiguration();
-        var problem = !ComputerUseConfigured ? ComputerUseConfigurationReason : Clash("computer-use", _settings.ComputerUseHotkey);
+        var problem = !ComputerUseConfigured ? ComputerUseConfigurationReason : Clash("computer-use", Settings.ComputerUseHotkey);
         if (enabled && problem is not null)
         {
             ComputerUseEnabled = false;
@@ -383,8 +377,7 @@ public partial class ShortcutsPageViewModel(
             return;
         }
 
-        _settings = _settings with { ComputerUseEnabled = enabled };
-        settingsContext.Save(_settings);
+        if (!Save(ResetMessage, settings => settings with { ComputerUseEnabled = enabled })) return;
         ComputerUseEnabled = enabled;
         OnPropertyChanged(nameof(ComputerUseShortcutState));
         ShowMessage(ResetMessage, enabled
@@ -395,18 +388,17 @@ public partial class ShortcutsPageViewModel(
     /// <summary>Turns Quill on or off. Like macOS, it stays off until its selected writing model is set up.</summary>
     public void SetQuillEnabled(bool enabled)
     {
-        if (enabled && (QuillUnavailable() ?? Clash("quill", _settings.QuillHotkey)) is { } unavailable)
+        if (enabled && (QuillUnavailable() ?? Clash("quill", Settings.QuillHotkey)) is { } unavailable)
         {
             QuillEnabled = false;
             ShowMessage(QuillMessage, unavailable, isError: true);
             return;
         }
-        _settings = _settings with { QuillEnabled = enabled };
-        settingsContext.Save(_settings);
+        if (!Save(QuillMessage, settings => settings with { QuillEnabled = enabled })) return;
         QuillEnabled = enabled;
         OnPropertyChanged(nameof(QuillState));
         var failure = reapplyQuillHotkey?.Invoke();
-        var keys = HotkeyGestureParser.Parse(_settings.QuillHotkey).DisplayName;
+        var keys = HotkeyGestureParser.Parse(Settings.QuillHotkey).DisplayName;
         if (!enabled) ShowMessage(QuillMessage, "Quill disabled.");
         else ShowMessage(QuillMessage, failure is null ? $"Quill is on. Highlight text, hold {keys} and say how to change it." : $"Quill could not start: {failure}", failure is not null);
     }
@@ -418,8 +410,7 @@ public partial class ShortcutsPageViewModel(
     /// </summary>
     public void SetHandsFreeEnabled(bool enabled)
     {
-        _settings = _settings with { EnableDoubleTapDictation = enabled };
-        settingsContext.Save(_settings);
+        if (!Save(HandsFreeMessage, settings => settings with { EnableDoubleTapDictation = enabled })) return;
         HandsFreeEnabled = enabled;
         ShowMessage(HandsFreeMessage, enabled
             ? "Hands-free dictation enabled. Double-tap the shortcut to start and stop."
@@ -431,7 +422,7 @@ public partial class ShortcutsPageViewModel(
         ClearMessages();
         _captureTarget = target;
         _enableToggleAfterCapture = false;
-        _captureRejected = false;
+        SetCaptureRejected(false);
         IsCapturing = true;
         if (target == "meeting") MeetingCapturePrompt = CancelLabel;
         else if (target == "computer-use") ComputerUseCapturePrompt = CancelLabel;
@@ -443,8 +434,7 @@ public partial class ShortcutsPageViewModel(
     {
         IsCapturing = false;
         _enableToggleAfterCapture = false;
-        _captureRejected = false;
-        OnPropertyChanged(nameof(DictationHint));
+        SetCaptureRejected(false);
         CapturePrompt = ChangeLabel;
         MeetingCapturePrompt = ChangeLabel;
         ComputerUseCapturePrompt = ChangeLabel;
@@ -463,10 +453,11 @@ public partial class ShortcutsPageViewModel(
     public void ApplyCapturedGesture(string gesture)
     {
         var enableToggle = _enableToggleAfterCapture;
-        if (enableToggle && !DictationRecordingModes.IsCombination(gesture))
+        var parsed = HotkeyGestureParser.Parse(gesture);
+        var needsModifier = enableToggle || _captureTarget == "meeting";
+        if (!GlobalShortcutPolicy.Allows(parsed) || needsModifier && parsed.Modifiers == HotkeyModifiers.None)
         {
-            _captureRejected = true;
-            OnPropertyChanged(nameof(DictationHint));
+            SetCaptureRejected(true);
             return;
         }
 
@@ -474,17 +465,12 @@ public partial class ShortcutsPageViewModel(
         {
             if (_captureTarget == "meeting")
             {
-                ApplyMeetingGesture(gesture);
+                ApplyMeetingGesture(parsed.DisplayName);
                 return;
             }
-            var parsed = HotkeyGestureParser.Parse(gesture);
             if (Clash(_captureTarget, parsed.DisplayName) is { } clash)
             {
                 throw new InvalidOperationException(clash);
-            }
-            if (HotkeyGestureParser.IsEscape(parsed.VirtualKey))
-            {
-                throw new InvalidOperationException("Escape is reserved for cancelling an active dictation.");
             }
             if (!HotkeyConflictProbe.IsAdvisoryRegistrationAvailable(parsed.DisplayName))
             {
@@ -493,31 +479,30 @@ public partial class ShortcutsPageViewModel(
 
             if (_captureTarget == "computer-use")
             {
-                _settings = _settings with { ComputerUseHotkey = parsed.DisplayName };
-                SaveOtherHotkey("Computer Use", parsed.DisplayName, _settings.ComputerUseEnabled, reapplyComputerUseHotkey);
+                if (Save(CaptureMessage, settings => settings with { ComputerUseHotkey = parsed.DisplayName }))
+                    ShowOtherHotkeyChange("Computer Use", parsed.DisplayName, Settings.ComputerUseEnabled, reapplyComputerUseHotkey);
                 return;
             }
             if (_captureTarget == "quill")
             {
-                _settings = _settings with { QuillHotkey = parsed.DisplayName };
-                SaveOtherHotkey("Quill", parsed.DisplayName, _settings.QuillEnabled, reapplyQuillHotkey);
+                if (Save(CaptureMessage, settings => settings with { QuillHotkey = parsed.DisplayName }))
+                    ShowOtherHotkeyChange("Quill", parsed.DisplayName, Settings.QuillEnabled, reapplyQuillHotkey);
                 return;
             }
 
             // Press to toggle needs a modifier + key; a single key goes back to Hold to talk so
             // releasing it still ends a recording.
-            var leavesToggle = DictationRecordingModes.Normalize(_settings.DictationRecordingMode) == DictationRecordingModes.PressToToggle &&
+            var leavesToggle = DictationRecordingModes.Normalize(Settings.DictationRecordingMode) == DictationRecordingModes.PressToToggle &&
                                !DictationRecordingModes.IsCombination(parsed.DisplayName);
-            _settings = _settings with
+            if (!Save(CaptureMessage, settings => settings with
             {
                 Hotkey = parsed.DisplayName,
                 DictationRecordingMode = leavesToggle ? DictationRecordingModes.HoldToTalk
                     : enableToggle ? DictationRecordingModes.PressToToggle
-                    : _settings.DictationRecordingMode
-            };
-            settingsContext.Save(_settings);
+                    : settings.DictationRecordingMode
+            })) return;
             ApplyHotkey(parsed.DisplayName);
-            IsPressToToggle = DictationRecordingModes.IsToggleActive(_settings);
+            IsPressToToggle = DictationRecordingModes.IsToggleActive(Settings);
             RefreshCanReset();
             var failure = reapplyHotkey?.Invoke();
             ShowMessage(CaptureMessage,
@@ -536,17 +521,18 @@ public partial class ShortcutsPageViewModel(
         }
     }
 
-    public void ApplyHoldThreshold()
+    private void SetCaptureRejected(bool rejected)
     {
-        var threshold = HotkeyTriggerTiming.ClampMilliseconds(HoldThresholdMs);
-        if (threshold == _settings.HotkeyTriggerThresholdMs)
-        {
-            HoldThresholdMs = threshold;
-            return;
-        }
+        _captureRejected = rejected;
+        foreach (var hint in new[] { nameof(DictationHint), nameof(MeetingHint), nameof(QuillHint), nameof(ComputerUseShortcutState) })
+            OnPropertyChanged(hint);
+    }
 
-        _settings = _settings with { HotkeyTriggerThresholdMs = threshold };
-        settingsContext.Save(_settings);
+    public void ApplyHoldThreshold(int milliseconds)
+    {
+        var threshold = HotkeyTriggerTiming.ClampMilliseconds(milliseconds);
+        if (threshold == Settings.HotkeyTriggerThresholdMs ||
+            !Save(DictationMessage, settings => settings with { HotkeyTriggerThresholdMs = threshold })) return;
         HoldThresholdMs = threshold;
         RefreshCanReset();
         ShowMessage(DictationMessage, $"Activation delay set to {threshold} ms.");
@@ -558,27 +544,24 @@ public partial class ShortcutsPageViewModel(
     /// </summary>
     private void ApplyMeetingGesture(string gesture)
     {
-        _settings = settingsContext.Load();
-        if ((MeetingRecordingShortcut.Problem(gesture, _settings.Hotkey) ?? Clash("meeting", gesture)) is { } problem)
+        if ((MeetingRecordingShortcut.Problem(gesture, Settings.Hotkey) ?? Clash("meeting", gesture)) is { } problem)
             throw new InvalidOperationException(problem);
-        var parsed = HotkeyGestureParser.Parse(gesture);
-        if (!HotkeyConflictProbe.IsAdvisoryRegistrationAvailable(parsed.DisplayName))
+        if (!HotkeyConflictProbe.IsAdvisoryRegistrationAvailable(gesture))
             throw new InvalidOperationException("Windows reports that this shortcut is already registered by another app.");
 
-        _settings = _settings with { MeetingRecordingHotkey = parsed.DisplayName };
-        settingsContext.Save(_settings);
-        ApplyMeetingHotkey(parsed.DisplayName);
-        var failure = _settings.MeetingRecordingHotkeyEnabled ? reapplyMeetingHotkey?.Invoke() : null;
+        if (!Save(MeetingMessage, settings => settings with { MeetingRecordingHotkey = gesture })) return;
+        ApplyMeetingHotkey(gesture);
+        var listens = Settings.MeetingRecordingHotkeyEnabled;
+        var failure = listens ? reapplyMeetingHotkey?.Invoke() : null;
         ShowMessage(MeetingMessage,
             failure is not null ? $"{MeetingHotkey} was saved, but it is not listening yet: {failure}"
-            : _settings.MeetingRecordingHotkeyEnabled ? $"Meeting shortcut changed to {MeetingHotkey}."
+            : listens ? $"Meeting shortcut changed to {MeetingHotkey}."
             : $"Meeting shortcut set to {MeetingHotkey}. Turn it on to use it.",
             isError: failure is not null);
     }
 
-    private void SaveOtherHotkey(string name, string keys, bool enabled, Func<string?>? reapply)
+    private void ShowOtherHotkeyChange(string name, string keys, bool enabled, Func<string?>? reapply)
     {
-        settingsContext.Save(_settings);
         ShowOtherHotkeys();
         RefreshCanReset();
         var failure = reapply?.Invoke();
@@ -591,18 +574,19 @@ public partial class ShortcutsPageViewModel(
 
     private void ShowOtherHotkeys()
     {
-        ComputerUseHotkeyParts = SplitHotkey(HotkeyGestureParser.Parse(_settings.ComputerUseHotkey).DisplayName);
-        QuillHotkeyParts = SplitHotkey(HotkeyGestureParser.Parse(_settings.QuillHotkey).DisplayName);
+        ComputerUseHotkeyParts = SplitHotkey(HotkeyGestureParser.Parse(Settings.ComputerUseHotkey).DisplayName);
+        QuillHotkeyParts = SplitHotkey(HotkeyGestureParser.Parse(Settings.QuillHotkey).DisplayName);
     }
 
     private string? Clash(string target, string gesture)
     {
+        var settings = Settings;
         foreach (var (owner, name, value, listening) in new[]
         {
-            ("push", "dictation", _settings.Hotkey, true),
-            ("meeting", "meeting recording", _settings.MeetingRecordingHotkey, _settings.MeetingRecordingHotkeyEnabled),
-            ("computer-use", "Computer Use", _settings.ComputerUseHotkey, _settings.ComputerUseEnabled),
-            ("quill", "Quill", _settings.QuillHotkey, _settings.QuillEnabled)
+            ("push", "dictation", settings.Hotkey, true),
+            ("meeting", "meeting recording", settings.MeetingRecordingHotkey, settings.MeetingRecordingHotkeyEnabled),
+            ("computer-use", "Computer Use", settings.ComputerUseHotkey, settings.ComputerUseEnabled),
+            ("quill", "Quill", settings.QuillHotkey, settings.QuillEnabled)
         })
         {
             if (owner != target && listening && SameKeys(value, gesture))
@@ -646,6 +630,7 @@ public partial class ShortcutsPageViewModel(
     {
         "meeting" => MeetingMessage,
         "quill" => QuillMessage,
+        "computer-use" => ResetMessage,
         _ => DictationMessage
     };
 

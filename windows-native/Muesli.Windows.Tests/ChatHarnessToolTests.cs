@@ -158,6 +158,16 @@ public sealed class ChatHarnessToolTests : IDisposable
     }
 
     [Fact]
+    public void SkillsAndTemplatesShowTheirOwnIcons()
+    {
+        string Glyph(string title) => Catalog.Single(skill => skill.Title == title).Glyph;
+        Assert.Equal(MeetingTemplateEditing.Icon("sparkles").Glyph, Glyph("Daily recap"));
+        Assert.Equal(MeetingTemplateEditing.Icon("square.and.pencil").Glyph, Glyph("Standup"));
+        Assert.Equal(MeetingTemplateEditing.BuiltInIcon("1:1")!.Glyph, Glyph("1:1"));
+        Assert.NotEqual(Glyph("Daily recap"), Glyph("Find meetings"));
+    }
+
+    [Fact]
     public void SkillTagsShowAsAChipAndStayInTheDraft()
     {
         var brief = ChatComposerText.From("$project-brief Atlas\nlaunch", Catalog);
@@ -299,6 +309,30 @@ public sealed class ChatHarnessToolTests : IDisposable
         Assert.Equal("a = 1", Assert.Single(ChatMarkdown.Parse("```\na = 1").OfType<ChatMarkdownBlock.Code>()).Text.TrimEnd());
         Assert.Equal(1, ChatMarkdown.ParseLine("  - nested").Indent);
         Assert.Equal("snake_case_name", string.Concat(ChatMarkdown.ParseLine("snake_case_name").Line.Runs.Select(run => run.Text)));
+    }
+
+    [Fact]
+    public void MarkdownKeepsQuotedLinesTogetherWithoutTheirMarks()
+    {
+        var blocks = ChatMarkdown.Parse("Before\n> We would have one **spare** day.\n>\n> So it holds.\nAfter\n```\n> code\n```");
+        Assert.Equal("We would have one **spare** day.\n\nSo it holds.", Assert.Single(blocks.OfType<ChatMarkdownBlock.Quote>()).Text);
+        Assert.Equal(["Before", "After"], blocks.OfType<ChatMarkdownBlock.Line>().Select(line => line.Text));
+        Assert.Equal("> code", Assert.Single(blocks.OfType<ChatMarkdownBlock.Code>()).Text);
+    }
+
+    [Theory]
+    [InlineData("- point", "•", "point")]
+    [InlineData("  * nested", "•", "nested")]
+    [InlineData("12. twelfth", "12.", "twelfth")]
+    [InlineData("- [ ] open", "☐", "open")]
+    [InlineData("- [x] done", "☑", "done")]
+    [InlineData("2026 was good", "", "2026 was good")]
+    [InlineData("## Decisions", "", "Decisions")]
+    public void MarkdownSeparatesAListMarkerFromItsText(string source, string marker, string text)
+    {
+        var parsed = ChatMarkdown.ParseLine(source);
+        Assert.Equal(marker, parsed.Marker);
+        Assert.Equal(text, string.Concat(parsed.Line.Runs.Select(run => run.Text)));
     }
 
     [Fact]

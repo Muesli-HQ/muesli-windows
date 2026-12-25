@@ -231,15 +231,8 @@ internal static partial class LocalChatToolTransport
         body["options"] = options;
     }
 
-    public static string ParseText(JsonObject payload, string provider)
-    {
-        var message = provider == SummaryProviderDisclosure.Ollama ? payload["message"] as JsonObject
-            : ((payload["choices"] as JsonArray)?.FirstOrDefault() as JsonObject)?["message"] as JsonObject;
-        var text = message?["content"] is JsonArray parts
-            ? string.Concat(parts.OfType<JsonObject>().Select(part => MeetingNativeToolTransport.Str(part["text"])))
-            : MeetingNativeToolTransport.Str(message?["content"]);
-        return string.IsNullOrWhiteSpace(text) ? throw new SummaryProviderException("empty-response") : text;
-    }
+    public static string ParseText(JsonObject payload, string provider) =>
+        provider == SummaryProviderDisclosure.Ollama ? FinishedAnswer.FromOllama(payload) : FinishedAnswer.FromChatCompletion(payload);
 
     public static JsonObject Body(MeetingNativeToolRequest request, MuesliSettings settings, LocalChatCapabilities capabilities)
     {

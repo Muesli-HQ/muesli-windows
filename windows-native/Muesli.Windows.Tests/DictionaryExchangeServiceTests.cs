@@ -73,9 +73,9 @@ public sealed class DictionaryExchangeServiceTests
 
     [Theory]
     [InlineData("""{"version":99,"entries":[]}""", "version 99")]
-    [InlineData("""{"unrelated":true}""", "not a valid Muesli dictionary")]
-    [InlineData("not json", "not a valid Muesli dictionary")]
-    [InlineData("""[{"replacement":"Muesli"}]""", "not a valid Muesli dictionary")]
+    [InlineData("""{"unrelated":true}""", "not a valid muesli dictionary")]
+    [InlineData("not json", "not a valid muesli dictionary")]
+    [InlineData("""[{"replacement":"Muesli"}]""", "not a valid muesli dictionary")]
     public void AnUnreadableFileIsRefusedAndLeftWhereItIs(string content, string message)
     {
         using var directory = new TestDirectory();

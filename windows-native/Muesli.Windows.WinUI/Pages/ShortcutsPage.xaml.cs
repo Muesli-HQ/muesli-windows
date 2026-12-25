@@ -44,15 +44,42 @@ public sealed partial class ShortcutsPage : Page
         // Leaving the page mid-capture must give the shortcut back.
         Unloaded += (_, _) =>
         {
-            if (ViewModel.IsCapturing) ViewModel.CancelCapture();
+            App.Window.Activated -= OnWindowActivated;
+            App.Window.VisibilityChanged -= OnWindowVisibilityChanged;
+            EndCapture();
         };
         Loaded += (_, _) =>
         {
+            App.Window.Activated += OnWindowActivated;
+            App.Window.VisibilityChanged += OnWindowVisibilityChanged;
             ViewModel.Load();
             ApplyResponsiveLayout(ActualWidth);
             _ready = true;
         };
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
+        foreach (var message in new[] { DictationMessage, QuillMessage, MeetingMessage, HandsFreeMessage, ResetMessage })
+            message.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => BringIntoView(message));
+    }
+
+    private void BringIntoView(ContentControl message)
+    {
+        if (!_ready || message.Visibility != Visibility.Visible) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => message.StartBringIntoView());
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated) EndCapture();
+    }
+
+    private void OnWindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args)
+    {
+        if (!args.Visible) EndCapture();
+    }
+
+    private void EndCapture()
+    {
+        if (ViewModel.IsCapturing) ViewModel.CancelCapture();
     }
 
     public static Visibility BoolToVisibility(bool value) =>
@@ -85,6 +112,8 @@ public sealed partial class ShortcutsPage : Page
 
     private async void QuillSignIn_Click(object sender, RoutedEventArgs e) => await ViewModel.SignInForQuillAsync();
 
+    private void QuillSignOut_Click(object sender, RoutedEventArgs e) => ViewModel.SignOutOfChatGpt();
+
     private void ChangeShortcut_Click(object sender, RoutedEventArgs e) => BeginCapture("push");
 
     private void ChangeMeetingShortcut_Click(object sender, RoutedEventArgs e) => BeginCapture("meeting");
@@ -109,8 +138,9 @@ public sealed partial class ShortcutsPage : Page
     /// <summary>Persists double-tap (hands-free) enablement from this page once the user toggles it.</summary>
     private void HandsFree_Toggled(object sender, RoutedEventArgs e)
     {
-        if (!_ready) return;
+        if (!_ready || HandsFreeToggle.IsOn == ViewModel.HandsFreeEnabled) return;
         ViewModel.SetHandsFreeEnabled(HandsFreeToggle.IsOn);
+        HandsFreeToggle.IsOn = ViewModel.HandsFreeEnabled;
     }
 
     /// <summary>Turns the dictation shortcut on or off.</summary>
@@ -118,6 +148,7 @@ public sealed partial class ShortcutsPage : Page
     {
         if (!_ready) return;
         ViewModel.SetPushToTalkEnabled(PushToTalkToggle.IsOn);
+        PushToTalkToggle.IsOn = ViewModel.PushToTalkEnabled;
     }
 
     /// <summary>Puts the dictation shortcut, its mode and its delay back to the defaults.</summary>
@@ -158,12 +189,6 @@ public sealed partial class ShortcutsPage : Page
         if (!_ready || QuillToggle.IsOn == ViewModel.QuillEnabled) return;
         ViewModel.SetQuillEnabled(QuillToggle.IsOn);
         QuillToggle.IsOn = ViewModel.QuillEnabled;
-    }
-
-    private void QuillBackend_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_ready || QuillBackendPicker.SelectedIndex < 0) return;
-        ViewModel.SetQuillBackend(QuillBackendPicker.SelectedIndex);
     }
 
     /// <summary>Turns the meeting shortcut on or off; a refused switch snaps back.</summary>
@@ -230,13 +255,14 @@ public sealed partial class ShortcutsPage : Page
 
     private void HoldThreshold_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (IsLoaded) ViewModel.ApplyHoldThreshold();
+        if (!IsLoaded) return;
+        if (!double.IsNaN(args.NewValue)) ViewModel.ApplyHoldThreshold((int)args.NewValue);
+        sender.Value = ViewModel.HoldThresholdMs;
     }
 
     private void ApplyResponsiveLayout(double width)
     {
         if (width <= 0) return;
         ContentRoot.Padding = MuesliPageMetrics.ContentPadding(width);
-        ContentRoot.Width = Math.Min(width, ContentRoot.MaxWidth);
     }
 }

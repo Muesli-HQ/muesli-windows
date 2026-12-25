@@ -135,7 +135,7 @@ public sealed class SecretsAndSettingsTests
         var loaded = store.Load();
         store.Save(loaded with { PostMeetingHookEnabled = true });
 
-        Assert.Contains("newer than this app supports", store.LastWarning, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("saved by a newer version of muesli", store.LastWarning, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(futureJson, File.ReadAllText(path));
     }
 

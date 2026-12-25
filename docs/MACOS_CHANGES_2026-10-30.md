@@ -1,6 +1,6 @@
 # macOS changes — full list (2026-10-30)
 
-Every commit in `C:\Users\madha\projects\muesli-macos` (`Muesli-HQ/muesli`) since the last Windows sync. Nothing is filtered out. Hashes are macOS commits.
+Every commit in `Muesli-HQ/muesli` since the last Windows sync. Nothing is filtered out. Hashes are macOS commits.
 
 1. **main**: every non-merge commit from `cdcd9c6` (v0.8.5) to `2f10b23d` (276 commits). This includes `codex/buffered-live-dictation` (#677) and `codex/cotypist-imk` (#682), merged on 2026-10-30.
 2. **Active branches**: every commit that is not in main, on branches that share history with the current main (7 branches).

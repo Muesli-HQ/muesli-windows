@@ -15,7 +15,6 @@ namespace Muesli.Windows.WinUI;
 
 public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
 {
-    private readonly MeetingAudioWarningTracker _warnings = new();
     private IMeetingLiveSurface _meeting;
     private MeetingRecordingPhase _phase;
     private string _failure = "";
@@ -34,14 +33,7 @@ public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
     {
         InitializeComponent();
         _meeting = new MeetingRuntimeSurface(meetings, App.Library); _dispatcher = dispatcher;
-        _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        AppWindow.IsShownInSwitchers = false;
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.IsMaximizable = presenter.IsMinimizable = presenter.IsResizable = false;
-            presenter.IsAlwaysOnTop = true;
-            presenter.SetBorderAndTitleBar(false, false);
-        }
+        _hwnd = FramelessWindow.Apply(this, takesFocus: true);
         TranscriptFeed.OpenNotes = OpenNotes;
         _exit.Tick += (_, _) =>
         {
@@ -117,7 +109,7 @@ public sealed partial class MeetingLiveTranscriptWindow : Window, IDisposable
     private void ShowWarning()
     {
         var warning = _failure.Length > 0 ? _failure
-            : _warnings.Observe(_meeting.MeetingId, _meeting.Capture, _meeting.LiveSnapshot)?.Message ?? "";
+            : _meeting.AudioWarnings.Observe(_meeting.MeetingId, _meeting.Capture, _meeting.LiveSnapshot)?.Message ?? "";
         WarningIcon.Visibility = warning.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(WarningIcon, warning);
         AutomationProperties.SetName(WarningIcon, warning);

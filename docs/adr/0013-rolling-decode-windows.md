@@ -1,6 +1,7 @@
 # 0013: Match rolling dictation to the selected decoder's window
 
-The generic offline client splits every input at 25 seconds. Waiting for 30
+The generic offline client splits every input after at most 25 seconds, at the quietest
+100 ms of the last five. Waiting for 30
 seconds before submitting audio therefore runs two decodes (25 + 5) and can
 require a third decode immediately after release. Submit the first 25 seconds
 as soon as they are available instead. Parakeet v3 uses its own long-audio

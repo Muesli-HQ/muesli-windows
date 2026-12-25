@@ -126,7 +126,7 @@ public partial class MeetingTemplatesViewModel(
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task DeleteAsync(MeetingTemplateListItem? item)
     {
         if (item is null) return;

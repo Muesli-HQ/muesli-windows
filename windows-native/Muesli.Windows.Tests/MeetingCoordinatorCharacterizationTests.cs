@@ -151,7 +151,7 @@ public sealed class MeetingCoordinatorCharacterizationTests
         Assert.Equal(MeetingSessionJournal.CurrentSchemaVersion, journal.SchemaVersion);
     }
 
-    private static MeetingRecordingCoordinator CreateCoordinator(TestDirectory directory) =>
+    internal static MeetingRecordingCoordinator CreateCoordinator(TestDirectory directory) =>
         new(
             new NativeTranscriptionClient(
                 TranscriptionModelCatalog.GetRequired(TranscriptionModelCatalog.DefaultModelId),

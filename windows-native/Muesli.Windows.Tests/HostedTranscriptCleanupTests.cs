@@ -32,4 +32,10 @@ public sealed class HostedTranscriptCleanupTests
         Assert.Equal("buy milk", await HostedTranscriptCleanup.CleanAsync("buy milk", null, (_, _, _) => Task.FromResult("")));
         Assert.Equal("1. Milk\n2. Eggs", HostedTranscriptCleanup.CleanOutput("Output: 1. Milk \n2. Eggs"));
     }
+
+    [Fact]
+    public async Task AProviderThatNeverAnswersDoesNotHoldBackTheDictation() =>
+        Assert.Equal("hello there", await HostedTranscriptCleanup.CleanAsync("hello there", null,
+            async (_, _, token) => { await Task.Delay(Timeout.Infinite, token); return ""; },
+            answerLimit: TimeSpan.FromMilliseconds(50)).WaitAsync(TimeSpan.FromSeconds(20)));
 }

@@ -50,6 +50,16 @@ public sealed class MeetingTemplateEditingTests
     }
 
     [Fact]
+    public void Every_built_in_template_has_its_own_menu_icon()
+    {
+        var glyphs = MeetingSummaryService.BuiltInTemplateNames.Select(name => MeetingTemplateEditing.BuiltInIcon(name)?.Glyph).ToList();
+
+        Assert.DoesNotContain(null, glyphs);
+        Assert.Equal(glyphs.Count, glyphs.Distinct().Count());
+        Assert.Null(MeetingTemplateEditing.BuiltInIcon("Board update"));
+    }
+
+    [Fact]
     public void Icon_names_are_shared_with_macos_and_unknown_ones_fall_back()
     {
         Assert.Equal(32, MeetingTemplateEditing.Icons.Count);

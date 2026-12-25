@@ -113,7 +113,7 @@ public sealed partial class SettingsPage
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var shared = Secondary("Includes shared model caches");
-        ToolTipService.SetToolTip(shared, "File sizes in Muesli's app data and known model folders. Model caches may also be used by other Muesli builds or apps. The database includes dictation history. NTFS compression can affect physical disk usage. App binaries and system-managed caches are excluded.");
+        ToolTipService.SetToolTip(shared, "File sizes in muesli's app data and known model folders. Model caches may also be used by other muesli builds or apps. The database includes dictation history. NTFS compression can affect physical disk usage. App binaries and system-managed caches are excluded.");
         footer.Children.Add(shared);
         if (usage.FreeBytes is { } free)
         {

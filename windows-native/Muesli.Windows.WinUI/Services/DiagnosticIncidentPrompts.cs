@@ -92,8 +92,8 @@ public static class DiagnosticIncidentPrompts
         titles.Children.Add(new TextBlock
         {
             Text = incident.IsManual
-                ? "Muesli can prepare an anonymized GitHub issue for you to review before opening it."
-                : $"Muesli detected a hard failure in {incident.Stage}. You can review the anonymized report before opening a GitHub issue.",
+                ? "muesli can prepare an anonymized GitHub issue for you to review before opening it."
+                : $"muesli detected a hard failure in {incident.Stage}. You can review the anonymized report before opening a GitHub issue.",
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
             Foreground = Resource("MuesliTextSecondaryBrush"),

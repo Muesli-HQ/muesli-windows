@@ -4,6 +4,38 @@ namespace Muesli.Windows.Tests;
 
 public sealed class MeetingImportBatchTests
 {
+    [Theory]
+    [InlineData("empty.wav", 0)]
+    [InlineData("empty.mp3", 0)]
+    [InlineData("empty.mp4", 0)]
+    [InlineData("damaged.wav", 4000)]
+    [InlineData("damaged.mp4", 4000)]
+    public async Task AFileWindowsCannotOpenSaysSoInPlainWords(string name, int length)
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File(name);
+        var bytes = new byte[length];
+        new Random(7).NextBytes(bytes);
+        File.WriteAllBytes(path, bytes);
+
+        var batch = await MeetingImportBatch.RunAsync([path], (item, _) =>
+        {
+            ResampledAudio.ReadMono16k(item.Path, out var _);
+            return Task.FromResult("never");
+        });
+
+        Assert.Equal("This file cannot be read.", batch.FailureMessage);
+    }
+
+    [Fact]
+    public async Task AVideoWithoutSoundSaysThatNoAudioWasFound()
+    {
+        var batch = await MeetingImportBatch.RunAsync(["silent.mp4"], (_, _) =>
+            throw new System.Runtime.InteropServices.COMException("The stream number provided was invalid.", unchecked((int)0xC00D36B3)));
+
+        Assert.Equal("No audio track found.", batch.FailureMessage);
+    }
+
     private static readonly string[] Files = [@"C:\meetings\Review.m4a", @"C:\meetings\Lunch call.MP3", @"C:\meetings\Planning.wav"];
 
     [Fact]

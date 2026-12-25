@@ -105,7 +105,7 @@ public static class ExecutionProviderService
     public const string DirectMlUnsupportedReason =
         "DirectML is not available: the pinned sherpa-onnx 1.13.4 Windows build was compiled without " +
         "SHERPA_ONNX_ENABLE_DIRECTML, and requesting provider=directml logs " +
-        "\"DirectML is for Windows only. Fallback to cpu!\" and silently runs on CPU. Muesli will not " +
+        "\"DirectML is for Windows only. Fallback to cpu!\" and silently runs on CPU. muesli will not " +
         "label CPU inference as DirectML.";
 
     // ONNX Runtime's Chrome-trace profile spells each node's execution provider with varying
@@ -195,6 +195,17 @@ public static class ExecutionProviderService
     /// CPU instead of paying a GPU model load for no benefit.
     /// </summary>
     public static IReadOnlyList<ExecutionProviderRequest> PreferredProviders(
+        ExecutionProviderRole role,
+        NativeAsrModelKind? modelKind = null,
+        bool streaming = false)
+    {
+        var configured = ConfiguredProviders(role, modelKind, streaming);
+        if (!GpuDeviceHealth.Shared.IsLost || !configured.Any(request => request.IsGpu)) return configured;
+        lock (Gate) _lastFallbackReason = "The graphics driver was reset; the processor is used until muesli restarts.";
+        return [.. configured.Where(request => !request.IsGpu)];
+    }
+
+    internal static IReadOnlyList<ExecutionProviderRequest> ConfiguredProviders(
         ExecutionProviderRole role,
         NativeAsrModelKind? modelKind = null,
         bool streaming = false)
@@ -305,7 +316,7 @@ public static class ExecutionProviderService
 
         if (!environment.PackInstalled)
         {
-            return "The NVIDIA CUDA acceleration pack is not installed. Muesli is using the packaged CPU provider.";
+            return "The NVIDIA CUDA acceleration pack is not installed. muesli is using the packaged CPU provider.";
         }
 
         if (!environment.NvidiaAdapterDetected || !environment.CudaDriverPresent)
@@ -524,7 +535,7 @@ public static class ExecutionProviderService
         var summary = preference switch
         {
             ExecutionProviderPreference.Cpu =>
-                "CPU only was requested. Muesli uses the packaged CPU runtime for every transcription path.",
+                "CPU only was requested. muesli uses the packaged CPU runtime for every transcription path.",
             ExecutionProviderPreference.DirectMl =>
                 DirectMlUnsupportedReason,
             ExecutionProviderPreference.Cuda when loadedRuntime == "cuda" =>
@@ -536,7 +547,7 @@ public static class ExecutionProviderService
             _ =>
                 "Automatic: " + (ExplainWhyNoGpu(ExecutionProviderRole.OfflineTranscription) is { Length: > 0 } reason
                     ? reason
-                    : "Muesli uses the packaged CPU runtime.")
+                    : "muesli uses the packaged CPU runtime.")
         };
 
         return new ExecutionProviderStatus(

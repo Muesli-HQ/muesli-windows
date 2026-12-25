@@ -42,10 +42,22 @@ public sealed class DictationAudioArchiveTests : IDisposable
         var rescued = Path.Combine(_archive.Directory, "failed-dictation-1.wav");
         File.WriteAllBytes(rescued, new byte[2_000]);
 
-        Assert.Equal(1, _archive.DiscardExcept(new HashSet<string> { "dict_2" }));
+        Assert.Equal(1, _archive.DiscardOrphans([Dictation("dict_2", DateTime.UtcNow.AddMinutes(-1))]));
 
         Assert.Equal(["dict_2"], _archive.KeptIds());
         Assert.True(File.Exists(rescued));
+    }
+
+    [Fact]
+    public void RecordingsOfALibraryThatWasMovedAwayAreKept()
+    {
+        _archive.Keep("dict_1", Capture());
+        File.SetLastWriteTimeUtc(_archive.Find("dict_1")!, DateTime.UtcNow.AddDays(-1));
+
+        Assert.Equal(0, _archive.DiscardOrphans([]));
+        Assert.Equal(0, _archive.DiscardOrphans([Dictation("dict_2", DateTime.UtcNow)]));
+
+        Assert.Equal(["dict_1"], _archive.KeptIds());
     }
 
     [Theory]
@@ -57,6 +69,8 @@ public sealed class DictationAudioArchiveTests : IDisposable
         Assert.Null(_archive.Find(id));
         Assert.Throws<ArgumentException>(() => _archive.Keep(id, Capture()));
     }
+
+    private static PersistedDictation Dictation(string id, DateTime timestamp) => new(id, timestamp, "text", 1_000, "model");
 
     private string Capture()
     {

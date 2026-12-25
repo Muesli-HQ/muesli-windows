@@ -1,6 +1,9 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Muesli.Windows.Services.Chat;
 
 namespace Muesli.Windows.Services;
 
@@ -15,7 +18,8 @@ public static class ChatGptResponsesClient
 {
     public const string Endpoint = "https://chatgpt.com/backend-api/codex/responses";
     public const string DefaultModel = "gpt-6.2-sol";
-    private const int MaxResponseBytes = 256_000;
+    private const int MaxAnswerCharacters = 256_000;
+    private static readonly TimeSpan AnswerLimit = TimeSpan.FromMinutes(5);
 
     /// <summary>The macOS model presets, in its order.</summary>
     public static IReadOnlyList<ChatGptModelOption> Models { get; } =
@@ -74,78 +78,56 @@ public static class ChatGptResponsesClient
 
     public static async Task<string> RespondAsync(
         HttpClient http, ChatGptCredential credential, string model, string instructions, string userPrompt,
-        string appVersion, CancellationToken cancellationToken, string? effort = null)
+        string appVersion, CancellationToken cancellationToken, string? effort = null, TimeSpan? answerLimit = null)
     {
-        using var request = BuildRequest(credential, model, instructions, userPrompt, appVersion, effort);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(answerLimit ?? AnswerLimit);
+        try
         {
-            throw new SummaryProviderException($"http-{(int)response.StatusCode}");
+            using var request = BuildRequest(credential, model, instructions, userPrompt, appVersion, effort);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var refusal = await response.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false);
+                throw new SummaryProviderException(response.StatusCode == HttpStatusCode.BadRequest && refusal.Contains("model is not supported", StringComparison.OrdinalIgnoreCase)
+                    ? "model-not-installed" : $"http-{(int)response.StatusCode}");
+            }
+            await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            return await ReadEventStreamAsync(reader, limit.Token).ConfigureAwait(false);
         }
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        var text = await ReadEventStreamAsync(reader, cancellationToken).ConfigureAwait(false);
-        return text.Length == 0 ? throw new SummaryProviderException("empty-response") : text;
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw new SummaryProviderException("timeout"); }
+        catch (IOException) { throw new SummaryProviderException("incomplete-response"); }
     }
 
-    /// <summary>Assembles the answer from a Responses event stream.</summary>
     public static async Task<string> ReadEventStreamAsync(TextReader reader, CancellationToken cancellationToken = default)
     {
         var deltas = new StringBuilder();
-        var final = "";
+        var items = new JsonArray();
         while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
         {
-            if (!line.StartsWith("data: ", StringComparison.Ordinal)) continue;
-            var payload = line["data: ".Length..].Trim();
-            if (payload == "[DONE]") break;
-            if (payload is "ping" or "heartbeat" or "keep-alive" or "") continue;
-            JsonDocument document;
-            try { document = JsonDocument.Parse(payload); }
-            catch (JsonException) { throw new SummaryProviderException("malformed-response"); }
-            using (document)
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            var data = line["data:".Length..].Trim();
+            if (data == "[DONE]") break;
+            if (data is "ping" or "heartbeat" or "keep-alive" or "") continue;
+            var payload = FinishedAnswer.Parse(data);
+            switch (MeetingNativeToolTransport.Str(payload["type"]))
             {
-                var root = document.RootElement;
-                var type = root.TryGetProperty("type", out var typeValue) && typeValue.ValueKind == JsonValueKind.String
-                    ? typeValue.GetString() : "";
-                if (type == "response.output_text.delta")
-                {
-                    if (root.TryGetProperty("delta", out var delta) && delta.ValueKind == JsonValueKind.String) deltas.Append(delta.GetString());
-                }
-                else if (type is "response.failed" or "error")
-                {
+                case "response.output_text.delta":
+                    deltas.Append(MeetingNativeToolTransport.Str(payload["delta"]));
+                    if (deltas.Length > MaxAnswerCharacters) throw new SummaryProviderException("output-limit-reached");
+                    break;
+                case "response.output_item.done":
+                    items.Add(payload["item"]?.DeepClone());
+                    break;
+                case "response.failed" or "error":
                     throw new SummaryProviderException("provider-error");
-                }
-                else if (root.TryGetProperty("response", out var completed) && FinalText(completed) is { Length: > 0 } text)
-                {
-                    final = text;
-                }
+                case "response.incomplete":
+                    throw new SummaryProviderException(FinishedAnswer.UnfinishedReason(payload["response"] as JsonObject ?? []) ?? "incomplete-response");
+                case "response.completed":
+                    return FinishedAnswer.FromResponses(payload["response"] as JsonObject ?? [], items, deltas.ToString());
             }
         }
-        var result = (final.Length > 0 ? final : deltas.ToString()).Trim();
-        return Encoding.UTF8.GetByteCount(result) > MaxResponseBytes ? result[..Math.Min(result.Length, MaxResponseBytes / 4)] : result;
-    }
-
-    // The final answer of a completed response: the last assistant message, skipping reasoning items.
-    private static string FinalText(JsonElement response)
-    {
-        if (response.ValueKind != JsonValueKind.Object) return "";
-        if (response.TryGetProperty("output_text", out var outputText) && outputText.ValueKind == JsonValueKind.String &&
-            outputText.GetString() is { Length: > 0 } direct) return direct;
-        if (!response.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array) return "";
-        var last = "";
-        foreach (var item in output.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object) continue;
-            if (item.TryGetProperty("type", out var itemType) && itemType.GetString() == "reasoning") continue;
-            if (!item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) continue;
-            var builder = new StringBuilder();
-            foreach (var entry in content.EnumerateArray())
-            {
-                if (entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
-                    builder.Append(text.GetString());
-            }
-            if (builder.Length > 0) last = builder.ToString();
-        }
-        return last;
+        throw new SummaryProviderException("incomplete-response");
     }
 }

@@ -99,6 +99,7 @@ public sealed class WindowsDesktop : ICuaDesktop
                 _ => new CuaResult(CuaResultStatus.Unsupported, $"{call.Name} is not a desktop tool."),
             };
         }
+        catch (CuaWindowLostException exception) { return new CuaResult(CuaResultStatus.WindowLost, exception.Message); }
         catch (ArgumentException exception) { return CuaResult.Fail(exception.Message); }
         catch (InvalidOperationException exception) { return CuaResult.Fail(exception.Message); }
         catch (Exception exception) when (exception is FlaUI.Core.Exceptions.ElementNotAvailableException
@@ -108,6 +109,7 @@ public sealed class WindowsDesktop : ICuaDesktop
         }
         finally
         {
+            if (CuaCatalog.Find(call.Name)?.Mutating == true) _observer.ForgetKeyboardFocus();
             Sleep();
             Win32Desktop.LockForeground(false);
             // The pointer goes back where the user left it; move_cursor exists to leave it on a hover target.
@@ -119,6 +121,9 @@ public sealed class WindowsDesktop : ICuaDesktop
                 Win32Desktop.Activate(foreground);
         }
     }
+
+    public CuaKeyboardTarget KeyboardTarget() =>
+        _target is { } window ? new CuaKeyboardTarget(window.AppName, _observer.ReadKeyboardFocus(window)) : new CuaKeyboardTarget("the front window", null);
 
     // ---- Apps and windows ----
 
@@ -247,7 +252,7 @@ public sealed class WindowsDesktop : ICuaDesktop
         // Keyboard input must never go to a window the user cannot see.
         Win32Desktop.Unghost(window.Id);
         _hidden.Remove(window.Id);
-        return Win32Desktop.Activate(window.Id) ? null : CuaResult.Fail($"Windows did not let Muesli bring {window.AppName} to the front.");
+        return Win32Desktop.Activate(window.Id) ? null : CuaResult.Fail($"Windows did not let muesli bring {window.AppName} to the front.");
     }
 
     /// <summary>The window a tool acts on (window_id, the named app, else the current target),
@@ -324,7 +329,7 @@ public sealed class WindowsDesktop : ICuaDesktop
         var (x, y) = Center(element, info);
         if (Win32Desktop.RootWindowAt(x, y) != window.Id)
             return CuaResult.Fail($"{label} is covered by another window or off screen. Scroll it into view or close what covers it.");
-        WindowsInput.Click(x, y, button, clicks);
+        WindowsInput.Click(x, y, window.Id, button, clicks);
         return CuaResult.Ok($"Clicked {label}.");
     }
 
@@ -359,10 +364,18 @@ public sealed class WindowsDesktop : ICuaDesktop
 
     private CuaResult ClickPoint(CuaToolCall call)
     {
-        PrepareInput(call);
+        var window = PrepareInput(call);
         var (x, y) = ScreenPoint(call);
-        WindowsInput.Click(x, y, call.String("button") ?? "left", call.Integer("clicks") ?? 1);
+        RequireUncovered(window, x, y);
+        WindowsInput.Click(x, y, window.Id, call.String("button") ?? "left", call.Integer("clicks") ?? 1);
         return CuaResult.Ok($"Clicked at ({call.Number("x")}, {call.Number("y")}){LabelSuffix(call)}.");
+    }
+
+    private static void RequireUncovered(CuaWindow window, double x, double y)
+    {
+        var atPoint = Win32Desktop.RootWindowAt(x, y);
+        if (atPoint != window.Id && Win32Desktop.ProcessOf(atPoint) != window.ProcessId)
+            throw new InvalidOperationException("Another window covers that point. Close or move what covers it, then look again.");
     }
 
     private CuaResult MoveCursor(CuaToolCall call)
@@ -395,7 +408,7 @@ public sealed class WindowsDesktop : ICuaDesktop
             case "show_menu" or "showmenu" or "context_menu":
                 if (Focus(window) is { } failure) return failure;
                 var (x, y) = Center(element, info);
-                WindowsInput.Click(x, y, "right");
+                WindowsInput.Click(x, y, window.Id, "right");
                 break;
             case "increment" or "decrement" when element.Patterns.RangeValue.TryGetPattern(out var range):
                 var change = action == "increment" ? range.SmallChange.ValueOrDefault : -range.SmallChange.ValueOrDefault;
@@ -412,7 +425,7 @@ public sealed class WindowsDesktop : ICuaDesktop
         TargetWindow(call);
         var (element, info) = Element(call);
         var value = call.String("value") ?? (call.Arguments["value"] is null ? throw new ArgumentException("set_value needs value.") : "");
-        if (info.Label.Contains("password", StringComparison.Ordinal)) return CuaResult.Fail("Muesli does not enter passwords.");
+        if (info.Label.Contains("password", StringComparison.Ordinal)) return CuaResult.Fail("muesli does not enter passwords.");
         if (element.Patterns.Value.TryGetPattern(out var pattern) && !pattern.IsReadOnly.ValueOrDefault)
         {
             pattern.SetValue(value);
@@ -429,16 +442,16 @@ public sealed class WindowsDesktop : ICuaDesktop
     private CuaResult TypeText(CuaToolCall call, CancellationToken cancellationToken)
     {
         var text = call.String("text") ?? throw new ArgumentException("type_text needs text.");
-        FocusForText(call);
-        WindowsInput.TypeText(text, cancellationToken);
+        var window = FocusForText(call);
+        WindowsInput.TypeText(text, window.Id, cancellationToken);
         return CuaResult.Ok($"Typed {text.Length} characters{LabelSuffix(call)}.");
     }
 
     private CuaResult PasteText(CuaToolCall call)
     {
         var text = call.String("text") ?? throw new ArgumentException("paste_text needs text.");
-        FocusForText(call);
-        try { WindowsInput.PasteText(text); }
+        var window = FocusForText(call);
+        try { WindowsInput.PasteText(text, window.Id); }
         catch (ClipboardOwnershipLostException)
         {
             return CuaResult.Fail("Another app changed the clipboard before the paste, so nothing was pasted. Try again or use type_text.");
@@ -449,30 +462,50 @@ public sealed class WindowsDesktop : ICuaDesktop
     /// <summary>Brings the app forward and, when an element is named, focuses it (clicking edit
     /// surfaces so the caret lands inside). Whatever ends up focused is checked live, so a password
     /// box focused earlier (or by the app itself) is refused even when no element is named.</summary>
-    private void FocusForText(CuaToolCall call)
+    private CuaWindow FocusForText(CuaToolCall call)
     {
         var window = PrepareInput(call);
         if (call.ElementIndex is not null)
         {
             var (element, info) = Element(call);
-            if (info.Label.Contains("password", StringComparison.Ordinal)) throw new InvalidOperationException("Muesli does not type into password fields.");
-            if (!info.Label.Contains("focused", StringComparison.Ordinal))
+            if (info.Label.Contains("password", StringComparison.Ordinal)) throw new InvalidOperationException("muesli does not type into password fields.");
+            if (!element.Properties.HasKeyboardFocus.ValueOrDefault)
             {
                 var (x, y) = Center(element, info);
-                if (Win32Desktop.RootWindowAt(x, y) == window.Id) WindowsInput.Click(x, y);
+                if (Win32Desktop.RootWindowAt(x, y) == window.Id) WindowsInput.Click(x, y, window.Id);
                 else element.Focus();
                 Thread.Sleep(80);
             }
         }
-        if (_observer.FocusIsPassword()) throw new InvalidOperationException("Muesli does not type into password fields.");
+        else RequireSameField();
+        RequireNoPassword();
+        return window;
+    }
+
+    private void RequireSameField()
+    {
+        for (var attempt = 0; _observer.KeyboardFocusMoved(); attempt++)
+        {
+            if (attempt >= 10) throw new InvalidOperationException("The keyboard is in another field than before, so nothing was typed. Check which field is focused.");
+            Thread.Sleep(50);
+        }
+    }
+
+    private void RequireNoPassword()
+    {
+        if (_observer.FocusIsPassword() is not { } password)
+            throw new InvalidOperationException("muesli could not tell which field the keyboard is in, so nothing was typed. Click the field first.");
+        if (password) throw new InvalidOperationException("muesli does not type into password fields.");
     }
 
     private CuaResult PressKey(CuaToolCall call)
     {
         var key = call.String("key") ?? throw new ArgumentException($"{call.Name} needs key.");
-        var chord = WindowsInput.ParseChord(key, call.Strings("modifiers"));
-        PrepareInput(call);
-        WindowsInput.PressChord(chord);
+        var chord = CuaKeys.Parse(call);
+        var window = PrepareInput(call);
+        RequireSameField();
+        if (chord is not ([CuaKeys.Tab] or [CuaKeys.Escape])) RequireNoPassword();
+        WindowsInput.PressChord(chord, window.Id);
         var modifiers = call.Strings("modifiers");
         return CuaResult.Ok($"Pressed {(modifiers.Count > 0 ? string.Join("+", modifiers) + "+" : "")}{key}.");
     }
@@ -496,16 +529,17 @@ public sealed class WindowsDesktop : ICuaDesktop
             var frame = Win32Desktop.WindowFrame(new IntPtr(window.Id)) ?? window.Frame;
             (x, y) = (frame.CenterX, frame.CenterY);
         }
-        WindowsInput.Scroll(x, y, notches, direction is "left" or "right");
+        WindowsInput.Scroll(x, y, window.Id, notches, direction is "left" or "right");
         return CuaResult.Ok($"Scrolled {direction} {pages:0.#} page(s).");
     }
 
     private CuaResult Drag(CuaToolCall call)
     {
-        PrepareInput(call);
+        var window = PrepareInput(call);
         var (fromX, fromY) = ScreenPoint(call);
         var (toX, toY) = ScreenPoint(call, "to_x", "to_y");
-        WindowsInput.Drag(fromX, fromY, toX, toY);
+        RequireUncovered(window, fromX, fromY);
+        WindowsInput.Drag(fromX, fromY, toX, toY, window.Id);
         return CuaResult.Ok($"Dragged{LabelSuffix(call)}.");
     }
 
@@ -623,7 +657,7 @@ public sealed class WindowsDesktop : ICuaDesktop
         {
             if (Focus(window) is { } failure) return failure;
             var bounds = tab.BoundingRectangle;
-            WindowsInput.Click(bounds.X + bounds.Width / 2.0, bounds.Y + bounds.Height / 2.0);
+            WindowsInput.Click(bounds.X + bounds.Width / 2.0, bounds.Y + bounds.Height / 2.0, window.Id);
         }
         return CuaResult.Ok($"Switched to the tab \"{title}\".");
     }

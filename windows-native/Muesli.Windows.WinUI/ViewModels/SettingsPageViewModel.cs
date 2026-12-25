@@ -5,6 +5,7 @@ using Muesli.Windows.Services.Appearance;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Core.Services;
+using Windows.Security.Authorization.AppCapabilityAccess;
 
 namespace Muesli.Windows.WinUI.ViewModels;
 
@@ -14,10 +15,9 @@ public sealed record SettingsPermissionItem(
     bool Granted,
     string Help,
     bool CanOpenSystemSettings,
-    bool IsLast,
-    bool IsChecking = false)
+    bool IsLast)
 {
-    public bool IsMissing => !Granted && CanOpenSystemSettings && !IsChecking;
+    public bool IsMissing => !Granted && CanOpenSystemSettings;
     public bool ShowGrantAction => IsMissing;
     public bool ShowGrantedLabel => Granted;
     public bool ShowUnavailableLabel => !Granted && !IsMissing;
@@ -35,6 +35,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private readonly WinUiDictationContext _dictation;
     private readonly Action<bool> _applyDetection;
     private readonly WindowsMicrophoneAccessService _microphone = new();
+    private readonly AppCapability _microphoneCapability = AppCapability.Create("microphone");
 
     public SettingsPageViewModel(
         WinUiSettingsContext settingsContext,
@@ -53,7 +54,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         _dictation = dictation;
         _applyDetection = applyDetection;
         _computerUse.Changed += OnComputerUseChanged;
+        _computerUse.ChatGpt.Changed += OnChatGptSignInChanged;
         _settingsContext.Changed += OnSettingsChanged;
+        _microphoneCapability.AccessChanged += OnMicrophoneAccessChanged;
         foreach (var menu in ModelMenus)
         {
             menu.PropertyChanged += (_, e) => OnModelMenuChanged(menu, e.PropertyName);
@@ -74,6 +77,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             if (!choices.SequenceEqual(IndicatorPositionChoices)) IndicatorPositionChoices = choices;
             var choice = FloatingIndicatorLayout.PositionChoice(settings);
             if (choice != IndicatorPosition) IndicatorPosition = choice;
+            Untracked(() => ThemeIndex = AppThemes.IndexOf(settings.Theme));
         }
 
         if (_uiQueue is null || _uiQueue.HasThreadAccess) Follow();
@@ -85,10 +89,18 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         ComputerUseSignedIn = _computerUse.ChatGpt.IsSignedIn;
     }
 
+    private void OnChatGptSignInChanged(object? sender, EventArgs args) => _uiQueue?.TryEnqueue(() =>
+    {
+        ComputerUseSignedIn = _computerUse.ChatGpt.IsSignedIn;
+        if (!IsChatGptSigningIn) RefreshChatGptAccount();
+    });
+
     public void Dispose()
     {
         _computerUse.Changed -= OnComputerUseChanged;
+        _computerUse.ChatGpt.Changed -= OnChatGptSignInChanged;
         _settingsContext.Changed -= OnSettingsChanged;
+        _microphoneCapability.AccessChanged -= OnMicrophoneAccessChanged;
         // Its local callback listener would otherwise outlive the page, and a late approval would
         // save a key from a view model that is gone.
         try { _openRouterSignIn?.Cancel(); }
@@ -106,6 +118,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string StartupAvailabilityNotice { get; private set; } = "";
     [ObservableProperty] public partial bool AutoMeetingDetectionEnabled { get; set; }
     [ObservableProperty] public partial bool DiarizeMicrophoneAudio { get; set; }
+    [ObservableProperty] public partial bool MeetingAutoStopEnabled { get; set; }
     [NotifyPropertyChangedFor(nameof(ShowRecordingFormat))]
     [ObservableProperty] public partial SettingsChoice? SelectedMeetingRecordingSavePolicy { get; set; }
     public bool ShowRecordingFormat => SelectedMeetingRecordingSavePolicy?.Id is not (null or MeetingRecordingSavePolicies.Never);
@@ -165,28 +178,22 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     /// <summary>What the shortcut does: 0 pastes into the app in front, 1 saves a voice note.</summary>
     [ObservableProperty] public partial int DictationOutputModeIndex { get; set; }
 
-    /// <summary>The activation delay only applies to Hold to talk; Press to toggle starts at once.</summary>
-    [ObservableProperty] public partial bool IsHoldToTalk { get; private set; } = true;
-
     [ObservableProperty] public partial bool RetainLongDictationAudio { get; set; }
     [ObservableProperty] public partial int DictationAudioThresholdMinutes { get; set; } = 1;
     [ObservableProperty] public partial bool UseVocabularyInMeetings { get; set; }
     [ObservableProperty] public partial bool ComputerUseEnabled { get; set; }
     [ObservableProperty] public partial bool ShareUsageAnalytics { get; set; }
-    [NotifyPropertyChangedFor(nameof(HoverShortcutHelp))]
     [ObservableProperty] public partial bool ShowFloatingIndicator { get; set; }
-    public string HoverShortcutHelp => ShowFloatingIndicator
-        ? "Hovering the indicator shows how to start dictating."
-        : "Turn on Floating dictation indicator to use this.";
     [ObservableProperty] public partial bool SoundEnabled { get; set; }
     [ObservableProperty] public partial bool ShowLiveWaveformOnHover { get; set; }
-    [ObservableProperty] public partial int HotkeyTriggerThresholdMs { get; set; }
-    [ObservableProperty] public partial string Hotkey { get; set; } = "F8";
-    [NotifyPropertyChangedFor(nameof(AccentHelp))]
+    [NotifyPropertyChangedFor(nameof(IsUltraDark))]
     [ObservableProperty] public partial int ThemeIndex { get; set; }
-    public string AccentHelp => ThemeIndex == AppThemes.IndexOf(AppThemes.UltraDark)
-        ? "Used for toggles in Ultra Dark."
-        : "Colors Muesli's highlights and the floating indicator while you dictate.";
+    public bool IsUltraDark => ThemeIndex == AppThemes.IndexOf(AppThemes.UltraDark);
+    [NotifyPropertyChangedFor(nameof(QuillSourceHelp))]
+    [ObservableProperty] public partial int QuillBackendIndex { get; set; }
+    public string QuillSourceHelp => QuillBackendIndex == 1
+        ? "Your selected text and spoken instruction are sent to OpenAI under your ChatGPT account."
+        : "Writes on this PC with the same model as AI transcript cleanup.";
     [ObservableProperty] public partial int RecordingColorIndex { get; set; }
     [ObservableProperty] public partial int IndicatorStyleIndex { get; set; }
     [ObservableProperty] public partial IReadOnlyList<string> IndicatorPositionChoices { get; private set; } = FloatingIndicatorLayout.PositionPresets;
@@ -275,10 +282,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             OllamaEndpoint,
             LmStudioEndpoint,
             CustomLlmEndpoint);
-    // P5-04: the "Sync" tab held nothing but an unavailable-on-Windows notice. Its single honest
-    // statement now sits in the General tab's DATA section, next to the permission row that already
-    // reports "Calendar / iPhone sync - Not available"
-    // (Muesli.Windows.Core/Services/WindowsPermissionStatus.cs:41-45).
     public bool ShowGeneral => SectionIndex == 0;
     public bool ShowDictation => SectionIndex == 1;
     public bool ShowComputerUse => SectionIndex == 2;
@@ -440,7 +443,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             settings => settings.AutoExportMarkdownDirectory,
             (settings, value) => settings with { AutoExportMarkdownDirectory = value },
             SettingsFieldValidation.ExportDirectory),
-        [nameof(PostMeetingHookExecutablePath)] = new("Program path",
+        [nameof(PostMeetingHookExecutablePath)] = new("Hook script",
             vm => vm.PostMeetingHookExecutablePath, (vm, value) => vm.PostMeetingHookExecutablePath = value,
             settings => settings.PostMeetingHookExecutablePath,
             (settings, value) => settings with { PostMeetingHookExecutablePath = value },
@@ -574,6 +577,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         nameof(StartAtLogin) => settings with { StartAtLogin = StartAtLogin },
         nameof(AutoMeetingDetectionEnabled) => settings with { AutoMeetingDetectionEnabled = AutoMeetingDetectionEnabled },
         nameof(DiarizeMicrophoneAudio) => settings with { DiarizeMicrophoneAudio = DiarizeMicrophoneAudio },
+        nameof(MeetingAutoStopEnabled) => settings with { MeetingAutoStopEnabled = MeetingAutoStopEnabled },
+        nameof(QuillBackendIndex) when QuillBackendIndex >= 0 =>
+            settings with { QuillBackend = QuillBackendIndex == 1 ? QuillBackends.ChatGpt : QuillBackends.Local },
         nameof(UseVocabularyInMeetings) => settings with { UseVocabularyInMeetings = UseVocabularyInMeetings },
         nameof(RetainLongDictationAudio) => settings with { RetainLongDictationAudio = RetainLongDictationAudio },
         nameof(DictationAudioThresholdMinutes) => settings with { DictationAudioThresholdMinutes = DictationAudioThresholdMinutes },
@@ -625,8 +631,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         // The picker lists PasteShortcuts.All in order.
         nameof(PasteShortcutIndex) when PasteShortcutIndex >= 0 && PasteShortcutIndex < PasteShortcuts.All.Count =>
             settings with { PasteShortcut = PasteShortcuts.All[PasteShortcutIndex] },
-        nameof(HotkeyTriggerThresholdMs) =>
-            settings with { HotkeyTriggerThresholdMs = HotkeyTriggerTiming.ClampMilliseconds(HotkeyTriggerThresholdMs) },
         nameof(ThemeIndex) when AppThemes.All.ElementAtOrDefault(ThemeIndex) is { } theme => settings with { Theme = theme },
         // A preset moves the pill; the dragged spot stays saved so Custom can return to it.
         nameof(IndicatorPosition) when IndicatorPositionChoices.Contains(IndicatorPosition) =>
@@ -798,6 +802,9 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         _errorField = name;
     }
 
+    public bool HasFieldError(string fieldPrefix) =>
+        _errorField?.StartsWith(fieldPrefix, StringComparison.OrdinalIgnoreCase) == true;
+
     /// <summary>Closes the error once the field it was about has been saved.</summary>
     private void ClearFieldError(string name)
     {
@@ -826,7 +833,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             StartupAvailabilityNotice = "Launch at login isn't available in this build.";
         }
 
-        AssignPermissions(WindowsPermissionStatus.Build(true, false, "Checking…", ""), checkingMicrophone: true);
+        ShowMicrophonePermission();
         NotifySections();
     }
 
@@ -837,6 +844,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         OpenDashboardOnLaunch = settings.OpenDashboardOnLaunch;
         AutoMeetingDetectionEnabled = settings.AutoMeetingDetectionEnabled;
         DiarizeMicrophoneAudio = settings.DiarizeMicrophoneAudio;
+        MeetingAutoStopEnabled = settings.MeetingAutoStopEnabled;
+        QuillBackendIndex = QuillBackends.Normalize(settings.QuillBackend) == QuillBackends.ChatGpt ? 1 : 0;
         UseVocabularyInMeetings = settings.UseVocabularyInMeetings;
         RetainLongDictationAudio = settings.RetainLongDictationAudio;
         DictationAudioThresholdMinutes = settings.DictationAudioThresholdMinutes;
@@ -880,7 +889,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         MuteSystemAudioDuringDictation = settings.MuteSystemAudioDuringDictation;
         ShowHotkeyOnFloatingIndicator = settings.ShowHotkeyOnFloatingIndicator;
         DictationOutputModeIndex = DictationOutputModes.IsVoiceNote(settings) ? 1 : 0;
-        IsHoldToTalk = !DictationRecordingModes.IsToggleActive(settings);
         ComputerUseEnabled = settings.ComputerUseEnabled;
         _fillingAnalyticsChoice = true;
         try { ShareUsageAnalytics = settings.ShareUsageAnalytics; }
@@ -888,9 +896,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         ShowFloatingIndicator = settings.ShowFloatingIndicator;
         SoundEnabled = settings.SoundEnabled;
         ShowLiveWaveformOnHover = settings.ShowLiveWaveformOnHover;
-        HotkeyTriggerThresholdMs = settings.HotkeyTriggerThresholdMs;
         PasteShortcutIndex = PasteShortcuts.All.ToList().IndexOf(PasteShortcuts.Normalize(settings.PasteShortcut));
-        Hotkey = settings.Hotkey;
         ThemeIndex = AppThemes.IndexOf(settings.Theme);
         IndicatorStyleIndex = settings.IndicatorStyle == "minimal" ? 1 : 0;
         IndicatorPositionChoices = FloatingIndicatorLayout.PositionChoices(settings);
@@ -952,28 +958,33 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         ShowStatus(probe.Captured ? "Microphone capture verified. No audio was retained." : probe.Message, !probe.Captured);
     }
 
-    [RelayCommand]
-    private async Task ClearDictationsAsync(CancellationToken cancellationToken)
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task ClearDictationsAsync()
     {
         if (_dictation.IsRecording || _dictation.IsBusy || _dictation.IsTranscribing ||
             _dictation.Recovery.RetryingId is not null || _dictation.RetranscribingId is not null)
         {
             await _dialogs.ShowWarningAsync(
                 "Finish or cancel the current dictation, recovery, or audio import before clearing history.",
-                "Dictation is in progress",
-                cancellationToken);
+                "Dictation is in progress");
             return;
         }
         var choice = await _dialogs.ConfirmDestructiveAsync(
             "This will permanently remove all saved dictations and failed dictation recordings. This cannot be undone.",
             "Clear dictation history?",
             "Clear Dictations",
-            "Cancel",
-            cancellationToken);
+            "Cancel");
         if (choice != AppDialogChoice.Primary) return;
-        var count = _library.ClearDictations(out var recordingsRemain);
+        int count;
+        bool recordingsRemain;
+        try { count = _library.ClearDictations(out recordingsRemain); }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            await _dialogs.ShowWarningAsync(exception.Message, "Couldn't Clear Dictation History");
+            return;
+        }
         if (recordingsRemain)
-            await _dialogs.ShowWarningAsync("History could not be completely cleared.", "Couldn't Clear Dictation History", cancellationToken);
+            await _dialogs.ShowWarningAsync("History could not be completely cleared.", "Couldn't Clear Dictation History");
         var cleared = count switch
         {
             0 => "No dictations to clear.",
@@ -983,18 +994,39 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         ShowStatus(recordingsRemain ? $"{cleared} Some recordings could not be removed." : cleared, recordingsRemain);
     }
 
-    [RelayCommand]
-    private async Task ClearMeetingsAsync(CancellationToken cancellationToken)
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task ClearMeetingsAsync()
     {
+        if (!await CanClearMeetingsAsync()) return;
         var choice = await _dialogs.ConfirmDestructiveAsync(
-            "Permanently clear your meeting history? Saved recordings are not deleted.",
-            "Clear meeting history",
-            "Clear history",
-            "Cancel",
-            cancellationToken);
-        if (choice != AppDialogChoice.Primary) return;
-        var count = _library.ClearMeetings();
-        ShowStatus(count == 0 ? "No meetings to clear." : count == 1 ? "Cleared 1 meeting." : $"Cleared {count} meetings.");
+            "This will permanently remove all saved meetings, notes, transcripts, audio, and screen recordings. This cannot be undone.",
+            "Clear meeting history?",
+            "Clear Meetings",
+            "Cancel");
+        if (choice != AppDialogChoice.Primary || !await CanClearMeetingsAsync()) return;
+        try
+        {
+            var count = _library.ClearMeetings();
+            (App.Window as MainWindow)?.ShellPage?.RefreshMeetingFolders();
+            ShowStatus(count == 0 ? "No meetings to clear." : count == 1 ? "Cleared 1 meeting." : $"Cleared {count} meetings.");
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            await _dialogs.ShowWarningAsync(exception.Message, CouldNotClearMeetings);
+        }
+    }
+
+    private const string CouldNotClearMeetings = "Couldn't Clear Meeting History";
+
+    private async Task<bool> CanClearMeetingsAsync()
+    {
+        var meetings = App.Meetings;
+        if (!meetings.IsRecording && !meetings.IsPaused && !meetings.IsStarting && !meetings.IsBusy &&
+            !meetings.HasNotesInProgress && !meetings.DocumentWork.IsRunning && !MeetingMediaImports.Shared.IsRunning) return true;
+        await _dialogs.ShowWarningAsync(
+            "A meeting is recording or still being processed. Please wait before clearing saved meetings.",
+            CouldNotClearMeetings);
+        return false;
     }
 
     /// <summary>
@@ -1075,24 +1107,16 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         Permissions = current;
     }
 
-    public async Task CheckMicrophonePermissionAsync()
+    private void ShowMicrophonePermission()
     {
-        try
-        {
-            var probe = await _microphone.ProbeAsync(MicrophoneChoices.Normalize(SelectedMicrophone));
-            AssignPermissions(WindowsPermissionStatus.Build(
-                true,
-                probe.Captured,
-                probe.Captured ? "Capture verified" : probe.Failure.ToString(),
-                string.Join(" ", new[] { probe.PolicyHint, probe.Message }.Where(text => !string.IsNullOrWhiteSpace(text)))));
-        }
-        catch (Exception exception)
-        {
-            AssignPermissions(WindowsPermissionStatus.Build(true, false, "Unavailable", exception.Message));
-        }
+        var access = _microphoneCapability.CheckAccess();
+        AssignPermissions(WindowsPermissionStatus.Build(true, access == AppCapabilityAccessStatus.Allowed, access.ToString(), ""));
     }
 
-    private void AssignPermissions(IReadOnlyList<WindowsPermissionRow> rows, bool checkingMicrophone = false)
+    private void OnMicrophoneAccessChanged(AppCapability sender, AppCapabilityAccessChangedEventArgs args) =>
+        _uiQueue?.TryEnqueue(ShowMicrophonePermission);
+
+    private void AssignPermissions(IReadOnlyList<WindowsPermissionRow> rows)
     {
         Permissions = BoundLists.Same(Permissions, rows.Select((row, index) => new SettingsPermissionItem(
             row.Name,
@@ -1100,8 +1124,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             row.Granted,
             row.Help,
             CanOpenSystemSettings: string.Equals(row.Name, "Microphone", StringComparison.OrdinalIgnoreCase),
-            IsLast: index == rows.Count - 1,
-            IsChecking: checkingMicrophone && index == 0)).ToList());
+            IsLast: index == rows.Count - 1)).ToList());
     }
 
     private void NotifySections()
@@ -1233,7 +1256,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         GeminiTranscriptionClient.ModelPresets.Select(model => new SummaryModelPreset(model, model)).ToList(),
         settings => settings.GeminiDictationModel, (settings, id) => settings with { GeminiDictationModel = id });
 
-    private IReadOnlyList<ModelMenuViewModel> ModelMenus => [OpenAIModel, AnthropicModel, GeminiModel, GeminiDictationModel];
+    public IReadOnlyList<ModelMenuViewModel> ModelMenus => [OpenAIModel, AnthropicModel, GeminiModel, GeminiDictationModel];
 
     private void OnModelMenuChanged(ModelMenuViewModel menu, string? property)
     {

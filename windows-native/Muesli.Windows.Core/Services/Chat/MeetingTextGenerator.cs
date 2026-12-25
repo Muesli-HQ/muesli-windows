@@ -13,6 +13,12 @@ public sealed record MeetingTextGenerationRequest(string System, string User, in
 {
     public Func<string, Task>? OnAnswerPreview { get; init; }
     public IReadOnlyList<ChatImageInput> Images { get; init; } = [];
+
+    internal int OutputTokens(bool reasons)
+    {
+        var wanted = reasons ? Math.Max(MaxOutputTokens, MeetingNativeToolTransport.ReasoningOutputTokens) : MaxOutputTokens;
+        return Math.Min(wanted, Math.Max(1, OutputTokenLimit ?? wanted));
+    }
 }
 
 /// <summary>macOS MeetingTextGenerating: the text transport chat answers through.</summary>
@@ -114,7 +120,7 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
                 var geminiKey = GeminiTextClient.ResolveApiKey(settings);
                 if (geminiKey.Length == 0) throw new SummaryProviderException("missing-key");
                 return await GeminiTextClient.RespondAsync(_http, geminiKey, Model, request.System, request.User,
-                    request.MaxOutputTokens, cancellationToken);
+                    request.OutputTokens(reasons: true), cancellationToken, request.Images.Select(image => image.GeminiContent()).ToList());
             case SummaryProviderDisclosure.OpenRouter:
                 using (var message = OpenRouter("https://openrouter.ai/api/v1/chat/completions"))
                 {
@@ -255,7 +261,7 @@ public sealed class MeetingSummaryTextGenerator(MuesliSettings settings, HttpCli
         return message;
     }
 
-    private static string Key(string environmentName, string saved)
+    internal static string Key(string environmentName, string saved)
     {
         var key = Environment.GetEnvironmentVariable(environmentName);
         if (string.IsNullOrWhiteSpace(key)) key = saved;

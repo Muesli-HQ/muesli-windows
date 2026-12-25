@@ -18,11 +18,11 @@ from that list loses its key the next time any other setting is saved.
 `SettingsParityTests` finds the keys by reflection, so a new provider fails the
 test until it is added.
 
-## Loading does not wait for the microphone
+## Opening Settings does not open the microphone
 
-The Settings page ignores edits until it has filled its controls. The microphone
-check opens the device and can take seconds, so it runs after edits are being
-saved. The Permissions card says "Checking…" until it returns.
+The Permissions card reads the state from Windows (`AppCapability`), which opens
+no device. Only "Test microphone" records a moment of sound to prove that the
+microphone works. Windows shows its microphone sign then, and only then.
 
 ## Ultra Dark loads as itself
 
@@ -34,8 +34,8 @@ Blank means dark, as before.
 
 Version 1 does not offer Computer Use. Its Shortcuts card is collapsed, like its
 Settings section, so the bindings and saved fields keep working when it returns.
-Its default shortcut is still reserved while it is hidden, so choosing it says
-"reserved by Muesli" and does not name a feature the user cannot see.
+While Computer Use is off its shortcut is not reserved: another feature may take
+those keys, as ADR 0005 says.
 
 ## Press to toggle records its own shortcut
 

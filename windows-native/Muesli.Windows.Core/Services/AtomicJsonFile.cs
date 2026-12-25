@@ -116,18 +116,20 @@ public sealed class AtomicJsonFile
                 }
 
                 _beforeReplace?.Invoke(path);
-                if (File.Exists(path))
+                WithRetry(() =>
                 {
-                    var destinationBackupPath = saveMode == AtomicJsonSaveMode.Recoverable
-                        ? backupPath
-                        : null;
-                    File.Replace(temporaryPath, path, destinationBackupPath, ignoreMetadataErrors: true);
-                }
-                else
-                {
-                    File.Move(temporaryPath, path);
-                }
-
+                    if (File.Exists(path))
+                    {
+                        var destinationBackupPath = saveMode == AtomicJsonSaveMode.Recoverable
+                            ? backupPath
+                            : null;
+                        File.Replace(temporaryPath, path, destinationBackupPath, ignoreMetadataErrors: true);
+                    }
+                    else
+                    {
+                        File.Move(temporaryPath, path);
+                    }
+                });
             }
             finally
             {
@@ -231,7 +233,7 @@ public sealed class AtomicJsonFile
                          !Path.GetFullPath(candidate).Equals(excludedFullPath, StringComparison.OrdinalIgnoreCase) &&
                          IsArtifact(Path.GetFileName(candidate), fileName)))
         {
-            DeleteWithRetry(artifactPath);
+            WithRetry(() => File.Delete(artifactPath));
         }
     }
 
@@ -253,16 +255,13 @@ public sealed class AtomicJsonFile
                 candidateName.Contains(".corrupt-", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static void DeleteWithRetry(string path)
+    private static void WithRetry(Action action)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
+                action();
                 return;
             }
             catch (Exception exception) when (IsTransientIoException(exception) && attempt < IoAttemptCount)

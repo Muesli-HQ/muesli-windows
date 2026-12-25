@@ -47,6 +47,8 @@ public static class LibraryMetrics
     /// </remarks>
     public static int CountWords(string? text) => TranscriptTextProcessing.Current.CountWords(text);
 
+    public static long TotalDurationMs(IEnumerable<int> durationsMs) => durationsMs.Sum(duration => (long)Math.Max(0, duration));
+
     /// <summary>
     /// Average dictation pace in whole words per minute, or 0 when nothing has been dictated.
     /// </summary>

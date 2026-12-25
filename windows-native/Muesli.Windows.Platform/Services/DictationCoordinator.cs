@@ -383,7 +383,16 @@ public sealed class DictationCoordinator : IDisposable
             SoundFeedback.PlayDictationInsert(_sessionKind);
             var coordinatorStarted = Stopwatch.StartNew();
             var stopStarted = Stopwatch.StartNew();
-            capturedAudio = await _audioCaptureService.StopAsync(keepLatestDictationAlias);
+            try
+            {
+                capturedAudio = await _audioCaptureService.StopAsync(keepLatestDictationAlias);
+            }
+            catch (CaptureFinalizationException failure)
+            {
+                throw UnfinishedDictation.Keep(
+                    failure, mayKeepRecording?.Invoke() == true ? RecoveryStore : null, ModelDisplayName, _log.Error);
+            }
+
             CaptureEnded?.Invoke();
             var rolling = DetachRollingTranscriber();
             stopStarted.Stop();

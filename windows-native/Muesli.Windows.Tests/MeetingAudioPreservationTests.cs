@@ -115,7 +115,7 @@ public sealed class MeetingAudioPreservationTests
         using var directory = new TestDirectory();
         var (store, journal) = NewSession(directory);
         WriteTone(LivePath(store, journal, MeetingAudioChannel.System, 120_000), seconds: 1);
-        WriteTone(LivePath(store, journal, MeetingAudioChannel.System, 3_000), seconds: 1);
+        WriteTone(LivePath(store, journal, MeetingAudioChannel.System, 3_000), seconds: 2);
 
         var recovered = Assert.Single(store.DiscoverRecoverable()).Journal;
 

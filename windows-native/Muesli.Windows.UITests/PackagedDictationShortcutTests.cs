@@ -31,7 +31,7 @@ public sealed class PackagedDictationShortcutTests
     private static readonly (double Width, double Height) Live = (76, 22);
     private static readonly (double Width, double Height) Transcribing = (120, 32);
 
-    [WinUiAutomationFact]
+    [RealKeysFact]
     public void Holding_the_shortcut_records_and_releasing_it_transcribes_and_returns_to_idle() =>
         StaRunner.Run(() =>
         {
@@ -74,7 +74,7 @@ public sealed class PackagedDictationShortcutTests
             });
         });
 
-    [WinUiAutomationFact]
+    [RealKeysFact]
     public void Escape_cancels_an_active_dictation_and_returns_the_pill_to_idle() =>
         StaRunner.Run(() =>
         {

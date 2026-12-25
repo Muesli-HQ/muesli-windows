@@ -43,7 +43,8 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private OfflineRecognizer? _recognizer;
-    private string _recognizerProvider = "not initialized";
+    private const string NotLoaded = "not initialized";
+    private string _recognizerProvider = NotLoaded;
     private string _providerSelectionDiagnostic = "Provider selection has not run.";
     private long _initialModelLoadMs;
     private long _warmupMs;
@@ -198,8 +199,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            _recognizer?.Dispose();
-            _recognizer = null;
+            DropRecognizer();
             await ModelDownloadGate.WaitAsync(cancellationToken);
             FileStream? processLock = null;
             try
@@ -409,6 +409,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         if (!_warmupCompleted)
         {
             var warmupStarted = Stopwatch.StartNew();
+            using var use = GpuDeviceHealth.Shared.Use(RunsOnGpu);
             using var stream = _recognizer!.CreateStream();
             stream.AcceptWaveform(16000, new float[16000]);
             _recognizer.Decode(stream);
@@ -452,6 +453,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         IProgress<TranscriptionProgress>? progress)
     {
         ThrowIfDisposed();
+        if (samples.Length < NativeOfflineAsrClient.ShortestClipSamples) return new TranscriptionResult("", "", audioDurationMs, []);
         var modelWasReused = _recognizer is not null;
         var modelLoadStarted = Stopwatch.StartNew();
         EnsureRecognizer();
@@ -473,7 +475,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
             text,
             result.Tokens,
             result.Timestamps,
-            result.Durations,
+            null,
             audioDurationMs);
         var segments = segmentation.Segments;
         var inferenceMs = Math.Max(1, (int)startedAt.ElapsedMilliseconds);
@@ -528,6 +530,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         for (var index = 0; index < chunks.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (index > 0) LetOthersDecode();
             var chunk = chunks[index];
             var piece = new float[chunk.Length];
             Array.Copy(samples, chunk.Start, piece, 0, chunk.Length);
@@ -541,7 +544,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
             var offsetMs = (int)(chunk.Start * 1000L / sampleRate);
             var pieceMs = (int)(chunk.Length * 1000L / sampleRate);
             foreach (var segment in ParakeetTimestampSegmenter.Build(
-                         title, pieceText, result.Tokens, result.Timestamps, result.Durations, pieceMs).Segments)
+                         title, pieceText, result.Tokens, result.Timestamps, null, pieceMs).Segments)
             {
                 segments.Add(segment with
                 {
@@ -581,6 +584,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
             return await Task.Run(() =>
             {
                 ThrowIfDisposed();
+                if (samples.Length < NativeOfflineAsrClient.ShortestClipSamples) return new BufferedTranscriptionWindow("", []);
                 EnsureRecognizer();
                 return BufferedPreviewWindows.FromSherpa(Decode(samples, 16000), requiresWordTimings);
             }, cancellationToken);
@@ -593,11 +597,21 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
 
     private OfflineRecognizerResult Decode(float[] samples, int sampleRate)
     {
+        using var use = GpuDeviceHealth.Shared.Use(RunsOnGpu);
         using var stream = _recognizer!.CreateStream();
         stream.AcceptWaveform(sampleRate, samples);
         _recognizer.Decode(stream);
+        GpuDeviceHealth.Shared.ThrowIfLost(RunsOnGpu);
         _lastDecodeTimestamp = Stopwatch.GetTimestamp();
         return stream.Result;
+    }
+
+    private void LetOthersDecode()
+    {
+        _gate.Release();
+        _gate.Wait();
+        ThrowIfDisposed();
+        EnsureRecognizer();
     }
 
     private static OfflineRecognizerConfig BuildRecognizerConfig(string provider)
@@ -621,11 +635,12 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
 
     private void EnsureRecognizer()
     {
-        if (_recognizer is not null)
+        if (_recognizer is not null && !(RunsOnGpu && GpuDeviceHealth.Shared.IsLost))
         {
             return;
         }
 
+        DropRecognizer();
         DeleteObsoleteDownloadArtifacts();
         if (Environment.GetEnvironmentVariable("MUESLI_PARAKEET_PROVIDER")?.Trim()
                 .Equals("off", StringComparison.OrdinalIgnoreCase) == true)
@@ -644,6 +659,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
             var attemptStarted = Stopwatch.StartNew();
             try
             {
+                using var loading = GpuDeviceHealth.Shared.UseToLoad(candidate.IsGpu);
                 ProviderEvidence? evidence = null;
                 if (candidate.IsGpu)
                 {
@@ -654,10 +670,9 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
                         var probe = ExecutionProviderService.BeginWarmUp(candidate.Provider, ModelDirectoryName);
                         try
                         {
-                            using (var probeRecognizer = new OfflineRecognizer(BuildRecognizerConfig(probe.ProviderString)))
-                            {
-                                WarmUp(probeRecognizer);
-                            }
+                            var probeRecognizer = new OfflineRecognizer(BuildRecognizerConfig(probe.ProviderString));
+                            try { WarmUp(probeRecognizer); }
+                            finally { GpuDeviceHealth.Shared.Release(probeRecognizer, ranOnGpu: true); }
 
                             var probed = probe.Complete();
                             if (!probed.ConfirmedGpuInference)
@@ -713,6 +728,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
             catch (Exception exception)
             {
                 lastError = exception;
+                if (candidate.IsGpu) GpuDeviceHealth.Shared.CheckLost(exception);
                 ExecutionProviderService.RecordFailure(role, candidate.Provider, ModelDirectoryName, attemptStarted.ElapsedMilliseconds, exception.Message);
                 if (ProviderFallbackDisabled())
                 {
@@ -1137,27 +1153,19 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         }
 
         _disposed = true;
-        _recognizer?.Dispose();
-        _recognizer = null;
+        DropRecognizer();
         _gate.Dispose();
     }
 
     public bool RunsOnGpu => _recognizerProvider.Equals("cuda", StringComparison.OrdinalIgnoreCase);
 
-    public async Task UnloadAsync()
+    private void DropRecognizer()
     {
-        await _gate.WaitAsync();
-        try
-        {
-            var recognizer = _recognizer;
-            _recognizer = null;
-            _warmupCompleted = false;
-            if (recognizer is not null) await Task.Run(recognizer.Dispose);
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        var recognizer = _recognizer;
+        _recognizer = null;
+        _warmupCompleted = false;
+        GpuDeviceHealth.Shared.Release(recognizer, RunsOnGpu);
+        _recognizerProvider = NotLoaded;
     }
 
     private void ThrowIfDisposed()

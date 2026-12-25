@@ -15,36 +15,7 @@
     </Page.KeyboardAccelerators>
     <Page.Resources>
         <ResourceDictionary>
-        <Style x:Key="DictationRowContainerStyle" TargetType="ListViewItem">
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="VerticalContentAlignment" Value="Stretch" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="UseSystemFocusVisuals" Value="True" />
-        </Style>
         <CollectionViewSource x:Name="DayRows" IsSourceGrouped="True" Source="{x:Bind ViewModel.Groups, Mode=OneWay}" />
-        <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-        <!-- macOS rows hover with backgroundHover and are never drawn as selected. -->
-        <ResourceDictionary.ThemeDictionaries>
-            <ResourceDictionary x:Key="Default">
-                <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#232528" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#232528" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="Transparent" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#232528" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#232528" />
-            </ResourceDictionary>
-            <ResourceDictionary x:Key="Light">
-                <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#E8E8EC" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#E8E8EC" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="Transparent" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#E8E8EC" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#E8E8EC" />
-            </ResourceDictionary>
-            <ResourceDictionary x:Key="HighContrast" />
-        </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Page.Resources>
 
@@ -56,7 +27,7 @@
                   IsItemClickEnabled="True"
                   ItemClick="DictationRow_ItemClick"
                   ContainerContentChanging="DictationRow_ContainerContentChanging"
-                  ItemContainerStyle="{StaticResource DictationRowContainerStyle}"
+                  ItemContainerStyle="{StaticResource MuesliHistoryRowStyle}"
                   Padding="{StaticResource MuesliPageContentPadding}"
                   Background="Transparent"
                   BorderThickness="0"
@@ -106,7 +77,7 @@
                         <Button Grid.Column="1" Style="{StaticResource MuesliStatButtonStyle}" Tag="words" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open word activity insights" AutomationProperties.Name="Words dictated">
                             <StackPanel Spacing="8">
-                                <FontIcon Glyph="&#xE8D2;" FontSize="20" Foreground="{ThemeResource MuesliAccentBrush}" />
+                                <FontIcon Glyph="&#xE8AC;" FontSize="20" Foreground="{ThemeResource MuesliAccentBrush}" />
                                 <TextBlock Text="{x:Bind local:TimelinePage.CompactCount(ViewModel.DictationWords), Mode=OneWay}" Style="{StaticResource MuesliStatValueStyle}" />
                                 <TextBlock Text="words dictated" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
@@ -114,14 +85,16 @@
                         <Button Grid.Column="2" Style="{StaticResource MuesliStatButtonStyle}" Tag="pace" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open speaking pace insights" AutomationProperties.Name="Average dictation pace">
                             <StackPanel Spacing="8">
-                                <FontIcon Glyph="&#xEC4A;" FontSize="20" Foreground="{ThemeResource MuesliSuccessBrush}" />
+                                <Viewbox Width="20" Height="20">
+                                    <PathIcon Width="16" Height="16" Data="{StaticResource MuesliGaugeIconData}" Foreground="{ThemeResource MuesliSuccessBrush}" />
+                                </Viewbox>
                                 <TextBlock Text="{x:Bind ViewModel.AveragePaceLabel, Mode=OneWay}" Style="{StaticResource MuesliStatValueStyle}" />
                                 <TextBlock Text="avg WPM" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
                         </Button>
                     </Grid>
 
-                    <controls:FormattingSetupCard SetUpRequested="FormattingSetup_Requested" />
+                    <controls:FormattingSetupCard Margin="0,0,0,-4" SetUpRequested="FormattingSetup_Requested" />
 
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,-4,0,-4">
                         <TextBlock Text="{x:Bind ViewModel.RuntimeStatus, Mode=OneWay}"
@@ -148,7 +121,10 @@
                                 AutomationProperties.Name="{x:Bind ViewModel.RecordButtonLabel, Mode=OneWay}"
                                 AutomationProperties.AutomationId="DictationRecordButton">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="{x:Bind local:DictationsPage.RecordGlyph(ViewModel.IsRecording), Mode=OneWay}" FontSize="12" />
+                                <Viewbox Width="12" Height="12" Visibility="{x:Bind local:SearchPage.HiddenWhen(ViewModel.IsRecording), Mode=OneWay}">
+                                    <PathIcon Width="16" Height="16" Data="{StaticResource MuesliMicrophoneFilledIconData}" />
+                                </Viewbox>
+                                <FontIcon Glyph="&#xE71A;" FontSize="12" Visibility="{x:Bind local:SearchPage.ShownWhen(ViewModel.IsRecording), Mode=OneWay}" />
                                 <TextBlock Text="{x:Bind ViewModel.RecordButtonLabel, Mode=OneWay}"
                                            FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="12" FontWeight="SemiBold" />
                             </StackPanel>
@@ -186,7 +162,10 @@
                     <Border x:Name="EmptyState" MinHeight="200" Visibility="Collapsed"
                             AutomationProperties.AutomationId="DictationsEmptyState">
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-                            <FontIcon Glyph="&#xE720;" FontSize="40" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Center" />
+                            <Viewbox Width="40" Height="40" HorizontalAlignment="Center">
+                                <PathIcon Width="32" Height="32" Foreground="{ThemeResource MuesliTextTertiaryBrush}"
+                                          Data="F1 M16 2a6 6 0 0 1 6 6v8a6 6 0 0 1-12 0V8a6 6 0 0 1 6-6m5 14V8a5 5 0 0 0-10 0v8a5 5 0 0 0 10 0M6.5 15c.28 0 .5.22.5.5v.5a9 9 0 1 0 18 0v-.5a.5.5 0 0 1 1 0v.5a10 10 0 0 1-9.5 9.99v3.51a.5.5 0 0 1-1 0v-3.51A10 10 0 0 1 6 16v-.5c0-.28.22-.5.5-.5M27 2.5a.5.5 0 0 1 1 0V5h2.5a.5.5 0 0 1 0 1H28v2.5a.5.5 0 0 1-1 0V6h-2.5a.5.5 0 0 1 0-1H27z" />
+                            </Viewbox>
                             <TextBlock Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" HorizontalAlignment="Center" />
                             <TextBlock x:Name="EmptyStateBody" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" />
                         </StackPanel>

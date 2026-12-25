@@ -140,6 +140,63 @@ public sealed class SettingsSnapshotTests
     }
 
     [Fact]
+    public void Trying_to_save_over_a_newer_schema_reports_the_problem_instead_of_throwing()
+    {
+        using var directory = new TestDirectory();
+        using var library = new WinUiLibraryContext(MuesliProfilePaths.Isolated(directory.Path));
+        var future = "{ \"SchemaVersion\": 999, \"UserName\": \"from the future\" }";
+        File.WriteAllText(library.Profile.SettingsPath, future);
+        var settings = new WinUiSettingsContext(library, new InMemorySecretStore());
+        var problems = new List<string>();
+        settings.SaveFailed += problems.Add;
+
+        Assert.False(settings.TrySave(current => current with { UserName = "Overwrite" }));
+
+        Assert.Contains("newer version", Assert.Single(problems), StringComparison.Ordinal);
+        Assert.Equal(future, File.ReadAllText(library.Profile.SettingsPath));
+    }
+
+    [Fact]
+    public void Trying_to_save_while_the_file_stays_in_use_reports_the_problem_and_keeps_the_old_settings()
+    {
+        using var directory = new TestDirectory();
+        using var library = new WinUiLibraryContext(MuesliProfilePaths.Isolated(directory.Path));
+        var settings = new WinUiSettingsContext(library, new InMemorySecretStore());
+        Assert.True(settings.TrySave(current => current with { UserName = "Ada" }));
+        var problems = new List<string>();
+
+        using (new FileStream(library.Profile.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            Assert.False(settings.TrySave(current => current with { UserName = "Grace" }, problems.Add));
+
+        Assert.StartsWith("That change could not be saved", Assert.Single(problems), StringComparison.Ordinal);
+        Assert.Equal("Ada", settings.Load().UserName);
+    }
+
+    [Fact]
+    public void Setup_writes_its_own_choices_and_leaves_every_other_setting_alone()
+    {
+        var current = new MuesliSettings { Theme = "light", PrivateMode = true, ShareUsageAnalytics = false, UserName = "Before", Hotkey = "F8" };
+        var draft = new MuesliSettings
+        {
+            Theme = "dark",
+            UserName = "Ada",
+            MicrophoneName = "USB",
+            MeetingMicrophoneName = "Desk",
+            DictationModelId = "dictation",
+            FinalMeetingModelId = "final",
+            LiveMeetingModelId = "live",
+            Hotkey = "F9",
+            StartAtLogin = true
+        };
+
+        var saved = OnboardingSettings.Apply(current, draft);
+
+        Assert.Equal(("light", true, false), (saved.Theme, saved.PrivateMode, saved.ShareUsageAnalytics));
+        Assert.Equal(("Ada", "USB", "Desk", "F9", true), (saved.UserName, saved.MicrophoneName, saved.MeetingMicrophoneName, saved.Hotkey, saved.StartAtLogin));
+        Assert.Equal(("dictation", "final", "live"), (saved.DictationModelId, saved.FinalMeetingModelId, saved.LiveMeetingModelId));
+    }
+
+    [Fact]
     public void A_partly_failed_key_save_leaves_the_snapshot_matching_the_credential_store()
     {
         using var directory = new TestDirectory();

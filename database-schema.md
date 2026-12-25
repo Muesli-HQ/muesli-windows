@@ -77,9 +77,11 @@ erDiagram
     meetings ||--o{ meeting_chat_dependencies : "cited by"
     meeting_chat_turns ||--o{ meeting_chat_history_dependencies : "looked up"
     meetings ||--o{ meeting_chat_passages : "indexed as"
+    meetings ||--o{ meeting_video_clips : "screen recordings"
+    cotypist_sessions ||--o{ cotypist_suggestions : "suggestions"
 ```
 
-`templates`, `dictionary_entries` and `schema_migrations` stand alone.
+`templates`, `dictionary_entries`, `meeting_video_cleanup` and `schema_migrations` stand alone.
 `search_documents` points at a dictation, meeting or folder through a logical
 `(record_kind, record_id)` pair, not a foreign key.
 
@@ -253,7 +255,7 @@ changes one dictation unless the user asks for a rule.
 | --- | --- | --- |
 | `record_kind`, `record_id`, `folder_id`, `created_at` | no | Identity and the sort and filter keys. |
 | `title` | yes | Meeting or dictation title, folder name. |
-| `transcript` | yes | Meeting transcript (edited if present, else raw). |
+| `transcript` | yes | Every stored transcript of the meeting, `raw` and `edited`. `LibrarySearch` drops a meeting that matches only words the edited transcript no longer has. |
 | `notes` | yes | Generated and manual meeting notes. |
 | `dictation_text` | yes | Dictation text. |
 | `aliases` | yes | Speaker aliases. |
@@ -295,6 +297,30 @@ trigger here only marks or clears rows derived from its own record, and it must 
   answer, and any answer in another chat that had read it.
 - Moving a meeting to another folder changes what a chat can search, never an answer.
 
+### `meeting_video_clips` and `meeting_video_cleanup`
+
+`meeting_video_clips` has one row per saved screen recording of a meeting:
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `id` | TEXT PK | |
+| `kind` | TEXT | Always `meetingVideo`. |
+| `meeting_id` | TEXT | Owning meeting, `ON DELETE CASCADE`. |
+| `captured_at_utc` | INTEGER | Start of the clip. |
+| `body` | TEXT | JSON of `MeetingVideoClip`; its path is relative to the videos folder. |
+
+`meeting_video_cleanup` (`id`, `body`) lists clips whose file must still be deleted. The trigger
+`meeting_video_hard_delete` copies a meeting's clips there before the meeting row goes, and
+`MeetingVideoStore.Maintain` deletes the files and retries the ones that are in use.
+
+### `cotypist_sessions` and `cotypist_suggestions`
+
+Typing suggestions, on this PC only. A session groups the suggestions made in one app
+(`target_app_name`, `target_app_id`, `started_at_utc`, `last_activity_at_utc`). A suggestion records
+its `outcome`, `suggestion_text`, `accepted_text`, word counts, timings and model. The app and the
+sentence before it (`context_before`) are written only when the user accepted some of the text.
+Suggestions that were not accepted are pruned by `CotypistHistoryStore.Prune`.
+
 ### `schema_migrations`
 
 One row per applied schema step: `version`, `description`, `applied_at_utc`. It is a readable
@@ -303,7 +329,7 @@ history. The authoritative version is `PRAGMA user_version`.
 ## Versioning
 
 - `PRAGMA user_version` is the schema version. This build writes and expects
-  `PersistenceSchema.CurrentVersion`, which is **5**.
+  `PersistenceSchema.CurrentVersion`, which is **6**.
 - `PRAGMA application_id` is `0x4D534C31` (`MSL1`). It marks a file as a Muesli library.
 - `SchemaMigrator.Migrate` applies every step newer than the file's version, each in its own
   transaction together with its version stamp.
@@ -327,7 +353,8 @@ database to upgrade from.
 
 Once a newer build has opened a library, v0.1.0 and v0.1.1 refuse it as coming from a newer Muesli.
 
-v0.2.0 ships versions 2 and 3, so both are frozen: the next change is version 4.
+v0.2.0 ships versions 2 and 3. Versions 4 to 6 are not released, but builds that wrote them are in daily
+use, so all six are frozen: the next change is version 7.
 
 ## How to evolve the schema safely
 
@@ -380,6 +407,9 @@ has them and no database simply starts with an empty library.
   follow-ups cascade. Follow-ups elsewhere that linked to it have the link set to NULL. Its
   search document is removed. Muesli-owned recording files are deleted by `CaptureStorageService`;
   imported source files are never touched.
+- "Clear meeting history" deletes all Muesli-owned meeting audio first and keeps every meeting when a
+  file cannot be deleted. It then deletes all meetings, their waveforms, re-transcription drafts,
+  people and import details. Their screen recordings go through `meeting_video_cleanup`.
 - Deleting a dictation, meeting or chat also removes every chat answer written from it, in the same
   transaction, through triggers. The turn becomes `sourceDeleted` with its answer, draft and
   citations cleared; the question stays, and so does the chat. A chat whose last attached meeting was

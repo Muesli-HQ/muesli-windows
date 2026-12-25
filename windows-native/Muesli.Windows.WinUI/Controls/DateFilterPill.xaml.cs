@@ -13,6 +13,8 @@ public sealed partial class DateFilterPill : UserControl
     public static readonly DependencyProperty SelectedIndexProperty = DependencyProperty.Register(
         nameof(SelectedIndex), typeof(int), typeof(DateFilterPill), new PropertyMetadata(0, (owner, _) => ((DateFilterPill)owner).Show()));
 
+    private static readonly Thickness IconFlushWithPageEdge = new(0, 0, -8, 0);
+
     public DateFilterPill()
     {
         InitializeComponent();
@@ -38,6 +40,7 @@ public sealed partial class DateFilterPill : UserControl
         Label.Text = new HistoryScope(SelectedIndex).DateLabel;
         Label.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetItemStatus(Pill, Label.Text);
+        Pill.Margin = active ? default : IconFlushWithPageEdge;
         FilterPills.Tone(Pill, active);
     }
 

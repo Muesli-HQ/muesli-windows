@@ -34,9 +34,10 @@ public sealed class MeetingChatContextBudget
     {
         // Native tool turns reserve 32K for output/reasoning. 64K is an operational default,
         // not catalog metadata; explicit metadata wins.
-        var fallback = nativeTools ? 65_536 : provider is "custom" or "ollama" or "lmstudio" ? 8_192 : 32_768;
+        var needsReasoningRoom = nativeTools || provider == SummaryProviderDisclosure.Gemini;
+        var fallback = needsReasoningRoom ? 65_536 : provider is "custom" or "ollama" or "lmstudio" ? 8_192 : 32_768;
         var context = Math.Max(1, contextWindowTokens ?? fallback);
-        var outputReserve = Math.Min(nativeTools ? 32_768 : 4_096, Math.Max(1, context / 2));
+        var outputReserve = Math.Min(needsReasoningRoom ? MeetingNativeToolTransport.ReasoningOutputTokens : 4_096, Math.Max(1, context / 2));
         MaximumOutputTokens = outputReserve;
         _summaryOutputTokens = Math.Min(4_096, outputReserve);
         MaximumInputTokens = Math.Max(1, context - outputReserve);

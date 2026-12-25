@@ -27,6 +27,7 @@ public sealed partial class MeetingChatView : UserControl
     private static MeetingChatCoordinator? Coordinator => App.MeetingChat;
     private readonly HashSet<Guid> _selectedChats = [];
     private MeetingChatScope _suggestedScope = MeetingChatScopePolicy.Empty;
+    private MeetingChatCoordinator? _followed;
     private bool _attached;
     private bool _renderQueued;
     private bool _expanded;
@@ -47,9 +48,7 @@ public sealed partial class MeetingChatView : UserControl
         Unloaded += (_, _) => Detach();
         SizeChanged += (_, args) =>
         {
-            var width = Math.Min(ReadingWidth, args.NewSize.Width);
-            TurnsHost.Width = Composer.Width = width;
-            IndexContent.Padding = MuesliPageMetrics.ContentPadding(args.NewSize.Width);
+            TurnsHost.Width = IndexContent.Width = Math.Min(ReadingWidth, args.NewSize.Width);
         };
         ActualThemeChanged += (_, _) =>
         {
@@ -58,6 +57,8 @@ public sealed partial class MeetingChatView : UserControl
             ClearTurns();
             QueueRender();
         };
+        ComposerBox.GotFocus += (_, _) => RenderField();
+        ComposerBox.LostFocus += (_, _) => RenderField();
         GotFocus += (_, _) => { if (!_focusWithin) { _focusWithin = true; QueueRender(); } };
         LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -100,10 +101,13 @@ public sealed partial class MeetingChatView : UserControl
 
     private void Attach()
     {
-        if (Coordinator is not { } chat || _attached) return;
+        if (_attached) return;
         _attached = true;
-        chat.Changed += QueueRender;
+        _followed = Coordinator;
+        App.MeetingChatReplaced += FollowReplacedChat;
         App.Settings.Changed += OnSettingsChanged;
+        if (_followed is not { } chat) return;
+        chat.Changed += QueueRender;
         _wasLocked = Locked;
         chat.PrepareContextualDraft(_suggestedScope);
         chat.RefreshForSourceChanges();
@@ -114,14 +118,24 @@ public sealed partial class MeetingChatView : UserControl
 
     private void Detach()
     {
-        if (Coordinator is not { } chat || !_attached) return;
+        if (!_attached) return;
         _attached = false;
         _waitingTimer.Stop();
         SuggestionsPopup.IsOpen = false;
         _selectingChats = false;
         _selectedChats.Clear();
-        chat.Changed -= QueueRender;
+        if (_followed is { } chat) chat.Changed -= QueueRender;
+        _followed = null;
+        App.MeetingChatReplaced -= FollowReplacedChat;
         App.Settings.Changed -= OnSettingsChanged;
+    }
+
+    private void FollowReplacedChat()
+    {
+        Detach();
+        ClearTurns();
+        _indexSignature = "";
+        Attach();
     }
 
     private void OnSettingsChanged(object? sender, MuesliSettings settings) => DispatcherQueue.TryEnqueue(QueueRender);
@@ -227,6 +241,7 @@ public sealed partial class MeetingChatView : UserControl
         HistoryList.Children.Clear();
         if (Coordinator is not { } chat) return;
         HistoryEmpty.Visibility = Show(chat.Sessions.Count == 0);
+        HistoryEmpty.Text = NoChatsText(chat);
         foreach (var session in chat.Sessions)
         {
             var selected = chat.SelectedSessionId == session.Id;
@@ -240,7 +255,7 @@ public sealed partial class MeetingChatView : UserControl
             var button = PlainButton(row, stretch: true);
             button.Padding = new Thickness(10, 9, 10, 9);
             button.IsEnabled = pending is null;
-            if (selected) button.Background = Brush("MuesliBackgroundRaisedBrush");
+            if (selected) button.Background = Brush("MuesliSurfaceRaisedBrush");
             SetName(button, session.Title);
             var id = session.Id;
             button.Click += (_, _) => { HistoryFlyout.Hide(); chat.SelectChat(id); SetExpanded(true); };
@@ -251,6 +266,10 @@ public sealed partial class MeetingChatView : UserControl
 
     // ── Recent chats ────────────────────────────────────────────────────────────────────────────
 
+    private static string NoChatsText(MeetingChatCoordinator chat) => chat.IsPrivate
+        ? "Privacy is on. Saved chats are hidden, and new chats are gone when you turn Privacy off or close Muesli."
+        : "Your conversations will appear here.";
+
     private void RenderIndex(MeetingChatCoordinator chat)
     {
         var hadSelection = _selectedChats.Count > 0;
@@ -259,6 +278,7 @@ public sealed partial class MeetingChatView : UserControl
 
         SuggestedPrompts.IsEnabled = !ControlsDisabled;
         RecentEmpty.Visibility = Show(chat.Sessions.Count == 0);
+        RecentEmpty.Text = NoChatsText(chat);
         RecentHeader.Visibility = Show(chat.Sessions.Count > 0);
         SelectedCount.Text = _selectedChats.Count > 0 ? $"{_selectedChats.Count} selected" : "";
         DeleteSelectedButton.Visibility = Show(_selectedChats.Count > 0);
@@ -279,7 +299,7 @@ public sealed partial class MeetingChatView : UserControl
             if (pending is not null) Place(row, 2, WorkingRing());
             Place(row, 3, Text(PendingLabel(pending) ?? MeetingChatFormat.MonthDay(session.UpdatedAt), 12, Tertiary));
             var button = PlainButton(row, stretch: true);
-            button.Padding = new Thickness(8, 9, 8, 9);
+            button.Padding = new Thickness(8);
             button.IsEnabled = pending is null;
             if (selected) button.Background = Brush("MuesliAccentMutedBrush");
             SetName(button, session.Title + (selected ? ", selected" : ""));

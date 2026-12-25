@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 
 namespace Muesli.Windows.Services;
@@ -84,6 +85,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
     /// <summary>Read at finalization: opt-in in-room speaker identification on the mic track.</summary>
     public bool DiarizeMicrophoneAudio { get; set; }
 
+    internal MeetingCaptureSession Capture => _capture;
     public MeetingSessionState State => _stateMachine.State;
     public bool IsRecording => State is MeetingSessionState.Recording or MeetingSessionState.DegradedRecording;
     public bool IsBusy => State is MeetingSessionState.Preparing or MeetingSessionState.Stopping or MeetingSessionState.Finalizing;
@@ -128,6 +130,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
         PersistedMeeting? resumedMeeting = null)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var preparing = false;
         try
         {
             ThrowIfDisposed();
@@ -140,6 +143,8 @@ public sealed class MeetingRecordingCoordinator : IDisposable
             CaptureStorageService.EnsureRoomToRecord();
             ResetTerminalStateIfNeeded();
             Transition(MeetingSessionTrigger.Prepare, "meeting capture requested");
+            preparing = true;
+            _journal = null;
 
             _startedAt = DateTime.Now;
             _meetingId = $"meet_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..8]}";
@@ -157,7 +162,7 @@ public sealed class MeetingRecordingCoordinator : IDisposable
 
             _journal = _persistence.Create(
                 _meetingId,
-                string.IsNullOrWhiteSpace(title) ? $"Meeting {_startedAt:yyyy-MM-dd HH-mm}" : title.Trim(),
+                string.IsNullOrWhiteSpace(title) ? string.Create(CultureInfo.InvariantCulture, $"Meeting {_startedAt:yyyy-MM-dd HH-mm}") : title.Trim(),
                 new DateTimeOffset(_startedAt),
                 resolvedMicrophone,
                 _transcriptionClient.ModelId,
@@ -174,15 +179,13 @@ public sealed class MeetingRecordingCoordinator : IDisposable
             BeginLiveDiarization();
 
             var start = await _capture.StartPairAsync(_journal, _lifecycleCancellation.Token).ConfigureAwait(false);
+            _lifecycleCancellation.Token.ThrowIfCancellationRequested();
             _journal = _journal with
             {
                 SystemCaptureMode = start.SystemCaptureMode?.ToString() ?? "unavailable"
             };
             if (!_capture.MicrophoneAvailable && !_capture.SystemAvailable)
             {
-                Transition(MeetingSessionTrigger.Fail, "both capture channels failed to start");
-                SaveJournalState(MeetingSessionState.Failed, "capture-start-failed");
-                _recovery.DeleteWorkingSession(_meetingId, MeetingAudioCleanupReason.FailedStartWithoutAudio);
                 throw new InvalidOperationException("Neither microphone nor system audio could start.");
             }
 
@@ -208,14 +211,21 @@ public sealed class MeetingRecordingCoordinator : IDisposable
                 _capture.MicrophoneAvailable,
                 _capture.SystemAvailable);
         }
-        catch
+        catch when (preparing)
         {
-            if (State == MeetingSessionState.Preparing && _stateMachine.CanApply(MeetingSessionTrigger.Fail))
-            {
-                Transition(MeetingSessionTrigger.Fail, "meeting preparation failed");
-            }
+            StopHealthLoop();
             EndLiveDiarization();
             await _capture.CancelCaptureAsync().ConfigureAwait(false);
+            await _capture.CancelLiveAsync().ConfigureAwait(false);
+            Transition(
+                cancellationToken.IsCancellationRequested ? MeetingSessionTrigger.Cancel : MeetingSessionTrigger.Fail,
+                "meeting start did not finish");
+            SaveJournalState(State, "capture-start-failed");
+            _recovery.TryDeleteWorkingSession(
+                _meetingId,
+                MeetingAudioCleanupReason.FailedStartWithoutAudio,
+                "Unfinished meeting start could not be cleaned up.");
+            _journal = null;
             throw;
         }
         finally
@@ -449,8 +459,8 @@ public sealed class MeetingRecordingCoordinator : IDisposable
             StopHealthLoop();
             _lifecycleCancellation?.Cancel();
             EndLiveDiarization();
-            await _capture.CancelLiveAsync().ConfigureAwait(false);
             await _capture.CancelCaptureAsync().ConfigureAwait(false);
+            await _capture.CancelLiveAsync().ConfigureAwait(false);
             Transition(MeetingSessionTrigger.Cancel, "user discarded meeting recording");
             SaveJournalState(MeetingSessionState.Cancelled);
             if (!string.IsNullOrWhiteSpace(_meetingId))

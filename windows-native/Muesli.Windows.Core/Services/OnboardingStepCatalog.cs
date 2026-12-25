@@ -31,12 +31,12 @@ public static class OnboardingStepCatalog
     public static IReadOnlyList<OnboardingStepDefinition> Steps { get; } =
     [
         // User-facing copy in the macOS onboarding register: lowercase "muesli", no internals.
-        new(OnboardingSteps.Welcome, "Welcome to muesli", "Local-first dictation and meeting transcription for Windows."),
+        new(OnboardingSteps.Welcome, "Welcome to muesli", "Dictate, take notes, and record meetings."),
         new(OnboardingSteps.Model, "Choose your transcription model", "Start with a fast local model. Larger models can download while you continue setup."),
-        new(OnboardingSteps.Shortcut, "Dictation Shortcut", "Choose the key you'll hold to dictate. Press and hold the key to record, release to transcribe."),
+        new(OnboardingSteps.Shortcut, "Dictation shortcut", "Choose one key to hold while you speak. Release it to finish."),
         new(OnboardingSteps.Microphone, "Microphone", "Allow access, then say something to check muesli can hear you. It listens only while you dictate or take notes."),
         new(OnboardingSteps.Test, "Test Dictation", "Hold your shortcut and say something. Nothing is saved or pasted."),
-        new(OnboardingSteps.Summaries, "Meeting Summaries", "Summaries run locally without a key. Remote providers may send transcripts off-device."),
+        new(OnboardingSteps.Summaries, "Meeting Summaries", "Connect an LLM provider for AI-powered meeting notes.\nRemote summaries may send transcripts and notes off-device.\nSkip to make notes on this PC without AI."),
         new(OnboardingSteps.Ready, "You're all set", "Everything below is ready. Finish to open muesli, or set up the rest later.")
     ];
 
@@ -50,47 +50,46 @@ public static class OnboardingStepCatalog
 public sealed record OnboardingStepDefinition(int Step, string Title, string Description);
 
 /// <summary>
-/// macOS OnboardingUseCase, limited to what Windows v1 ships: dictation and meetings. The answer
+/// macOS OnboardingUseCase, limited to what Windows ships: voice notes, dictation and meetings. The answer
 /// on the Welcome screen decides which steps follow (macOS OnboardingFlow.orderedSteps).
 /// </summary>
 public static class OnboardingUseCases
 {
+    public const string VoiceNotes = "voice_notes";
     public const string Dictation = "dictation";
     public const string Meetings = "meetings";
-    public const string Everything = "dictation_and_meetings";
+    public const string Everything = "everything";
+    public const string Default = "dictation_and_meetings";
 
-    public static string Resolve(string? value) => value is Dictation or Meetings ? value : Everything;
+    public static string Resolve(string? value) =>
+        OnboardingFlow.Format(OnboardingFlow.Parse(value)) == value ? value : Default;
 
-    public static bool IncludesDictation(string? useCase) => Resolve(useCase) != Meetings;
+    public static bool IncludesVoiceNotes(string? useCase) => Parse(useCase).HasFlag(OnboardingCapabilities.VoiceNotes);
 
-    public static bool IncludesMeetings(string? useCase) => Resolve(useCase) != Dictation;
+    public static bool IncludesDictation(string? useCase) => Parse(useCase).HasFlag(OnboardingCapabilities.Dictation);
+
+    public static bool IncludesMeetings(string? useCase) => Parse(useCase).HasFlag(OnboardingCapabilities.Meetings);
+
+    public static bool UsesShortcut(string? useCase) => OnboardingFlow.IncludesPushToTalk(Parse(useCase));
+
+    public static bool IsVoiceNotesOnly(string? useCase) => OnboardingFlow.IsVoiceNotesOnly(Resolve(useCase));
 
     /// <summary>Turns one workflow on or off; at least one always stays on, as on macOS.</summary>
-    public static string Toggle(string? useCase, string workflow)
-    {
-        var dictation = IncludesDictation(useCase);
-        var meetings = IncludesMeetings(useCase);
-        if (workflow == Dictation) dictation = !dictation;
-        else if (workflow == Meetings) meetings = !meetings;
-        return (dictation, meetings) switch
-        {
-            (true, false) => Dictation,
-            (false, true) => Meetings,
-            (false, false) => Resolve(useCase),
-            _ => Everything
-        };
-    }
+    public static string Toggle(string? useCase, string workflow) =>
+        OnboardingFlow.Format(OnboardingFlow.Toggle(Parse(useCase), OnboardingFlow.Parse(workflow)));
+
+    private static OnboardingCapabilities Parse(string? useCase) => OnboardingFlow.Parse(Resolve(useCase));
 
     /// <summary>
-    /// Dictation needs the shortcut and the dictation test; meetings need the summary choice.
+    /// The shortcut needs its step and the dictation test; meetings need the summary choice.
     /// Every path keeps the model, the microphone and the closing checklist.
     /// </summary>
     public static IReadOnlyList<int> Steps(string? useCase)
     {
         var steps = new List<int> { OnboardingSteps.Welcome, OnboardingSteps.Model };
-        if (IncludesDictation(useCase)) steps.Add(OnboardingSteps.Shortcut);
+        if (UsesShortcut(useCase)) steps.Add(OnboardingSteps.Shortcut);
         steps.Add(OnboardingSteps.Microphone);
-        if (IncludesDictation(useCase)) steps.Add(OnboardingSteps.Test);
+        if (UsesShortcut(useCase)) steps.Add(OnboardingSteps.Test);
         if (IncludesMeetings(useCase)) steps.Add(OnboardingSteps.Summaries);
         steps.Add(OnboardingSteps.Ready);
         return steps;

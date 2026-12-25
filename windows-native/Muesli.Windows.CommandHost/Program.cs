@@ -189,7 +189,7 @@ internal static class MuesliCommandHost
                 while (!session.TryEnqueue(new LivePcmSamplesEventArgs(
                            LiveTranscriptChannel.Microphone,
                            packet,
-                           offset / packetSamples)))
+                           offset)))
                 {
                     // Backpressure is expected on a slow provider; let the worker drain.
                     await Task.Delay(2);

@@ -3,6 +3,7 @@ namespace Muesli.Windows.Core.Services;
 public static class DictationFeedback
 {
     public const string NothingHeard = "Didn't catch that";
+    public const string GraphicsCardReset = "Graphics card was reset. Restart muesli for full speed.";
     private const string HoldHintStart = "Hold ";
     private const string HoldHintEnd = " while you speak";
 
@@ -10,7 +11,7 @@ public static class DictationFeedback
 
     public static bool IsNotice(string? status) =>
         status is not null &&
-        (status == NothingHeard ||
+        (status is NothingHeard or GraphicsCardReset ||
          (status.StartsWith(HoldHintStart, StringComparison.Ordinal) && status.EndsWith(HoldHintEnd, StringComparison.Ordinal)));
 }
 

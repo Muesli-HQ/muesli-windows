@@ -40,8 +40,11 @@ public sealed class LiveTranscriptFeed : UserControl
         {
             if (_newestFirst == value) return;
             _newestFirst = value;
+            var segments = _segments;
+            _segments = [];
+            _committed.Clear();
             Arrange();
-            Rebuild(_segments);
+            Rebuild(segments);
         }
     }
 
@@ -223,16 +226,16 @@ public sealed class LiveTranscriptFeed : UserControl
 
     private void Rebuild(TranscriptChatMessage[] segments)
     {
-        var append = _committed.Count == _segments.Length && segments.Length > _segments.Length
-            && segments.Take(_segments.Length).SequenceEqual(_segments);
-        if (!append) _committed.Clear();
+        var (head, tail) = MeetingBrowser.Unchanged(_segments, segments);
+        for (var index = _segments.Length - tail - 1; index >= head; index--)
+            _committed.RemoveAt(_newestFirst ? _committed.Count - 1 - index : index);
         // ponytail: one bubble per utterance; use a compiled DataTemplate if long histories stress memory.
-        foreach (var segment in segments.Skip(append ? _segments.Length : 0))
+        for (var index = head; index < segments.Length - tail; index++)
         {
+            var segment = segments[index];
             var bubble = Bubble(segment.Text, segment.IsYou, false, segment.Speaker, segment.Timestamp);
             bubble.Tag = segment;
-            if (_newestFirst) _committed.Insert(0, bubble);
-            else _committed.Add(bubble);
+            _committed.Insert(_newestFirst ? _committed.Count - index : index, bubble);
         }
         _segments = segments;
     }
@@ -333,12 +336,16 @@ public sealed class LiveTranscriptFeed : UserControl
         return row;
     }
 
+    private static readonly Dictionary<string, Style> ThemedStyles = [];
+
     private static void Theme(FrameworkElement element, string property, string key, string? second = null, string? secondKey = null)
     {
         // XAML ThemeResource setters keep Light, Dark and High Contrast changes live.
         var extra = second is null ? "" : $"<Setter Property=\"{second}\" Value=\"{{ThemeResource {secondKey}}}\"/>";
-        element.Style = (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-            $"<Style xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" TargetType=\"{element.GetType().Name}\"><Setter Property=\"{property}\" Value=\"{{ThemeResource {key}}}\"/>{extra}</Style>");
+        var markup = $"<Style xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" TargetType=\"{element.GetType().Name}\"><Setter Property=\"{property}\" Value=\"{{ThemeResource {key}}}\"/>{extra}</Style>";
+        if (!ThemedStyles.TryGetValue(markup, out var style))
+            ThemedStyles[markup] = style = (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(markup);
+        element.Style = style;
     }
 
     internal static async Task CopyAsync(Button button, string text)

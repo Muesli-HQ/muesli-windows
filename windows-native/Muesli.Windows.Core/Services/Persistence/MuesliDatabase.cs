@@ -158,7 +158,7 @@ public sealed class MuesliDatabase : IDisposable
             {
                 throw new PersistenceSchemaException(
                     $"The database is at schema version {version}, which is older than the version " +
-                    $"{PersistenceSchema.CurrentVersion} this build reads. Open Muesli once to update it.");
+                    $"{PersistenceSchema.CurrentVersion} this build reads. Open muesli once to update it.");
             }
 
             // A connection setting, not a change to the file: wait for the app's writer rather
@@ -177,6 +177,24 @@ public sealed class MuesliDatabase : IDisposable
             throw;
         }
     }
+
+    internal static MuesliDatabase OpenPrivateChat(string databasePath)
+    {
+        var database = OpenReadOnly(databasePath);
+        try
+        {
+            PrivateChatSchema.Create(database._connection);
+            database.IsPrivateChat = true;
+            return database;
+        }
+        catch
+        {
+            database.Dispose();
+            throw;
+        }
+    }
+
+    internal bool IsPrivateChat { get; private set; }
 
     /// <summary>A private in-memory database that lives exactly as long as this object.</summary>
     public static MuesliDatabase OpenInMemory()
@@ -241,7 +259,7 @@ public sealed class MuesliDatabase : IDisposable
             if (Convert.ToInt32(command.ExecuteScalar() ?? 0) != PersistenceSchema.ApplicationId)
             {
                 throw new UnsupportedDatabaseException(
-                    "This database was written by a pre-release Muesli build and cannot be opened by this one.");
+                    "This database was written by a pre-release muesli build and cannot be opened by this one.");
             }
         }
 
@@ -251,7 +269,7 @@ public sealed class MuesliDatabase : IDisposable
         {
             throw new PersistenceSchemaException(
                 $"The database is at schema version {version}, which is newer than the version " +
-                $"{PersistenceSchema.CurrentVersion} this build understands. Update Muesli to open it.");
+                $"{PersistenceSchema.CurrentVersion} this build understands. Update muesli to open it.");
         }
     }
 
@@ -358,13 +376,13 @@ public sealed class MuesliDatabase : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            ThrowIfReadOnly();
+            if (!IsPrivateChat) ThrowIfReadOnly();
             if (_ambient is not null)
             {
                 return work(_connection);
             }
 
-            using var transaction = _connection.BeginTransaction();
+            using var transaction = _connection.BeginTransaction(deferred: IsPrivateChat);
             var result = work(_connection);
             transaction.Commit();
             return result;

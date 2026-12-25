@@ -16,21 +16,6 @@
     </Page.KeyboardAccelerators>
     <Page.Resources>
         <ResourceDictionary>
-        <!--
-            P2-04: a timeline row is a real ListViewItem, so it gets the platform hover, selected
-            and keyboard-focus visuals and arrow-key navigation within its day. The container is
-            stripped back to a flat full-width row with the macOS small-corner hover.
-        -->
-        <Style x:Key="TimelineRowContainerStyle" TargetType="ListViewItem">
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="VerticalContentAlignment" Value="Stretch" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="UseSystemFocusVisuals" Value="True" />
-        </Style>
         <DataTemplate x:Key="DictationRow" x:DataType="svc:WinUiTimelineEntry">
             <controls:DictationRow Item="{x:Bind Dictation}" />
         </DataTemplate>
@@ -50,10 +35,12 @@
                     <StackPanel Grid.Column="1" Spacing="8" MinWidth="0">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" HorizontalAlignment="Left">
-                                <FontIcon Glyph="&#xE716;" FontSize="11"
-                                          Foreground="{ThemeResource MuesliAccentTextBrush}"
-                                          VerticalAlignment="Center"
-                                          AutomationProperties.AccessibilityView="Raw" />
+                                <Viewbox Width="12" Height="12" VerticalAlignment="Center">
+                                    <PathIcon Width="16" Height="16"
+                                              Data="{StaticResource MuesliPeopleFilledIconData}"
+                                              Foreground="{ThemeResource MuesliAccentTextBrush}"
+                                              AutomationProperties.AccessibilityView="Raw" />
+                                </Viewbox>
                                 <TextBlock Grid.Column="1"
                                            Text="{x:Bind TitleLabel}"
                                            FontFamily="{StaticResource MuesliFontFamilySemiBold}"
@@ -99,28 +86,6 @@
                                            AutoType="{StaticResource AutoTypeRow}"
                                            Meeting="{StaticResource MeetingRow}" />
         <CollectionViewSource x:Name="DayRows" IsSourceGrouped="True" Source="{x:Bind ViewModel.Groups, Mode=OneWay}" />
-        <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-        <!--
-            macOS timeline rows hover with backgroundHover and are never selected: the list keeps
-            single selection for keyboard focus, but selection draws nothing.
-        -->
-        <ResourceDictionary.ThemeDictionaries>
-            <ResourceDictionary x:Key="Default">
-                <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#232528" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#232528" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="Transparent" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#232528" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#232528" />
-            </ResourceDictionary>
-            <ResourceDictionary x:Key="Light">
-                <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#E8E8EC" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#E8E8EC" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="Transparent" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#E8E8EC" />
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#E8E8EC" />
-            </ResourceDictionary>
-            <ResourceDictionary x:Key="HighContrast" />
-        </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Page.Resources>
 
@@ -132,7 +97,7 @@
                   IsItemClickEnabled="True"
                   ItemClick="TimelineRow_ItemClick"
                   ContainerContentChanging="TimelineRow_ContainerContentChanging"
-                  ItemContainerStyle="{StaticResource TimelineRowContainerStyle}"
+                  ItemContainerStyle="{StaticResource MuesliHistoryRowStyle}"
                   ItemTemplateSelector="{StaticResource TimelineRows}"
                   Padding="{StaticResource MuesliPageContentPadding}"
                   Background="Transparent"
@@ -185,7 +150,7 @@
                         <Button Grid.Column="1" Style="{StaticResource MuesliStatButtonStyle}" Tag="words" Click="StatCard_Click" AutomationProperties.AutomationId="TimelineStatWords"
                                 ToolTipService.ToolTip="Open word activity insights" AutomationProperties.Name="Words dictated">
                             <StackPanel Spacing="8">
-                                <FontIcon Glyph="&#xE8D2;" FontSize="20" Foreground="{ThemeResource MuesliAccentBrush}" />
+                                <FontIcon Glyph="&#xE8AC;" FontSize="20" Foreground="{ThemeResource MuesliAccentBrush}" />
                                 <TextBlock Text="{x:Bind local:TimelinePage.CompactCount(ViewModel.Snapshot.DictationWords), Mode=OneWay}" Style="{StaticResource MuesliStatValueStyle}" />
                                 <TextBlock Text="words dictated" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
@@ -193,7 +158,9 @@
                         <Button Grid.Column="2" Style="{StaticResource MuesliStatButtonStyle}" Tag="pace" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open speaking pace insights" AutomationProperties.Name="Average pace">
                             <StackPanel Spacing="8">
-                                <FontIcon Glyph="&#xEC4A;" FontSize="20" Foreground="{ThemeResource MuesliSuccessBrush}" />
+                                <Viewbox Width="20" Height="20">
+                                    <PathIcon Width="16" Height="16" Data="{StaticResource MuesliGaugeIconData}" Foreground="{ThemeResource MuesliSuccessBrush}" />
+                                </Viewbox>
                                 <TextBlock Text="{x:Bind ViewModel.AveragePaceLabel, Mode=OneWay}" Style="{StaticResource MuesliStatValueStyle}" />
                                 <TextBlock Text="avg WPM" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
@@ -201,14 +168,16 @@
                         <Button Grid.Column="3" Style="{StaticResource MuesliStatButtonStyle}" Tag="meetings" Click="StatCard_Click"
                                 ToolTipService.ToolTip="Open meeting insights" AutomationProperties.Name="Meetings">
                             <StackPanel Spacing="8">
-                                <FontIcon Glyph="&#xE716;" FontSize="20" Foreground="{ThemeResource MuesliAccentBrush}" />
+                                <Viewbox Width="20" Height="20">
+                                    <PathIcon Width="16" Height="16" Data="{StaticResource MuesliPeopleFilledIconData}" Foreground="{ThemeResource MuesliAccentBrush}" />
+                                </Viewbox>
                                 <TextBlock Text="{x:Bind ViewModel.Snapshot.MeetingCount, Mode=OneWay}" Style="{StaticResource MuesliStatValueStyle}" />
                                 <TextBlock Text="meetings" Style="{StaticResource MuesliStatLabelStyle}" />
                             </StackPanel>
                         </Button>
                     </Grid>
 
-                    <controls:FormattingSetupCard SetUpRequested="FormattingSetup_Requested" />
+                    <controls:FormattingSetupCard Margin="0,0,0,-4" SetUpRequested="FormattingSetup_Requested" />
 
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBox Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -267,7 +236,10 @@
                     <Border x:Name="EmptyState" MinHeight="200" Visibility="Collapsed"
                             AutomationProperties.AutomationId="TimelineEmptyState">
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-                            <FontIcon Glyph="&#xE823;" FontSize="40" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Center" />
+                            <Viewbox Width="40" Height="40" HorizontalAlignment="Center">
+                                <PathIcon Width="40" Height="40" Foreground="{ThemeResource MuesliTextTertiaryBrush}"
+                                          Data="F1 M21.8 34.57A17 17 0 1 1 34.57 21.8A9.6 9.6 0 0 0 33.44 21.36A15.8 15.8 0 1 0 21.36 33.44A9.6 9.6 0 0 0 21.8 34.57ZM38.5 30.5A8 8 0 1 1 22.5 30.5A8 8 0 1 1 38.5 30.5ZM37.4 30.5A6.9 6.9 0 1 0 23.6 30.5A6.9 6.9 0 1 0 37.4 30.5ZM17.4 8.6A.6 .6 0 0 1 18.6 8.6V18H25A.6 .6 0 0 1 25 19.2H18A.6 .6 0 0 1 17.4 18.6ZM30.5 33.2C30.94 33.2 31.3 33.56 31.3 34C31.3 34.44 30.94 34.8 30.5 34.8C30.06 34.8 29.7 34.44 29.7 34C29.7 33.56 30.06 33.2 30.5 33.2M30.5 26.2C31.72 26.2 32.7 27.18 32.7 28.4C32.7 29.21 32.46 29.66 31.86 30.29L31.72 30.42C31.23 30.92 31.1 31.14 31.1 31.6C31.1 31.93 30.83 32.2 30.5 32.2C30.17 32.2 29.9 31.93 29.9 31.6C29.9 30.79 30.14 30.34 30.74 29.71L30.88 29.58C31.37 29.08 31.5 28.86 31.5 28.4C31.53 27.85 31.1 27.38 30.55 27.35C30 27.32 29.53 27.74 29.5 28.3V28.4C29.5 28.73 29.23 29 28.9 29C28.57 29 28.3 28.73 28.3 28.4C28.3 27.18 29.28 26.2 30.5 26.2" />
+                            </Viewbox>
                             <TextBlock Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" HorizontalAlignment="Center" />
                             <TextBlock Text="{x:Bind ViewModel.EmptyMessage, Mode=OneWay}" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" />
                         </StackPanel>

@@ -12,18 +12,6 @@
     </Page.KeyboardAccelerators>
     <Page.Resources>
         <ResourceDictionary>
-            <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-
-            <Style x:Key="MeetingsRowContainerStyle" TargetType="ListViewItem">
-                <Setter Property="Padding" Value="0" />
-                <Setter Property="Margin" Value="0" />
-                <Setter Property="MinHeight" Value="0" />
-                <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                <Setter Property="VerticalContentAlignment" Value="Stretch" />
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="UseSystemFocusVisuals" Value="True" />
-            </Style>
             <Style x:Key="MeetingsHeaderButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliSecondaryButtonStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamilySemiBold}" />
                 <Setter Property="FontSize" Value="12" />
@@ -71,7 +59,7 @@
 
             <DataTemplate x:Key="MeetingRowTemplate" x:DataType="vm:MeetingListItem">
                 <Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto,Auto" Padding="16,14">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto,Auto" Padding="16">
                         <TextBlock Text="{x:Bind Title}"
                                    Style="{StaticResource MuesliHeadlineStyle}"
                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
@@ -88,7 +76,8 @@
                                   Visibility="{x:Bind HasFollowUps}"
                                   ToolTipService.ToolTip="Has follow-up meetings"
                                   AutomationProperties.Name="Has follow-up meetings">
-                                <FontIcon Glyph="&#xF291;" FontSize="12" Foreground="{ThemeResource MuesliAccentTextBrush}" />
+                                <PathIcon Width="16" Height="16" Foreground="{ThemeResource MuesliAccentTextBrush}"
+                                          Data="M3.3,15 V4.9 L1.9,6.3 L0.9,5.2 L4,2.1 L7.1,5.2 L6.1,6.3 L4.7,4.9 V9.4 C5.8,8.2 7.3,7.7 8.7,7.3 C10.2,6.9 11.1,6.5 11.3,5.3 V4.9 L9.9,6.3 L8.9,5.2 L12,2.1 L15.1,5.2 L14.1,6.3 L12.7,4.9 V5.5 C12.4,7.6 10.9,8.2 9.1,8.7 C6.8,9.3 4.7,10 4.7,12.8 V15 Z" />
                             </Grid>
                             <Button x:Name="FolderButton"
                                     Style="{StaticResource MeetingsRowActionStyle}"
@@ -98,7 +87,12 @@
                                     ToolTipService.ToolTip="Move to folder"
                                     AutomationProperties.Name="{x:Bind MoveLabel}"
                                     AutomationProperties.AutomationId="MeetingMoveButton">
-                                <FontIcon Glyph="{x:Bind local:MeetingsPage.FolderGlyph(FolderId)}" FontSize="12" />
+                                <Grid>
+                                    <FontIcon Glyph="&#xE8D5;" FontSize="12" Foreground="{ThemeResource MuesliAccentTextBrush}"
+                                              Visibility="{x:Bind local:MeetingsPage.FiledVisibility(FolderId)}" />
+                                    <FontIcon Glyph="&#xE8F4;" FontSize="12"
+                                              Visibility="{x:Bind local:MeetingsPage.UnfiledVisibility(FolderId)}" />
+                                </Grid>
                             </Button>
                             <Button x:Name="DeleteButton"
                                     Style="{StaticResource MeetingsRowActionStyle}"
@@ -131,8 +125,16 @@
                                         VerticalAlignment="Center" Visibility="{x:Bind ShowsSource}"
                                         ToolTipService.ToolTip="{x:Bind Source.Help}">
                                     <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <FontIcon Glyph="{x:Bind Source.Glyph}" FontSize="10" VerticalAlignment="Center"
-                                                  Foreground="{x:Bind local:MeetingsPage.SourceForeground(Source.Label)}" />
+                                        <Viewbox Width="10" Height="10" VerticalAlignment="Center">
+                                            <Grid>
+                                                <PathIcon Width="16" Height="16" Data="{StaticResource MuesliImportIconData}"
+                                                          Visibility="{x:Bind local:MeetingsPage.BoolToVisibility(Source.IsImported)}"
+                                                          Foreground="{x:Bind local:MeetingsPage.SourceForeground(Source.Label)}" />
+                                                <PathIcon Width="16" Height="16" Data="{StaticResource MuesliWaveformIconData}"
+                                                          Visibility="{x:Bind local:MeetingsPage.NotToVisibility(Source.IsImported)}"
+                                                          Foreground="{x:Bind local:MeetingsPage.SourceForeground(Source.Label)}" />
+                                            </Grid>
+                                        </Viewbox>
                                         <TextBlock Text="{x:Bind Source.Label}" Style="{StaticResource MeetingsBadgeTextStyle}"
                                                    Foreground="{x:Bind local:MeetingsPage.SourceForeground(Source.Label)}" />
                                     </StackPanel>
@@ -158,9 +160,9 @@
             </DataTemplate>
 
             <DataTemplate x:Key="PersonRowTemplate" x:DataType="vm:MeetingPersonListItem">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12" Padding="12,10" MinHeight="52">
-                    <FontIcon Glyph="&#xE77B;" FontSize="16" Foreground="{ThemeResource MuesliAccentTextBrush}" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Padding="12">
+                    <PathIcon Width="16" Height="16" Data="{StaticResource MuesliPersonCircleIconData}" Foreground="{ThemeResource MuesliAccentTextBrush}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                         <TextBlock Text="{x:Bind Name}" Style="{StaticResource MuesliHeadlineStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{x:Bind Email}" Style="{StaticResource MeetingsMetaStyle}" Visibility="{x:Bind HasEmail}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
@@ -182,8 +184,8 @@
             </DataTemplate>
 
             <DataTemplate x:Key="PersonMeetingRowTemplate" x:DataType="vm:PersonMeetingListItem">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="12,10" MinHeight="52">
-                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Padding="12">
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
                         <TextBlock Text="{x:Bind Title}" Style="{StaticResource MuesliHeadlineStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{x:Bind TimeLabel}" Style="{StaticResource MeetingsMetaStyle}" />
                     </StackPanel>
@@ -206,7 +208,7 @@
         <ListView x:Name="MeetingList"
                   ItemsSource="{x:Bind local:MeetingsPage.ListRows(ViewModel.ShowsPeople, ViewModel.Rows, ViewModel.People.Rows), Mode=OneWay}"
                   ItemTemplateSelector="{StaticResource RowTemplates}"
-                  ItemContainerStyle="{StaticResource MeetingsRowContainerStyle}"
+                  ItemContainerStyle="{StaticResource MuesliHistoryRowStyle}"
                   SelectionMode="None"
                   IsItemClickEnabled="True"
                   ItemClick="MeetingList_ItemClick"
@@ -227,7 +229,7 @@
             </ListView.ItemsPanel>
 
             <ListView.Header>
-                <StackPanel Spacing="16" Margin="0,0,0,4">
+                <StackPanel Spacing="24" Margin="0,0,0,16">
                     <TextBlock Text="Meetings" Style="{StaticResource MuesliPageTitleStyle}" />
 
                     <Border Style="{StaticResource MuesliSegmentedContainerStyle}" HorizontalAlignment="Center">
@@ -235,8 +237,8 @@
                                      SelectionChanged="ViewBar_SelectionChanged"
                                      AutomationProperties.Name="Meetings view"
                                      AutomationProperties.AutomationId="MeetingsViewPicker">
-                            <SelectorBarItem x:Name="MeetingsViewItem" Text="Meetings" AutomationProperties.Name="Meetings" AutomationProperties.AutomationId="MeetingsViewMeetings" />
-                            <SelectorBarItem x:Name="PeopleViewItem" Text="People" AutomationProperties.Name="People" AutomationProperties.AutomationId="MeetingsViewPeople" />
+                            <SelectorBarItem x:Name="MeetingsViewItem" MinWidth="116" Text="Meetings" AutomationProperties.Name="Meetings" AutomationProperties.AutomationId="MeetingsViewMeetings" />
+                            <SelectorBarItem x:Name="PeopleViewItem" MinWidth="116" Text="People" AutomationProperties.Name="People" AutomationProperties.AutomationId="MeetingsViewPeople" />
                         </SelectorBar>
                     </Border>
 
@@ -250,7 +252,7 @@
                     <local:MeetingPeopleHeader ViewModel="{x:Bind ViewModel.People}"
                                                Visibility="{x:Bind ViewModel.ShowsPeople, Mode=OneWay}" />
 
-                    <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.ShowsMeetings, Mode=OneWay}">
+                    <StackPanel Spacing="24" Visibility="{x:Bind ViewModel.ShowsMeetings, Mode=OneWay}">
                         <Border x:Name="ActiveMeetingPanel"
                                 Visibility="{x:Bind ViewModel.ShowsBanner, Mode=OneWay}"
                                 Background="{ThemeResource MuesliBackgroundRaisedBrush}"
@@ -284,7 +286,7 @@
                                             AutomationProperties.Name="Open the meeting in progress"
                                             AutomationProperties.AutomationId="OpenRecordingNotesButton">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <FontIcon Glyph="&#xE70F;" FontSize="11" />
+                                            <FontIcon Glyph="&#xE932;" FontSize="12" />
                                             <TextBlock Text="Open Notes" />
                                         </StackPanel>
                                     </Button>
@@ -367,7 +369,7 @@
                             </StackPanel>
                         </Border>
 
-                        <StackPanel Spacing="4">
+                        <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                 <TextBlock Text="{x:Bind ViewModel.CurrentFolderLabel, Mode=OneWay}"
                                            Style="{StaticResource MuesliTitle2Style}"
@@ -383,7 +385,7 @@
                                             AutomationProperties.Name="Import"
                                             AutomationProperties.AutomationId="MeetingsImportButton">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <FontIcon Glyph="&#xE896;" FontSize="12" />
+                                            <Viewbox Width="13" Height="13"><PathIcon Width="16" Height="16" Data="{StaticResource MuesliImportIconData}" /></Viewbox>
                                             <TextBlock Text="Import" />
                                             <FontIcon Glyph="&#xE70D;" FontSize="8" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
                                         </StackPanel>
@@ -401,7 +403,7 @@
                                             AutomationProperties.Name="Manage meeting templates"
                                             AutomationProperties.AutomationId="ManageMeetingTemplatesButton">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <FontIcon Glyph="&#xE70F;" FontSize="12" />
+                                            <FontIcon Glyph="&#xE932;" FontSize="13" />
                                             <TextBlock Text="Templates" />
                                         </StackPanel>
                                     </Button>
@@ -436,7 +438,7 @@
                                             AutomationProperties.Name="Filter meetings by date"
                                             AutomationProperties.AutomationId="MeetingsTimeRange">
                                         <StackPanel Orientation="Horizontal" Spacing="4">
-                                            <FontIcon Glyph="&#xE71C;" FontSize="11" />
+                                            <Viewbox Width="12" Height="12"><PathIcon Width="16" Height="16" Data="{StaticResource MuesliFilterLinesIconData}" /></Viewbox>
                                             <TextBlock x:Name="MeetingsTimeRangeLabel" Text="{x:Bind ViewModel.TimeRangeLabel, Mode=OneWay}" />
                                         </StackPanel>
                                         <Button.Flyout>
@@ -455,7 +457,11 @@
                             CornerRadius="{StaticResource MuesliCornerXL}"
                             Padding="24">
                         <StackPanel HorizontalAlignment="Left" Spacing="12">
-                            <FontIcon Glyph="{x:Bind ViewModel.EmptyStateGlyph, Mode=OneWay}" FontSize="30" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Left" />
+                            <Viewbox Width="32" Height="32" HorizontalAlignment="Left" Visibility="{x:Bind local:MeetingsPage.NotToVisibility(ViewModel.HasSelectedFolder), Mode=OneWay}">
+                                <PathIcon Width="16" Height="16" Data="{StaticResource MuesliMeetingGroupIconData}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+                            </Viewbox>
+                            <FontIcon Glyph="&#xE8B7;" FontSize="30" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Left"
+                                      Visibility="{x:Bind ViewModel.HasSelectedFolder, Mode=OneWay}" />
                             <TextBlock Text="{x:Bind ViewModel.EmptyStateTitle, Mode=OneWay}" AutomationProperties.AutomationId="MeetingsEmptyState" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" />
                             <TextBlock Text="{x:Bind ViewModel.EmptyStateInstruction, Mode=OneWay}" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextWrapping="Wrap" MaxWidth="320" HorizontalAlignment="Left" />
                         </StackPanel>
@@ -491,15 +497,15 @@
                     Command="{x:Bind ViewModel.StartQuickNoteCommand}"
                     PointerEntered="QuickNote_Highlight"
                     PointerExited="QuickNote_Rest"
-                    GotFocus="QuickNote_Highlight"
+                    GotFocus="QuickNote_GotFocus"
                     LostFocus="QuickNote_Rest"
                     IsEnabledChanged="QuickNote_IsEnabledChanged"
                     AutomationProperties.Name="Start a new meeting"
                     AutomationProperties.HelpText="Quick Note"
                     AutomationProperties.AutomationId="QuickNoteButton">
                 <Grid Width="56" Height="56">
-                    <FontIcon Glyph="&#xE716;" FontSize="22" Margin="0,0,4,2" />
-                    <FontIcon Glyph="&#xE710;" FontSize="10" FontWeight="Bold" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,11,13" />
+                    <Viewbox Width="25" Height="25" Margin="0,0,2,0"><PathIcon Width="16" Height="16" Data="{StaticResource MuesliMeetingIconData}" /></Viewbox>
+                    <FontIcon Glyph="&#xE710;" FontSize="10" FontWeight="Bold" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,10" />
                 </Grid>
             </Button>
         </StackPanel>

@@ -8,8 +8,10 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Muesli.Windows.WinUI.Pages"
+    xmlns:controls="using:Muesli.Windows.WinUI.Controls"
     xmlns:vm="using:Muesli.Windows.WinUI.ViewModels">
     <Page.Resources>
+        <x:Double x:Key="ComboBoxMinHeight">28</x:Double>
         <!-- macOS section card: 16pt padding, cornerMedium, raised fill, 1pt border, 16pt rhythm. -->
         <Style x:Key="ShortcutSectionStyle" TargetType="Border" BasedOn="{StaticResource MuesliCardStyle}">
             <Setter Property="Padding" Value="16" />
@@ -77,12 +79,10 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="ContentRoot"
                         Padding="{StaticResource MuesliPageContentPadding}"
-                        MaxWidth="{StaticResource MuesliPageContentMaxWidth}"
-                        HorizontalAlignment="Left"
                         Spacing="24">
                 <TextBlock Text="Shortcuts" Style="{StaticResource MuesliPageTitleStyle}" />
                 <TextBlock Text="Choose your preferred shortcuts for dictation and meeting recording."
-                           FontSize="14" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" Margin="0,-12,0,0" />
+                           Style="{StaticResource MuesliPageSubtitleStyle}" />
 
                 <!-- Dictation: the configurable push-to-talk shortcut and its activation delay. -->
                 <Border Style="{StaticResource ShortcutSectionStyle}" AutomationProperties.Name="Dictation shortcut">
@@ -139,10 +139,10 @@
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsHoldToTalk), Mode=OneWay}"
                                         ToolTipService.ToolTip="How long to hold the shortcut before it activates.">
                                 <TextBlock Text="Activation delay" Style="{StaticResource ShortcutCaptionStyle}" />
-                                <NumberBox Width="76" Minimum="50" Maximum="2000" SmallChange="25" LargeChange="50"
+                                <local:NumberField Width="80" Minimum="50" Maximum="2000" SmallChange="25" LargeChange="50"
                                            SpinButtonPlacementMode="Hidden"
                                            FontFamily="Consolas" FontSize="13" FontWeight="SemiBold"
-                                           Value="{x:Bind ViewModel.HoldThresholdMs, Mode=TwoWay}"
+                                           Value="{x:Bind ViewModel.HoldThresholdMs, Mode=OneWay}"
                                            IsEnabled="{x:Bind ViewModel.CanEditHoldThreshold, Mode=OneWay}"
                                            ValueChanged="HoldThreshold_ValueChanged"
                                            AutomationProperties.Name="Activation delay in milliseconds"
@@ -158,7 +158,7 @@
                         </StackPanel>
                         <TextBlock Text="{x:Bind ViewModel.DictationHint, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
                                    AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="DictationShortcutHint" />
-                        <ContentControl Content="{x:Bind ViewModel.DictationMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                        <ContentControl x:Name="DictationMessage" Content="{x:Bind ViewModel.DictationMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.DictationMessage.IsShown), Mode=OneWay}"
                                         AutomationProperties.AutomationId="DictationShortcutMessage" />
                     </StackPanel>
@@ -208,12 +208,12 @@
                 </Border>
 
                 <!-- Quill: hold to speak an editing instruction; the selected writing model rewrites the selection. -->
-                <Border Style="{StaticResource ShortcutSectionStyle}" AutomationProperties.Name="Quill shortcut">
+                <Border Style="{StaticResource ShortcutSectionStyle}" AutomationProperties.Name="Quill shortcut" AutomationProperties.AutomationId="QuillCard">
                     <StackPanel Spacing="16">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                             <StackPanel Spacing="4">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE70F;" FontSize="15" Foreground="{ThemeResource MuesliAccentBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                    <controls:QuillIcon Width="16" Height="16" VerticalAlignment="Center" />
                                     <TextBlock Text="Quill" Style="{StaticResource ShortcutTitleStyle}" />
                                 </StackPanel>
                                 <TextBlock Text="Highlight text, hold to speak an editing instruction, then release to replace" Style="{StaticResource ShortcutCaptionStyle}" />
@@ -246,22 +246,10 @@
                         </Grid>
                         <TextBlock Text="{x:Bind ViewModel.QuillHint, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
                                    AutomationProperties.LiveSetting="Polite" />
-                        <!-- MAC-27: macOS Quill writing model. On this PC (Qwen Basic) is the default; ChatGPT is opt-in. -->
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                            <TextBlock Text="Writing model" Style="{StaticResource ShortcutCaptionStyle}" VerticalAlignment="Center" />
-                            <ComboBox x:Name="QuillBackendPicker" Grid.Column="1" MinWidth="200" Style="{StaticResource MuesliComboBoxStyle}"
-                                      SelectedIndex="{x:Bind ViewModel.QuillBackendIndex, Mode=OneWay}"
-                                      SelectionChanged="QuillBackend_SelectionChanged"
-                                      AutomationProperties.Name="Quill writing model"
-                                      AutomationProperties.AutomationId="QuillBackendPicker">
-                                <ComboBoxItem Content="On this PC: Qwen 3.5 0.8B (General)" />
-                                <ComboBoxItem Content="ChatGPT (your signed-in account)" />
-                            </ComboBox>
-                        </Grid>
                         <TextBlock Text="{x:Bind ViewModel.QuillState, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
                                    Visibility="{x:Bind local:ShortcutsPage.TextToVisibility(ViewModel.QuillState), Mode=OneWay}"
                                    AutomationProperties.AutomationId="QuillState" />
-                        <ContentControl Content="{x:Bind ViewModel.QuillMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                        <ContentControl x:Name="QuillMessage" Content="{x:Bind ViewModel.QuillMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.QuillMessage.IsShown), Mode=OneWay}"
                                         AutomationProperties.AutomationId="QuillMessage" />
                         <Button Content="Open Models" Click="QuillModels_Click" HorizontalAlignment="Left"
@@ -270,6 +258,9 @@
                         <Button Content="Sign in with ChatGPT" Click="QuillSignIn_Click" HorizontalAlignment="Left"
                                 Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.NeedsQuillSignIn), Mode=OneWay}"
                                 AutomationProperties.AutomationId="QuillSignInButton" />
+                        <Button Content="Sign Out of ChatGPT" Click="QuillSignOut_Click" HorizontalAlignment="Left"
+                                Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.CanSignOutOfChatGpt), Mode=OneWay}"
+                                AutomationProperties.AutomationId="QuillSignOutButton" />
                     </StackPanel>
                 </Border>
 
@@ -312,7 +303,7 @@
                         </Grid>
                         <TextBlock Text="{x:Bind ViewModel.MeetingHint, Mode=OneWay}" Style="{StaticResource ShortcutCaptionStyle}"
                                    AutomationProperties.LiveSetting="Polite" />
-                        <ContentControl Content="{x:Bind ViewModel.MeetingMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                        <ContentControl x:Name="MeetingMessage" Content="{x:Bind ViewModel.MeetingMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.MeetingMessage.IsShown), Mode=OneWay}"
                                         AutomationProperties.AutomationId="MeetingShortcutMessage" />
                     </StackPanel>
@@ -335,7 +326,7 @@
                                           AutomationProperties.HelpText="{x:Bind ViewModel.HandsFreeDescription, Mode=OneWay}"
                                           AutomationProperties.AutomationId="HandsFreeToggle" />
                         </Grid>
-                        <ContentControl Content="{x:Bind ViewModel.HandsFreeMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                        <ContentControl x:Name="HandsFreeMessage" Content="{x:Bind ViewModel.HandsFreeMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.HandsFreeMessage.IsShown), Mode=OneWay}"
                                         AutomationProperties.AutomationId="HandsFreeMessage" />
                     </StackPanel>
@@ -349,7 +340,7 @@
                         Margin="-8,-8,0,0"
                         AutomationProperties.Name="Reset shortcuts to defaults"
                         AutomationProperties.AutomationId="ResetShortcutsButton" />
-                <ContentControl Content="{x:Bind ViewModel.ResetMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
+                <ContentControl x:Name="ResetMessage" Content="{x:Bind ViewModel.ResetMessage}" ContentTemplate="{StaticResource ShortcutMessageTemplate}" IsTabStop="False"
                                 Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.ResetMessage.IsShown), Mode=OneWay}"
                                 AutomationProperties.AutomationId="ResetShortcutsMessage" />
             </StackPanel>

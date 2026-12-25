@@ -466,11 +466,13 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
         SummaryProviderException { SafeReason: var reason } when reason.StartsWith("http-", StringComparison.Ordinal) && int.TryParse(reason[5..], out var status) => status switch
         {
             401 or 403 => $"{provider} could not authorize this request. Check your connection in AI Settings, then retry.",
+            402 => $"{provider} says the account is out of credit. Add credit or choose another provider in AI Settings, then retry.",
             429 => $"{provider} has reached a usage or rate limit. Wait and retry, or choose another provider in AI Settings.",
             400 or 404 or 422 => $"{provider} rejected this request. Check the selected model and reasoning level in AI Settings, then retry.",
             >= 500 and <= 599 => $"{provider} is temporarily unavailable. Please retry shortly.",
             _ => $"{provider} could not complete this request (HTTP {status}). Please retry or check AI Settings."
         },
+        SummaryProviderException { SafeReason: var reason and not "provider-error" } => ProviderFailureText.Explain(reason, provider),
         HttpRequestException => $"Could not connect to {provider}. Check your connection and retry.",
         TimeoutException => $"The {provider} connection timed out. Please retry.",
         _ => $"{provider} request failed. Please retry or check your connection settings."

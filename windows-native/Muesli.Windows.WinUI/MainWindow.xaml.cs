@@ -227,10 +227,11 @@ public sealed partial class MainWindow : Window
         AppTitleBar.Margin = new Thickness(Math.Max(0, leftDip), 0, 0, 0);
     }
 
-    public void ShowDashboard(string destination = "timeline")
+    public void ShowDashboard(string? destination = null)
     {
         BringToFront();
-        if (RootFrame.Content is MainPage page) page.NavigateTo(destination);
+        if (destination is null && (App.Meetings.IsRecording || App.Meetings.IsPaused)) destination = MainPage.RecordingRoute;
+        if (destination is not null) ShellPage?.NavigateTo(destination);
     }
 
     /// <summary>

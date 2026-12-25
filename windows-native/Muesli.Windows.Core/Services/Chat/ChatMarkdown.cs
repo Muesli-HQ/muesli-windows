@@ -10,6 +10,8 @@ public abstract record ChatMarkdownBlock
     /// <summary>One line of text; blank lines are kept as spacing.</summary>
     public sealed record Line(string Text) : ChatMarkdownBlock;
 
+    public sealed record Quote(string Text) : ChatMarkdownBlock;
+
     public sealed record Code(string Text) : ChatMarkdownBlock;
 
     /// <summary>The first row is the header. Every row has the same number of cells.</summary>
@@ -37,24 +39,47 @@ public static partial class ChatMarkdown
                 blocks.Add(new ChatMarkdownBlock.Table(rows));
                 index += rows.Count + 1;
             }
+            else if (QuotedText(lines[index]) is not null)
+            {
+                var quote = new List<string>();
+                while (index < lines.Length && QuotedText(lines[index]) is { } text) { quote.Add(text); index++; }
+                blocks.Add(new ChatMarkdownBlock.Quote(string.Join('\n', quote)));
+            }
             else blocks.Add(new ChatMarkdownBlock.Line(lines[index++]));
         }
         return blocks;
     }
 
     /// <summary>
-    /// One line's text runs and its list depth. A name such as my_file_name stays as written: an underscore
+    /// One line's text runs, its list depth and its list marker. A name such as my_file_name stays as written: an underscore
     /// inside a word is not emphasis.
     /// </summary>
-    public static (MeetingNoteLine Line, int Indent) ParseLine(string text)
+    public static (MeetingNoteLine Line, int Indent, string Marker) ParseLine(string text)
     {
         var trimmed = text.TrimStart(' ', '\t');
         var spaces = text[..^trimmed.Length].Sum(character => character == '\t' ? 4 : 1);
-        if (trimmed.StartsWith("* ", StringComparison.Ordinal) || trimmed.StartsWith("+ ", StringComparison.Ordinal)) trimmed = "- " + trimmed[2..];
+        var marker = ListMarker().Match(trimmed).Value;
+        trimmed = trimmed[marker.Length..];
         // Odd segments are inline code, where a backslash would be shown.
         var segments = trimmed.Split('`');
         for (var index = 0; index < segments.Length; index += 2) segments[index] = WordUnderscore().Replace(segments[index], @"\_");
-        return (MeetingNotesRichText.ParseLine(string.Join('`', segments)), Math.Min(spaces / 2, 4));
+        var content = string.Join('`', segments);
+        return (marker.Length == 0 ? MeetingNotesRichText.ParseLine(content) : new MeetingNoteLine(0, MeetingNotesRichText.ParseInline(content)),
+            Math.Min(spaces / 2, 4), ShownMarker(marker.Trim()));
+    }
+
+    private static string ShownMarker(string marker) => marker switch
+    {
+        "-" or "*" or "+" => "•",
+        [_, ' ', '[', ' ', ']'] => "☐",
+        [_, ' ', '[', _, ']'] => "☑",
+        _ => marker
+    };
+
+    private static string? QuotedText(string line)
+    {
+        var text = line.Trim();
+        return text == ">" ? "" : text.StartsWith("> ", StringComparison.Ordinal) ? text[2..] : null;
     }
 
     private static (char Character, int Length)? OpeningFence(string line)
@@ -115,5 +140,6 @@ public static partial class ChatMarkdown
     }
 
     [GeneratedRegex(@"(?<=\w)_(?=\w)")] private static partial Regex WordUnderscore();
+    [GeneratedRegex(@"^(?:[-*+] (?:\[[ xX]\] )?|\d+[.)]\s+)")] private static partial Regex ListMarker();
     [GeneratedRegex("^:?-{3,}:?$")] private static partial Regex Separator();
 }

@@ -338,11 +338,14 @@ public sealed class MeetingNotificationWiringContractTests
         // The doc comment mentions XamlRoot (to say it is not used); the code must not reference it.
         Assert.DoesNotContain(".XamlRoot", window, StringComparison.Ordinal);
         Assert.DoesNotContain("XamlRoot =", window, StringComparison.Ordinal);
-        Assert.Contains("IsAlwaysOnTop = true", window, StringComparison.Ordinal);
-        Assert.Contains("SetBorderAndTitleBar(false, false)", window, StringComparison.Ordinal);
-        Assert.Contains("WsExNoActivate", window, StringComparison.Ordinal);
-        Assert.Contains("WsExToolWindow", window, StringComparison.Ordinal);
+        Assert.Contains("FramelessWindow.Apply(this, takesFocus: false)", window, StringComparison.Ordinal);
         Assert.Contains("AppWindow.Show(false)", window, StringComparison.Ordinal);
+
+        var frameless = Read("windows-native", "Muesli.Windows.WinUI", "FramelessWindow.cs");
+        Assert.Contains("IsAlwaysOnTop = true", frameless, StringComparison.Ordinal);
+        Assert.Contains("SetBorderAndTitleBar(false, false)", frameless, StringComparison.Ordinal);
+        Assert.Contains("| WsExToolWindow) & ~WsExAppWindow", frameless, StringComparison.Ordinal);
+        Assert.Contains("takesFocus ? extended : extended | WsExNoActivate", frameless, StringComparison.Ordinal);
     }
 
     [Fact]

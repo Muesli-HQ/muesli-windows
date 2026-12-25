@@ -9,6 +9,8 @@ namespace Muesli.Windows.Tests;
 
 public sealed class CuaPlannerTests
 {
+    private static readonly object Completed = new { type = "response.completed", response = new { output = Array.Empty<object>() } };
+
     [Fact]
     public async Task StreamYieldsEveryToolCallInOrder()
     {
@@ -37,7 +39,7 @@ public sealed class CuaPlannerTests
     [Fact]
     public async Task TextWithoutToolCallIsARepairableError()
     {
-        var sse = Sse(new { type = "response.output_text.delta", delta = "I think you should" });
+        var sse = Sse(new { type = "response.output_text.delta", delta = "I think you should" }, Completed);
         var error = await Assert.ThrowsAsync<CuaInvalidToolCallException>(() => ResponsesPlanner.ParseStream(sse, default));
         Assert.Contains("I think you should", error.Message);
     }
@@ -95,12 +97,9 @@ public sealed class CuaPlannerTests
         var handler = new FakeHandler();
         handler.Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StringContent("{\"detail\":\"upstream\"}") });
         handler.Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(Sse(
-            new { type = "response.output_item.done", item = new { type = "function_call", call_id = "c1", name = "finish", arguments = "{\"reason\":\"ok\"}" } })) });
-        var secrets = new InMemorySecretStore();
-        var auth = new ChatGptAuth(secrets, new HttpClient(handler), _ => { });
-        SaveTokens(secrets, new ChatGptAuth.Tokens(Jwt("acct-1"), "refresh", DateTimeOffset.UtcNow.AddHours(1), "acct-1"));
+            new { type = "response.output_item.done", item = new { type = "function_call", call_id = "c1", name = "finish", arguments = "{\"reason\":\"ok\"}" } }, Completed)) });
 
-        var planner = ResponsesPlanner.WithChatGpt(new HttpClient(handler), auth, appVersion: "2.0");
+        var planner = ResponsesPlanner.WithChatGpt(new HttpClient(handler), SignedIn(), appVersion: "2.0");
         var plan = await planner.PlanAsync(new CuaPlannerRequest("x", 1, 5, CuaWindowState.Empty("none"), []), default);
 
         Assert.Equal("finish", plan.Calls[0].Name);
@@ -113,84 +112,95 @@ public sealed class CuaPlannerTests
     }
 
     [Fact]
-    public async Task ExpiredTokenIsRefreshedAndSaved()
+    public async Task AnAnswerThatStopsEarlyIsNeverActedOn()
+    {
+        var call = new { type = "response.output_item.done", item = new { type = "function_call", call_id = "c1", name = "launch_app", arguments = "{\"app_name\":\"Notepad\"}" } };
+        await Assert.ThrowsAnyAsync<Exception>(() => ResponsesPlanner.ParseStream(Sse(call), default));
+        var incomplete = await Assert.ThrowsAsync<CuaPlannerException>(() => ResponsesPlanner.ParseStream(
+            Sse(call, new { type = "response.incomplete", response = new { incomplete_details = new { reason = "max_output_tokens" } } }), default));
+        Assert.Contains("before its answer was complete", incomplete.Message);
+    }
+
+    [Fact]
+    public async Task AnAnswerThatStallsEndsAfterTheTimeLimit()
     {
         var handler = new FakeHandler();
-        var fresh = Jwt("acct-2");
-        handler.Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.OK)
+        handler.Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) });
+        var planner = ResponsesPlanner.WithChatGpt(new HttpClient(handler), SignedIn(), appVersion: "2.0", answerLimit: TimeSpan.FromMilliseconds(100));
+        var error = await Assert.ThrowsAsync<CuaPlannerException>(() =>
+            planner.PlanAsync(new CuaPlannerRequest("x", 1, 5, CuaWindowState.Empty("none"), []), default).WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Contains("took too long", error.Message);
+    }
+
+    [Fact]
+    public async Task WithoutASignInThePlannerSaysWhereToSignIn()
+    {
+        var planner = ResponsesPlanner.WithChatGpt(new HttpClient(new FakeHandler()), new ChatGptAuthManager(new InMemorySecretStore()), appVersion: "2.0");
+        var error = await Assert.ThrowsAsync<CuaPlannerException>(() =>
+            planner.PlanAsync(new CuaPlannerRequest("x", 1, 5, CuaWindowState.Empty("none"), []), default));
+        Assert.Contains("Sign in to ChatGPT in Settings", error.Message);
+    }
+
+    [Fact]
+    public async Task AnOlderComputerUseSignInBecomesTheSharedOne()
+    {
+        var secrets = new InMemorySecretStore();
+        SaveFormerSignIn(secrets, Jwt("acct-1"), "acct-1");
+
+        var auth = new ChatGptAuthManager(secrets);
+
+        Assert.True(auth.IsSignedIn);
+        Assert.Equal(new ChatGptCredential(Jwt("acct-1"), "acct-1"), await auth.GetValidCredentialAsync());
+        Assert.False(secrets.IsConfigured(ChatGptAuthManager.FormerQuillSecretKey));
+        Assert.False(secrets.IsConfigured($"{ChatGptAuthManager.FormerQuillSecretKey}/0"));
+        Assert.True(new ChatGptAuthManager(secrets).IsSignedIn);
+        auth.SignOut();
+        Assert.False(new ChatGptAuthManager(secrets).IsSignedIn);
+    }
+
+    [Fact]
+    public async Task TheSharedSignInWinsOverAnOlderComputerUseOne()
+    {
+        var secrets = new InMemorySecretStore();
+        SaveFormerSignIn(secrets, Jwt("acct-notes"), "acct-notes");
+        _ = new ChatGptAuthManager(secrets);
+        SaveFormerSignIn(secrets, Jwt("acct-other"), "acct-other");
+
+        var auth = new ChatGptAuthManager(secrets);
+
+        Assert.Equal("acct-notes", (await auth.GetValidCredentialAsync()).AccountId);
+        auth.SignOut();
+        Assert.False(new ChatGptAuthManager(secrets).IsSignedIn);
+    }
+
+    private static ChatGptAuthManager SignedIn()
+    {
+        var secrets = new InMemorySecretStore();
+        SaveFormerSignIn(secrets, Jwt("acct-1"), "acct-1");
+        return new ChatGptAuthManager(secrets);
+    }
+
+    private static void SaveFormerSignIn(ISecretStore secrets, string accessToken, string accountId)
+    {
+        var json = JsonSerializer.Serialize(new
         {
-            Content = new StringContent(JsonSerializer.Serialize(new { access_token = fresh, refresh_token = "r2", expires_in = 3600 })),
+            AccessToken = accessToken, RefreshToken = "refresh", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), AccountId = accountId
         });
-        var secrets = new InMemorySecretStore();
-        var auth = new ChatGptAuth(secrets, new HttpClient(handler), _ => { });
-        SaveTokens(secrets, new ChatGptAuth.Tokens(Jwt("acct-1"), "r1", DateTimeOffset.UtcNow.AddSeconds(-5), "acct-1"));
-
-        var (token, account) = await auth.GetAccessTokenAsync(default);
-
-        Assert.Equal(fresh, token);
-        Assert.Equal("acct-2", account);
-        Assert.Contains("grant_type=refresh_token", handler.Bodies[0]);
-        Assert.Contains("refresh_token=r1", handler.Bodies[0]);
-        Assert.Equal((fresh, "acct-2"), await auth.GetAccessTokenAsync(default));
-        Assert.Single(handler.Requests);
-    }
-
-    [Fact]
-    public void LongTokensAreSplitAcrossCredentials()
-    {
-        var secrets = new InMemorySecretStore();
-        var auth = new ChatGptAuth(secrets, new HttpClient(new FakeHandler()), _ => { });
-        Assert.False(auth.IsSignedIn);
-        SaveTokens(secrets, new ChatGptAuth.Tokens(new string('a', 4000), "r", DateTimeOffset.UtcNow.AddHours(1), "x"));
-        Assert.True(auth.IsSignedIn);
-        auth.SignOut();
-        Assert.False(auth.IsSignedIn);
-        Assert.False(secrets.IsConfigured("computer-use-chatgpt-auth/0"));
-    }
-
-    [Fact]
-    public void ComputerUseSignInLeavesTheMeetingNotesCredentialAlone()
-    {
-        var secrets = new InMemorySecretStore();
-        secrets.Write("chatgpt-auth", "1");      // ChatGptAuthManager's part count
-        secrets.Write("chatgpt-auth.0", "{}");
-        secrets.Write("chatgpt-auth/0", "old");  // a part an earlier Computer Use build left behind
-        var auth = new ChatGptAuth(secrets, new HttpClient(new FakeHandler()), _ => { });
-        Assert.False(auth.IsSignedIn);
-        SaveTokens(secrets, new ChatGptAuth.Tokens("a", "r", DateTimeOffset.UtcNow.AddHours(1), "x"));
-        Assert.True(auth.IsSignedIn);
-        auth.SignOut();
-        Assert.Equal("1", secrets.Read("chatgpt-auth"));
-        Assert.True(secrets.IsConfigured("chatgpt-auth.0"));
-        Assert.False(secrets.IsConfigured("chatgpt-auth/0"));
-    }
-
-    [Fact]
-    public void AuthorizationUrlMatchesTheMacOSFlow()
-    {
-        var uri = ChatGptAuth.AuthorizationUri("challenge", "state");
-        Assert.StartsWith("https://auth.openai.com/oauth/authorize?", uri.AbsoluteUri);
-        foreach (var part in new[] { "client_id=app_EMoamEEZ73f0CkXaXp7hrann", "redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback",
-                     "code_challenge_method=S256", "codex_cli_simplified_flow=true", "originator=muesli", "scope=openid%20profile%20email%20offline_access" })
-            Assert.Contains(part, uri.AbsoluteUri);
-    }
-
-    [Fact]
-    public void AccountIdComesFromEitherClaimPath()
-    {
-        Assert.Equal("acct-9", ChatGptAuth.AccountId(Jwt("acct-9")));
-        var nested = Encode(new Dictionary<string, object> { ["https://api.openai.com/auth"] = new { chatgpt_account_id = "acct-n" } });
-        Assert.Equal("acct-n", ChatGptAuth.AccountId($"h.{nested}.s"));
-        Assert.Equal("", ChatGptAuth.AccountId("garbage"));
-    }
-
-    /// <summary>Writes tokens the way <see cref="ChatGptAuth"/> stores them.</summary>
-    private static void SaveTokens(ISecretStore secrets, ChatGptAuth.Tokens tokens)
-    {
-        var json = JsonSerializer.Serialize(tokens);
         var parts = json.Chunk(1000).Select(chunk => new string(chunk)).ToArray();
-        for (var index = 0; index < parts.Length; index++) secrets.Write($"computer-use-chatgpt-auth/{index}", parts[index]);
-        secrets.Write("computer-use-chatgpt-auth", parts.Length.ToString());
+        for (var index = 0; index < parts.Length; index++) secrets.Write($"{ChatGptAuthManager.FormerQuillSecretKey}/{index}", parts[index]);
+        secrets.Write(ChatGptAuthManager.FormerQuillSecretKey, parts.Length.ToString());
+    }
+
+    private sealed class StalledStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 
     private static string Jwt(string account) => $"h.{Encode(new { chatgpt_account_id = account, pad = new string('p', 1500) })}.s";

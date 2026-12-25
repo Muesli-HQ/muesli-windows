@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Muesli.Windows.Services;
 
 public sealed record MeetingImportItem(string Path, int Number, int Total)
@@ -19,6 +21,7 @@ public sealed record MeetingImportFailure(string FileName, string Message);
 public sealed class MeetingImportBatch
 {
     public const int NamedFailureLimit = 5;
+    private const int MissingStream = unchecked((int)0xC00D36B3);
 
     private readonly List<string> _meetingIds = [];
     private readonly List<MeetingImportFailure> _failures = [];
@@ -47,6 +50,13 @@ public sealed class MeetingImportBatch
         }
     }
 
+    private static string Describe(Exception exception) => exception switch
+    {
+        COMException { HResult: MissingStream } => "No audio track found.",
+        COMException or FormatException or EndOfStreamException => "This file cannot be read.",
+        _ => exception.Message
+    };
+
     public static async Task<MeetingImportBatch> RunAsync(
         IReadOnlyList<string> paths,
         Func<MeetingImportItem, CancellationToken, Task<string>> importFile,
@@ -64,7 +74,7 @@ public sealed class MeetingImportBatch
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
-                batch._failures.Add(new MeetingImportFailure(item.FileName, exception.Message));
+                batch._failures.Add(new MeetingImportFailure(item.FileName, Describe(exception)));
             }
             catch (Exception)
             {

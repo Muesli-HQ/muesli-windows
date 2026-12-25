@@ -76,6 +76,26 @@ public sealed class AtomicPersistenceTests
     }
 
     [Fact]
+    public void SavingWaitsForAProgramThatHoldsTheFileForAMoment()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("held.json");
+        new AtomicJsonFile().Save(path, new[] { "old" });
+        var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var release = new Thread(() =>
+        {
+            Thread.Sleep(40);
+            reader.Dispose();
+        });
+        release.Start();
+
+        try { new AtomicJsonFile().Save(path, new[] { "new" }); }
+        finally { release.Join(); }
+
+        Assert.Equal(["new"], new AtomicJsonFile().Load(path, Array.Empty<string>()).Value);
+    }
+
+    [Fact]
     public async Task TransientReadLockIsRetriedWithoutQuarantiningValidJson()
     {
         using var directory = new TestDirectory();

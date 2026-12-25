@@ -1,4 +1,3 @@
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -16,8 +15,8 @@ public sealed partial class DictationRow
     private static readonly TimeSpan SelectionSettleTime = TimeSpan.FromMilliseconds(280);
     private static readonly TimeSpan DoubleTapTime = TimeSpan.FromMilliseconds(300);
 
-    private DispatcherQueueTimer _selectionSettled = null!;
-    private DispatcherQueueTimer _singleTap = null!;
+    private DispatcherTimer _selectionSettled = null!;
+    private DispatcherTimer _singleTap = null!;
     private Flyout? _correctionFlyout;
     private DictationCorrectionSelection? _dismissedSelection;
     private bool _restoringSelection;

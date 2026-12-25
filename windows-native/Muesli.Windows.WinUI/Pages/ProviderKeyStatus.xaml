@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Pages.ProviderKeyStatus"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Height="20" HorizontalAlignment="Right">
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="{x:Bind Shows(Key), Mode=OneWay}">
+            <Ellipse Width="6" Height="6" Fill="{ThemeResource MuesliSuccessBrush}" />
+            <TextBlock Text="Key configured" Style="{StaticResource MuesliCaptionMediumStyle}" Foreground="{ThemeResource MuesliSuccessTextBrush}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="{x:Bind Hides(Key), Mode=OneWay}">
+            <Ellipse Width="6" Height="6" Fill="{ThemeResource MuesliTextTertiaryBrush}" />
+            <TextBlock Text="No API key configured" Style="{StaticResource MuesliCaptionMediumStyle}" />
+        </StackPanel>
+    </Grid>
+</UserControl>

@@ -158,6 +158,20 @@ public sealed class WinUiLibraryContext : IDisposable
         return true;
     }
 
+    public void SettleInterruptedMeetings(Func<IEnumerable<string>> recoverableIds)
+    {
+        var interrupted = ReadSnapshot().Meetings.Where(meeting => meeting.SessionState is
+            MeetingSessionState.Preparing or MeetingSessionState.Recording or MeetingSessionState.DegradedRecording or
+            MeetingSessionState.Stopping or MeetingSessionState.Finalizing or MeetingSessionState.RecoverableInterruption).ToList();
+        if (interrupted.Count == 0) return;
+        var recoverable = recoverableIds().ToHashSet(StringComparer.Ordinal);
+        foreach (var meeting in interrupted)
+        {
+            var settled = recoverable.Contains(meeting.Id) ? MeetingSessionState.RecoverableInterruption : MeetingSessionState.NoteOnly;
+            if (meeting.SessionState != settled) UpdateMeeting(meeting with { SessionState = settled });
+        }
+    }
+
     /// <summary>Inserts or replaces one meeting; a new or updated meeting is listed first.</summary>
     public void SaveMeeting(PersistedMeeting meeting)
     {
@@ -226,11 +240,24 @@ public sealed class WinUiLibraryContext : IDisposable
         HistoryChanged?.Invoke();
         // macOS deletes the saved recording with the meeting. Only Muesli-owned capture files under
         // recordings/<id> are touched; imported originals are never deleted.
-        var cleanup = new CaptureStorageService(Profile.CaptureDirectory).DeleteOwnedMeetingAudio(
-            id, new[] { meeting.MicrophoneAudioPath, meeting.SystemAudioPath }.OfType<string>());
+        var cleanup = new CaptureStorageService(Profile.CaptureDirectory).DeleteMeetingAudio(id);
         if (cleanup.FailedPaths.Count > 0)
             new AppLogService().Error($"Deleted meeting audio could not be removed. failed={cleanup.FailedPaths.Count}");
+        try { new RetranscriptionCandidateStore(Path.Combine(Profile.DataDirectory, "retranscription")).DeleteAllForMeeting(id); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            new AppLogService().Error("A deleted meeting's new transcript could not be removed.", exception);
+        }
         return true;
+    }
+
+    public void RemoveRecordingParts(string id, IReadOnlyCollection<string> parts)
+    {
+        if (parts.Count == 0 || FindMeeting(id) is not { } meeting) return;
+        SaveMeeting(meeting with { SourcePath = MeetingRecordingCapture.WithoutParts(meeting.SourcePath, parts) });
+        var cleanup = new CaptureStorageService(Profile.CaptureDirectory).DeleteOwnedMeetingAudio(id, parts);
+        if (cleanup.FailedPaths.Count > 0)
+            new AppLogService().Error($"Joined meeting audio parts could not be removed. failed={cleanup.FailedPaths.Count}");
     }
 
     /// <summary>
@@ -378,6 +405,10 @@ public sealed class WinUiLibraryContext : IDisposable
 
     public int ClearMeetings()
     {
+        if (new CaptureStorageService(Profile.CaptureDirectory).DeleteAllMeetingAudio().FailedPaths.Count > 0)
+            throw new IOException("Saved meeting audio files could not be deleted, so meeting history was left in place. Stop anything that is playing them, then try again.");
+        DeleteFiles(Path.Combine(Profile.RootDirectory, "cache", "waveforms"));
+        DeleteFiles(Path.Combine(Profile.DataDirectory, "retranscription"));
         var count = History.LoadMeetings().Count;
         if (count > 0) History.SaveMeetings([], afterExplicitDeletion: true);
         // The people and import details (names, emails, workspaces) go with the meetings they describe.
@@ -391,6 +422,19 @@ public sealed class WinUiLibraryContext : IDisposable
         }
         if (count > 0) HistoryChanged?.Invoke();
         return count;
+    }
+
+    private static void DeleteFiles(string directory)
+    {
+        try
+        {
+            if (!Directory.Exists(directory)) return;
+            foreach (var file in Directory.GetFiles(directory)) File.Delete(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            new AppLogService().Error("Cleared meeting details could not be removed from disk.", exception);
+        }
     }
 
     public IReadOnlyList<PersistedMeetingTemplate> LoadMeetingTemplates() =>
@@ -509,9 +553,8 @@ public sealed class WinUiLibraryContext : IDisposable
         var meetingWords = meetings.Sum(item => item.WordCount > 0 ? item.WordCount : CountWords(item.Transcript));
         // P2-01: pace is dictation-only (see LibraryMetrics), so the two durations stay separate.
         // TotalDurationMs remains the whole library's recorded time for the library-info surface.
-        var dictationDurationMs = dictations.Sum(item => Math.Max(0, item.DurationMs));
-        var totalDurationMs = dictationDurationMs +
-                              meetings.Sum(item => Math.Max(0, item.DurationMs));
+        var dictationDurationMs = LibraryMetrics.TotalDurationMs(dictations.Select(item => item.DurationMs));
+        var totalDurationMs = dictationDurationMs + LibraryMetrics.TotalDurationMs(meetings.Select(item => item.DurationMs));
         var activeDays = timeline
             .Select(item => item.Timestamp.ToLocalTime().Date)
             .Distinct()
@@ -642,8 +685,8 @@ public sealed record WinUiLibrarySnapshot(
     int TotalWords,
     int DictationWords,
     int MeetingWords,
-    int TotalDurationMs,
-    int DictationDurationMs,
+    long TotalDurationMs,
+    long DictationDurationMs,
     int ActiveDays,
     int CurrentStreak,
     int LongestStreak,

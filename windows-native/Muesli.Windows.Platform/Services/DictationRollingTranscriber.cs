@@ -210,7 +210,7 @@ internal sealed class DictationRollingTranscriber
             if (!MatchesRecording(fullAudioPath)) return await FallbackAsync(fullAudioPath, "sample-count-mismatch").ConfigureAwait(false);
 
             var tailDecode = Stopwatch.StartNew();
-            if (tail.Length > 0)
+            if (tail.Length >= NativeOfflineAsrClient.ShortestClipSamples)
                 _completed.Add((tailStart, tail.Length, await _decode(ToWav(tail)).ConfigureAwait(false)));
             tailDecode.Stop();
             if (AnEmptyChunkHadSpeech()) return await FallbackAsync(fullAudioPath, "empty-chunk").ConfigureAwait(false);
@@ -333,12 +333,12 @@ internal sealed class DictationRollingTranscriber
         return Math.Abs(reader.TotalTime.TotalMilliseconds - observedMs) <= 50;
     }
 
-    internal static int QuietBoundary(List<float> samples)
+    internal static int QuietBoundary(List<float> samples, int earliest = EarliestBoundary, int latest = LatestBoundary)
     {
         const int window = SampleRate / 5;
-        var best = EarliestBoundary;
+        var best = earliest;
         var lowestEnergy = double.MaxValue;
-        for (var end = EarliestBoundary; end <= LatestBoundary; end += window)
+        for (var end = earliest; end <= latest; end += window)
         {
             double energy = 0;
             for (var i = end - window; i < end; i++) energy += samples[i] * samples[i];

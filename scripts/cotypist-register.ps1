@@ -5,7 +5,7 @@
 .DESCRIPTION
   TSF only discovers text services registered machine-wide, and it loads them into every app the
   user types in, so the helper is installed outside the MSIX under Program Files and registered
-  with regsvr32. Run from an elevated PowerShell. Afterwards add "Muesli Cotypist" under
+  with regsvr32. Run from an elevated PowerShell. Afterwards add "Muesli AutoType" under
   Settings > Time & language > Language & region > English (United States) > Keyboards, and build
   Muesli with -p:MuesliIncludeCotypist=true.
 

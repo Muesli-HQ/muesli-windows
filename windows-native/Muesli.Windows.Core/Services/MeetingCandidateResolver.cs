@@ -69,12 +69,20 @@ public sealed class MeetingCandidateResolver
 
     private readonly Dictionary<string, int> _dismissedAbsences = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<string> _endedDismissals = new();
+    private readonly Lock _gate = new();
     private string? _pendingKey;
     private int _confirmations;
     private string? _confirmedKey;
     private int _absences;
 
-    public string? ConfirmedKey => _confirmedKey;
+    public string? ConfirmedKey
+    {
+        get
+        {
+            using var held = _gate.EnterScope();
+            return _confirmedKey;
+        }
+    }
 
     /// <summary>True when the snapshot alone justifies treating this as a meeting, before hysteresis.</summary>
     public static bool QualifiesAsMeeting(MeetingPresenceSnapshot snapshot)
@@ -121,6 +129,7 @@ public sealed class MeetingCandidateResolver
 
     public MeetingCandidateDecision Observe(MeetingPresenceSnapshot snapshot)
     {
+        using var held = _gate.EnterScope();
         var qualifies = QualifiesAsMeeting(snapshot);
         var key = snapshot.CandidateKey;
         NoteDismissalAbsences(qualifies ? key : null);
@@ -183,6 +192,7 @@ public sealed class MeetingCandidateResolver
     public void Dismiss(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
+        using var held = _gate.EnterScope();
         _dismissedAbsences[key] = 0;
         if (MeetingSourceKey.IsSameMeeting(_confirmedKey, key))
         {
@@ -199,7 +209,9 @@ public sealed class MeetingCandidateResolver
     /// </summary>
     public void Reprompt(string? key)
     {
-        if (string.IsNullOrWhiteSpace(key) || IsDismissed(key)) return;
+        if (string.IsNullOrWhiteSpace(key)) return;
+        using var held = _gate.EnterScope();
+        if (IsDismissed(key)) return;
         if (MeetingSourceKey.IsSameMeeting(_confirmedKey, key))
         {
             _confirmedKey = null;
@@ -211,6 +223,7 @@ public sealed class MeetingCandidateResolver
     public void Forget(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
+        using var held = _gate.EnterScope();
         _dismissedAbsences.Remove(key);
     }
 
@@ -237,6 +250,7 @@ public sealed class MeetingCandidateResolver
 
     public void Reset()
     {
+        using var held = _gate.EnterScope();
         _dismissedAbsences.Clear();
         _endedDismissals.Clear();
         _pendingKey = null;

@@ -74,7 +74,7 @@ public sealed class SystemAudioCaptureService : IDisposable
 
     /// <summary>Shown when the meeting app could not be recorded on its own.</summary>
     public const string MeetingAppAudioFallbackWarning =
-        "Muesli couldn't record the meeting app on its own, so it recorded all sound from this computer. Other sounds may be included.";
+        "muesli couldn't record the meeting app on its own, so it recorded all sound from this computer. Other sounds may be included.";
 
     public async Task<SystemAudioCaptureStartResult> StartAsync(
         int? targetProcessId = null,

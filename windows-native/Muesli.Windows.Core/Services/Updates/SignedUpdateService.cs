@@ -134,10 +134,10 @@ public sealed class SignedUpdateService(HttpClient httpClient, AppLogService? lo
 
         if (available == current)
         {
-            return new UpdateCheckResult(UpdateAvailability.UpToDate, "Muesli is up to date.", available.ToString(3), Manifest: manifest);
+            return new UpdateCheckResult(UpdateAvailability.UpToDate, "muesli is up to date.", available.ToString(3), Manifest: manifest);
         }
 
-        return new UpdateCheckResult(UpdateAvailability.UpdateAvailable, $"Muesli {manifest.Version} is available.", available.ToString(3), Manifest: manifest);
+        return new UpdateCheckResult(UpdateAvailability.UpdateAvailable, $"muesli {manifest.Version} is available.", available.ToString(3), Manifest: manifest);
     }
 
     public async Task<UpdateDownloadResult> DownloadAsync(

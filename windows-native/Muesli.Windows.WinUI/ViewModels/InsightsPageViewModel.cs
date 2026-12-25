@@ -246,29 +246,36 @@ public partial class InsightsPageViewModel(WinUiLibraryContext library) : Observ
             .Where(item => item.ModelProfile != ComputerUseConfiguration.HistoryLabel)
             .ToList();
         // Keyed by display name: older builds stored several ids for the same model.
+        var routes = sessions.Select(item => item.ModelProfile)
+            .Where(profile => !string.IsNullOrWhiteSpace(profile))
+            .Distinct()
+            .ToDictionary(profile => profile, DictationModelRoute.For);
         var models = InsightsWordAnalyzer.Usage(sessions.Select(item =>
         {
-            var name = string.IsNullOrWhiteSpace(item.ModelProfile) ? null : TranscriptionModelCatalog.DisplayNameFor(item.ModelProfile);
-            return (item.Timestamp.ToLocalTime(), item.Text, name, name);
+            var route = routes.GetValueOrDefault(item.ModelProfile);
+            return (item.Timestamp.ToLocalTime(), item.Text, route?.Id, route?.Name);
         }), range, now);
         var apps = InsightsWordAnalyzer.Usage(
             sessions.Select(item => (item.Timestamp.ToLocalTime(), item.Text, item.AppId, item.AppName)), range, now);
 
-        Models = Rank(models.Where(row => row.Id != InsightsUsage.UnknownId).ToList(), "models");
-        Apps = Rank(apps, "apps");
+        Models = Rank(
+            models.Where(row => row.Id != InsightsUsage.UnknownId).ToList(), "models",
+            id => routes.Values.First(route => route.Id == id).Route);
+        Apps = Rank(apps, "apps", _ => null);
         var unrecorded = models.FirstOrDefault(row => row.Id == InsightsUsage.UnknownId)?.Sessions ?? 0;
         UsageNote = unrecorded == 0 ? "" :
             $"Model not recorded for {Count(unrecorded, "earlier session", "earlier sessions")}. New dictations on this PC will appear here by model.";
     }
 
-    private static InsightsRanking Rank(IReadOnlyList<InsightsUsage> rows, string noun)
+    private static InsightsRanking Rank(IReadOnlyList<InsightsUsage> rows, string noun, Func<string, string?> routeOf)
     {
         var peak = Math.Max(1, rows.FirstOrDefault()?.Sessions ?? 1);
         var items = rows.Select(row => new InsightsUsageItem(
             row.Id == InsightsUsage.UnknownId ? "No destination recorded" : row.Name,
             $"{Count(row.Sessions, "session", "sessions")} · {Count(row.Words, "word", "words")}",
             100.0 * row.Sessions / peak,
-            row.Id)).ToList();
+            row.Id,
+            routeOf(row.Id))).ToList();
         return new InsightsRanking(
             [.. items.Take(RankedRowsShown)],
             [.. items.Skip(RankedRowsShown)],
@@ -327,7 +334,10 @@ public sealed record InsightsWordItem(string Word, int Count, double DisplaySize
 
 public sealed record InsightsMonthItem(string Label, double Width);
 
-public sealed record InsightsUsageItem(string Name, string Detail, double Percent, string AppId);
+public sealed record InsightsUsageItem(string Name, string Detail, double Percent, string AppId, string? Route)
+{
+    public bool HasRoute => Route is not null;
+}
 
 public sealed record InsightsRanking(
     IReadOnlyList<InsightsUsageItem> Top, IReadOnlyList<InsightsUsageItem> More, string MoreLabel)

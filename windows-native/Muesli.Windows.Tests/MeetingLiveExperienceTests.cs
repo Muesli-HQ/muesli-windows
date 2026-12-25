@@ -169,10 +169,10 @@ public sealed class MeetingLiveExperienceTests
     [Fact]
     public void AFailedSummaryNamesTheReasonAndNeverTheTranscript()
     {
-        var notes = MeetingSummaryService.SummaryFailureNotes("Private words.", "Weekly planning", "OpenAI", "timeout");
+        var notes = MeetingSummaryService.SummaryFailureNotes("Private words.", "Weekly planning", "openai", "timeout");
         var request = MeetingNotificationRequestFactory.Completed(Finished(notes));
         Assert.Equal("Summary failed", request.Title);
-        Assert.Equal("OpenAI summary failed (timeout).", request.Subtitle);
+        Assert.Equal("OpenAI took too long to answer.", request.Subtitle);
         Assert.Equal(MeetingNotificationTone.Error, request.Tone);
         Assert.True(request.OpensFromBody);
         Assert.DoesNotContain("Private words", request.AccessibleAnnouncement, StringComparison.Ordinal);

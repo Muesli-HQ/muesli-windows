@@ -17,17 +17,6 @@ internal static class TestPaths
     }
 
     /// <summary>
-    /// The WinUI 3 shell project launched packaged through the WinApp CLI
-    /// (<c>winapp run --detach --json</c>), the supported packaged host path.
-    /// </summary>
-    public static string WinUiProjectPath =>
-        Path.Combine(
-            RepositoryRoot,
-            "windows-native",
-            "Muesli.Windows.WinUI",
-            "Muesli.Windows.WinUI.csproj");
-
-    /// <summary>
     /// The unpackaged WinUI shell built by <c>scripts/run-winui-preview.ps1</c>.
     /// Loose MSIX registration needs Developer Mode, which requires elevation, so WinUI
     /// automation drives the unpackaged binary. Package-identity features are qualified

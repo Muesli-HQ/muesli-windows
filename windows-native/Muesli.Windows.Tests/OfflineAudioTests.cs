@@ -30,6 +30,52 @@ public sealed class OfflineAudioTests
         Assert.Equal(-0.5f / channels, samples[19000], 3);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(6)]
+    public void EveryChannelOfAnExtensibleFileIsHeard(int channels)
+    {
+        using var directory = new TestDirectory();
+        for (var speaking = 0; speaking < channels; speaking++)
+        {
+            var path = ExtensibleWave(directory.File($"channel{speaking}.wav"), channels, speaking);
+
+            var samples = ResampledAudio.ReadMono16k(path, out var duration);
+
+            Assert.InRange(duration, 990, 1010);
+            Assert.Equal(0.6f / channels, samples[8000], 2);
+        }
+    }
+
+    private static string ExtensibleWave(string path, int channels, int speaking)
+    {
+        const int rate = 16000;
+        using var writer = new BinaryWriter(File.Create(path));
+        var data = rate * channels * 2;
+        writer.Write("RIFF"u8);
+        writer.Write(60 + data);
+        writer.Write("WAVEfmt "u8);
+        writer.Write(40);
+        writer.Write((ushort)0xFFFE);
+        writer.Write((ushort)channels);
+        writer.Write(rate);
+        writer.Write(rate * channels * 2);
+        writer.Write((ushort)(channels * 2));
+        writer.Write((ushort)16);
+        writer.Write((ushort)22);
+        writer.Write((ushort)16);
+        writer.Write((1 << channels) - 1);
+        writer.Write(new Guid("00000001-0000-0010-8000-00aa00389b71").ToByteArray());
+        writer.Write("data"u8);
+        writer.Write(data);
+        for (var frame = 0; frame < rate; frame++)
+            for (var channel = 0; channel < channels; channel++)
+                writer.Write((short)(channel == speaking ? 0.6 * short.MaxValue : 0));
+        return path;
+    }
+
     [Fact]
     public void CancellationAfterFirstBufferStopsDecodingBeforeEnd()
     {

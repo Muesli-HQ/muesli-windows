@@ -10,6 +10,7 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
                 <ResourceDictionary Source="ms-appx:///Themes/MuesliTheme.xaml" />
+                <ResourceDictionary Source="ms-appx:///Themes/MuesliIcons.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <!--
@@ -30,16 +31,6 @@
                 Page gutter — the ONE rule (P1-04):
                   XAML:        Padding="{StaticResource MuesliPageContentPadding}" on the page's
                                outermost content container, and nothing else.
-                  Code-behind: if the page resizes its padding, it must call
-                               MuesliPageMetrics.ContentPadding(contentWidth) (MuesliPageMetrics.cs)
-                               and assign the result verbatim. Never build a Thickness by hand and
-                               never invent a breakpoint — five private breakpoint sets is what
-                               put nine page titles on four different x positions.
-                  Tiers:       MuesliPageContentPadding / ...Medium / ...Compact, chosen at
-                               content widths 900 and 700 DIP.
-                  Capping:     a reading-width page uses MuesliPageContentMaxWidth with
-                               HorizontalAlignment="Left". Never Stretch + MaxWidth — that
-                               centres the column and breaks the gutter.
 
                 If a page needs a genuinely new token, request it from the shell owner rather
                 than editing this dictionary or MuesliTheme.xaml.
@@ -101,12 +92,6 @@
             <x:Double x:Key="MuesliSidebarWidthExpanded">240</x:Double>
             <x:Double x:Key="MuesliSidebarWidthMedium">240</x:Double>
             <x:Double x:Key="MuesliSidebarWidthCompact">68</x:Double>
-            <!-- Horizontal halves of the three MuesliPageContentPadding* thicknesses below. They
-                 are kept in sync deliberately: a page that needs only the gutter (to align a
-                 sibling to the page edge) must not end up 6 DIP off the page's own padding. -->
-            <x:Double x:Key="MuesliPageGutterLarge">32</x:Double>
-            <x:Double x:Key="MuesliPageGutterMedium">28</x:Double>
-            <x:Double x:Key="MuesliPageGutterCompact">20</x:Double>
 
             <!--
                 P1-04 — ONE page gutter for every shell-hosted page.
@@ -118,22 +103,12 @@
                     Padding="{StaticResource MuesliPageContentPadding}"
                 and nothing else. Page prompts must not reintroduce a literal Thickness there.
 
-                MuesliPageContentMaxWidth is the shared cap for reading-width pages (Settings,
-                About, Shortcuts) that previously invented 840 / 880 / 920 / 850 each.
                 MuesliPageHeaderSpacing is the gap between the title block and the first
                 content block, so header rhythm matches across pages.
             -->
             <Thickness x:Key="MuesliPageContentPadding">32,8,32,40</Thickness>
-            <!--
-                The two narrower tiers of the same gutter. Nine pages recompute their padding
-                from code-behind on every size change; they all resolve it through
-                MuesliPageMetrics.ContentPadding(contentWidth), which picks one of these three
-                and nothing else. Do not reintroduce per-page breakpoints — see MuesliPageMetrics.
-            -->
-            <Thickness x:Key="MuesliPageContentPaddingMedium">28,8,28,40</Thickness>
-            <Thickness x:Key="MuesliPageContentPaddingCompact">20,8,20,32</Thickness>
-            <x:Double x:Key="MuesliPageContentMaxWidth">1040</x:Double>
             <x:Double x:Key="MuesliPageHeaderSpacing">18</x:Double>
+            <x:Double x:Key="ProgressBarTrackHeight">3</x:Double>
             <Thickness x:Key="MuesliPageHeaderMargin">0,0,0,18</Thickness>
 
             <!--
@@ -221,6 +196,50 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="ListViewHeaderItem">
                             <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="MuesliHistoryRowStyle" TargetType="ListViewItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="CornerRadius" Value="{StaticResource MuesliControlCornerRadius}" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="FocusVisualMargin" Value="0" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListViewItem">
+                            <Grid x:Name="Backplate" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="Selected" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Backplate.Background" Value="{ThemeResource MuesliHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Backplate.Background" Value="{ThemeResource MuesliHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PointerOverSelected">
+                                            <VisualState.Setters>
+                                                <Setter Target="Backplate.Background" Value="{ThemeResource MuesliHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PressedSelected">
+                                            <VisualState.Setters>
+                                                <Setter Target="Backplate.Background" Value="{ThemeResource MuesliHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                            </Grid>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -1031,13 +1050,13 @@
             <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
             </Style>
-            <Style TargetType="RadioMenuFlyoutItem">
+            <Style TargetType="RadioMenuFlyoutItem" BasedOn="{StaticResource DefaultRadioMenuFlyoutItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
             </Style>
-            <Style TargetType="ToggleMenuFlyoutItem">
+            <Style TargetType="ToggleMenuFlyoutItem" BasedOn="{StaticResource DefaultToggleMenuFlyoutItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
             </Style>
-            <Style TargetType="MenuFlyoutSubItem">
+            <Style TargetType="MenuFlyoutSubItem" BasedOn="{StaticResource DefaultMenuFlyoutSubItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource MuesliFontFamily}" />
             </Style>
             <Style TargetType="SelectorBarItem">

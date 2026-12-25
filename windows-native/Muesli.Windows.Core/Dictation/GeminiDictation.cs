@@ -15,7 +15,7 @@ public sealed class GeminiTranscriptionClient(HttpClient? httpClient = null)
         "Transcribe the spoken audio verbatim. Return only the transcript text with natural punctuation and no commentary, timestamps, or speaker labels.";
 
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(65);
-    private static readonly TimeSpan DeleteTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DeleteTimeout = TimeSpan.FromSeconds(5);
     private static readonly Uri Interactions = new("https://generativelanguage.googleapis.com/v1beta/interactions");
     private static readonly Uri Upload = new("https://generativelanguage.googleapis.com/upload/v1beta/files");
     private const string FilesBase = "https://generativelanguage.googleapis.com/v1beta/files/";
@@ -69,7 +69,7 @@ public sealed class GeminiTranscriptionClient(HttpClient? httpClient = null)
         }
         finally
         {
-            if (uploaded is not null) _ = DeleteAsync(uploaded.Name, key);
+            if (uploaded is not null) await DeleteAsync(uploaded.Name, key).ConfigureAwait(false);
         }
     }
 

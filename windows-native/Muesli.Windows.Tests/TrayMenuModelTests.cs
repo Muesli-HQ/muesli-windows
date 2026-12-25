@@ -16,7 +16,7 @@ public sealed class TrayMenuModelTests
 
         Assert.Equal(
             [
-                "Open Muesli", "Start dictation", "Start Quick Note", "-",
+                "Open muesli", "Start dictation", "Start Quick Note", "-",
                 "Dictations", "Meetings", "Settings", "About and diagnostics", "-", "Quit"
             ],
             Labels(entries));
@@ -29,7 +29,7 @@ public sealed class TrayMenuModelTests
             dictationRecording: true, meetingRecording: true, meetingPaused: false,
             canResumeSetup: false, canReplayFeatureTour: false);
 
-        Assert.Equal(["Open Muesli", "Stop dictation", "Pause meeting", "Stop and save meeting"], Labels(entries).Take(4));
+        Assert.Equal(["Open muesli", "Stop dictation", "Pause meeting", "Stop and save meeting"], Labels(entries).Take(4));
         Assert.Contains(entries, entry => entry.Command == TrayCommand.PauseMeeting);
         Assert.DoesNotContain(entries, entry => entry.Command == TrayCommand.ResumeMeeting);
     }

@@ -59,7 +59,7 @@ public sealed class ChatSettingsCatalog(Func<MuesliSettings> load, Action<Muesli
     private static readonly IReadOnlyList<Entry> Entries =
     [
         new("theme", "App theme (appearance, dark mode)", ["system", "light", "dark"], s => s.Theme, (s, v) => s with { Theme = v }),
-        Toggle("open_dashboard_on_launch", "Open the window when Muesli starts", s => s.OpenDashboardOnLaunch, (s, v) => s with { OpenDashboardOnLaunch = v }),
+        Toggle("open_dashboard_on_launch", "Open the window when muesli starts", s => s.OpenDashboardOnLaunch, (s, v) => s with { OpenDashboardOnLaunch = v }),
         Toggle("sound_effects", "Play dictation sounds", s => s.SoundEnabled, (s, v) => s with { SoundEnabled = v }),
         Toggle("floating_indicator", "Show the floating indicator", s => s.ShowFloatingIndicator, (s, v) => s with { ShowFloatingIndicator = v }),
         new("indicator_style", "Floating indicator style", ["classic", "minimal"], s => s.IndicatorStyle, (s, v) => s with { IndicatorStyle = v }),

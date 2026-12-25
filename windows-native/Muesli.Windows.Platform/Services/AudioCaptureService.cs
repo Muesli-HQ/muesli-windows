@@ -32,6 +32,7 @@ public sealed class AudioCaptureService : IDisposable
     private readonly StreamingPcmNormalizer _livePcmNormalizer = new();
     private long _droppedBuffers;
     private int _disposed;
+    private readonly bool _handsOverUnfinishedParts;
 
     public AudioCaptureService(
         string? captureDirectory = null,
@@ -48,6 +49,7 @@ public sealed class AudioCaptureService : IDisposable
             : _segmentPrefix.Equals(MeetingSessionJournalStore.MicrophoneCapturePrefix, StringComparison.Ordinal)
                 ? "meeting-mic-merged-"
                 : $"{_segmentPrefix}merged-";
+        _handsOverUnfinishedParts = cleanupInterruptedDictation;
         StartupCleanupResult = cleanupInterruptedDictation
             ? DictationTemporaryAudioPolicy.CleanupInterruptedFiles(_captureDirectory)
             : new CaptureCleanupResult(0, []);
@@ -237,7 +239,7 @@ public sealed class AudioCaptureService : IDisposable
                 throw new InvalidOperationException("Audio capture is not running and no recoverable audio segment exists.");
             }
 
-            using var failureCleanup = new CaptureFinalizationCleanup(segmentPaths.ToArray());
+            using var failureCleanup = new CaptureFinalizationCleanup(_handsOverUnfinishedParts ? [] : segmentPaths.ToArray());
             var flushStarted = Stopwatch.StartNew();
             foreach (var path in segmentPaths)
             {
@@ -264,10 +266,16 @@ public sealed class AudioCaptureService : IDisposable
             if (keepLatestDictationAlias && BenchmarkCaptureRetentionPolicy.ShouldRetain(byteLength, heldMs))
             {
                 var retainedPath = Path.Combine(_captureDirectory, "last-dictation.wav");
-                LinkOrCopyCapture(transcriptionPath, retainedPath);
-                transcriptionPath = retainedPath;
-                byteLength = new FileInfo(transcriptionPath).Length;
-                preparation += "; retained as bounded latest-dictation benchmark audio";
+                if (TryLinkOrCopyCapture(transcriptionPath, retainedPath))
+                {
+                    transcriptionPath = retainedPath;
+                    byteLength = new FileInfo(transcriptionPath).Length;
+                    preparation += "; retained as bounded latest-dictation benchmark audio";
+                }
+                else
+                {
+                    preparation += "; the latest-dictation copy is in use and was not replaced";
+                }
             }
             else if (keepLatestDictationAlias)
             {
@@ -305,6 +313,12 @@ public sealed class AudioCaptureService : IDisposable
             _segments.Clear();
             failureCleanup.Complete();
             return captured;
+        }
+        catch (Exception exception) when (_handsOverUnfinishedParts && _segments.Count > 0)
+        {
+            var parts = _segments.Select(segment => segment.Path).ToList();
+            _segments.Clear();
+            throw new CaptureFinalizationException(parts, exception);
         }
         finally
         {
@@ -671,7 +685,7 @@ public sealed class AudioCaptureService : IDisposable
         }
     }
 
-    private static void MergeSegments(IReadOnlyList<string> paths, string destinationPath)
+    internal static void MergeSegments(IReadOnlyList<string> paths, string destinationPath)
     {
         var readers = new List<AudioFileReader>();
         try
@@ -679,7 +693,7 @@ public sealed class AudioCaptureService : IDisposable
             var providers = new List<ISampleProvider>();
             foreach (var path in paths)
             {
-                var reader = new AudioFileReader(path);
+                if (OpenPart(path) is not { } reader) continue;
                 readers.Add(reader);
                 ISampleProvider provider = reader;
                 if (provider.WaveFormat.Channels == 2)
@@ -699,6 +713,7 @@ public sealed class AudioCaptureService : IDisposable
                 providers.Add(provider);
             }
 
+            if (providers.Count == 0) throw new InvalidDataException("No part of the recording could be read.");
             WaveFileWriter.CreateWaveFile16(destinationPath, new ConcatenatingSampleProvider(providers));
         }
         finally
@@ -707,6 +722,32 @@ public sealed class AudioCaptureService : IDisposable
             {
                 reader.Dispose();
             }
+        }
+    }
+
+    private static AudioFileReader? OpenPart(string path)
+    {
+        try
+        {
+            return new AudioFileReader(path);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            new AppLogService().Error("One part of a recording could not be read and is left out.", exception);
+            return null;
+        }
+    }
+
+    internal static bool TryLinkOrCopyCapture(string sourcePath, string destinationPath)
+    {
+        try
+        {
+            LinkOrCopyCapture(sourcePath, destinationPath);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

@@ -9,7 +9,7 @@
         <controls:MeetingChatView x:Name="Chat" />
         <!-- Only when the library could not be opened as the current database. -->
         <TextBlock x:Name="Unavailable"
-                   Text="Chat needs the current meeting library. Restart Muesli to finish opening it."
+                   Text="Chat needs the current meeting library. Restart muesli to finish opening it."
                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed"
                    Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
     </Grid>

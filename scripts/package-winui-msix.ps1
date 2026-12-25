@@ -62,7 +62,10 @@ $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'
 if (-not (Test-Path $dotnet)) { $dotnet = 'dotnet' }
 
 # The shell locks its own output assemblies while running.
-Get-Process -Name 'Muesli.Windows.WinUI' -ErrorAction SilentlyContinue | Stop-Process -Force
+$buildOutput = Join-Path $repoRoot "windows-native\Muesli.Windows.WinUI\bin\x64\$Configuration\"
+if (Get-MuesliProcessesUnder -Directory $buildOutput) {
+    throw "Muesli is running from $buildOutput, which this script rebuilds. Quit that Muesli, then run the script again."
+}
 
 # The same deterministic publish properties the portable release used, so the MSIX payload is
 # ReadyToRun, deterministic, CI-built, and carries no debug symbols.
@@ -145,19 +148,6 @@ function Test-MsixContains([string]$MsixPath, [string]$EntryPrefix) {
 # libraries (win-arm64, etc.) from transitive NuGet packages but not the post-Build staged Swift
 # bridge or the license/notice documents. Every package is therefore unpacked,
 # normalized and repacked.
-$foreignRidSegments = @('win-arm64', 'win-x86', 'win-arm', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64', 'android', 'ios')
-
-function Test-ForeignRidPath {
-    param([string]$RelativePath)
-    $segments = $RelativePath.Replace('\', '/') -split '/'
-    for ($index = 0; $index -lt $segments.Count - 1; $index++) {
-        if ($segments[$index] -ieq 'runtimes') {
-            $rid = $segments[$index + 1]
-            if ($foreignRidSegments -contains $rid.ToLowerInvariant()) { return $true }
-        }
-    }
-    return $false
-}
 
 # llama.dll/ggml*.dll (local text cleanup) import the MSVC C++ runtime and OpenMP. Windows does not
 # ship them, so a machine without the VC++ redistributable fails to load cleanup. Ship them

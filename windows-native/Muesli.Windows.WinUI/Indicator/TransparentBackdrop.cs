@@ -29,6 +29,10 @@ internal sealed class TransparentBackdrop : SystemBackdrop
         disconnectedTarget.SystemBackdrop = null;
     }
 
+    protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
+    {
+    }
+
     /// <summary>
     /// The system compositor needs a Windows.System dispatcher queue on this thread; WinUI threads
     /// only have the Microsoft.UI one, so create it once.

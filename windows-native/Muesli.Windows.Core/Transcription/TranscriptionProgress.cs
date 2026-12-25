@@ -10,7 +10,9 @@ public enum TranscriptionStage
     Decoding,
 
     /// <summary>The recognizer is running inference over the decoded samples.</summary>
-    Transcribing
+    Transcribing,
+
+    IdentifyingSpeakers
 }
 
 /// <summary>A progress report from a file transcription.</summary>

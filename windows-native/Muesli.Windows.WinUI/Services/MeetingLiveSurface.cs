@@ -15,6 +15,7 @@ public interface IMeetingLiveSurface
     MeetingCaptureSnapshot Capture { get; }
     string CaptureStatus { get; }
     LiveTranscriptSnapshot? LiveSnapshot { get; }
+    MeetingAudioWarningTracker AudioWarnings { get; }
     string LiveTranscript { get; }
     string LiveTranscriptPrefix { get; }
     string PreviousNotes { get; }
@@ -26,6 +27,7 @@ public interface IMeetingLiveSurface
     string? FolderId { get; }
     IReadOnlyList<MeetingParticipant> People { get; }
     bool CanRecordScreen { get; }
+    bool CanCancelStart { get; }
 
     PersistedMeeting? FindMeeting(string meetingId);
     void Rename(string title);
@@ -35,7 +37,9 @@ public interface IMeetingLiveSurface
     void SelectFolder(string? folderId);
     void AddPerson(string name, string? email);
     void RemovePerson(string personId);
+    void DismissAudioWarning();
     void KeepRecording();
+    void CancelStart();
     Task PauseAsync();
     Task ResumeAsync();
     Task StopAsync(CancellationToken cancellationToken);
@@ -78,6 +82,7 @@ public sealed class MeetingRuntimeSurface(WinUiMeetingContext meetings, WinUiLib
     public MeetingCaptureSnapshot Capture => meetings.CaptureSnapshot;
     public string CaptureStatus => meetings.CaptureStatus;
     public LiveTranscriptSnapshot? LiveSnapshot => meetings.LatestLiveSnapshot;
+    public MeetingAudioWarningTracker AudioWarnings => meetings.AudioWarnings;
     public string LiveTranscript => meetings.LiveTranscript;
     public string LiveTranscriptPrefix => meetings.LiveTranscriptPrefix;
     public string PreviousNotes => meetings.PreviousMeetingNotes;
@@ -93,6 +98,7 @@ public sealed class MeetingRuntimeSurface(WinUiMeetingContext meetings, WinUiLib
         : [];
 
     public bool CanRecordScreen => App.ScreenRecording.IsAvailable && MeetingId is not null;
+    public bool CanCancelStart => meetings.CanCancelStart;
 
     public PersistedMeeting? FindMeeting(string meetingId) => library.FindMeeting(meetingId);
 
@@ -109,6 +115,8 @@ public sealed class MeetingRuntimeSurface(WinUiMeetingContext meetings, WinUiLib
     public void SaveNotes(string notes) => meetings.SaveManualNotes(notes);
     public void SelectTemplate(string name) => meetings.SelectRecordingTemplate(name);
 
+    public void DismissAudioWarning() => meetings.DismissAudioWarning();
+
     public void SelectFolder(string? folderId)
     {
         var meeting = Draft();
@@ -122,6 +130,7 @@ public sealed class MeetingRuntimeSurface(WinUiMeetingContext meetings, WinUiLib
         MeetingParticipants.Remove(library.Profile.RootDirectory, RequireMeetingId(), personId);
 
     public void KeepRecording() => meetings.KeepRecording();
+    public void CancelStart() => meetings.CancelStart();
     public Task PauseAsync() => meetings.PauseAsync();
     public Task ResumeAsync() => meetings.ResumeAsync();
     public Task StopAsync(CancellationToken cancellationToken) => meetings.StopAndSaveAsync(cancellationToken);

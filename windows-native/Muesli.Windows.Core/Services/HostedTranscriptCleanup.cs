@@ -10,6 +10,7 @@ namespace Muesli.Windows.Services;
 public static partial class HostedTranscriptCleanup
 {
     public const int AppContextCharacterLimit = 5_000;
+    private static readonly TimeSpan DefaultAnswerLimit = TimeSpan.FromSeconds(120);
 
     public const string DefaultSystemPrompt = """
         Clean up speech-to-text transcription. Only make changes when there is a clear error. If the text is already correct, output it exactly as-is.
@@ -41,12 +42,15 @@ public static partial class HostedTranscriptCleanup
         Func<string, string, CancellationToken, Task<string>> complete,
         Action<string, Exception?>? log = null,
         CancellationToken cancellationToken = default,
-        string? systemPrompt = null)
+        string? systemPrompt = null,
+        TimeSpan? answerLimit = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return text;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(answerLimit ?? DefaultAnswerLimit);
         string raw;
         var instructions = string.IsNullOrWhiteSpace(systemPrompt) ? DefaultSystemPrompt : systemPrompt;
-        try { raw = await complete(instructions, FormatInput(text, appContext), cancellationToken); }
+        try { raw = await complete(instructions, FormatInput(text, appContext), limit.Token); }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             log?.Invoke("Hosted dictation cleanup failed; pasting the original transcript.", exception);

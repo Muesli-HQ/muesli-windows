@@ -147,16 +147,7 @@ try {
     }
 
     # A win-x64 package must not carry ARM64/x86/foreign runtime binaries.
-    $foreignRid = @($entryNames | Where-Object {
-        $segments = $_ -split '/'
-        for ($index = 0; $index -lt $segments.Count - 1; $index++) {
-            if ($segments[$index] -ieq 'runtimes') {
-                $rid = $segments[$index + 1].ToLowerInvariant()
-                if ($rid -in @('win-arm64', 'win-x86', 'win-arm', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64', 'android', 'ios')) { return $true }
-            }
-        }
-        return $false
-    })
+    $foreignRid = @($entryNames | Where-Object { Test-ForeignRidPath -RelativePath $_ })
     if ($foreignRid.Count -gt 0) {
         $failures.Add("CPU win-x64 MSIX payload contains foreign-RID content: $($foreignRid[0])")
     }

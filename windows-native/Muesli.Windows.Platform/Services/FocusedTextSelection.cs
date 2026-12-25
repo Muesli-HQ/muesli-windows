@@ -16,16 +16,23 @@ public static class FocusedTextSelection
     /// expose its text. Throws <see cref="InvalidOperationException"/> for password fields.
     /// Call from a background (MTA) thread.
     /// </summary>
-    public static string? ReadSelection()
+    public static (string Field, string? Selected) ReadFieldAndSelection()
     {
         using var automation = new UIA3Automation();
         var focused = automation.FocusedElement();
-        if (focused is null) return null;
+        if (focused is null) return ("", null);
         if (focused.Properties.IsPassword.ValueOrDefault)
             throw new InvalidOperationException("Quill does not read or rewrite password fields.");
-        if (!focused.Patterns.Text.TryGetPattern(out var text)) return null;
+        var field = string.Join('.', focused.Properties.RuntimeId.ValueOrDefault ?? []);
+        if (!focused.Patterns.Text.TryGetPattern(out var text)) return (field, null);
         var selection = text.GetSelection();
-        return selection.Length == 0 ? "" : selection[0].GetText(-1) ?? "";
+        return (field, selection.Length == 0 ? "" : selection[0].GetText(-1) ?? "");
+    }
+
+    public static void WakeAccessibility()
+    {
+        try { ReadFieldAndSelection(); }
+        catch (Exception) { }
     }
 
     /// <summary>

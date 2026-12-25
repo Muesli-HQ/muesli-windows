@@ -76,7 +76,7 @@ public static class LibraryDatabaseStartup
                     Outcome = LibraryStartupOutcome.DatabaseMissing,
                     DatabasePath = databasePath,
                     Message =
-                        $"The Muesli library database is missing from {directory}, but part of it " +
+                        $"The muesli library database is missing from {directory}, but part of it " +
                         $"({string.Join(", ", orphans)}) is still there and may hold recent history. " +
                         "Nothing was changed. If muesli.db was moved, put it back beside those files. " +
                         "To start with an empty library instead, move those files out of the folder."
@@ -114,9 +114,9 @@ public static class LibraryDatabaseStartup
                 Outcome = LibraryStartupOutcome.DatabaseFromPreReleaseBuild,
                 DatabasePath = databasePath,
                 Message =
-                    $"The library database in {directory} was written by a pre-release Muesli build and " +
+                    $"The library database in {directory} was written by a pre-release muesli build and " +
                     "this build cannot open it. It was not changed. Move muesli.db (and muesli.db-wal, " +
-                    "muesli.db-shm if present) out of that folder, then start Muesli again."
+                    "muesli.db-shm if present) out of that folder, then start muesli again."
             };
         }
         catch (PersistenceSchemaException)
@@ -127,7 +127,7 @@ public static class LibraryDatabaseStartup
                 DatabasePath = databasePath,
                 Message =
                     $"The library database in {directory} was written by a newer version of Muesli. " +
-                    "It was not changed. Update Muesli to open it."
+                    "It was not changed. Update muesli to open it."
             };
         }
         catch (Exception exception) when (exception is SqliteException or PersistenceException or IOException or UnauthorizedAccessException)
@@ -137,7 +137,7 @@ public static class LibraryDatabaseStartup
                 Outcome = LibraryStartupOutcome.DatabaseUnreadable,
                 DatabasePath = databasePath,
                 Message =
-                    $"The Muesli library database in {directory} could not be opened and may be damaged. " +
+                    $"The muesli library database in {directory} could not be opened and may be damaged. " +
                     "It was not changed. To start with an empty library, move muesli.db out of that folder."
             };
         }

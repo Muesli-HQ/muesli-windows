@@ -47,6 +47,9 @@ public static partial class MeetingNotesBlocks
         return blocks;
     }
 
+    public static int IndentOf(string line) =>
+        Math.Min(line.TakeWhile(char.IsWhiteSpace).Sum(character => character == '\t' ? SpacesPerTab : 1) / SpacesPerIndent, MaxIndent);
+
     public static string SetChecked(string markdown, int line, bool isChecked)
     {
         var target = TextLines.Split(markdown).Skip(line).FirstOrDefault();
@@ -80,7 +83,7 @@ public static partial class MeetingNotesBlocks
             return new(MeetingNotesBlockKind.Heading, index) { Level = heading.Groups[1].Length, Text = heading.Groups[2].Value };
         if (Rule().IsMatch(line)) return new(MeetingNotesBlockKind.Rule, index);
 
-        var indent = Math.Min(source.TakeWhile(char.IsWhiteSpace).Sum(character => character == '\t' ? SpacesPerTab : 1) / SpacesPerIndent, MaxIndent);
+        var indent = IndentOf(source);
         if (ChecklistItem().Match(line) is { Success: true } item)
             return new(MeetingNotesBlockKind.Checklist, index)
             {

@@ -17,6 +17,21 @@ function Get-MuesliRelativePath {
     return [Uri]::UnescapeDataString($baseUri.MakeRelativeUri($targetUri).ToString()).Replace('/', [IO.Path]::DirectorySeparatorChar)
 }
 
+function Get-MuesliProcessesUnder {
+    param([Parameter(Mandatory = $true)][string]$Directory)
+    $prefix = [IO.Path]::GetFullPath($Directory).TrimEnd('\') + '\'
+    return Get-Process -Name 'Muesli.Windows.WinUI' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+}
+
+function Test-ForeignRidPath {
+    param([string]$RelativePath)
+    $folders = @(($RelativePath.Replace('\', '/') -split '/') | Select-Object -SkipLast 1)
+    $runtimes = @($folders | ForEach-Object { $_.ToLowerInvariant() }).IndexOf('runtimes')
+    if ($runtimes -lt 0) { return $false }
+    return @($folders | Select-Object -Skip ($runtimes + 1) | Where-Object { $_ -match '^(win-(?!x64$)|linux|osx|macos|android|ios)' }).Count -gt 0
+}
+
 function Get-MuesliRepoRootFromScript {
     param([string]$ScriptRoot)
     return (Resolve-Path (Join-Path $ScriptRoot "..")).Path

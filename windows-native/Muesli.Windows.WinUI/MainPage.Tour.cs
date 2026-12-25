@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Muesli.Windows.Services;
 using Muesli.Windows.Services.Shell;
+using Muesli.Windows.WinUI.Controls;
 using Windows.Foundation;
 using Windows.UI.ViewManagement;
 
@@ -14,10 +15,15 @@ namespace Muesli.Windows.WinUI;
 public sealed partial class MainPage
 {
     private const double SpotlightCornerRadius = 10;
+    private const double TallestTourPicture = 245;
+    private const double TourPictureShareOfWindow = 0.38;
+    private const double TargetNearTop = 0.1;
+    private const double TargetCentred = 0.5;
     private const string SettingsRoutePrefix = "settings:";
 
     private int _tourIndex = -1;
     private bool _tourOfferSettled;
+    private bool _tourShadowsCast;
     private FrameworkElement? _tourTarget;
     private TourRect? _drawnSpotlight;
     private Size _drawnTourSize;
@@ -40,7 +46,7 @@ public sealed partial class MainPage
         var settings = App.Settings.Load();
         var offer = FeatureTourPresentation.Choose(settings, AppVersion, FeatureTourCatalog.ReleaseVersion);
         var recorded = FeatureTourPresentation.Record(settings, offer, AppVersion, FeatureTourCatalog.ReleaseVersion);
-        if (recorded != settings) App.Settings.Save(recorded);
+        if (recorded != settings && !App.Settings.TrySave(_ => recorded)) return;
         if (offer != FeatureTourOffer.None) ShowTourInvitation(offer);
     }
 
@@ -48,7 +54,7 @@ public sealed partial class MainPage
     {
         var settings = App.Settings.Load();
         if (settings.OnboardingCompleted || settings.FeatureTourLastLaunchedVersion == AppVersion) return;
-        App.Settings.Save(settings with { FeatureTourLastLaunchedVersion = AppVersion });
+        App.Settings.TrySave(current => current with { FeatureTourLastLaunchedVersion = AppVersion });
     }
 
     private void ShowTourInvitation(FeatureTourOffer offer)
@@ -122,9 +128,12 @@ public sealed partial class MainPage
         var step = CurrentTourStep(index);
         var last = index == FeatureTourCatalog.Steps.Count - 1;
         TourIcon.Glyph = step.Glyph;
+        TourQuillIcon.Visibility = step.Glyph == FeatureTourCatalog.QuillGlyph ? Visibility.Visible : Visibility.Collapsed;
         TourEyebrow.Text = step.Eyebrow;
         TourTitle.Text = step.Title;
         TourBody.Text = step.Message;
+        TourPicture.Height = Math.Min(TallestTourPicture, Navigation.ActualHeight * TourPictureShareOfWindow);
+        TourPicture.Show(step.Picture);
         TourProgress.Text = $"{index + 1} of {FeatureTourCatalog.Steps.Count}";
         TourBackButton.Visibility = index > 0 ? Visibility.Visible : Visibility.Collapsed;
         TourNextLabel.Text = last ? "Done" : "Next";
@@ -152,8 +161,13 @@ public sealed partial class MainPage
         if (_tourIndex < 0) return;
         if (_tourTarget is null || !_tourTarget.IsLoaded)
         {
-            _tourTarget = FindTourTarget(CurrentTourStep(_tourIndex).Target);
-            _tourTarget?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.5 });
+            var step = CurrentTourStep(_tourIndex);
+            _tourTarget = FindTourTarget(step.Target);
+            _tourTarget?.StartBringIntoView(new BringIntoViewOptions
+            {
+                AnimationDesired = false,
+                VerticalAlignmentRatio = step.PreferredEdges[0] == TourCalloutEdge.Below ? TargetNearTop : TargetCentred
+            });
         }
         DrawTour(TargetBounds());
     }
@@ -233,8 +247,10 @@ public sealed partial class MainPage
 
     private void ApplyTourOverlayChrome()
     {
+        CastTourShadows();
         var highContrast = new AccessibilitySettings().HighContrast;
-        foreach (var card in new[] { TourCard, TourInvitationCard })
+        TourCardShadow.Visibility = TourInvitationShadow.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var card in new[] { TourCardFrame, TourInvitationCard })
         {
             if (highContrast)
             {
@@ -256,8 +272,21 @@ public sealed partial class MainPage
         TourInvitationOverlay.Background = Brush("MuesliOverlayBrush");
     }
 
+    private void CastTourShadows()
+    {
+        if (_tourShadowsCast) return;
+        _tourShadowsCast = true;
+        SoftShadow.Cast(TourSpotlight, ColorWithOpacity(Brush("MuesliAccentBrush").Color, 0.55), 20, 0);
+        SoftShadow.Cast(TourCardShadow, ColorWithOpacity(Microsoft.UI.Colors.Black, 0.45), 48, 12);
+        SoftShadow.Cast(TourInvitationShadow, ColorWithOpacity(Microsoft.UI.Colors.Black, 0.5), 56, 14);
+    }
+
+    private static global::Windows.UI.Color ColorWithOpacity(global::Windows.UI.Color color, double opacity) =>
+        global::Windows.UI.Color.FromArgb((byte)(opacity * byte.MaxValue), color.R, color.G, color.B);
+
     private void EndTour()
     {
+        TourPicture.Show(null);
         LayoutUpdated -= TrackTourTarget;
         _tourIndex = -1;
         _tourTarget = null;

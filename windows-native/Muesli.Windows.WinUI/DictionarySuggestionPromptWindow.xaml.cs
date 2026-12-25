@@ -1,4 +1,3 @@
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -9,7 +8,6 @@ using Muesli.Windows.Services;
 using System.Runtime.InteropServices;
 using Windows.Graphics;
 using Windows.UI.ViewManagement;
-using WinRT.Interop;
 
 namespace Muesli.Windows.WinUI;
 
@@ -33,15 +31,6 @@ public sealed partial class DictionarySuggestionPromptWindow : Window
     private const double MinimumResumeSeconds = 2;
     private const double FadeOutSeconds = 0.2;
 
-    private const int GwlExStyle = -20;
-    private const long WsExToolWindow = 0x00000080;
-    private const long WsExNoActivate = 0x08000000;
-    private const long WsExAppWindow = 0x00040000;
-    private const int DwmwaWindowCornerPreference = 33;
-    private const int DwmwaBorderColor = 34;
-    private const int DwmwcpDoNotRound = 1;
-    private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
-    private const int RgnOr = 2;
     private const uint MonitorDefaultToNearest = 2;
     private const uint MonitorDefaultToPrimary = 1;
     private const int MdtEffectiveDpi = 0;
@@ -72,25 +61,8 @@ public sealed partial class DictionarySuggestionPromptWindow : Window
         _onAdd = onAdd;
         _onIgnore = onIgnore;
         _onDismiss = onDismiss;
-        _hwnd = WindowNative.GetWindowHandle(this);
+        _hwnd = FramelessWindow.Apply(this, takesFocus: false);
         _reduceMotion = !new UISettings().AnimationsEnabled;
-
-        AppWindow.IsShownInSwitchers = false;
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.IsResizable = false;
-            presenter.IsMaximizable = false;
-            presenter.IsMinimizable = false;
-            presenter.SetBorderAndTitleBar(false, false);
-            presenter.IsAlwaysOnTop = true;
-        }
-
-        var style = GetWindowLongPtr(_hwnd, GwlExStyle);
-        SetWindowLongPtr(_hwnd, GwlExStyle, (style | WsExToolWindow | WsExNoActivate) & ~WsExAppWindow);
-        var none = DwmColorNone;
-        DwmSetWindowAttribute(_hwnd, DwmwaBorderColor, ref none, sizeof(int));
-        var doNotRound = DwmwcpDoNotRound;
-        DwmSetWindowAttribute(_hwnd, DwmwaWindowCornerPreference, ref doNotRound, sizeof(int));
 
         var detail = Detail(suggestion);
         DetailText.Text = MiddleTruncated(detail, DetailText.Width);
@@ -116,7 +88,6 @@ public sealed partial class DictionarySuggestionPromptWindow : Window
     public void ShowPrompt()
     {
         PositionAndSize();
-        ApplyRoundedRegion();
         AppWindow.Show(false);
         _timer.Start();
     }
@@ -246,7 +217,7 @@ public sealed partial class DictionarySuggestionPromptWindow : Window
         var highlight = (Brush)Application.Current.Resources["SystemColorHighlightColorBrush"];
         var highlightText = (Brush)Application.Current.Resources["SystemColorHighlightTextColorBrush"];
         Card.Background = window;
-        Card.BorderBrush = text;
+        CardOutline.BorderBrush = text;
         TitleText.Foreground = text;
         DetailText.Foreground = text;
         BookIcon.Foreground = text;
@@ -295,31 +266,6 @@ public sealed partial class DictionarySuggestionPromptWindow : Window
         AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
     }
 
-    /// <summary>The window is the rounded card plus the round close button; the rest shows the desktop.</summary>
-    private void ApplyRoundedRegion()
-    {
-        try
-        {
-            var left = (int)Math.Round(CardInset * _scale);
-            var right = (int)Math.Round(PanelWidth * _scale);
-            var bottom = (int)Math.Round(PanelHeight * _scale);
-            var diameter = (int)Math.Round(20 * _scale);
-            var card = CreateRoundRectRgn(left, left, right + 1, bottom + 1, diameter, diameter);
-            var centre = (int)Math.Round(CardInset * _scale);
-            var radius = (int)Math.Round(CloseSize / 2 * _scale);
-            var close = CreateEllipticRgn(centre - radius, centre - radius - (int)Math.Round(_scale), centre + radius + 1, centre + radius);
-            var combined = CreateRectRgn(0, 0, 0, 0);
-            CombineRgn(combined, card, close, RgnOr);
-            DeleteObject(card);
-            DeleteObject(close);
-            if (SetWindowRgn(_hwnd, combined, true) == 0) DeleteObject(combined);
-        }
-        catch
-        {
-            // A shaped-window failure must not stop the prompt from showing.
-        }
-    }
-
     private double MonitorScale(IntPtr monitor) =>
         GetDpiForMonitor(monitor, MdtEffectiveDpi, out var dpi, out _) == 0 && dpi > 0
             ? Math.Max(1d, dpi / 96d)
@@ -351,18 +297,9 @@ public sealed partial class DictionarySuggestionPromptWindow : Window
     }
 
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
-    [DllImport("user32.dll", SetLastError = true)] private static extern long GetWindowLongPtr(IntPtr hWnd, int nIndex);
-    [DllImport("user32.dll", SetLastError = true)] private static extern long SetWindowLongPtr(IntPtr hWnd, int nIndex, long value);
-    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateEllipticRgn(int left, int top, int right, int bottom);
-    [DllImport("gdi32.dll")] private static extern int CombineRgn(IntPtr dest, IntPtr source1, IntPtr source2, int mode);
-    [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hWnd, IntPtr region, bool redraw);
-    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
 }

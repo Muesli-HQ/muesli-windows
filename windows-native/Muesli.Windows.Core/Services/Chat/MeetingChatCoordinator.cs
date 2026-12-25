@@ -585,7 +585,9 @@ public sealed class MeetingChatCoordinator
     }
 
     private Task<MeetingChatMcp?> OpenMcpAsync(MeetingChatMcpSelection? selection) => Task.Run(() =>
-        selection is null ? null : (_services.Mcp ?? throw new McpConnectionException("Unknown MCP connection.")).Open(selection));
+        selection is null ? null
+        : _store.IsPrivate ? throw new McpConnectionException("MCP connections are not available while Privacy is on.")
+        : (_services.Mcp ?? throw new McpConnectionException("Unknown MCP connection.")).Open(selection));
 
     /// <summary>Only the chat actually showing the composer may take its unsent text and files.</summary>
     private async Task AdoptUntitledComposerAsync(Guid sessionId)
@@ -792,6 +794,15 @@ public sealed class MeetingChatCoordinator
             await Task.Run(() => TrySetState(turnId, MeetingChatTurnState.Stopped, null, attemptId));
             await RefreshHistoryAsync();
         }
+    }
+
+    public bool IsPrivate => _store.IsPrivate;
+
+    public void Close()
+    {
+        foreach (var sessionId in _titles.Keys.ToList()) CancelTitle(sessionId);
+        Stop();
+        _ = Task.Run(_store.Dispose);
     }
 
     public Task DeleteChatAsync(Guid id) => DeleteChatsAsync([id]);

@@ -29,7 +29,7 @@ public static class MeetingContinuation
         return recording with
         {
             Id = prior.Id, CreatedAt = prior.CreatedAt, Title = prior.Title, TitleIsManual = prior.TitleIsManual,
-            Transcript = transcript, Summary = hasSpeech ? "" : prior.Summary, TemplateName = prior.TemplateName,
+            Transcript = transcript, Summary = prior.Summary, TemplateName = prior.TemplateName,
             SessionState = hasSpeech ? recording.SessionState : prior.SessionState,
             RecoveredFromInterruption = prior.RecoveredFromInterruption || recording.RecoveredFromInterruption,
             DurationMs = checked(prior.DurationMs + recording.DurationMs), WordCount = LibraryMetrics.CountWords(transcript),

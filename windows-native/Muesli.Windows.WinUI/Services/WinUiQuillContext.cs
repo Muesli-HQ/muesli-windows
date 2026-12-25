@@ -18,7 +18,14 @@ public sealed class WinUiQuillContext : IDisposable
     private readonly AppLogService _log = new();
     private readonly GlobalHotkeyService _hotkey = new();
 
-    public bool ShortcutPaused { set => _hotkey.Paused = value; }
+    public bool ShortcutPaused
+    {
+        set
+        {
+            _hotkey.Paused = value;
+            if (value) StopListening();
+        }
+    }
 
     private readonly Win32ClipboardAdapter _clipboard;
     private readonly ActiveAppPasteService _paste;
@@ -28,7 +35,7 @@ public sealed class WinUiQuillContext : IDisposable
     private IntPtr _target;
     private bool _listening;
     private bool _starting;
-    private bool _releasedWhileStarting;
+    private Func<Task>? _onceStarted;
     private bool _running;
     private int _disposed;
 
@@ -69,6 +76,7 @@ public sealed class WinUiQuillContext : IDisposable
     /// <summary>Installs or removes the Quill shortcut from settings; returns why it failed, or null.</summary>
     public string? RegisterShortcut()
     {
+        StopListening();
         var settings = _settings.Load();
         if (!settings.QuillEnabled)
         {
@@ -80,7 +88,8 @@ public sealed class WinUiQuillContext : IDisposable
             _hotkey.Register(settings.QuillHotkey,
                 () => _dispatcher.TryEnqueue(() => _ = StartAsync()),
                 () => _dispatcher.TryEnqueue(() => _ = FinishAsync()),
-                () => _listening || _running,
+                () => _listening || _starting || _running,
+                () => _dispatcher.TryEnqueue(() => _ = CancelAsync()),
                 () => _dispatcher.TryEnqueue(() => _ = CancelAsync()));
             return null;
         }
@@ -100,7 +109,8 @@ public sealed class WinUiQuillContext : IDisposable
         // The app the user is editing; Muesli itself never becomes the target.
         _target = _paste.CaptureForegroundWindow();
         _starting = true;
-        _releasedWhileStarting = false;
+        _onceStarted = null;
+        _ = Task.Run(FocusedTextSelection.WakeAccessibility);
         try
         {
             await _dictation.StartAuxiliaryAsync(settings.MicrophoneName);
@@ -118,12 +128,12 @@ public sealed class WinUiQuillContext : IDisposable
             _starting = false;
         }
         // A quick tap can release the key before the microphone finished opening.
-        if (_releasedWhileStarting) await FinishAsync();
+        if (_listening && _onceStarted is { } next) await next();
     }
 
     private async Task FinishAsync()
     {
-        if (_starting) { _releasedWhileStarting = true; return; }
+        if (_starting) { _onceStarted ??= FinishAsync; return; }
         if (!_listening) return;
         _listening = false;
         _running = true;
@@ -134,8 +144,8 @@ public sealed class WinUiQuillContext : IDisposable
             Report("Transcribing your instruction…");
             var instruction = await _dictation.StopWithoutPersistingAsync(run.Token, reportResult: false);
             if (string.IsNullOrWhiteSpace(instruction)) throw new QuillException("Quill did not hear a spoken instruction.");
-            await FocusedTextSelection.WaitForModifiersReleasedAsync(TimeSpan.FromSeconds(1), run.Token);
-            var selected = await ReadSelectionAsync(run.Token);
+            var target = await ReadTargetAsync(run.Token);
+            var selected = target.SelectedText;
             Report(selected.Length > 0 ? "Rewriting…" : "Writing…");
             var local = QuillBackends.Normalize(_settings.Load().QuillBackend) == QuillBackends.Local;
             var replacement = local
@@ -145,9 +155,10 @@ public sealed class WinUiQuillContext : IDisposable
                         system, user, token),
                     run.Token, QuillBackends.LocalMaximumInputCharacters)
                 : await QuillTransformation.TransformAsync(selected, instruction,
-                    (system, user, token) => MeetingSummaryService.CompleteWithChatGptAsync(system, user, null, token), run.Token);
+                    (system, user, token) => MeetingSummaryService.CompleteWithChatGptAsync(system, user, null, token, answerLimit: ChatGptAnswerLimit), run.Token);
             run.Token.ThrowIfCancellationRequested();
-            await _paste.PasteTextAsync(replacement, _target, run.Token, _settings.Load().PasteShortcut);
+            target.RequireUnchanged(await ReadTargetAsync(run.Token));
+            await PasteAsync(replacement, run.Token);
             Outcome = new(selected.Length > 0 ? "Rewrote the selection" : "Inserted text", true);
             Report(Outcome.Message);
         }
@@ -156,12 +167,8 @@ public sealed class WinUiQuillContext : IDisposable
             Report("Quill cancelled.");
         }
         catch (QuillException exception) { Fail(exception.Message); }
-        catch (SummaryProviderException exception)
-        {
-            Fail(exception.SafeReason == "not-signed-in"
-                ? "Sign in to ChatGPT in Settings to use Quill."
-                : $"ChatGPT could not rewrite the text ({exception.SafeReason}). Nothing was pasted.");
-        }
+        catch (SummaryProviderException exception) { Fail(ChatGptFailure(exception.SafeReason)); }
+        catch (HttpRequestException) { Fail(ChatGptFailure("provider-error")); }
         catch (Exception exception)
         {
             _log.Error("Quill failed.", exception);
@@ -174,17 +181,37 @@ public sealed class WinUiQuillContext : IDisposable
         }
     }
 
+    private static readonly TimeSpan ChatGptAnswerLimit = TimeSpan.FromMinutes(2);
+
+    private static string ChatGptFailure(string reason) =>
+        $"{ProviderFailureText.Describe(reason, SummaryProviderDisclosure.ChatGpt)} Nothing was pasted.";
+
+    private async Task PasteAsync(string text, CancellationToken cancellationToken)
+    {
+        try { await _paste.PasteTextAsync(text, _target, cancellationToken, _settings.Load().PasteShortcut); }
+        catch (InvalidOperationException exception) when (exception is not (PasteBlockedByElevationException or NoPasteTargetException))
+        {
+            _log.Error("Quill could not paste.", exception);
+            throw new QuillException("Windows did not let Quill paste the text here. Check the text, then try again.");
+        }
+    }
+
+    private async Task<QuillTarget> ReadTargetAsync(CancellationToken cancellationToken)
+    {
+        await FocusedTextSelection.WaitForModifiersReleasedAsync(TimeSpan.FromSeconds(1), cancellationToken);
+        RequireTargetInFront();
+        var (field, selected) = await Task.Run(FocusedTextSelection.ReadFieldAndSelection, cancellationToken);
+        RequireTargetInFront();
+        return new(_target, field, selected ?? await CopySelectionAsync(cancellationToken));
+    }
+
     /// <summary>
     /// UI Automation reads the selection without touching the clipboard. Apps that do not expose it
     /// get a copy whose clipboard change is detected by sequence number and then undone; terminals
     /// never get one, because Ctrl+C there interrupts the running program.
     /// </summary>
-    private async Task<string> ReadSelectionAsync(CancellationToken cancellationToken)
+    private async Task<string> CopySelectionAsync(CancellationToken cancellationToken)
     {
-        RequireTargetInFront();
-        var viaAutomation = await Task.Run(FocusedTextSelection.ReadSelection, cancellationToken);
-        RequireTargetInFront();
-        if (viaAutomation is not null) return viaAutomation;
         if (FocusedTextSelection.IsTerminal(_target)) return "";
 
         var saved = await _clipboard.CaptureAsync(cancellationToken);
@@ -198,9 +225,10 @@ public sealed class WinUiQuillContext : IDisposable
             copied = FocusedTextSelection.ClipboardSequence;
             if (copied == before) return "";
             var text = await _clipboard.ReadTextAsync(cancellationToken) ?? "";
+            var wholeLine = Win32ClipboardAdapter.IsLineCopiedWithoutSelection(await _clipboard.CaptureAsync(cancellationToken));
             copied = FocusedTextSelection.ClipboardSequence;
             RequireTargetInFront();
-            return text;
+            return wholeLine ? "" : text;
         }
         finally
         {
@@ -209,14 +237,16 @@ public sealed class WinUiQuillContext : IDisposable
         }
     }
 
-    private void RequireTargetInFront()
+    private void RequireTargetInFront() => QuillTarget.RequireInFront(_target, _paste.CaptureForegroundWindow());
+
+    private void StopListening()
     {
-        if (_paste.CaptureForegroundWindow() != _target)
-            throw new QuillException("You switched to another app, so Quill changed nothing. Select the text and try again.");
+        if (_listening || _starting) _ = CancelAsync();
     }
 
     public async Task CancelAsync()
     {
+        if (_starting) { _onceStarted = CancelAsync; return; }
         _run?.Cancel();
         if (_listening && _dictation.IsRecording) await _dictation.CancelAsync();
         _listening = false;

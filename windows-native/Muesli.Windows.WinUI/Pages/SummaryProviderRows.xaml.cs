@@ -36,6 +36,8 @@ public sealed partial class SummaryProviderRows : UserControl
     public void Attach(SettingsPageViewModel viewModel)
     {
         ViewModel = viewModel;
+        foreach (var row in new[] { OpenAIConnection, AnthropicConnection, GeminiConnection, OpenRouterConnection, OllamaConnection, LmStudioConnection, CustomConnection })
+            row.Attach(viewModel);
         viewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName is nameof(viewModel.IsClaudeCodeConnected)) UpdateClaudeCodeCheckButton();

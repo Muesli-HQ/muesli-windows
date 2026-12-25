@@ -13,7 +13,7 @@ public sealed record DictionaryMergeResult(
 public static partial class DictionaryExchangeService
 {
     private const int SupportedWindowsVersion = 1;
-    private const string InvalidFile = "The file is not a valid Muesli dictionary.";
+    private const string InvalidFile = "The file is not a valid muesli dictionary.";
 
     public static void Export(string path, IEnumerable<DictionaryEntryRecord> entries)
     {

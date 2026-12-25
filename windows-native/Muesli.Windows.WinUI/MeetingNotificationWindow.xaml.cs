@@ -1,4 +1,3 @@
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -11,7 +10,6 @@ using System.Runtime.InteropServices;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI.ViewManagement;
-using WinRT.Interop;
 
 namespace Muesli.Windows.WinUI;
 
@@ -27,21 +25,9 @@ namespace Muesli.Windows.WinUI;
 /// </remarks>
 public sealed partial class MeetingNotificationWindow : Window
 {
-    private const int GwlExStyle = -20;
-    private const long WsExToolWindow = 0x00000080;
-    private const long WsExNoActivate = 0x08000000;
-    private const long WsExAppWindow = 0x00040000;
-    private const int DwmwaWindowCornerPreference = 33;
-    private const int DwmwaBorderColor = 34;
-    private const int DwmwcpDoNotRound = 1;
-    private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
-    private const int RgnOr = 2;
     private const uint MonitorDefaultToNearest = 2;
     private const uint MonitorDefaultToPrimary = 1;
     private const int MdtEffectiveDpi = 0;
-
-    private const double CloseVisualSize = MeetingNotificationLayout.CloseButtonSize;
-    private const double CloseHitSize = 34;
 
     private readonly MeetingNotificationRequest _request;
     private readonly Action<MeetingNotificationAction> _onAction;
@@ -70,21 +56,8 @@ public sealed partial class MeetingNotificationWindow : Window
         _onDismiss = onDismiss;
         _onAutoDismiss = onAutoDismiss;
         _onClose = onClose;
-        _hwnd = WindowNative.GetWindowHandle(this);
+        _hwnd = FramelessWindow.Apply(this, takesFocus: false);
         _reduceMotion = !new UISettings().AnimationsEnabled;
-
-        AppWindow.IsShownInSwitchers = false;
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.IsResizable = false;
-            presenter.IsMaximizable = false;
-            presenter.IsMinimizable = false;
-            presenter.SetBorderAndTitleBar(false, false);
-            presenter.IsAlwaysOnTop = true;
-        }
-
-        HideFromTaskbarAndSwitchers();
-        SuppressSystemWindowChrome();
 
         AttachInteraction();
         Configure();
@@ -113,7 +86,6 @@ public sealed partial class MeetingNotificationWindow : Window
     public void ShowNotification()
     {
         PositionAndSize();
-        ApplyRoundedRegion();
         AppWindow.Show(false);
         _countdown.Start(_request.DismissAfterSeconds);
         _timer.Start();
@@ -329,7 +301,7 @@ public sealed partial class MeetingNotificationWindow : Window
         Canvas.SetTop(SplitHost, MeetingNotificationLayout.ActionTop);
 
         Card.Width = _cardWidth;
-        CardCanvasLayout();
+        CountdownBar.Width = _cardWidth;
     }
 
     private void ApplyTone()
@@ -337,15 +309,11 @@ public sealed partial class MeetingNotificationWindow : Window
         if (_request.Tone != MeetingNotificationTone.Error) return;
         Brush Resource(string key) => (Brush)Root.Resources[key];
         SingleActionButton.Background = Resource("MeetingNotificationErrorActionBrush");
-        Card.BorderBrush = Resource("MeetingNotificationErrorBorderBrush");
+        CardOutline.BorderBrush = Resource("MeetingNotificationErrorBorderBrush");
+        PlatformBadge.Visibility = Visibility.Collapsed;
+        ErrorTriangle.Visibility = Visibility.Visible;
         CountdownBar.Background = Resource("MeetingNotificationErrorCountdownBrush");
         SubtitleText.Foreground = Resource("MeetingNotificationErrorSubtitleBrush");
-    }
-
-    private void CardCanvasLayout()
-    {
-        CountdownBar.Width = _cardWidth;
-        Canvas.SetTop(CountdownBar, MeetingNotificationLayout.CardHeight - MeetingNotificationLayout.ProgressBarHeight);
     }
 
     private void BuildAlternativesMenu()
@@ -414,7 +382,8 @@ public sealed partial class MeetingNotificationWindow : Window
         var highlight = (Brush)Application.Current.Resources["SystemColorHighlightColorBrush"];
         var highlightText = (Brush)Application.Current.Resources["SystemColorHighlightTextColorBrush"];
         Card.Background = window;
-        Card.BorderBrush = text;
+        CardOutline.BorderBrush = text;
+        ErrorTriangle.Fill = text;
         TitleText.Foreground = text;
         SubtitleText.Foreground = text;
         CountdownBar.Background = (Brush)Application.Current.Resources["SystemColorHotlightColorBrush"];
@@ -511,38 +480,6 @@ public sealed partial class MeetingNotificationWindow : Window
         return primary;
     }
 
-    private void ApplyRoundedRegion()
-    {
-        try
-        {
-            var scale = GetMonitorScale(ResolveMonitor());
-            var right = (int)Math.Round((MeetingNotificationLayout.CardLeftInset + _cardWidth) * scale);
-            var bottom = (int)Math.Round(MeetingNotificationLayout.CardHeight * scale);
-            var diameter = (int)Math.Round(MeetingNotificationLayout.CardCornerRadius * 2 * scale);
-            // The card starts at its left inset; a region from x = 0 painted that strip black.
-            var left = (int)Math.Round(MeetingNotificationLayout.CardLeftInset * scale);
-            var card = CreateRoundRectRgn(left, 0, right + 1, bottom + 1, diameter, diameter);
-
-            var centreX = (int)Math.Round((1 + (CloseVisualSize / 2)) * scale);
-            var centreY = (int)Math.Round((CloseVisualSize / 2) * scale);
-            var radius = (int)Math.Round(CloseVisualSize / 2 * scale);
-            var close = CreateEllipticRgn(centreX - radius, centreY - radius, centreX + radius, centreY + radius);
-
-            var combined = CreateRectRgn(0, 0, 0, 0);
-            CombineRgn(combined, card, close, RgnOr);
-            DeleteObject(card);
-            DeleteObject(close);
-            if (SetWindowRgn(_hwnd, combined, true) == 0)
-            {
-                DeleteObject(combined);
-            }
-        }
-        catch
-        {
-            // A shaped-window failure must not stop the notification from showing.
-        }
-    }
-
     private double MeasureTextDip(string text, double fontSize, bool semibold)
     {
         try
@@ -584,21 +521,6 @@ public sealed partial class MeetingNotificationWindow : Window
         return new SolidColorBrush(global::Windows.UI.Color.FromArgb(alpha, 0x7C, 0x87, 0x98));
     }
 
-    private void HideFromTaskbarAndSwitchers()
-    {
-        var style = GetWindowLongPtr(_hwnd, GwlExStyle);
-        style = (style | WsExToolWindow | WsExNoActivate) & ~WsExAppWindow;
-        SetWindowLongPtr(_hwnd, GwlExStyle, style);
-    }
-
-    private void SuppressSystemWindowChrome()
-    {
-        var none = DwmColorNone;
-        DwmSetWindowAttribute(_hwnd, DwmwaBorderColor, ref none, sizeof(int));
-        var doNotRound = DwmwcpDoNotRound;
-        DwmSetWindowAttribute(_hwnd, DwmwaWindowCornerPreference, ref doNotRound, sizeof(int));
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint
     {
@@ -627,15 +549,6 @@ public sealed partial class MeetingNotificationWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern long GetWindowLongPtr(IntPtr hWnd, int nIndex);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern long SetWindowLongPtr(IntPtr hWnd, int nIndex, long value);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
-
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
 
@@ -650,22 +563,4 @@ public sealed partial class MeetingNotificationWindow : Window
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateEllipticRgn(int left, int top, int right, int bottom);
-
-    [DllImport("gdi32.dll")]
-    private static extern int CombineRgn(IntPtr dest, IntPtr source1, IntPtr source2, int mode);
-
-    [DllImport("user32.dll")]
-    private static extern int SetWindowRgn(IntPtr hWnd, IntPtr region, bool redraw);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr handle);
 }

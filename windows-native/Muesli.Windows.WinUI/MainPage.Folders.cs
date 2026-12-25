@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Muesli.Windows.Services.Shell;
+using Muesli.Windows.WinUI.Themes;
 using Muesli.Windows.WinUI.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
@@ -21,7 +22,6 @@ public sealed partial class MainPage
     private const string FolderDragFormat = "Muesli.MeetingFolder";
     private const string ChevronDown = "\uE96E";
     private const string ChevronRight = "\uE970";
-    private const string AllMeetingsGlyph = "\uE81E";
     private const string FolderGlyph = "\uE8B7";
     private const char NestingSpace = '\u2003';
 
@@ -76,7 +76,7 @@ public sealed partial class MainPage
     private FolderRowView CreateAllMeetingsRow()
     {
         var button = CreateFolderButton(
-            "meetings", Services.MeetingFolderActions.AllMeetingsName, AllMeetingsGlyph, ViewModel.MeetingCount, ViewModel.AllMeetingsAccessibleName);
+            "meetings", Services.MeetingFolderActions.AllMeetingsName, MuesliIcons.Create("MuesliTrayStackIconData"), ViewModel.MeetingCount, ViewModel.AllMeetingsAccessibleName);
         AutomationProperties.SetAutomationId(button, "MeetingFolder_All");
         return new FolderRowView(null, WrapRow(button, 0, null), button);
     }
@@ -91,7 +91,7 @@ public sealed partial class MainPage
         }
 
         var button = CreateFolderButton(
-            FolderTag(folder.Id), folder.Name, FolderGlyph, folder.MeetingCount, folder.AccessibleName);
+            FolderTag(folder.Id), folder.Name, new FontIcon { Glyph = FolderGlyph, Style = (Style)Application.Current.Resources["MuesliSidebarIconStyle"] }, folder.MeetingCount, folder.AccessibleName);
         AutomationProperties.SetAutomationId(button, $"MeetingFolder_{folder.Id}");
         AutomationProperties.SetLevel(button, folder.Row.Depth + 1);
         AutomationProperties.SetHelpText(button, "Press F2 to rename, Delete to delete, or open the context menu for more.");
@@ -129,7 +129,7 @@ public sealed partial class MainPage
         return container;
     }
 
-    private Button CreateFolderButton(string tag, string name, string glyph, int count, string accessibleName)
+    private Button CreateFolderButton(string tag, string name, IconElement icon, int count, string accessibleName)
     {
         var button = new Button
         {
@@ -144,7 +144,7 @@ public sealed partial class MainPage
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 24 });
-        content.Children.Add(new FontIcon { Glyph = glyph, Style = (Style)Application.Current.Resources["MuesliSidebarIconStyle"] });
+        content.Children.Add(icon);
 
         var label = new TextBlock
         {
@@ -402,7 +402,7 @@ public sealed partial class MainPage
         {
             if (_drawingFolders || !ReferenceEquals(rename.Box, box)) return;
             if (box.ContextFlyout?.IsOpen == true || box.SelectionFlyout?.IsOpen == true) return;
-            FinishRename(rename, save: true, restoreFocus: false);
+            FinishRename(rename, save: true, restoreFocus: false, problem);
         };
         rename.Box = box;
 

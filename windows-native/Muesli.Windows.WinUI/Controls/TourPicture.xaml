@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.TourPicture"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Visibility="Collapsed">
+    <Grid HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="12">
+        <Image x:Name="Picture" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw" />
+        <Button x:Name="PlayButton"
+                Width="28"
+                Height="28"
+                MinWidth="28"
+                MinHeight="28"
+                Margin="6"
+                Padding="0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Style="{StaticResource MuesliSecondaryButtonStyle}"
+                Click="Play_Click"
+                AutomationProperties.AutomationId="FeatureTourPlay">
+            <FontIcon x:Name="PlayIcon" FontSize="11" />
+        </Button>
+    </Grid>
+</UserControl>

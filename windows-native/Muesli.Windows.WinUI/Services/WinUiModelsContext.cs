@@ -106,10 +106,8 @@ public sealed class WinUiModelsContext : IDisposable
         ModelChanged?.Invoke(this, "execution-provider");
     }
 
-    public Task<ModelOperationResult> PrepareCudaPackAsync(
-        IProgress<ModelDownloadProgress>? progress,
-        CancellationToken cancellationToken) =>
-        new CudaAccelerationPackInstaller().PrepareAsync(progress, cancellationToken);
+    public CudaPackInstallation CudaPack { get; } =
+        new((progress, token) => new CudaAccelerationPackInstaller().PrepareAsync(progress, token));
 
     public Task<CudaPackVerification> VerifyCudaPackAsync(CancellationToken cancellationToken) =>
         new CudaAccelerationPackInstaller().VerifyAsync(cancellationToken);

@@ -42,6 +42,8 @@ public sealed partial class MainPage : Page
     /// <summary>The route to return to when the query is cleared.</summary>
     private string _tagBeforeSearch = "timeline";
 
+    private DateTime _lastActiveDay = DateTime.Today;
+
     /// <summary>Set while the shell clears the query itself, so clearing does not re-route.</summary>
     private bool _suppressSearchRouting;
 
@@ -96,6 +98,16 @@ public sealed partial class MainPage : Page
         DispatcherQueue.TryEnqueue(Downloads.Start);
         XamlRoot.Changed -= OnXamlRootChanged;
         XamlRoot.Changed += OnXamlRootChanged;
+        App.Window.Activated -= OnWindowActivated;
+        App.Window.Activated += OnWindowActivated;
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated || _lastActiveDay == DateTime.Today) return;
+        _lastActiveDay = DateTime.Today;
+        if (ContentFrame.Content is Pages.TimelinePage timeline) timeline.ViewModel.RefreshCommand.Execute(null);
+        else if (ContentFrame.Content is Pages.DictationsPage dictations) dictations.ViewModel.RefreshCommand.Execute(null);
     }
 
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => DrawBrandMark();
@@ -154,6 +166,7 @@ public sealed partial class MainPage : Page
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         App.Settings.Changed -= OnSettingsChanged;
+        App.Window.Activated -= OnWindowActivated;
         ShellRoot.SizeChanged -= ShellRoot_SizeChanged;
         _libraryActivity?.Stop();
         Downloads.Stop();
@@ -217,7 +230,8 @@ public sealed partial class MainPage : Page
             ? _selectedTag["meetings:".Length..] : null;
         DockedChat.SuggestScope(_dockedChatMeetingId is { Length: > 0 } id ? new MeetingChatScope(MeetingChatSelection.Meetings([id]))
             : folderId is { Length: > 0 } ? new MeetingChatScope(MeetingChatSelection.Folder(folderId)) : MeetingChatScopePolicy.Empty);
-        var showsChat = ContentFrame.Content is Pages.TimelinePage or Pages.DictationsPage or Pages.MeetingsPage or Pages.MeetingDetailPage;
+        var showsChat = ContentFrame.Content is Pages.TimelinePage or Pages.DictationsPage or Pages.MeetingsPage or Pages.MeetingDetailPage
+            or Pages.MeetingRecordingPage;
         if (!showsChat && HasFocusWithin(DockedChat)) KeepFocusOnPages();
         DockedChat.SetActive(showsChat);
     }
@@ -370,12 +384,9 @@ public sealed partial class MainPage : Page
 
             if (ContentFrame.Content is Pages.SearchPage)
             {
-                var restore = _tagBeforeSearch.StartsWith("meetings:", StringComparison.OrdinalIgnoreCase)
-                    ? "meetings"
-                    : _tagBeforeSearch;
-                _selectedTag = restore;
+                _selectedTag = _tagBeforeSearch;
                 RefreshNavigationVisuals();
-                Navigate(restore);
+                ContentFrame.GoBack();
             }
 
             return;
@@ -449,7 +460,6 @@ public sealed partial class MainPage : Page
         // macOS keyboard focus: a 2-pt accentText ring on the control's own shape.
         SearchWell.Background = Brush("MuesliHoverBrush");
         SearchWell.BorderBrush = Brush("MuesliAccentTextBrush");
-        SearchWell.BorderThickness = new Thickness(2);
         SearchShortcutHint.Visibility = Visibility.Collapsed;
     }
 
@@ -457,7 +467,6 @@ public sealed partial class MainPage : Page
     {
         SearchWell.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         SearchWell.ClearValue(Border.BorderBrushProperty);
-        SearchWell.ClearValue(Border.BorderThicknessProperty);
         SearchShortcutHint.Visibility = _compactRail == true || SearchBox.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -475,9 +484,8 @@ public sealed partial class MainPage : Page
     private void AppearanceSegment_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string theme }) return;
-        var current = App.Settings.Load();
-        if (string.Equals(current.Theme, theme, StringComparison.OrdinalIgnoreCase)) return;
-        App.Settings.Save(current with { Theme = theme });
+        if (string.Equals(App.Settings.Load().Theme, theme, StringComparison.OrdinalIgnoreCase)) return;
+        App.Settings.TrySave(settings => settings with { Theme = theme });
     }
 
     /// <summary>The selected appearance segment is tinted (accent 15%, accentText, outline).</summary>

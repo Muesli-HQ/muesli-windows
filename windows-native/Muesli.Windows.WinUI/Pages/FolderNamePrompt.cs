@@ -68,12 +68,13 @@ internal static class MeetingFolderMenu
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
         if (includeUnfiled)
         {
-            var unfiled = new ToggleMenuFlyoutItem { Text = "Unfiled", IsChecked = currentFolderId is null, Icon = new FontIcon { Glyph = "" } };
+            var unfiled = new ToggleMenuFlyoutItem { Text = "Unfiled", IsChecked = currentFolderId is null, Icon = Themes.MuesliIcons.Create("MuesliTrayIconData") };
             unfiled.Click += (_, _) => move(null);
             menu.Items.Add(unfiled);
         }
         var stored = App.Library.History.LoadMeetingFolders();
         var folders = MeetingFolderHierarchy.Flatten(stored).Select(node => node.Folder).ToList();
+        var parents = stored.Select(folder => folder.ParentId).ToHashSet();
         if (includeUnfiled && folders.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
         foreach (var folder in folders)
         {
@@ -83,7 +84,7 @@ internal static class MeetingFolderMenu
             {
                 Text = ViewModels.MeetingsPageViewModel.FolderPath(stored, target) ?? folder.Name,
                 IsChecked = current,
-                Icon = new FontIcon { Glyph = "" }
+                Icon = new FontIcon { Glyph = parents.Contains(target) ? "\uE8D5" : "\uE8B7" }
             };
             item.Click += (_, _) => move(current && !includeUnfiled ? null : target);
             menu.Items.Add(item);

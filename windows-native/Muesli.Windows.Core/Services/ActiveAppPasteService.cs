@@ -89,7 +89,7 @@ public sealed class ActiveAppPasteService
         if (!_windows.Exists(targetWindow))
         {
             throw new InvalidOperationException(
-                "The app that was active when dictation started is no longer available. The transcript was saved in Muesli history and the clipboard was left unchanged.");
+                "The app that was active when dictation started is no longer available. The transcript was saved in muesli history and the clipboard was left unchanged.");
         }
 
         if (DescribeWindow(targetWindow).RunsAboveMuesli)
@@ -104,7 +104,7 @@ public sealed class ActiveAppPasteService
         if (!targetWasForeground)
         {
             throw new InvalidOperationException(
-                "Windows could not restore focus to the original app. The transcript was saved in Muesli history and the clipboard was left unchanged.");
+                "Windows could not restore focus to the original app. The transcript was saved in muesli history and the clipboard was left unchanged.");
         }
 
         if (_windows is IPasteFocusAdapter focus && PasteTargetProbe.Classify(focus.ReadFocus(targetWindow)) == PasteTargetKind.NotText)
@@ -152,8 +152,8 @@ public sealed class ActiveAppPasteService
         }
 
         throw new InvalidOperationException(directInput.MayHaveInsertedText
-            ? "Windows only accepted part of the transcript input. The transcript was saved in Muesli history and the clipboard was left unchanged."
-            : "Windows did not accept the transcript input. The transcript was saved in Muesli history and the clipboard was left unchanged.");
+            ? "Windows only accepted part of the transcript input. The transcript was saved in muesli history and the clipboard was left unchanged."
+            : "Windows did not accept the transcript input. The transcript was saved in muesli history and the clipboard was left unchanged.");
     }
 
     private async Task<bool> WaitForTargetForegroundAsync(IntPtr targetWindow, CancellationToken cancellationToken)
@@ -226,7 +226,7 @@ public sealed class ActiveAppPasteService
             if (!sent)
             {
                 throw new InvalidOperationException(
-                    "Windows did not accept the paste input. The transcript was saved in Muesli history and the clipboard was left unchanged.");
+                    "Windows did not accept the paste input. The transcript was saved in muesli history and the clipboard was left unchanged.");
             }
 
             _ = RestoreClipboardSafelyAsync(transaction, TimeSpan.FromMilliseconds(450));
@@ -342,7 +342,7 @@ public sealed record PasteTargetInfo(string ProcessName, uint ProcessId, bool Ru
 
 /// <summary>macOS 784e1a47: another app wrote the clipboard between Muesli's write and the paste shortcut.</summary>
 public sealed class ClipboardOwnershipLostException() : InvalidOperationException(
-    "Another app changed the clipboard before Muesli could paste. The transcript was saved in Muesli history.");
+    "Another app changed the clipboard before muesli could paste. The transcript was saved in muesli history.");
 
 public sealed class PasteBlockedByElevationException() : InvalidOperationException(
-    "The app runs as administrator, so Windows blocks Muesli from typing into it.");
+    "The app runs as administrator, so Windows blocks muesli from typing into it.");

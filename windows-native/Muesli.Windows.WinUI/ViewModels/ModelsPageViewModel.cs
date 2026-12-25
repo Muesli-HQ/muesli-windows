@@ -54,7 +54,9 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         _dialogs = dialogs;
         _models.ModelChanged += OnModelChanged;
         CleanupModelOperations.Shared.Changed += OnCleanupActivityChanged;
+        _models.CudaPack.Changed += OnCudaPackChanged;
         Reload();
+        if (_models.CudaPack.State.IsRunning) ShowCudaPack();
     }
 
     public event Action<string>? Announced;
@@ -95,6 +97,8 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     }
 
     public ObservableCollection<object> Items { get; } = [];
+    public ObservableCollection<object> ExperimentalItems { get; } = [];
+    [ObservableProperty] public partial bool IsExperimentalOpen { get; set; }
     [ObservableProperty] public partial int CategoryIndex { get; set; }
     [ObservableProperty] public partial string SearchText { get; set; } = "";
     [ObservableProperty] public partial string MatchCountLabel { get; private set; } = "";
@@ -147,12 +151,12 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     /// download at once, so the command allows concurrent executions.
     /// </summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
-    private async Task PrepareAsync(ModelVariantItem? item, CancellationToken cancellationToken)
+    private async Task PrepareAsync(ModelVariantItem? item)
     {
         if (item is null) return;
         try
         {
-            await _models.PrepareAsync(item.Id, null, cancellationToken);
+            await _models.PrepareAsync(item.Id, null, CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
@@ -174,15 +178,14 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         _models.Cancel(item.Id);
     }
 
-    [RelayCommand]
-    private async Task DeleteAsync(ModelVariantItem? item, CancellationToken cancellationToken)
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task DeleteAsync(ModelVariantItem? item)
     {
         if (item is null || item.IsSelectedForAnyRole) return;
         // macOS ModelsView wording.
         var choice = await _dialogs.ConfirmAsync(
             "The downloaded model files will be removed from this PC. You can download the model again later.",
-            $"Delete \"{item.DisplayName}\"?",
-            cancellationToken);
+            $"Delete \"{item.DisplayName}\"?");
         if (choice != AppDialogChoice.Primary) return;
         item.IsDeleting = true;
         try
@@ -254,9 +257,10 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     private void ShowCards()
     {
         if (_disposed || IsCleanupCategory) return;
-        var cards = IsSearching ? MatchingCards() : _familyOrder;
+        var cards = IsSearching ? MatchingCards() : _familyOrder.Where(family => !family.IsExperimental).ToList();
         MatchCountLabel = IsSearching ? ModelLanguageSearch.CountLabel(cards.Count) : "";
         MeetingBrowser.Sync(Items, cards);
+        MeetingBrowser.Sync(ExperimentalItems, _familyOrder.Where(family => family.IsExperimental).ToList());
     }
 
     private IReadOnlyList<ModelFamilyCardItem> MatchingCards()
@@ -307,7 +311,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
             save();
             return true;
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (WinUiSettingsContext.IsSaveFailure(exception))
         {
             ShowStatus(exception.Message, ModelStatusTone.Error);
             return false;
@@ -340,6 +344,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         _disposed = true;
         _models.ModelChanged -= OnModelChanged;
         CleanupModelOperations.Shared.Changed -= OnCleanupActivityChanged;
+        _models.CudaPack.Changed -= OnCudaPackChanged;
     }
 }
 
@@ -392,8 +397,7 @@ internal static class ModelFamilyCatalog
             "Default: Small",
             "whisper-small-en",
             "openai-logo"),
-        "sensevoice" => new ModelFamilyDescriptor(key, "SenseVoice", "Alibaba", "", "", "", first.Id, "qwen-logo"),
-        "qwen3-asr" => new ModelFamilyDescriptor(key, "Qwen3-ASR", "Alibaba", "", "", "", first.Id, "qwen-logo"),
+        "sensevoice" or "qwen3-asr" => new ModelFamilyDescriptor(key, first.DisplayName, "Alibaba", "", "", "", first.Id, "qwen-logo", IsExperimental: true),
         "cohere-transcribe" => new ModelFamilyDescriptor(key, "Cohere Transcribe", "Cohere", "", "", "", first.Id, "cohere-logo"),
         "cohere-nano" => new ModelFamilyDescriptor(
             key,
@@ -436,7 +440,8 @@ internal sealed record ModelFamilyDescriptor(
     string BadgeLabel,
     string DefaultModelId,
     // Repository-owned vendor mark filename (without extension), or "" for a neutral fallback.
-    string LogoFile);
+    string LogoFile,
+    bool IsExperimental = false);
 
 /// <summary>
 /// One card. Owns the family's variants and the variant the card is currently showing.
@@ -455,6 +460,7 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
 
     /// <summary>Repository-owned vendor mark filename (no extension), or "" for a neutral glyph.</summary>
     public string LogoFile => _descriptor.LogoFile;
+    public bool IsExperimental => _descriptor.IsExperimental;
     public bool HasLogo => !string.IsNullOrWhiteSpace(LogoFile);
     /// <summary>macOS draws the OpenAI mark as a glyph in the text colour; other marks sit on a white tile.</summary>
     public bool UsesOpenAiGlyph => LogoFile == "openai-logo";

@@ -71,6 +71,25 @@ public sealed class MeetingAiProviderTests
     }
 
     [Fact]
+    public async Task ChatWithGeminiLeavesRoomForThinkingAndSendsImages()
+    {
+        var handler = new StaticHandler(HttpStatusCode.OK, """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"A chart."}]}}]}""");
+        var settings = new MuesliSettings { MeetingSummaryProvider = SummaryProviderDisclosure.Gemini, ResolvedGeminiApiKey = "k" };
+
+        await new MeetingSummaryTextGenerator(settings, new HttpClient(handler)).GenerateAsync(
+            new MeetingTextGenerationRequest("SYSTEM", "What is this?") { Images = [new ChatImageInput("chart.png", [1, 2, 3], "image/png")] },
+            CancellationToken.None);
+
+        using var body = JsonDocument.Parse(handler.Body);
+        Assert.Equal(32_768, body.RootElement.GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32());
+        var image = body.RootElement.GetProperty("contents")[0].GetProperty("parts").EnumerateArray()
+            .Single(part => part.TryGetProperty("inlineData", out _)).GetProperty("inlineData");
+        Assert.Equal("image/png", image.GetProperty("mimeType").GetString());
+        Assert.Equal("AQID", image.GetProperty("data").GetString());
+        Assert.Equal(32_768, new MeetingChatContextBudget(SummaryProviderDisclosure.Gemini, nativeTools: false).MaximumOutputTokens);
+    }
+
+    [Fact]
     public async Task GeminiFailuresNeverPassAsAnswers()
     {
         Assert.Equal("output-limit-reached", Reason("""{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"half"}]}}]}"""));

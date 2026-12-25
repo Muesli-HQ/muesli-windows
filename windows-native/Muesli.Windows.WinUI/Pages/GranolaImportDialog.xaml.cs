@@ -97,5 +97,7 @@ public sealed partial class GranolaImportDialog : ContentDialog
         IsPrimaryButtonEnabled = !busy;
     }
 
+    private void CloseGuide_Click(object sender, RoutedEventArgs e) => LargeGuide.Hide();
+
     private void Dialog_Closing(ContentDialog sender, ContentDialogClosingEventArgs args) => args.Cancel = _busy;
 }

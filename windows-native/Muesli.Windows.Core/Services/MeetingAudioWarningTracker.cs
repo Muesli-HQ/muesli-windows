@@ -13,10 +13,10 @@ public sealed record MeetingAudioWarning(string Id, MeetingAudioWarningSource So
 public sealed class MeetingAudioWarningTracker
 {
     private static readonly MeetingAudioWarning SystemUnavailable = new("system-unavailable", MeetingAudioWarningSource.SystemAudio,
-        "Muesli can't hear this computer, so other people may be missing. Check your output device, then reconnect.", true);
+        "muesli can't hear this computer, so other people may be missing. Check your output device, then reconnect.", true);
 
     private static readonly MeetingAudioWarning MicrophoneUnavailable = new("microphone-unavailable", MeetingAudioWarningSource.Microphone,
-        "Muesli can't hear your microphone, so your side may be missing. Check that it is connected and allowed, then reconnect.", true);
+        "muesli can't hear your microphone, so your side may be missing. Check that it is connected and allowed, then reconnect.", true);
 
     private static readonly MeetingAudioWarning SystemSilent = new("system-silent", MeetingAudioWarningSource.SystemAudio,
         "No other participants' audio detected yet. Check the output device your meeting uses.", true);

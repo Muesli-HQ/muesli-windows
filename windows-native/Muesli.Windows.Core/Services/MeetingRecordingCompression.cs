@@ -10,6 +10,27 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public static class MeetingRecordingCompression
 {
+    private static readonly TimeSpan LengthTolerance = TimeSpan.FromSeconds(1);
+
+    public static bool HoldsAll(string recording, IReadOnlyList<string> parts)
+    {
+        try
+        {
+            return File.Exists(recording) && parts.All(File.Exists) &&
+                Length(recording) + LengthTolerance >= parts.Aggregate(TimeSpan.Zero, (total, part) => total + Length(part));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static TimeSpan Length(string path)
+    {
+        using var reader = new AudioFileReader(path);
+        return reader.TotalTime;
+    }
+
     /// <summary>
     /// Encodes a saved WAV track to M4A beside it, leaving the WAV for the caller to remove once the
     /// meeting points at the M4A. Null when there is nothing to encode or encoding is impossible.
@@ -31,6 +52,7 @@ public static class MeetingRecordingCompression
                     : new WdlResamplingSampleProvider(reader, 48000);
                 MediaFoundationEncoder.EncodeToAac(resampled.ToWaveProvider16(), temporary, 96000);
             }
+            if (!HoldsAll(temporary, [wavPath])) throw new InvalidDataException("The compressed recording is shorter than the original.");
             File.Move(temporary, target, overwrite: true);
         }
         catch (Exception exception)

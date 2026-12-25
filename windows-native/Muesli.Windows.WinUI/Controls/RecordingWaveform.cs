@@ -67,6 +67,7 @@ public sealed class RecordingWaveform : UserControl
     }
 
     private const double KeyboardStep = 0.05;
+    private const double RestingBarOpacity = 0.24;
 
     private void Seek(double position)
     {
@@ -142,7 +143,7 @@ public sealed class RecordingWaveform : UserControl
             var fill = played ? accent : rest;
             if (ReferenceEquals(bar.Fill, fill)) continue; // Per frame, only the bars just crossed change.
             bar.Fill = fill;
-            bar.Opacity = played ? 1 : 0.24 / 0.56; // macOS: textTertiary at 24%; the brush already carries 56%.
+            bar.Opacity = played ? 1 : RestingBarOpacity;
         }
         _playhead.Fill = accent;
         _playheadOffset.X = Math.Max(0, Math.Min(playedX - 1, ActualWidth - 2));

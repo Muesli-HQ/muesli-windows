@@ -235,7 +235,7 @@ public static partial class SpeakerTranscript
         return true;
     }
 
-    [GeneratedRegex(@"^(\[([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)\]\s+)([^:\r\n]+):")]
+    [GeneratedRegex(@"^(\[([0-9]{1,2}[:.][0-9]{2}(?:[:.][0-9]{2})?)\]\s+)([^:\r\n]+):")]
     private static partial Regex TimestampedLine();
 
     [GeneratedRegex(@"^\[([^\]\r\n:]{1,60})\]:?(?=\s|$)")]

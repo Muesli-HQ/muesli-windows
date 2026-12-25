@@ -11,24 +11,30 @@ public sealed class WinUiMeetingDetailContext : IDisposable
     private readonly WinUiLibraryContext _library;
     private readonly WinUiSettingsContext _settings;
     private readonly NativeTranscriptionClient _transcription;
+    private readonly NativeDiarizationClient _diarization = new();
     private readonly TranscriptEditService _transcriptEdits;
+    private readonly CaptureStorageService _captureStorage;
     private readonly MeetingRecordingPlaybackService _playback = new();
     private readonly AppLogService _log = new();
+    private Task _lastWork = Task.CompletedTask;
     private int _disposed;
 
     public WinUiMeetingDetailContext(WinUiLibraryContext library, WinUiSettingsContext settings)
     {
         _library = library;
         _settings = settings;
+        _captureStorage = new CaptureStorageService(library.Profile.CaptureDirectory);
         _transcription = new NativeTranscriptionClient(settings.Load().FinalMeetingModelId);
         var candidates = new RetranscriptionCandidateStore(
             Path.Combine(library.Profile.DataDirectory, "retranscription"));
+        var diagnostics = new AppLogTranscriptEditDiagnostics(_log);
         _transcriptEdits = new TranscriptEditService(
             new LibraryTranscriptMeetingStore(library.History),
             candidates,
-            new NativeMeetingRetranscriptionAsr(_transcription),
-            new AppLogTranscriptEditDiagnostics(_log),
-            captureStorage: new CaptureStorageService(library.Profile.CaptureDirectory));
+            new NativeMeetingRetranscriptionAsr(
+                _transcription, _diarization, () => _settings.Load().DiarizeMicrophoneAudio, CorrectTranscript, diagnostics),
+            diagnostics,
+            captureStorage: _captureStorage);
         _playback.StateChanged += (_, args) => PlaybackChanged?.Invoke(this, args);
     }
 
@@ -60,10 +66,16 @@ public sealed class WinUiMeetingDetailContext : IDisposable
         return _transcriptEdits.SaveTranscriptEdit(begin.Session, transcript ?? "");
     }
 
-    public async Task<SummaryGenerationResult> GenerateSummaryAsync(
+    public Task<SummaryGenerationResult> GenerateSummaryAsync(
         PersistedMeeting meeting,
         string templateName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Track(GenerateSummaryCoreAsync(meeting, templateName, cancellationToken));
+
+    private async Task<SummaryGenerationResult> GenerateSummaryCoreAsync(
+        PersistedMeeting meeting,
+        string templateName,
+        CancellationToken cancellationToken)
     {
         var normalized = MeetingSummaryService.NormalizeTemplateName(templateName);
         var settings = _settings.Load() with { MeetingSummaryTemplate = normalized };
@@ -86,11 +98,9 @@ public sealed class WinUiMeetingDetailContext : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         // Notes typed while generation ran were saved meanwhile; build on the latest copy.
         var latest = _library.FindMeeting(meeting.Id) ?? meeting;
-        var updated = MeetingNotesComposer.ApplyResummarization(
-            latest,
-            MeetingNotesBlocks.CarryChecks(latest.Summary ?? "", result.Summary),
-            normalized,
-            generatedTitle);
+        if (result is { UsedLocalFallback: true, SafeFailureReason: { } reason } && MeetingSummaryService.HoldsNotes(latest.Summary))
+            throw new InvalidOperationException(ProviderFailureText.Describe(reason, result.Provider));
+        var updated = MeetingNotesComposer.ApplyResummarization(latest, result.Summary, normalized, generatedTitle);
         if (!_library.UpdateMeeting(updated))
         {
             throw new InvalidOperationException("The meeting no longer exists.");
@@ -99,13 +109,26 @@ public sealed class WinUiMeetingDetailContext : IDisposable
         return result;
     }
 
-    public async Task<RetranscriptionResult> RetranscribeAsync(
+    public bool CanRetranscribe(PersistedMeeting meeting) => TranscriptEditService.CanRetranscribe(meeting, _captureStorage);
+
+    public Task<RetranscriptionResult> RetranscribeAsync(
         string meetingId,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Track(Task.Run(async () =>
+        {
+            await _transcription.SwitchModelAsync(_settings.Load().FinalMeetingModelId, cancellationToken).ConfigureAwait(false);
+            return await _transcriptEdits.RetranscribeAsync(meetingId, progress, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken));
+
+    private string CorrectTranscript(string transcript) => _settings.Load().UseVocabularyInMeetings
+        ? MeetingVocabularyMatcher.ApplyToTranscript(transcript, _library.LoadDictionary())
+        : transcript;
+
+    private Task<T> Track<T>(Task<T> work)
     {
-        await _transcription.SwitchModelAsync(_settings.Load().FinalMeetingModelId, cancellationToken);
-        return await _transcriptEdits.RetranscribeAsync(meetingId, progress, cancellationToken);
+        _lastWork = work;
+        return work;
     }
 
     public RetranscriptionResult? RecoverCandidate(string meetingId)
@@ -164,7 +187,13 @@ public sealed class WinUiMeetingDetailContext : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _playback.Dispose();
-        _transcriptEdits.Dispose();
-        _transcription.Dispose();
+        _ = _lastWork.ContinueWith(
+            _ =>
+            {
+                _transcriptEdits.Dispose();
+                _diarization.Dispose();
+                _transcription.Dispose();
+            },
+            TaskScheduler.Default);
     }
 }

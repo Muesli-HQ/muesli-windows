@@ -32,12 +32,7 @@ public static class WindowsPermissionStatus
                 "System audio",
                 "Reported per meeting",
                 true,
-                "Meetings use process-tree loopback when Windows allows it, otherwise a disclosed render-endpoint fallback, or they record microphone only."),
-            new(
-                "Calendar / iPhone sync",
-                "Not available",
-                false,
-                "EventKit, Google Calendar OAuth, and iCloud text sync are excluded on Windows.")
+                "Meetings use process-tree loopback when Windows allows it, otherwise a disclosed render-endpoint fallback, or they record microphone only.")
         ];
     }
 }

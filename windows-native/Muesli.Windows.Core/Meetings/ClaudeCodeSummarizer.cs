@@ -152,6 +152,11 @@ public static partial class ClaudeCodeSummarizer
         var isError = found.TryGetProperty("is_error", out var errorValue) && errorValue.ValueKind == JsonValueKind.True;
         if (isError || exitCode != 0 || subtype.StartsWith("error_", StringComparison.Ordinal) || subtype is not ("" or "success"))
             throw new SummaryProviderException("claude-code-failed");
+        switch (found.TryGetProperty("stop_reason", out var stopped) && stopped.ValueKind == JsonValueKind.String ? stopped.GetString() : null)
+        {
+            case "max_tokens": throw new SummaryProviderException("output-limit-reached");
+            case "refusal": throw new SummaryProviderException("refused");
+        }
 
         var text = found.TryGetProperty("result", out var resultValue) && resultValue.ValueKind == JsonValueKind.String
             ? resultValue.GetString()?.Trim() ?? "" : "";

@@ -17,6 +17,29 @@ Describe "Muesli MSIX release signing and update contracts" {
         $sign | Should Match "requires a -TimestampUrl"
     }
 
+    It "finds foreign runtime folders at any depth and keeps the win-x64 ones" {
+        . (Join-Path $scriptRoot "release-common.ps1")
+        foreach ($foreign in @(
+            "runtimes/linux-x64/native/libwhisper.so",
+            "runtimes\vulkan\linux-x64\libggml-vulkan-whisper.so",
+            "app/runtimes/cuda/linux-musl-x64/native/libggml.so",
+            "runtimes/win-arm64/native/onnxruntime.dll")) {
+            Test-ForeignRidPath -RelativePath $foreign | Should Be $true
+        }
+        foreach ($kept in @(
+            "runtimes/win-x64/native/onnxruntime.dll",
+            "runtimes/vulkan/win-x64/whisper.dll",
+            "runtimes/win/lib/net8.0/System.Speech.dll",
+            "linux-notes/readme.txt",
+            "runtimes/win-x64/linux-named-file.dll")) {
+            Test-ForeignRidPath -RelativePath $kept | Should Be $false
+        }
+    }
+
+    It "never stops a running Muesli while packaging" {
+        Get-Content (Join-Path $scriptRoot "package-winui-msix.ps1") -Raw | Should Not Match "Stop-Process"
+    }
+
     It "records fixture MSIX signatures without changing target bytes" {
         $scratch = Join-Path ([IO.Path]::GetTempPath()) ("muesli-msix-signing-" + [guid]::NewGuid().ToString("N"))
         $signatures = Join-Path $scratch "signatures"

@@ -14,7 +14,6 @@ public partial class MeetingRecordingViewModel : ObservableObject, IDisposable
     private readonly IMeetingLiveSurface _meeting;
     private readonly IUiDispatcher _dispatcher;
     private readonly Action _showLiveTranscript;
-    private readonly MeetingAudioWarningTracker _warnings = new();
     private string? _loadedMeetingId;
     private string? _lastMeetingId;
     private bool _loading;
@@ -92,6 +91,7 @@ public partial class MeetingRecordingViewModel : ObservableObject, IDisposable
     public bool CanResume => ShowsResume && !IsBusy && !_isSwitchingAudio;
     public bool CanReconnect => IsRecording && !IsBusy && !IsReconnecting;
     public bool CanRecordScreen => IsRecording && !IsBusy && _meeting.CanRecordScreen;
+    public bool CanCancelStart => IsPreparing && _meeting.CanCancelStart;
 
     partial void OnShowLiveTabChanged(bool value) => OnPropertyChanged(nameof(ShowsNotes));
     partial void OnNoticeChanged(string value) => OnPropertyChanged(nameof(HasNotice));
@@ -228,12 +228,19 @@ public partial class MeetingRecordingViewModel : ObservableObject, IDisposable
 
     [RelayCommand] private void KeepRecording() => _meeting.KeepRecording();
 
+    [RelayCommand(CanExecute = nameof(CanCancelStart))]
+    private void CancelStart()
+    {
+        _meeting.CancelStart();
+        CancelStartCommand.NotifyCanExecuteChanged();
+    }
+
     [RelayCommand] private void ShowLiveTranscript() => _showLiveTranscript();
 
     [RelayCommand]
     private void DismissAudioWarning()
     {
-        _warnings.Dismiss();
+        _meeting.DismissAudioWarning();
         AudioWarning = null;
     }
 
@@ -316,10 +323,10 @@ public partial class MeetingRecordingViewModel : ObservableObject, IDisposable
             Title = _meeting.Title;
             _loading = false;
         }
-        if (!IsProcessing) TemplateName = _meeting.Template;
+        if (!IsProcessing || TemplateName.Length == 0) TemplateName = _meeting.Template;
         if (IsActive) Disclosure = MeetingRecordingPhases.Disclosure(Phase, _meeting.CaptureStatus);
         IsSourceMissing = _meeting.IsSourceMissing;
-        if (!IsReconnecting) AudioWarning = _warnings.Observe(_meeting.MeetingId, _meeting.Capture, _meeting.LiveSnapshot);
+        if (!IsReconnecting) AudioWarning = _meeting.AudioWarnings.Observe(_meeting.MeetingId, _meeting.Capture, _meeting.LiveSnapshot);
         NotifyState();
 
         var active = IsActive;
@@ -361,6 +368,7 @@ public partial class MeetingRecordingViewModel : ObservableObject, IDisposable
         PauseRecordingCommand.NotifyCanExecuteChanged();
         ResumeRecordingCommand.NotifyCanExecuteChanged();
         ReconnectAudioCommand.NotifyCanExecuteChanged();
+        CancelStartCommand.NotifyCanExecuteChanged();
     }
 
     private static readonly string[] StateProperties =

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Muesli.Windows.Core.Contracts;
+using Muesli.Windows.Core.Profiles;
 using Muesli.Windows.Core.Services;
 using Muesli.Windows.Services;
 using Windows.Security.Authorization.AppCapabilityAccess;
@@ -70,6 +71,12 @@ public sealed class WinUiDictationContext : IDisposable
         _settings.Changed += OnSettingsChanged;
         var current = settings.Load();
         _transcription = new NativeTranscriptionClient(current.DictationModelId);
+        if (!current.PrivateMode)
+        {
+            DictationTemporaryAudioPolicy.KeepInterruptedRecordings(
+                MuesliProfilePaths.Current().CaptureDirectory, library.Recordings.Failed, _transcription.ModelDisplayName, _log.Error);
+        }
+
         _coordinator = new DictationCoordinator(_transcription, canPrepareMicrophone: static () =>
             AppCapability.Create("microphone").CheckAccess() == AppCapabilityAccessStatus.Allowed);
         // Off the stop path: transcription starts at once while media resumes beside it.
@@ -183,7 +190,7 @@ public sealed class WinUiDictationContext : IDisposable
         try
         {
             if (Recordings.KeptIds().Count == 0) return;
-            var removed = Recordings.DiscardExcept(_library.History.LoadDictations().Select(dictation => dictation.Id).ToHashSet(StringComparer.Ordinal));
+            var removed = Recordings.DiscardOrphans(_library.History.LoadDictations());
             if (removed > 0) _log.Info($"Removed {removed} dictation recordings whose dictation was deleted.");
         }
         catch (Exception exception)
@@ -292,7 +299,27 @@ public sealed class WinUiDictationContext : IDisposable
             recognized,
             settings.EnableLocalCleanup && !hostedCleanup,
             settings.RemoveFillerWords,
-            _library.LoadDictionary());
+            LoadDictionaryOrNone());
+    }
+
+    private IReadOnlyList<DictionaryEntryRecord> LoadDictionaryOrNone()
+    {
+        try
+        {
+            return _library.LoadDictionary();
+        }
+        catch (Exception exception)
+        {
+            _log.Error("The dictionary could not be read; the dictation keeps the recognized words.", exception);
+            return [];
+        }
+    }
+
+    private Func<string, bool, string> AppendedTextPreparation(bool removeFillerWords)
+    {
+        var dictionary = new Lazy<Func<string, string>>(() => DictionaryCorrectionService.Prepare(LoadDictionaryOrNone()));
+        return (text, startsSentence) =>
+            dictionary.Value(removeFillerWords ? FillerWordFilter.Apply(text, startsSentence) : text);
     }
 
     /// <summary>
@@ -903,7 +930,9 @@ public sealed class WinUiDictationContext : IDisposable
             BufferedLiveDictationSupport.Supports(_transcription.SelectedModel.Kind)
             ? new WinUiLiveDictation(
                 status => { Status = status; RaiseChanged(); },
-                message => _log.Info($"Live dictation {message}. trace={trace}"))
+                message => _log.Info($"Live dictation {message}. trace={trace}"),
+                _transcription,
+                AppendedTextPreparation(current.RemoveFillerWords))
             : null;
         _live = live;
         try
@@ -958,7 +987,7 @@ public sealed class WinUiDictationContext : IDisposable
         if (!_coordinator.IsRecording) Status = "Ready";
         else if (Status != DictationCaptureHealth.StillConnecting || firstAudio.Task.IsCompleted) Status = ListeningStatus(provider, current);
         RaiseChanged();
-        if (live is not null && _coordinator.IsRecording) live.BeginCapture(_pasteTarget, _transcription, _coordinator.BeginRollingTranscription);
+        if (live is not null && _coordinator.IsRecording) live.BeginCapture(_pasteTarget, _coordinator.BeginRollingTranscription);
         else if (live is not null) Interlocked.Exchange(ref _live, null)?.Cancel();
         // After the start sound, so the user still hears that recording began.
         if (_coordinator.IsRecording)
@@ -1186,9 +1215,9 @@ public sealed class WinUiDictationContext : IDisposable
                 // No normal paste fallback: a failed live write may have partially changed the field.
                 _operationCancellation.Token.ThrowIfCancellationRequested();
                 stageStarted.Restart();
-                var delivered = await live!.Target!.FinishAsync(text + DictationPasteSpacing.TrailingSeparator(text));
+                var delivered = await live!.FinishAsync(text, recognized);
                 deliveryMs = stageStarted.ElapsedMilliseconds;
-                _log.Info($"Live dictation buffered_final delivered={delivered} attempted={live.Target.HasAttemptedWrite} " +
+                _log.Info($"Live dictation buffered_final delivered={delivered} attempted={live.Target!.HasAttemptedWrite} " +
                     $"inserted={live.Target.HasInsertedText}. trace={_captureTraceId}");
                 _operationCancellation.Token.ThrowIfCancellationRequested();
                 if (!delivered && !persisted) await _paste.CopyTextAsync(text, CancellationToken.None);
@@ -1328,8 +1357,9 @@ public sealed class WinUiDictationContext : IDisposable
                 $"outcome={loggedOutcome ?? Status}");
             // After the log, so the recorded outcome stays the real one. The text has already
             // been delivered; this only replaces the status the pill and dashboard show.
-            if (partialCapture is not null && Status is "Dictation inserted" or "Dictation saved" or "Voice note saved" or DictationPrivacy.InsertedStatus)
-                Status = partialCapture;
+            var delivered = Status is "Dictation inserted" or "Dictation saved" or "Voice note saved" or DictationPrivacy.InsertedStatus;
+            if (partialCapture is not null && delivered) Status = partialCapture;
+            else if (delivered && GpuDeviceHealth.Shared.TakeSlowdownNotice()) Status = DictationFeedback.GraphicsCardReset;
             else if (slowNotice is not null) Status = slowNotice;
             _ = _analytics?.Finish(
                 analyticsOutcome,

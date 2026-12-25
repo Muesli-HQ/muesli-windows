@@ -24,13 +24,15 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
     private const float BulletWidth = 0.781f;
     private const float CheckBoxWidth = 1.135f;
     private const float DigitWidth = 0.6f;
-    private const float HeadingThreshold = 1.025f;
+    private const float HeadingThreshold = 1.02f;
+    private const int TitleWeight = 700;
+    private const int HeadingWeight = 600;
     private const string CodeFont = "Consolas";
     private const string CheckBoxFont = "Segoe UI Symbol";
     private const string Bullet = "• ";
     private const string OpenBox = "☐ ";
     private const string TickedBox = "☑ ";
-    private static readonly float[] HeadingRatios = [1.73f, 1.2f, 1.15f, 1.11f, 1.08f, 1.05f];
+    private static readonly float[] HeadingRatios = [1.73f, 1.2f, 1.12f, 1.09f, 1.06f, 1.03f];
     private static readonly string[] FlatBrushes =
     [
         "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBackgroundDisabled",
@@ -146,7 +148,8 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
             {
                 var range = Document.GetRange(position, position + run.Text.Length);
                 if (line.Heading > 0) range.CharacterFormat.Size = HeadingSize(line.Heading);
-                if (run.Bold || line.Heading > 0) range.CharacterFormat.Bold = FormatEffect.On;
+                if (line.Heading > 0) range.CharacterFormat.Weight = WeightOf(line.Heading);
+                else if (run.Bold) range.CharacterFormat.Bold = FormatEffect.On;
                 if (run.Italic) range.CharacterFormat.Italic = FormatEffect.On;
                 if (run.Code) range.CharacterFormat.Name = CodeFont;
                 if (run.Link is { } link) range.Link = $"\"{link.Replace("\"", "") }\"";
@@ -165,6 +168,7 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
         var item = ListItem().Match(text);
         var format = paragraph.ParagraphFormat;
         var hanging = 0f;
+        var left = 0f;
         if (item.Success && !heading)
         {
             var marker = item.Groups["marker"].Value;
@@ -174,16 +178,21 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
                 OpenBox or TickedBox => CheckBoxWidth,
                 _ => (marker.Length - 2) * DigitWidth + 0.228f + SpaceWidth
             });
+            var gutter = item.Groups["number"].Success ? MeetingNotesView.NumberWidth : MeetingNotesView.MarkerWidth;
+            var column = MeetingNotesBlocks.IndentOf(item.Groups["indent"].Value) * MeetingNotesView.IndentWidth + gutter;
+            left = Math.Max(hanging, (float)column * PointsPerPixel);
             if (marker is OpenBox or TickedBox)
             {
                 var box = paragraph.StartPosition + item.Groups["marker"].Index;
                 Document.GetRange(box, box + marker.Length).CharacterFormat.Name = CheckBoxFont;
             }
         }
-        format.SetIndents(-hanging, hanging, 0);
+        format.SetIndents(-hanging, left, 0);
         format.SetLineSpacing(LineSpacingRule.Multiple, LineSpacing);
         format.SpaceAfter = heading ? HeadingSpaceAfter : TextSpaceAfter;
     }
+
+    private static int WeightOf(int heading) => heading == 1 ? TitleWeight : HeadingWeight;
 
     private float HeadingSize(int level) => BodySize * HeadingRatios[level - 1];
 
@@ -276,9 +285,19 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
         var range = Document.Selection.GetClone();
         range.Expand(TextRangeUnit.Paragraph);
         var heading = HeadingAt(range.StartPosition) == 0;
-        range.CharacterFormat.Size = heading ? HeadingSize(1) : BodySize;
-        range.CharacterFormat.Bold = heading ? FormatEffect.On : FormatEffect.Off;
+        if (heading)
+        {
+            range.CharacterFormat.Size = HeadingSize(1);
+            range.CharacterFormat.Weight = WeightOf(1);
+        }
+        else ClearHeading(range);
         StyleParagraph(range.StartPosition, heading);
+    }
+
+    private void ClearHeading(ITextRange paragraph)
+    {
+        paragraph.CharacterFormat.Size = BodySize;
+        paragraph.CharacterFormat.Weight = Document.GetDefaultCharacterFormat().Weight;
     }
 
     private void ToggleList(string marker)
@@ -299,6 +318,7 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
             var start = range.StartPosition + starts[index];
             var at = start + (items[index].Success ? items[index].Groups["indent"].Length : 0);
             var old = items[index].Success ? items[index].Groups["marker"].Length : 0;
+            if (HeadingAt(start) > 0) ClearHeading(Document.GetRange(start, start + lines[index].Length));
             // Replace only markers, so bold, links and other body formatting survive.
             Replace(at, old, remove ? "" : marker);
             StyleParagraph(start, false);
@@ -351,7 +371,7 @@ public sealed partial class MarkdownNotesEditor : RichEditBox
                 var paragraph = Document.GetRange(start, start);
                 paragraph.Expand(TextRangeUnit.Paragraph);
                 paragraph.CharacterFormat.Size = HeadingSize(level);
-                paragraph.CharacterFormat.Bold = FormatEffect.On;
+                paragraph.CharacterFormat.Weight = WeightOf(level);
                 StyleParagraph(start, true);
                 caret = Math.Max(start, caret - length);
             }

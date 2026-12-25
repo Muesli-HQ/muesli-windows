@@ -72,6 +72,7 @@ internal interface ILiveRecognizer : IDisposable
 internal interface ILiveVad : IDisposable
 {
     void Reset(LiveTranscriptChannel channel) { }
+    bool IsSpeaking(LiveTranscriptChannel channel) => false;
     IReadOnlyList<(long StartSample, long EndSample)> Feed(LiveTranscriptChannel channel, float[] samples);
     IReadOnlyList<(long StartSample, long EndSample)> Finish(LiveTranscriptChannel channel);
 }
@@ -85,6 +86,7 @@ internal sealed class NativeLiveRecognizer : ILiveRecognizer
     }
 
     private OnlineRecognizer? _recognizer;
+    private readonly bool _ranOnGpu;
     private Dictionary<LiveTranscriptChannel, StreamState> _streams = [];
     private bool _disposed;
 
@@ -107,10 +109,9 @@ internal sealed class NativeLiveRecognizer : ILiveRecognizer
                     var probe = ExecutionProviderService.BeginWarmUp(candidate.Provider, model.Id);
                     try
                     {
-                        using (var probeRecognizer = new OnlineRecognizer(BuildConfig(model, probe.ProviderString)))
-                        {
-                            WarmUp(probeRecognizer);
-                        }
+                        var probeRecognizer = new OnlineRecognizer(BuildConfig(model, probe.ProviderString));
+                        try { WarmUp(probeRecognizer); }
+                        finally { GpuDeviceHealth.Shared.Release(probeRecognizer, ranOnGpu: true); }
 
                         var evidence = probe.Complete();
                         if (!evidence.ConfirmedGpuInference)
@@ -131,6 +132,7 @@ internal sealed class NativeLiveRecognizer : ILiveRecognizer
 
                 var load = Stopwatch.StartNew();
                 _recognizer = new OnlineRecognizer(BuildConfig(model, candidate.Provider));
+                _ranOnGpu = candidate.IsGpu;
                 load.Stop();
                 _streams = Enum.GetValues<LiveTranscriptChannel>().ToDictionary(channel => channel, _ => NewStream());
                 ExecutionProviderService.RecordActive(role, candidate.Provider, model.Id, load.ElapsedMilliseconds);
@@ -139,7 +141,8 @@ internal sealed class NativeLiveRecognizer : ILiveRecognizer
             catch (Exception exception)
             {
                 lastError = exception;
-                _recognizer?.Dispose();
+                if (candidate.IsGpu) GpuDeviceHealth.Shared.CheckLost(exception);
+                GpuDeviceHealth.Shared.Release(_recognizer, candidate.IsGpu);
                 _recognizer = null;
                 ExecutionProviderService.RecordFailure(role, candidate.Provider, model.Id, attempt.ElapsedMilliseconds, exception.Message);
             }
@@ -243,7 +246,7 @@ internal sealed class NativeLiveRecognizer : ILiveRecognizer
         if (_disposed) return;
         _disposed = true;
         foreach (var state in _streams.Values) state.Stream.Dispose();
-        _recognizer?.Dispose();
+        GpuDeviceHealth.Shared.Release(_recognizer, _ranOnGpu);
         _recognizer = null;
     }
 }
@@ -292,6 +295,8 @@ internal sealed class NativeSileroVad : ILiveVad
         state.Detector.Flush();
         return Drain(state);
     }
+
+    public bool IsSpeaking(LiveTranscriptChannel channel) => _states[channel].Detector.IsSpeechDetected();
 
     public void Reset(LiveTranscriptChannel channel)
     {

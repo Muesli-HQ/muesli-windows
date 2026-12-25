@@ -111,7 +111,6 @@ public sealed partial class CleanupModelItem : ObservableObject
 public partial class ModelsPageViewModel
 {
     private readonly Dictionary<string, CleanupModelItem> _cleanupById = new(StringComparer.OrdinalIgnoreCase);
-    private CancellationTokenSource? _cudaPackCancellation;
 
     [ObservableProperty]
     public partial IReadOnlyList<ProviderOption> ProviderOptions { get; private set; } = [];
@@ -125,7 +124,11 @@ public partial class ModelsPageViewModel
     [ObservableProperty] public partial bool IsProviderBusy { get; private set; }
     public bool CanChangeProvider => !IsProviderBusy;
 
-    partial void OnIsProviderBusyChanged(bool value) => OnPropertyChanged(nameof(CanChangeProvider));
+    partial void OnIsProviderBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanChangeProvider));
+        OnPropertyChanged(nameof(CanDeleteCudaPack));
+    }
     [ObservableProperty] public partial bool IsRestartRequired { get; private set; }
     [ObservableProperty] public partial string RestartRequiredMessage { get; private set; } = "";
     [ObservableProperty] public partial bool IsCudaPackInstalled { get; private set; }
@@ -138,7 +141,7 @@ public partial class ModelsPageViewModel
     [ObservableProperty] public partial bool IsLegacyCleanupOpen { get; set; }
 
     public bool CanInstallCudaPack => true;
-    public bool CanDeleteCudaPack => IsCudaPackInstalled;
+    public bool CanDeleteCudaPack => IsCudaPackInstalled && !IsProviderBusy;
     public string InstallCudaPackLabel => IsCudaPackInstalled ? "Reinstall" : "Install";
 
     partial void OnSelectedProviderValueChanged(string value)
@@ -152,50 +155,33 @@ public partial class ModelsPageViewModel
             return;
         }
 
-        _models.SetExecutionProvider(preference);
+        var saved = TrySave(() => _models.SetExecutionProvider(preference));
         RefreshAcceleration();
+        if (!saved) return;
         ShowStatus(
             ExecutionProviderService.RestartRequired(preference)
-                ? $"Execution provider set to {ExecutionProviderService.LabelFor(preference)}. Restart Muesli to apply it."
+                ? $"Execution provider set to {ExecutionProviderService.LabelFor(preference)}. Restart muesli to apply it."
                 : $"Execution provider set to {ExecutionProviderService.LabelFor(preference)}.");
     }
 
-    [RelayCommand]
-    private async Task InstallCudaPackAsync(CancellationToken cancellationToken)
-    {
-        if (IsProviderBusy) return;
-        IsProviderBusy = true;
-        _cudaPackCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        try
-        {
-            var meter = new ModelTransferMeter();
-            var progress = new Progress<ModelDownloadProgress>(value =>
-            {
-                ShowStatus(meter.Describe(value), ModelStatusTone.Informational);
-                RefreshAcceleration();
-            });
-            var result = await _models.PrepareCudaPackAsync(progress, _cudaPackCancellation.Token);
-            ShowStatus(result.Text);
-        }
-        catch (OperationCanceledException)
-        {
-            ShowStatus("CUDA acceleration pack installation cancelled.", ModelStatusTone.Informational);
-        }
-        catch (Exception exception)
-        {
-            ShowStatus($"CUDA acceleration pack failed: {exception.Message}", ModelStatusTone.Error);
-        }
-        finally
-        {
-            _cudaPackCancellation?.Dispose();
-            _cudaPackCancellation = null;
-            IsProviderBusy = false;
-            RefreshAcceleration();
-        }
-    }
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task InstallCudaPackAsync() => _models.CudaPack.RunAsync();
 
     [RelayCommand]
-    private void CancelCudaPack() => _cudaPackCancellation?.Cancel();
+    private void CancelCudaPack() => _models.CudaPack.Cancel();
+
+    private void OnCudaPackChanged() => _dispatcher.TryEnqueue(ShowCudaPack);
+
+    private void ShowCudaPack()
+    {
+        if (_disposed) return;
+        var state = _models.CudaPack.State;
+        IsProviderBusy = state.IsRunning;
+        ShowStatus(state.Message, state.IsRunning ? ModelStatusTone.Informational
+            : state.Failed ? ModelStatusTone.Error
+            : ModelStatusTone.Success);
+        if (!state.IsRunning) RefreshAcceleration();
+    }
 
     [RelayCommand]
     private async Task VerifyCudaPackAsync()
@@ -216,10 +202,10 @@ public partial class ModelsPageViewModel
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task DeleteCudaPackAsync()
     {
-        if (!IsCudaPackInstalled) return;
+        if (!CanDeleteCudaPack) return;
         var choice = await _dialogs.ConfirmAsync(
             "Delete the downloaded CUDA acceleration pack? The packaged CPU runtime keeps working, and the pack can be installed again later.",
             "Delete CUDA acceleration pack",
@@ -260,16 +246,16 @@ public partial class ModelsPageViewModel
             var reason = await global::Windows.ApplicationModel.Core.CoreApplication.RequestRestartAsync("");
             if (reason == global::Windows.ApplicationModel.Core.AppRestartFailureReason.RestartPending)
             {
-                ShowStatus("Restarting Muesli.");
+                ShowStatus("Restarting muesli.");
             }
             else
             {
-                ShowStatus($"Muesli could not restart automatically ({reason}). Quit Muesli from the tray and start it again.", ModelStatusTone.Error);
+                ShowStatus($"muesli could not restart automatically ({reason}). Quit muesli from the tray and start it again.", ModelStatusTone.Error);
             }
         }
         catch (Exception exception)
         {
-            ShowStatus($"Muesli could not restart automatically: {exception.Message}. Quit Muesli from the tray and start it again.", ModelStatusTone.Error);
+            ShowStatus($"muesli could not restart automatically: {exception.Message}. Quit muesli from the tray and start it again.", ModelStatusTone.Error);
         }
     }
 
@@ -300,7 +286,7 @@ public partial class ModelsPageViewModel
                 cudaAvailable ? "NVIDIA CUDA" : "NVIDIA CUDA (unavailable)",
                 cudaAvailable
                     ? "Uses the verified CUDA acceleration pack and the installed CUDA 12 / cuDNN 9 runtime."
-                    : "The saved CUDA preference is retained, but Muesli will use CPU until the runtime requirements are satisfied.",
+                    : "The saved CUDA preference is retained, but muesli will use CPU until the runtime requirements are satisfied.",
                 cudaAvailable));
         }
 
@@ -310,7 +296,7 @@ public partial class ModelsPageViewModel
         IsCudaPackInstalled = status.CudaPackInstalled;
         IsRestartRequired = status.RestartRequired;
         RestartRequiredMessage = status.RestartRequired
-            ? "The requested execution provider differs from the runtime already loaded in this process. Restart Muesli to switch."
+            ? "The requested execution provider differs from the runtime already loaded in this process. Restart muesli to switch."
             : "";
 
         var active = status.LoadedRuntime switch
@@ -388,14 +374,13 @@ public partial class ModelsPageViewModel
         if (item is not null) CleanupModelOperations.Shared.Pause(item.Id);
     }
 
-    [RelayCommand]
-    private async Task DeleteCleanupAsync(CleanupModelItem? item, CancellationToken cancellationToken)
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task DeleteCleanupAsync(CleanupModelItem? item)
     {
         if (item is null || !item.CanDelete) return;
         var choice = await _dialogs.ConfirmAsync(
             "The downloaded model files will be removed from this PC. You can download the model again later.",
-            $"Delete \"{item.DisplayName}\"?",
-            cancellationToken);
+            $"Delete \"{item.DisplayName}\"?");
         if (choice != AppDialogChoice.Primary) return;
         var deleted = await CleanupModelOperations.Shared.RunAsync(
             item.Id,

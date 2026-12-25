@@ -20,7 +20,9 @@ public static partial class FillerWordFilter
         "uh", "um", "uhh", "umm", "err", "ah", "ahh", "hmm", "hm", "mm", "mmm"
     ];
 
-    public static string Apply(string text)
+    public static string Apply(string text) => Apply(text, capitalizeSentenceStart: true);
+
+    public static string Apply(string text, bool capitalizeSentenceStart)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -67,7 +69,7 @@ public static partial class FillerWordFilter
             return filtered;
         }
 
-        return char.IsLower(filtered[0])
+        return capitalizeSentenceStart && char.IsLower(filtered[0])
             ? char.ToUpperInvariant(filtered[0]) + filtered[1..]
             : filtered;
     }

@@ -25,15 +25,17 @@ Transcripts matched across engines.
 
 - `NativeOfflineAsrClient` routes Whisper Turbo final decodes (dictation, files, meetings) to
   `WhisperCppPreviewDecoder.TranscribeAsync` when the ggml model is present, the execution-provider
-  preference is not CPU, and whisper.cpp reported a discrete Vulkan device 0 (`uma: 0`).
+  preference is not CPU, and whisper.cpp lists a discrete Vulkan device (`uma: 0`).
+- That device's own number is passed to both factories. On a laptop with two graphics chips the
+  integrated one is often device 0, and whisper.cpp must never run there: it is slower than sherpa.
 - The final-decode factory has flash attention on and DTW off; whisper.cpp cannot combine the two,
   so live previews keep their own DTW factory.
 - `WithNoContext()` keeps each 30 s window independent, matching the old sherpa chunking and
   avoiding repetition loops on long audio.
-- The Vulkan device list is printed once per process, so a static logger in
-  `WhisperCppPreviewDecoder` watches every factory creation.
-- Any whisper.cpp failure, including a missing `Whisper.net` assembly, falls back to sherpa for the
-  rest of the session. Fail-closed readiness still depends on the sherpa model files.
+- The device list comes from `WhisperFactory.GetRuntimeInfo()`, which prints it without loading a
+  model. Without a discrete device the ggml model is not downloaded.
+- Any whisper.cpp failure, including a missing `Whisper.net` assembly, falls back to sherpa until
+  Muesli restarts, for final text and for live text. Fail-closed readiness still depends on the sherpa model files.
 - CPU and integrated-GPU machines stay on sherpa, because whisper.cpp on CPU is about 10× slower.
 
 ## Not done

@@ -117,7 +117,8 @@ public sealed class AccountSummaryBackendTests
         Assert.DoesNotContain("max_output_tokens", body, StringComparison.Ordinal);
 
         const string deltasOnly = "event: x\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"## Notes\"}\n" +
-                                  "data: ping\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"\\n- one\"}\ndata: [DONE]\n";
+                                  "data: ping\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"\\n- one\"}\n" +
+                                  "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\ndata: [DONE]\n";
         Assert.Equal("## Notes\n- one", await ChatGptResponsesClient.ReadEventStreamAsync(new StringReader(deltasOnly)));
 
         // A completed response wins over the deltas, and reasoning items are not notes.
@@ -162,6 +163,8 @@ public sealed class AccountSummaryBackendTests
                      ("""{"type":"result","subtype":"error_max_turns","result":""}""", 0),
                      ("""{"type":"result","subtype":"success","result":"text"}""", 1),
                      ("""{"type":"result","subtype":"success","result":"   "}""", 0),
+                     ("""{"type":"result","subtype":"success","stop_reason":"max_tokens","result":"Half of the no"}""", 0),
+                     ("""{"type":"result","subtype":"success","stop_reason":"refusal","result":"I can't help with that."}""", 0),
                      ("plain text, not JSON", 0)
                  })
         {
@@ -189,14 +192,43 @@ public sealed class AccountSummaryBackendTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusedRefreshSignsOutOnlyTheSessionItWasFor(bool signedInAgainMeanwhile)
+    {
+        var now = new DateTimeOffset(2026, 11, 15, 9, 0, 0, TimeSpan.Zero);
+        var secrets = new InMemorySecretStore();
+        void Store(string refreshToken)
+        {
+            secrets.Write(ChatGptAuthManager.SecretKey + ".0",
+                "{\"access_token\":\"token\",\"refresh_token\":\"" + refreshToken + "\",\"expires_at\":\"" +
+                now.AddSeconds(10).ToUnixTimeMilliseconds() + "\",\"account_id\":\"acct\"}");
+            secrets.Write(ChatGptAuthManager.SecretKey, "1");
+        }
+        Store("refresh-old");
+        var handler = new RecordingHandler(HttpStatusCode.BadRequest, """{"error":"invalid_grant"}""")
+        {
+            BeforeAnswer = () => { if (signedInAgainMeanwhile) Store("refresh-new"); }
+        };
+        var auth = new ChatGptAuthManager(secrets, new HttpClient(handler), () => now);
+
+        await Assert.ThrowsAsync<ChatGptAuthException>(() => auth.GetValidCredentialAsync());
+
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(signedInAgainMeanwhile, auth.IsSignedIn);
+    }
+
     private sealed class RecordingHandler(HttpStatusCode status, string body) : HttpMessageHandler
     {
         public int Calls { get; set; }
         public string LastBody { get; private set; } = "";
+        public Action? BeforeAnswer { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Calls++;
+            BeforeAnswer?.Invoke();
             LastBody = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
             return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         }

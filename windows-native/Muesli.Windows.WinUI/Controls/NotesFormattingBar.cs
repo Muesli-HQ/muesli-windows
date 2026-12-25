@@ -2,9 +2,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using Muesli.Windows.Services;
+using Muesli.Windows.WinUI.Themes;
 
 namespace Muesli.Windows.WinUI.Controls;
 
@@ -20,7 +20,8 @@ public sealed class NotesFormattingBar : UserControl
     {
         Content = _buttons;
         HorizontalAlignment = HorizontalAlignment.Left;
-        ActualThemeChanged += (_, _) => { foreach (var button in _buttons.Children.OfType<Button>()) Paint(button); };
+        Loaded += (_, _) => PaintIcons();
+        ActualThemeChanged += (_, _) => PaintIcons();
         // macOS compactFormattingToolbar: Heading, Bold, Bullet, Checkbox. Italic stays on Ctrl+I.
         Add("Heading", "\uE8D2", "# ");
         var bold = Add("Bold", "\uE8DD", "**", VirtualKey.B);
@@ -34,11 +35,10 @@ public sealed class NotesFormattingBar : UserControl
         // macOS markdownToolbarButton: 34x30, surfacePrimary fill, hairline border, 13pt secondary icon.
         var button = new Button
         {
+            Style = (Style)Application.Current.Resources["MuesliSecondaryButtonStyle"],
             Content = new FontIcon { Glyph = glyph, FontSize = 13 },
             Width = 34, Height = 30, MinWidth = 34, MinHeight = 30, Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1),
         };
-        Paint(button);
         AutomationProperties.SetAutomationId(button, $"NotesFormat{label}");
         AutomationProperties.SetName(button, label);
         ToolTipService.SetToolTip(button, label);
@@ -48,12 +48,10 @@ public sealed class NotesFormattingBar : UserControl
         return button;
     }
 
-    private static void Paint(Button button)
+    private void PaintIcons()
     {
-        var resources = Application.Current.Resources;
-        button.Background = (Brush)resources["MuesliSurfacePrimaryBrush"];
-        button.BorderBrush = (Brush)resources["MuesliBorderBrush"];
-        ((FontIcon)button.Content).Foreground = (Brush)resources["MuesliTextSecondaryBrush"];
+        var foreground = ThemeBrushes.Get("MuesliTextSecondaryBrush", ActualTheme);
+        foreach (var button in _buttons.Children.OfType<Button>()) ((FontIcon)button.Content).Foreground = foreground;
     }
 
     private void AddShortcut(Button button, VirtualKey key, string marker)

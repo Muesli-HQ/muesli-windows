@@ -46,6 +46,8 @@ public static class AppIcons
         });
     }
 
+    public static bool IsKept(string appId) => _cache?.PathFor(appId) is { } path && File.Exists(path);
+
     /// <summary>The row's icon (UI thread). Null for a dictation that was not pasted into an app.</summary>
     public static ImageSource? Source(string? appId)
     {
@@ -64,7 +66,7 @@ public static class AppIcons
     /// a file address is cached by that address and would keep showing a replaced icon. Reading the
     /// bytes first also leaves the file unlocked, so pruning can always delete it.
     /// </summary>
-    private static async void Load(BitmapImage image, string path)
+    internal static async void Load(BitmapImage image, string path)
     {
         try
         {

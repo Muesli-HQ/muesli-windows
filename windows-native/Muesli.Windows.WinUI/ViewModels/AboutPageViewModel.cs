@@ -59,6 +59,7 @@ public partial class AboutPageViewModel(
         new("NAudio by Mark Heath", "Microphone and system audio capture."),
         new("MCP C# SDK", "Connects chat to MCP servers and reads streamed tool replies."),
         new("Windows App SDK and WinUI by Microsoft", "The app’s interface and Windows integration."),
+        new("Fluent UI System Icons by Microsoft", "Several of the app’s icons."),
         new("Nunito Sans by the Nunito Sans Project Authors",
             "The app’s typeface, shared with muesli.works. SIL Open Font License included with the app.")
     ];
@@ -97,14 +98,7 @@ public partial class AboutPageViewModel(
     private void Save(Func<MuesliSettings, MuesliSettings> change)
     {
         if (_fillingChoices) return;
-        try
-        {
-            settings.Save(change(settings.Load()));
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            Report($"The setting couldn’t be saved: {exception.Message}", isError: true);
-        }
+        settings.TrySave(change, problem => Report(problem, isError: true));
     }
 
     [RelayCommand]

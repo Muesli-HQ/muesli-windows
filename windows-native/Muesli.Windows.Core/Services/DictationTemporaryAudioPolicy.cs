@@ -7,6 +7,26 @@ public static class DictationTemporaryAudioPolicy
     public const string SegmentPrefix = "dictation-tmp-";
     public const string MergedPrefix = "dictation-merged-";
 
+    public static void KeepInterruptedRecordings(
+        string captureDirectory, DictationRecoveryStore store, string modelName, Action<string, Exception> report)
+    {
+        if (!Directory.Exists(captureDirectory)) return;
+        foreach (var path in Directory.EnumerateFiles(captureDirectory, SegmentPrefix + "*.wav"))
+        {
+            try
+            {
+                WavCrashRecovery.RepairHeader(path);
+                var seconds = DictationRecoveryStore.DurationSeconds(path);
+                if (seconds * 1000 < HotkeyTriggerTiming.ShortDiscardMilliseconds) continue;
+                store.Save(path, new DateTimeOffset(File.GetCreationTime(path)), seconds, modelName, DictationFailureText.Interrupted);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DictationRecoveryException)
+            {
+                report("An interrupted dictation could not be added to the recordings to recover.", exception);
+            }
+        }
+    }
+
     public static CaptureCleanupResult CleanupInterruptedFiles(string captureDirectory)
     {
         var directory = Path.GetFullPath(captureDirectory);

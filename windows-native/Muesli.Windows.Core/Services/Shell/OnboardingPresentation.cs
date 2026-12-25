@@ -50,9 +50,30 @@ public static class OnboardingPresentation
         : DictationRecordingModes.IsCombination(hotkey) ? "Hold your shortcut to dictate, or choose a single key below."
         : "Choose one key to hold while you speak. Release it to finish.";
 
-    public static string TestPrompt(string hotkey, string model, bool modelReady, bool downloading) =>
-        modelReady ? $"Hold {hotkey} and say something, then release.\nYour words appear below. Nothing is saved or pasted."
-        : downloading ? $"Preparing {model} for your first test.\nDictation unlocks when the model is ready."
+    public static IReadOnlyList<string> SummaryTabs { get; } =
+    [
+        SummaryProviderDisclosure.ChatGpt,
+        SummaryProviderDisclosure.OpenAI,
+        SummaryProviderDisclosure.Anthropic,
+        SummaryProviderDisclosure.Gemini,
+        SummaryProviderDisclosure.ClaudeCode,
+        SummaryProviderDisclosure.OpenRouter,
+        SummaryProviderDisclosure.Ollama
+    ];
+
+    public static string SummaryTab(string? savedProvider, bool claudeCodeInstalled) =>
+        savedProvider is not null && SummaryTabs.Contains(savedProvider) &&
+        (claudeCodeInstalled || savedProvider != SummaryProviderDisclosure.ClaudeCode)
+            ? savedProvider
+            : SummaryProviderDisclosure.ChatGpt;
+
+    public static string TestTitle(bool voiceNotesOnly) =>
+        voiceNotesOnly ? "Test Voice Note" : OnboardingStepCatalog.Get(OnboardingSteps.Test).Title;
+
+    public static string TestPrompt(string hotkey, string model, bool modelReady, bool downloading, bool voiceNotesOnly) =>
+        modelReady && voiceNotesOnly ? $"Hold {hotkey} to record a voice note, then release.\nYour words appear below. Nothing is saved."
+        : modelReady ? $"Hold {hotkey} and say something, then release.\nYour words appear below. Nothing is saved or pasted."
+        : downloading ? $"Preparing {model} for your first test.\n{(voiceNotesOnly ? "The voice note test" : "Dictation")} unlocks when the model is ready."
         : $"The test needs {model}.\nDownload it to try your shortcut, or skip this step.";
 
     public static (string Title, string Description) ReadyHeading(bool everythingReady) => everythingReady

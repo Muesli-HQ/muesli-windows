@@ -64,14 +64,14 @@ public sealed partial class InsightsPage : Page
                     break;
             }
         };
-        ActualThemeChanged += (_, _) => ApplyHeroTint();
+        ActualThemeChanged += (_, _) => ApplyAccentTints();
         // Totals and the activity grid follow a dictation or meeting that finishes while this page
         // is open, without the user leaving and coming back.
         var activity = new Services.LibraryActivityWatcher(
             App.Library, App.Dictation, App.Meetings, App.UiDispatcher, ViewModel.Load);
         Loaded += (_, _) =>
         {
-            ApplyHeroTint();
+            ApplyAccentTints();
             UpdateUsageBar();
             ApplyResponsiveLayout(ActualWidth);
             ViewModel.Load();
@@ -176,7 +176,7 @@ public sealed partial class InsightsPage : Page
     /// The hero carries the macOS blue-tinted gradient over its raised fill. It is rebuilt from
     /// the current theme's accent color so a Light/Dark/Contrast switch repaints it correctly.
     /// </summary>
-    private void ApplyHeroTint()
+    private void ApplyAccentTints()
     {
         var themeKey = new AccessibilitySettings().HighContrast
             ? "HighContrast"
@@ -211,24 +211,24 @@ public sealed partial class InsightsPage : Page
         // contrast of the hero text.
         if (new AccessibilitySettings().HighContrast)
         {
-            HeroGradient.GradientStops = new GradientStopCollection
-            {
-                new() { Color = Color.FromArgb(0x00, 0x00, 0x00, 0x00), Offset = 0 },
-                new() { Color = Color.FromArgb(0x00, 0x00, 0x00, 0x00), Offset = 1 }
-            };
+            HeroGradient.GradientStops = new GradientStopCollection();
+            PageGradient.GradientStops = new GradientStopCollection();
             return;
         }
 
         // macOS: accent 13% at the top-left, 2.5% in the middle, transparent at the
         // bottom-right, over the raised card fill.
         var color = accent.Color;
-        HeroGradient.GradientStops = new GradientStopCollection
-        {
-            new() { Color = Color.FromArgb(0x21, color.R, color.G, color.B), Offset = 0 },
-            new() { Color = Color.FromArgb(0x06, color.R, color.G, color.B), Offset = 0.5 },
-            new() { Color = Color.FromArgb(0x00, color.R, color.G, color.B), Offset = 1 }
-        };
+        HeroGradient.GradientStops = DiagonalTint(color, 0x21, 0x06, 0x00);
+        PageGradient.GradientStops = DiagonalTint(color, 0x0B, 0x00, 0x06);
     }
+
+    private static GradientStopCollection DiagonalTint(Color accent, byte start, byte middle, byte end) =>
+    [
+        new() { Color = Color.FromArgb(start, accent.R, accent.G, accent.B), Offset = 0 },
+        new() { Color = Color.FromArgb(middle, accent.R, accent.G, accent.B), Offset = 0.5 },
+        new() { Color = Color.FromArgb(end, accent.R, accent.G, accent.B), Offset = 1 }
+    ];
 
     /// <summary>
     /// The macOS ViewThatFits fallbacks: the range controls drop under the header identity, and
@@ -236,7 +236,6 @@ public sealed partial class InsightsPage : Page
     /// </summary>
     private void ApplyResponsiveLayout(double width)
     {
-        ContentStack.Padding = MuesliPageMetrics.ContentPadding(width);
         ArrangeHeader(width);
 
         var stacked = width < StackedWidth;

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Muesli.Windows.Services;
 
 public static class TranscriptFormatter
@@ -52,7 +54,7 @@ public static class TranscriptFormatter
         {
             var timestamp = meetingStart.AddMilliseconds(t.Segment.StartMs);
             var text = t.Segment.Text.Trim();
-            return $"[{timestamp:HH:mm:ss}] {t.Speaker}: {text}";
+            return string.Create(CultureInfo.InvariantCulture, $"[{timestamp:HH:mm:ss}] {t.Speaker}: {text}");
         }));
     }
 

@@ -9,7 +9,10 @@ namespace Muesli.Windows.Services;
 /// <summary>The signed-in ChatGPT session used for meeting notes.</summary>
 public sealed record ChatGptCredential(string AccessToken, string AccountId);
 
-public sealed class ChatGptAuthException(string message) : Exception(message);
+public sealed class ChatGptAuthException(string message) : Exception(message)
+{
+    public bool SessionEnded { get; init; }
+}
 
 /// <summary>
 /// "Sign in with ChatGPT" for meeting notes, a port of the macOS <c>ChatGPTAuthManager</c>: an
@@ -26,6 +29,7 @@ public sealed class ChatGptAuthManager
     public const string Scopes = "openid profile email offline_access";
     public const int CallbackPort = 1455;
     public const string SecretKey = "chatgpt-auth";
+    public const string FormerQuillSecretKey = "computer-use-chatgpt-auth";
     public static readonly TimeSpan CallbackTimeout = TimeSpan.FromSeconds(300);
     private static readonly TimeSpan RefreshMargin = TimeSpan.FromSeconds(30);
 
@@ -39,6 +43,7 @@ public sealed class ChatGptAuthManager
         _secrets = secrets;
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         _now = now ?? (() => DateTimeOffset.UtcNow);
+        AdoptFormerQuillSignIn();
     }
 
     /// <summary>The app-wide instance the notes pipeline reads; set once at startup.</summary>
@@ -94,14 +99,22 @@ public sealed class ChatGptAuthManager
             listener.Stop();
         }
 
-        var tokens = await PostTokenAsync(new Dictionary<string, string>
+        StoredTokens tokens;
+        try
         {
-            ["grant_type"] = "authorization_code",
-            ["client_id"] = ClientId,
-            ["code"] = code,
-            ["redirect_uri"] = RedirectUri,
-            ["code_verifier"] = verifier
-        }, "Token exchange failed", cancellationToken).ConfigureAwait(false);
+            tokens = await PostTokenAsync(new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code",
+                ["client_id"] = ClientId,
+                ["code"] = code,
+                ["redirect_uri"] = RedirectUri,
+                ["code_verifier"] = verifier
+            }, "Token exchange failed", cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            throw new ChatGptAuthException("Could not reach ChatGPT to finish signing in. Check your internet connection and try again.");
+        }
         Save(tokens with { AccountId = AccountIdFromAccessToken(tokens.AccessToken) });
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -124,12 +137,22 @@ public sealed class ChatGptAuthManager
                            DateTimeOffset.FromUnixTimeMilliseconds(stored.ExpiresAtMs) - _now() <= RefreshMargin;
             if (!expiring || stored.RefreshToken.Length == 0) return new ChatGptCredential(stored.AccessToken, stored.AccountId);
 
-            var refreshed = await PostTokenAsync(new Dictionary<string, string>
+            StoredTokens refreshed;
+            try
             {
-                ["grant_type"] = "refresh_token",
-                ["client_id"] = ClientId,
-                ["refresh_token"] = stored.RefreshToken
-            }, "Token refresh failed", cancellationToken).ConfigureAwait(false);
+                refreshed = await PostTokenAsync(new Dictionary<string, string>
+                {
+                    ["grant_type"] = "refresh_token",
+                    ["client_id"] = ClientId,
+                    ["refresh_token"] = stored.RefreshToken
+                }, "Token refresh failed", cancellationToken).ConfigureAwait(false);
+            }
+            catch (ChatGptAuthException exception) when (exception.SessionEnded)
+            {
+                if (Load()?.RefreshToken == stored.RefreshToken) SignOut();
+                throw;
+            }
+            if (Load()?.RefreshToken != stored.RefreshToken) throw new ChatGptAuthException("Not signed in to ChatGPT");
             var updated = refreshed with
             {
                 RefreshToken = refreshed.RefreshToken.Length > 0 ? refreshed.RefreshToken : stored.RefreshToken,
@@ -262,7 +285,10 @@ public sealed class ChatGptAuthManager
         {
             using var response = await _http.PostAsync(TokenUrl, new FormUrlEncodedContent(form), token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new ChatGptAuthException($"{failure}: the sign-in service answered {(int)response.StatusCode}");
+                throw new ChatGptAuthException($"{failure}: the sign-in service answered {(int)response.StatusCode}")
+                {
+                    SessionEnded = response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized
+                };
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
             var root = document.RootElement;
             var access = StringClaim(root, "access_token") ?? "";
@@ -271,9 +297,13 @@ public sealed class ChatGptAuthManager
             return new StoredTokens(access, StringClaim(root, "refresh_token") ?? "",
                 _now().AddSeconds(expiresIn).ToUnixTimeMilliseconds(), "");
         }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException && !token.IsCancellationRequested)
+        catch (JsonException)
         {
-            throw new ChatGptAuthException($"{failure}: {exception.GetType().Name}");
+            throw new ChatGptAuthException($"{failure}: the sign-in service sent an unreadable answer");
+        }
+        catch (TaskCanceledException exception) when (!token.IsCancellationRequested)
+        {
+            throw new HttpRequestException($"{failure}: the sign-in service did not answer", exception);
         }
     }
 
@@ -340,6 +370,29 @@ public sealed class ChatGptAuthManager
             for (var index = 0; index < parts; index++) _secrets.Delete($"{SecretKey}.{index}");
         }
         _secrets.Delete(SecretKey);
+    }
+
+    private void AdoptFormerQuillSignIn()
+    {
+        try
+        {
+            if (!int.TryParse(_secrets.Read(FormerQuillSecretKey), out var parts) || parts is <= 0 or > 64) return;
+            if (!IsSignedIn)
+            {
+                using var document = JsonDocument.Parse(string.Concat(
+                    Enumerable.Range(0, parts).Select(index => _secrets.Read($"{FormerQuillSecretKey}/{index}"))));
+                var root = document.RootElement;
+                if (StringClaim(root, "AccessToken") is not { Length: > 0 } accessToken) return;
+                Save(new StoredTokens(accessToken, StringClaim(root, "RefreshToken") ?? "",
+                    root.TryGetProperty("ExpiresAt", out var expiresAt) && expiresAt.TryGetDateTimeOffset(out var expiry) ? expiry.ToUnixTimeMilliseconds() : 0,
+                    StringClaim(root, "AccountId") ?? ""));
+            }
+            for (var index = 0; index < parts; index++) _secrets.Delete($"{FormerQuillSecretKey}/{index}");
+            _secrets.Delete(FormerQuillSecretKey);
+        }
+        catch (Exception exception) when (exception is JsonException or System.ComponentModel.Win32Exception)
+        {
+        }
     }
 
     private static string? StringClaim(JsonElement element, string name) =>

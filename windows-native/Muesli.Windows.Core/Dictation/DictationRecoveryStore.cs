@@ -159,7 +159,7 @@ public sealed class DictationRecoveryStore(string directory)
             string.IsNullOrWhiteSpace(transcript) ? null : transcript);
     }
 
-    private static double DurationSeconds(string wavPath)
+    internal static double DurationSeconds(string wavPath)
     {
         try
         {

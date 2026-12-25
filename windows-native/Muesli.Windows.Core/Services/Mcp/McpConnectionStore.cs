@@ -168,7 +168,7 @@ public sealed class McpConnectionStore(string profileRoot, ISecretStore secrets)
             FileStream? held = null;
             try { held = new FileStream(Path.Combine(_directory, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
             catch (IOException) when (attempt < 100) { Thread.Sleep(20); continue; }
-            catch (IOException) { throw new McpConnectionException("Another Muesli window is changing connections. Try again."); }
+            catch (IOException) { throw new McpConnectionException("Another muesli window is changing connections. Try again."); }
             using (held) return body();
         }
     }

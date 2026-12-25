@@ -14,10 +14,59 @@
     Closing="Dialog_Closing"
     AutomationProperties.Name="Import from Granola"
     mc:Ignorable="d">
-    <StackPanel Spacing="16" MinWidth="440">
-        <TextBlock x:Name="Guide"
-                   Text="In Granola: Settings → Profile → Export historical data → Generate CSV. Granola emails you the export; choose that file here."
-                   Style="{StaticResource MuesliBodyStyle}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" />
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">620</x:Double>
+        <x:String x:Key="GuideDescription">Illustrated guide: open Granola’s workspace menu, choose Settings, then Profile. Under Export historical data, choose Generate CSV, select your workspaces, and confirm.</x:String>
+        <Style x:Key="GuideButtonStyle" TargetType="Button">
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-3" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter Content="{TemplateBinding Content}" CornerRadius="{TemplateBinding CornerRadius}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="LargeGuideStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+            <Setter Property="MaxWidth" Value="1048" />
+            <Setter Property="MaxHeight" Value="392" />
+            <Setter Property="Padding" Value="16" />
+            <Setter Property="CornerRadius" Value="{StaticResource MuesliCardCornerRadius}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Disabled" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+        </Style>
+    </ContentDialog.Resources>
+    <StackPanel Spacing="16" Width="572">
+        <StackPanel x:Name="Guide" Spacing="12">
+            <Button Style="{StaticResource GuideButtonStyle}"
+                    ToolTipService.ToolTip="Show the guide larger"
+                    AutomationProperties.Name="Expand illustrated Granola export guide"
+                    AutomationProperties.HelpText="{StaticResource GuideDescription}"
+                    AutomationProperties.AutomationId="GranolaGuideButton">
+                <Button.Flyout>
+                    <Flyout x:Name="LargeGuide" Placement="Full" FlyoutPresenterStyle="{StaticResource LargeGuideStyle}">
+                        <Grid>
+                            <Image Source="ms-appx:///Assets/GranolaExportGuide.png" Stretch="Uniform"
+                                   AutomationProperties.Name="{StaticResource GuideDescription}" />
+                            <Button Style="{StaticResource MuesliIconButtonStyle}"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Click="CloseGuide_Click"
+                                    ToolTipService.ToolTip="Close guide"
+                                    AutomationProperties.Name="Close guide"
+                                    AutomationProperties.AutomationId="GranolaCloseGuideButton">
+                                <FontIcon Glyph="&#xE711;" FontSize="12" />
+                            </Button>
+                        </Grid>
+                    </Flyout>
+                </Button.Flyout>
+                <Image Source="ms-appx:///Assets/GranolaExportGuide.png" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw" />
+            </Button>
+            <TextBlock Text="Granola emails you the export. Choose that file here."
+                       Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" />
+        </StackPanel>
         <Button x:Name="ChooseButton" Style="{StaticResource MuesliSecondaryButtonStyle}" Content="Choose ZIP or CSV…" Click="Choose_Click"
                 AutomationProperties.AutomationId="GranolaChooseFilesButton" />
         <StackPanel x:Name="PreviewPanel" Spacing="8" Visibility="Collapsed">

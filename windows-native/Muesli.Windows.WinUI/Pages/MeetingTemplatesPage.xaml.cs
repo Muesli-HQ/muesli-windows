@@ -10,7 +10,6 @@ namespace Muesli.Windows.WinUI.Pages;
 
 public sealed partial class MeetingTemplatesPage : Page
 {
-    private const double MaxContentWidth = 960;
     private const string CollapsedGlyph = "\uE76C";
     private const string ExpandedGlyph = "\uE70D";
 
@@ -25,9 +24,7 @@ public sealed partial class MeetingTemplatesPage : Page
         Loaded += (_, _) =>
         {
             ViewModel.Load();
-            ApplyResponsiveLayout(ActualWidth);
         };
-        SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
     }
 
     public MeetingTemplatesViewModel ViewModel { get; } = new(App.Library, App.Settings, App.Dialogs);
@@ -39,14 +36,6 @@ public sealed partial class MeetingTemplatesPage : Page
         {
             if (value is MeetingTemplateIcon icon) ViewModel.Icon = icon;
         }
-    }
-
-    private void ApplyResponsiveLayout(double width)
-    {
-        if (width <= 0) return;
-        var page = MuesliPageMetrics.ContentPadding(width);
-        var side = Math.Max(page.Left, (width - MaxContentWidth) / 2);
-        ContentRoot.Padding = new Thickness(side, page.Top, side, page.Bottom);
     }
 
     private void ShowEditor()

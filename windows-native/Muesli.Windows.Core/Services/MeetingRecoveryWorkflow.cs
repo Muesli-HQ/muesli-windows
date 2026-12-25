@@ -22,7 +22,7 @@ internal sealed record MeetingRecoveryHydration(
 /// </summary>
 internal sealed class MeetingRecoveryWorkflow
 {
-    internal const string RecoveredSessionWarning = "Recording was recovered after an interrupted Muesli session.";
+    internal const string RecoveredSessionWarning = "Recording was recovered after an interrupted muesli session.";
     internal const string FinalizationInterruptedWarning =
         "Meeting finalization was interrupted; local audio is retained for retry.";
 

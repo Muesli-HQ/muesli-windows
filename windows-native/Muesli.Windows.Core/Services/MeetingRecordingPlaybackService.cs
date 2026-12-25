@@ -37,6 +37,7 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
     private readonly IWaveformPeakCache _waveformCache;
     private WaveOutEvent? _output;
     private WaveStream? _reader;
+    private TimeSpan _duration;
     private IReadOnlyList<double> _waveformPeaks = [];
     private MeetingPlaybackState _state = MeetingPlaybackState.Empty;
     private int _disposed;
@@ -65,7 +66,7 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
 
     public TimeSpan Duration
     {
-        get { lock (_gate) return _reader?.TotalTime ?? TimeSpan.Zero; }
+        get { lock (_gate) return _duration; }
     }
 
     public static IReadOnlyList<MeetingPlaybackTrack> SelectTracks(
@@ -147,10 +148,13 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
         try
         {
             preparedReader = await Task.Run(() => OpenReader(path), cancellationToken).ConfigureAwait(false);
+            var length = await Task.Run(() => ResampledAudio.DecodedLength(path, preparedReader), cancellationToken).ConfigureAwait(false);
+            var duration = TimeSpan.FromSeconds(length / (double)preparedReader.WaveFormat.AverageBytesPerSecond);
             preparedReader.Position = 0;
             preparedOutput = new WaveOutEvent();
             preparedOutput.PlaybackStopped += OnPlaybackStopped;
-            preparedOutput.Init(preparedReader);
+            if (preparedReader.WaveFormat.Channels > 2) preparedOutput.Init(ResampledAudio.ToMono(preparedReader));
+            else preparedOutput.Init(preparedReader);
 
             lock (_gate)
             {
@@ -158,6 +162,7 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
                 ThrowIfDisposed();
                 DisposePlaybackUnderGate();
                 _reader = preparedReader;
+                _duration = duration;
                 _output = preparedOutput;
                 _waveformPeaks = peaks;
                 preparedReader = null;
@@ -226,7 +231,7 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
             {
                 throw new InvalidOperationException("Load a meeting recording before playback.");
             }
-            if (_reader.CurrentTime >= _reader.TotalTime)
+            if (_reader.CurrentTime >= _duration)
             {
                 _reader.CurrentTime = TimeSpan.Zero;
             }
@@ -291,8 +296,8 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
             }
             _reader.CurrentTime = position < TimeSpan.Zero
                 ? TimeSpan.Zero
-                : position > _reader.TotalTime
-                    ? _reader.TotalTime
+                : position > _duration
+                    ? _duration
                     : position;
             RaiseStateChangedUnderGate();
         }
@@ -342,7 +347,7 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
                 StateChanged?.Invoke(this, new MeetingPlaybackStateChangedEventArgs(
                     _state,
                     _reader?.CurrentTime ?? TimeSpan.Zero,
-                    _reader?.TotalTime ?? TimeSpan.Zero,
+                    _duration,
                     args.Exception.GetType().Name));
                 return;
             }
@@ -365,7 +370,7 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
         new MeetingPlaybackStateChangedEventArgs(
             _state,
             _reader?.CurrentTime ?? TimeSpan.Zero,
-            _reader?.TotalTime ?? TimeSpan.Zero));
+            _duration));
 
     private void DisposePlaybackUnderGate()
     {
@@ -378,6 +383,7 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
         }
         _reader?.Dispose();
         _reader = null;
+        _duration = TimeSpan.Zero;
     }
 
     private void ThrowIfDisposed() =>
@@ -392,8 +398,8 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
     /// </summary>
     private static WaveStream OpenReader(string path)
     {
-        if (!string.Equals(Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase))
-            return new AudioFileReader(path);
+        if (!string.Equals(Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase) || ResampledAudio.IsExtensibleWave(path))
+            return ResampledAudio.OpenReader(path);
 
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         try

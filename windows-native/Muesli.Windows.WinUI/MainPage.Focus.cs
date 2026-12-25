@@ -14,6 +14,10 @@ public sealed partial class MainPage
     private void TrackFocusOwner()
     {
         ContentFrame.GotFocus += (_, _) => _pageOwnsFocus = true;
+        ContentFrame.GettingFocus += (_, args) =>
+        {
+            if (_tourIndex >= 0) args.TryCancel();
+        };
         foreach (var owner in new UIElement[] { Navigation, DockedChat, TourOverlay, TourInvitationOverlay })
             owner.GotFocus += (_, _) => _pageOwnsFocus = false;
         ContentFrame.LostFocus += (_, _) =>
@@ -29,9 +33,14 @@ public sealed partial class MainPage
     private void StartFocusOnPage() => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
     {
         if (TourInvitationOverlay.Visibility == Visibility.Visible || HasFocusWithin(ContentFrame)) return;
+        FocusPageWithoutRing();
+    });
+
+    internal void FocusPageWithoutRing()
+    {
         ContentFrame.IsTabStop = true;
         ContentFrame.Focus(FocusState.Programmatic);
-    });
+    }
 
     private void ContentFrame_Navigating(object sender, NavigatingCancelEventArgs e)
     {
@@ -41,8 +50,7 @@ public sealed partial class MainPage
     private void KeepFocusOnPages()
     {
         var usesKeyboard = FocusedElement is Control { FocusState: FocusState.Keyboard };
-        ContentFrame.IsTabStop = true;
-        ContentFrame.Focus(FocusState.Programmatic);
+        FocusPageWithoutRing();
         if (usesKeyboard) ContentFrame.Navigated += FocusFirstControlOnce;
     }
 
@@ -73,7 +81,6 @@ public sealed partial class MainPage
         Pages.ShortcutsPage => "Shortcuts",
         Pages.SettingsPage => "Settings",
         Pages.CleanupPresetsPage => "Cleanup presets",
-        Pages.DictationFormattingPage => "App formatting",
         Pages.InsightsPage => "Insights",
         Pages.SearchPage => "Search results",
         Pages.AboutPage => "About",

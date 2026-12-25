@@ -76,6 +76,7 @@ public sealed class MeetingLivePreviewSurface : IMeetingLiveSurface
     public string? FolderId { get; private set; }
     public IReadOnlyList<MeetingParticipant> People => [.. _people];
     public bool CanRecordScreen => MeetingId is not null;
+    public bool CanCancelStart => Flags.IsStarting;
 
     public PersistedMeeting? FindMeeting(string meetingId) => null;
     public void Rename(string title) => Title = title;
@@ -87,6 +88,9 @@ public sealed class MeetingLivePreviewSurface : IMeetingLiveSurface
     public void RemovePerson(string personId) => _people.RemoveAll(person => person.Id == personId);
 
     public void KeepRecording() => Apply(Flags, sourceMissing: false);
+    public void CancelStart() => Apply(default);
+    public MeetingAudioWarningTracker AudioWarnings { get; } = new();
+    public void DismissAudioWarning() => AudioWarnings.Dismiss();
     public Task PauseAsync() => Apply(new(false, true, false, false, false));
     public Task ResumeAsync() => Apply(new(true, false, false, false, false));
     public Task StopAsync(CancellationToken cancellationToken) => Apply(new(false, false, true, false, false));

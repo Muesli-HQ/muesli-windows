@@ -51,13 +51,19 @@ public static partial class MeetingBrowser
 
     public static void Sync(ObservableCollection<object> shown, IReadOnlyList<object> wanted)
     {
+        var (head, tail) = Unchanged(shown, wanted);
+        for (var index = shown.Count - tail - 1; index >= head; index--) shown.RemoveAt(index);
+        for (var index = head; index < wanted.Count - tail; index++) shown.Insert(index, wanted[index]);
+    }
+
+    public static (int Head, int Tail) Unchanged<T>(IReadOnlyList<T> shown, IReadOnlyList<T> wanted)
+    {
         var shorter = Math.Min(shown.Count, wanted.Count);
         var head = 0;
         while (head < shorter && Equals(shown[head], wanted[head])) head++;
         var tail = 0;
         while (tail < shorter - head && Equals(shown[^(tail + 1)], wanted[^(tail + 1)])) tail++;
-        for (var index = shown.Count - tail - 1; index >= head; index--) shown.RemoveAt(index);
-        for (var index = head; index < wanted.Count - tail; index++) shown.Insert(index, wanted[index]);
+        return (head, tail);
     }
 
     [GeneratedRegex(@",?\s*dddd?\b\.?,?\s*")]

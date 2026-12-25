@@ -9,8 +9,8 @@ namespace Muesli.Windows.UITests;
 /// fails.
 /// </summary>
 /// <remarks>
-/// The default launch is the supported packaged host: <c>winapp run</c> builds, registers the
-/// development package, and activates the app by AUMID. Packaged activation cannot inherit
+/// The default launch is the supported packaged host: the development slot that
+/// <c>scripts/run-windows-dev.ps1</c> registered, activated by AUMID. Packaged activation cannot inherit
 /// <c>MUESLI_PROFILE_ROOT</c> from the launcher environment, so the isolated profile is passed
 /// as <c>--profile-root</c> instead. <see cref="LaunchUnpackaged(bool, bool)"/> keeps the
 /// previous loose-executable path for the tests that explicitly qualify no-package-identity
@@ -127,7 +127,7 @@ internal sealed class MuesliWinUiSession : IDisposable
     }
 
     /// <summary>
-    /// Launches the supported packaged host through the WinApp CLI. The isolated profile is
+    /// Launches the supported packaged host from its development slot. The isolated profile is
     /// passed as <c>--profile-root</c> because AUMID activation does not inherit the launcher's
     /// environment variables.
     /// </summary>
@@ -194,7 +194,7 @@ internal sealed class MuesliWinUiSession : IDisposable
     {
         try
         {
-            ThrowIfAlreadyRunning();
+            ThrowIfAlreadyRunning(PackagedSlot.Folder);
             profile.AssertIsolatedFromDeveloperProfile();
             var process = StartPackagedShell(profile, indicatorProbe, extraArgs);
             try
@@ -225,91 +225,11 @@ internal sealed class MuesliWinUiSession : IDisposable
 
     private static Process StartPackagedShell(MuesliCleanProfile profile, bool indicatorProbe = false, string? extraArgs = null)
     {
-        var start = new ProcessStartInfo
-        {
-            FileName = ResolveWinAppCli(),
-            WorkingDirectory = TestPaths.RepositoryRoot,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        start.ArgumentList.Add("run");
-        var builtLayout = Environment.GetEnvironmentVariable("MUESLI_UI_PACKAGED_LAYOUT");
-        start.ArgumentList.Add(builtLayout ?? TestPaths.WinUiProjectPath);
-        if (builtLayout is null)
-        {
-            start.ArgumentList.Add("--no-restore");
-            start.ArgumentList.Add("--property");
-            start.ArgumentList.Add("Platform=x64");
-        }
-        start.ArgumentList.Add("--detach");
-        start.ArgumentList.Add("--json");
-        start.ArgumentList.Add("--args");
-        var forwarded = $"--profile-root \"{profile.MuesliRoot}\"";
-        if (indicatorProbe) forwarded += $" {IndicatorProbeFlag}";
-        if (!string.IsNullOrWhiteSpace(extraArgs)) forwarded += $" {extraArgs}";
-        start.ArgumentList.Add(forwarded);
-
-        using var launcher = Process.Start(start)
-                             ?? throw new InvalidOperationException("The WinApp CLI did not start.");
-        // Drain both pipes while the build runs. Waiting first can deadlock when MSBuild
-        // fills either redirected pipe, leaving the UI qualification waiting for itself.
-        var standardOutput = launcher.StandardOutput.ReadToEndAsync();
-        var standardError = launcher.StandardError.ReadToEndAsync();
-        if (!launcher.WaitForExit(240_000))
-        {
-            try { launcher.Kill(entireProcessTree: true); } catch { }
-            throw new TimeoutException("winapp run did not return within 240 seconds.");
-        }
-
-        var output = standardOutput.GetAwaiter().GetResult() + standardError.GetAwaiter().GetResult();
-        if (launcher.ExitCode != 0)
-        {
-            throw new InvalidOperationException(
-                $"winapp run failed with exit code {launcher.ExitCode}.{Environment.NewLine}{Truncate(output)}");
-        }
-
-        var match = System.Text.RegularExpressions.Regex.Match(output, "\"ProcessId\"\\s*:\\s*(\\d+)");
-        if (!match.Success)
-        {
-            throw new InvalidOperationException(
-                $"winapp run did not report a launched process id.{Environment.NewLine}{Truncate(output)}");
-        }
-
-        try
-        {
-            return Process.GetProcessById(int.Parse(match.Groups[1].Value));
-        }
-        catch (ArgumentException exception)
-        {
-            throw new InvalidOperationException(
-                $"The packaged WinUI shell (pid {match.Groups[1].Value}) exited before the harness could attach.", exception);
-        }
+        var arguments = $"--profile-root \"{profile.MuesliRoot}\"";
+        if (indicatorProbe) arguments += $" {IndicatorProbeFlag}";
+        if (!string.IsNullOrWhiteSpace(extraArgs)) arguments += $" {extraArgs}";
+        return PackagedSlot.Launch(arguments);
     }
-
-    private static string ResolveWinAppCli()
-    {
-        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
-        {
-            if (string.IsNullOrWhiteSpace(directory))
-                continue;
-            try
-            {
-                var candidate = Path.Combine(directory.Trim(), "winapp.exe");
-                if (File.Exists(candidate))
-                    return candidate;
-            }
-            catch (ArgumentException)
-            {
-            }
-        }
-
-        return "winapp";
-    }
-
-    private static string Truncate(string output) =>
-        output.Length <= 4000 ? output : output[^4000..];
 
     /// <summary>
     /// Launches the unpackaged loose-executable build against an isolated profile. Only tests
@@ -321,7 +241,7 @@ internal sealed class MuesliWinUiSession : IDisposable
         var exe = TestPaths.TryFindWinUiExecutable()
                   ?? throw new FileNotFoundException(
                       "The unpackaged WinUI shell was not found. Run scripts/run-winui-preview.ps1 first.");
-        ThrowIfAlreadyRunning();
+        ThrowIfAlreadyRunning(folder: "");
 
         var profile = new MuesliCleanProfile(seedDeterministicMeeting, seedPopulatedData);
         profile.AssertIsolatedFromDeveloperProfile();
@@ -446,7 +366,7 @@ internal sealed class MuesliWinUiSession : IDisposable
         while (DateTime.UtcNow < deadline)
         {
             ThrowIfProcessExited();
-            var window = FindCompanionWindow(evidenceAutomationId);
+            var window = FindCompanionWindow(_process, evidenceAutomationId);
             if (window is not null) return window;
             Thread.Sleep(250);
         }
@@ -460,27 +380,21 @@ internal sealed class MuesliWinUiSession : IDisposable
         while (DateTime.UtcNow < deadline)
         {
             if (process.HasExited) throw new InvalidOperationException("The WinUI shell exited before its WPF notification appeared.");
-            var window = FindCompanionWindow(evidenceAutomationId);
+            var window = FindCompanionWindow(process, evidenceAutomationId);
             if (window is not null) return window;
             Thread.Sleep(250);
         }
         throw new TimeoutException($"Timed out waiting for WPF notification '{evidenceAutomationId}'.");
     }
 
-    private static AutomationElement? FindCompanionWindow(string evidenceAutomationId)
+    private static AutomationElement? FindCompanionWindow(Process process, string evidenceAutomationId)
     {
         var handles = new List<IntPtr>();
         EnumWindows((handle, _) =>
         {
             GetWindowThreadProcessId(handle, out var owner);
-            try
-            {
-                using var process = Process.GetProcessById(unchecked((int)owner));
-                // The floating indicator and meeting prompts are top-level windows of the app itself.
-                if (process.ProcessName == "Muesli.Windows.WinUI") handles.Add(handle);
-            }
-            catch (ArgumentException) { }
-            catch (InvalidOperationException) { }
+            // The floating indicator and meeting prompts are top-level windows of the app itself.
+            if (owner == process.Id) handles.Add(handle);
             return true;
         }, IntPtr.Zero);
         foreach (var handle in handles)
@@ -969,15 +883,17 @@ internal sealed class MuesliWinUiSession : IDisposable
         _profile.Dispose();
     }
 
-    private static void ThrowIfAlreadyRunning()
+    private static void ThrowIfAlreadyRunning(string folder)
     {
         var existing = Process.GetProcessesByName("Muesli.Windows.WinUI");
         try
         {
-            if (existing.Length > 0)
+            var conflicting = existing.Count(process =>
+                process.MainModule?.FileName.StartsWith(folder, StringComparison.OrdinalIgnoreCase) == true);
+            if (conflicting > 0)
             {
                 throw new InvalidOperationException(
-                    $"{existing.Length} WinUI shell process(es) are already running. The shell is single-instance, " +
+                    $"{conflicting} WinUI shell process(es) are already running. The shell is single-instance, " +
                     "so a stray process would redirect the harness launch. Close it before running WinUI automation.");
             }
         }

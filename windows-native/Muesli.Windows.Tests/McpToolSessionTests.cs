@@ -164,7 +164,7 @@ public sealed class McpToolSessionTests : IDisposable
     /// <summary>A hosted server on this PC. Requests are answered one at a time.</summary>
     private sealed class Hosted : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private HttpListener _listener = new();
         public List<(string Method, string Path, string Body, System.Collections.Specialized.NameValueCollection Headers)> Requests { get; } = [];
         public string Url { get; }
 
@@ -174,14 +174,21 @@ public sealed class McpToolSessionTests : IDisposable
 
         public Hosted()
         {
-            using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0))
+            for (var attempt = 1; ; attempt++)
             {
-                probe.Start();
-                Url = $"http://localhost:{((IPEndPoint)probe.LocalEndpoint).Port}/";
+                Url = FreeAddress();
+                _listener.Prefixes.Add(Url);
+                try { _listener.Start(); break; }
+                catch (HttpListenerException) when (attempt < 5) { _listener = new(); }
             }
-            _listener.Prefixes.Add(Url);
-            _listener.Start();
             _ = Task.Run(ServeAsync);
+        }
+
+        private static string FreeAddress()
+        {
+            using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            return $"http://localhost:{((IPEndPoint)probe.LocalEndpoint).Port}/";
         }
 
         private async Task ServeAsync()

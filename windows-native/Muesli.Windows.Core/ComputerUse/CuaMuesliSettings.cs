@@ -11,7 +11,7 @@ namespace Muesli.Windows.ComputerUse;
 /// </summary>
 /// <param name="shortcutFree">True when no other app holds a shortcut (the Shortcuts page's conflict check).</param>
 /// <param name="applyShortcut">Re-registers the dictation shortcut; returns why it failed, or null.</param>
-public sealed class CuaMuesliSettings(Func<MuesliSettings> load, Action<MuesliSettings> save,
+public sealed class CuaMuesliSettings(Func<MuesliSettings> load, Action<Func<MuesliSettings, MuesliSettings>> save,
     Func<string, bool>? shortcutFree = null, Func<string?>? applyShortcut = null)
 {
     private const string ShortcutId = "dictation_shortcut";
@@ -45,7 +45,7 @@ public sealed class CuaMuesliSettings(Func<MuesliSettings> load, Action<MuesliSe
     /// <summary>Only downloaded models: local transcription must never switch to a missing model.</summary>
     private static IEnumerable<Choice> Models() =>
         TranscriptionModelCatalog.Models.Select(model =>
-            new Choice(model.Id, model.PickerLabel, model.IsCached ? null : "not downloaded; download it in Muesli Settings first"));
+            new Choice(model.Id, model.PickerLabel, model.IsCached ? null : "not downloaded; download it in muesli Settings first"));
 
     public CuaResult Execute(CuaToolCall call) => call.Name switch
     {
@@ -64,7 +64,7 @@ public sealed class CuaMuesliSettings(Func<MuesliSettings> load, Action<MuesliSe
                 $"{choice.Id} = {choice.Label}{(choice.Unavailable is null ? "" : $" [{choice.Unavailable}]")}"));
             text.Append('\n');
         }
-        text.Append($"{ShortcutId} (Push-to-talk dictation shortcut): {current.Hotkey}; any one key with optional Ctrl, Alt, Shift or Win, for example F9 or Ctrl+Space. Not Escape or {current.ComputerUseHotkey} (the Computer Use shortcut).\n");
+        text.Append($"{ShortcutId} (Push-to-talk dictation shortcut): {current.Hotkey}; for example F9, Ctrl+Space or Ctrl+Shift+D. {GlobalShortcutPolicy.Format} Not {current.ComputerUseHotkey} (the Computer Use shortcut).\n");
         return text.ToString();
     }
 
@@ -81,7 +81,7 @@ public sealed class CuaMuesliSettings(Func<MuesliSettings> load, Action<MuesliSe
 
         var current = load();
         if (setting.Get(current) == choice.Id) return CuaResult.Ok($"{setting.Label} is already {choice.Label}.");
-        save(setting.Set(current, choice.Id));
+        save(settings => setting.Set(settings, choice.Id));
         return setting.Get(load()) == choice.Id
             ? CuaResult.Ok($"{setting.Label} changed to {choice.Label}.")
             : CuaResult.Fail($"{setting.Label} did not save. Nothing was changed.");
@@ -93,19 +93,20 @@ public sealed class CuaMuesliSettings(Func<MuesliSettings> load, Action<MuesliSe
     {
         HotkeyGesture gesture;
         try { gesture = HotkeyGestureParser.Parse(value); }
-        catch (InvalidOperationException) { return CuaResult.Fail($"\"{value}\" is not a shortcut Muesli can use. Use one key with optional Ctrl, Alt, Shift or Win. Nothing was changed."); }
+        catch (InvalidOperationException) { return CuaResult.Fail($"\"{value}\" is not a shortcut muesli can use. Use one key with optional Ctrl, Alt, Shift or Win. Nothing was changed."); }
         var name = gesture.DisplayName;
         var current = load();
-        if (HotkeyGestureParser.IsEscape(gesture.VirtualKey) || name.Equals(current.ComputerUseHotkey, StringComparison.OrdinalIgnoreCase))
+        if (!GlobalShortcutPolicy.Allows(gesture)) return CuaResult.Fail($"{name} is not accepted. {GlobalShortcutPolicy.Format} Nothing was changed.");
+        if (name.Equals(current.ComputerUseHotkey, StringComparison.OrdinalIgnoreCase))
             return CuaResult.Fail($"{name} is reserved. Nothing was changed.");
         if (current.Hotkey.Equals(name, StringComparison.OrdinalIgnoreCase)) return CuaResult.Ok($"The dictation shortcut is already {name}.");
         if (shortcutFree?.Invoke(name) == false) return CuaResult.Fail($"Another app already uses {name}. Nothing was changed.");
 
-        save(current with { Hotkey = name });
+        save(settings => settings with { Hotkey = name });
         if (load().Hotkey != name) return CuaResult.Fail("The dictation shortcut did not save. Nothing was changed.");
         if (applyShortcut?.Invoke() is { } failure)
         {
-            save(load() with { Hotkey = current.Hotkey });
+            save(settings => settings with { Hotkey = current.Hotkey });
             applyShortcut();
             return CuaResult.Fail($"Windows would not register {name} ({failure}). The shortcut stays {current.Hotkey}.");
         }

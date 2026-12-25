@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Pages.ProviderConnectionRow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Muesli.Windows.WinUI.Pages">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Pages/SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <StackPanel>
+        <Border Style="{StaticResource DividerStyle}" />
+        <local:SettingsRow>
+            <TextBlock Text="Connection" Style="{StaticResource RowTitleStyle}" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <ProgressRing x:Name="Progress" Width="14" Height="14" MinWidth="14" MinHeight="14" IsActive="False" Visibility="Collapsed" />
+                <Ellipse x:Name="ConnectedDot" Width="6" Height="6" Fill="{ThemeResource MuesliSuccessBrush}" Visibility="Collapsed" />
+                <TextBlock x:Name="ConnectedLabel" Text="Connected" Style="{StaticResource MuesliCaptionMediumStyle}"
+                           Foreground="{ThemeResource MuesliSuccessTextBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                <TextBlock x:Name="FailedLabel" Text="Failed" Style="{StaticResource MuesliCaptionMediumStyle}"
+                           Foreground="{ThemeResource MuesliDestructiveTextBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                <Button x:Name="TestButton" Content="Test connection" Style="{StaticResource CompactActionStyle}" Click="Test_Click" />
+            </StackPanel>
+        </local:SettingsRow>
+        <TextBlock x:Name="Problem"
+                   Style="{StaticResource MuesliCaptionMediumStyle}"
+                   Foreground="{ThemeResource MuesliDestructiveTextBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,2,0,6"
+                   Visibility="Collapsed"
+                   AutomationProperties.LiveSetting="Polite" />
+    </StackPanel>
+</UserControl>

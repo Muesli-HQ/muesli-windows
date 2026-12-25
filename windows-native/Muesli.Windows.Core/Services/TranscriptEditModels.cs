@@ -17,11 +17,13 @@ public interface ITranscriptMeetingStore
 /// </summary>
 public interface IMeetingRetranscriptionAsr
 {
-    Task<TranscriptionResult> TranscribeOwnedAudioAsync(
-        string filePath,
+    Task<TranscriptionResult> TranscribeAsync(
+        IReadOnlyList<MeetingRecordingTracks> recordings,
         IProgress<TranscriptionProgress>? progress,
         CancellationToken cancellationToken);
 }
+
+public sealed record MeetingRecordingTracks(string? MicrophonePath, string? SystemPath, DateTime StartedAt);
 
 /// <summary>Optional diagnostics. Messages must never contain transcript body, title, or raw paths.</summary>
 public interface ITranscriptEditDiagnostics
@@ -44,26 +46,6 @@ public sealed class AppLogTranscriptEditDiagnostics : ITranscriptEditDiagnostics
     public void Error(string message, Exception? exception = null) => _log.Error(message, exception);
 }
 
-/// <summary>
-/// Wraps <see cref="NativeTranscriptionClient"/> for later FeatureRuntime wiring. The title passed
-/// to the native client is a fixed role label, never the meeting title.
-/// </summary>
-public sealed class NativeMeetingRetranscriptionAsr : IMeetingRetranscriptionAsr
-{
-    private readonly NativeTranscriptionClient _client;
-
-    public NativeMeetingRetranscriptionAsr(NativeTranscriptionClient client)
-    {
-        _client = client;
-    }
-
-    public Task<TranscriptionResult> TranscribeOwnedAudioAsync(
-        string filePath,
-        IProgress<TranscriptionProgress>? progress,
-        CancellationToken cancellationToken) =>
-        _client.TranscribeFileAsync("retranscription", filePath, progress, cancellationToken);
-}
-
 public enum TranscriptEditOutcome
 {
     Saved,
@@ -80,7 +62,6 @@ public enum RetranscriptionOutcome
     Accepted,
     Rejected,
     Cancelled,
-    TimedOut,
     MissingAudio,
     CorruptAudio,
     AsrFailed,
@@ -159,6 +140,7 @@ public sealed record RetranscriptionResult
     public string? Error { get; init; }
     public PersistedMeeting? Meeting { get; init; }
     public RetranscriptionCandidate? Candidate { get; init; }
+    public string? Warning { get; init; }
     public bool GeneratedNotesStale { get; init; }
     public bool RequestsResummary { get; init; }
     public bool TitleRemainsUserOwned { get; init; }

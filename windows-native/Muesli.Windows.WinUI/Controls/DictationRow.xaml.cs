@@ -1,4 +1,3 @@
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -29,8 +28,8 @@ public sealed partial class DictationRow : UserControl
         nameof(Item), typeof(PersistedDictation), typeof(DictationRow), new PropertyMetadata(null, (owner, _) => ((DictationRow)owner).Show()));
 
     private readonly RowActionReveal _reveal;
-    private readonly DispatcherQueueTimer _confirmationEnd;
-    private readonly DispatcherQueueTimer _resizeEnd;
+    private readonly DispatcherTimer _confirmationEnd;
+    private readonly DispatcherTimer _resizeEnd;
     private ComputerUseRun? _run;
     private string? _recordingPath;
     private bool _showsFullText;
@@ -138,7 +137,7 @@ public sealed partial class DictationRow : UserControl
         DetailsButton.Visibility = hasRun;
         CopyTraceButton.Visibility = hasRun;
         CopyTraceMenuItem.Visibility = hasRun;
-        _reveal.Pin(_run is not null || _confirmationEnd.IsRunning);
+        _reveal.Pin(_run is not null || _confirmationEnd.IsEnabled);
         if (_run is { } run)
         {
             RunStatus.Text = run.StatusLabel;
@@ -253,20 +252,19 @@ public sealed partial class DictationRow : UserControl
         (neighbour as Control)?.Focus(FocusState.Programmatic);
     }
 
-    private static string Snippet(string text)
-    {
-        var single = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
-        return single.Length <= SnippetLength ? single : single[..SnippetLength].TrimEnd() + "…";
-    }
+    private static string Snippet(string text) =>
+        ShortText.Shorten(text.Replace('\r', ' ').Replace('\n', ' ').Trim(), SnippetLength);
 
     private static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
-    private DispatcherQueueTimer Timer(TimeSpan interval, Action elapsed)
+    private static DispatcherTimer Timer(TimeSpan interval, Action elapsed)
     {
-        var timer = DispatcherQueue.CreateTimer();
-        timer.Interval = interval;
-        timer.IsRepeating = false;
-        timer.Tick += (_, _) => elapsed();
+        var timer = new DispatcherTimer { Interval = interval };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            elapsed();
+        };
         return timer;
     }
 }

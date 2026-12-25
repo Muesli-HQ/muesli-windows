@@ -17,6 +17,8 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 . (Join-Path $PSScriptRoot "read-release-properties.ps1")
 . (Join-Path $PSScriptRoot "release-common.ps1")
 $release = Get-MuesliReleaseProperties -Root $root
+$sharedCore = Assert-MuesliSharedCoreRevision -Root $root -AllowUnpinnedDevOverride
+$env:MUESLI_SHARED_CORE_MODE = if ($sharedCore.BridgeRequired) { "shared-core" } else { "managed-fallback" }
 
 if ([string]::IsNullOrWhiteSpace($MsixPath)) {
     $discovered = Get-MuesliLatestMsix -SearchRoot (Join-Path $root "artifacts\msix")

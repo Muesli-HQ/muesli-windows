@@ -34,9 +34,8 @@
             Canvas.Left="12"
             Canvas.Top="12"
             Background="{StaticResource SuggestionCardBrush}"
-            BorderBrush="{StaticResource SuggestionBorderBrush}"
-            BorderThickness="1"
             CornerRadius="10">
+            <Grid>
             <Canvas>
                 <FontIcon
                     x:Name="BookIcon"
@@ -106,14 +105,14 @@
                 <Border
                     x:Name="CountdownTrack"
                     Canvas.Left="0"
-                    Canvas.Top="89"
-                    Width="354"
+                    Canvas.Top="91"
+                    Width="356"
                     Height="5"
                     Background="{StaticResource SuggestionTrackBrush}">
                     <Border
                         x:Name="CountdownBar"
                         HorizontalAlignment="Left"
-                        Width="354"
+                        Width="356"
                         Background="{StaticResource SuggestionProgressBrush}"
                         RenderTransformOrigin="0,0.5">
                         <Border.RenderTransform>
@@ -122,6 +121,13 @@
                     </Border>
                 </Border>
             </Canvas>
+            <Border
+                x:Name="CardOutline"
+                BorderBrush="{StaticResource SuggestionBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                IsHitTestVisible="False" />
+            </Grid>
         </Border>
 
         <!-- 22-point visual centred on the card's corner; 34-point hit target, as on the meeting notification. -->

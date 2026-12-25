@@ -47,9 +47,13 @@ public static class MeetingScreenSourcePicker
     public static async Task<(MeetingScreenSource Source, bool Announce)?> PickAsync(XamlRoot root, IReadOnlyList<MeetingScreenSource> sources)
     {
         var width = Math.Clamp(root.Size.Width - DialogChrome, MinContentWidth, MaxContentWidth);
+        var columns = Math.Max(1, Math.Floor((width + TileGap) / (MinTileWidth + TileGap)));
+        var tileWidth = Math.Floor((width + TileGap) / columns - TileGap);
         MeetingScreenSource? selected = null;
         var tiles = new GridView
         {
+            Width = width + TileGap,
+            Margin = new Thickness(0, 0, -TileGap, 0),
             SelectionMode = ListViewSelectionMode.Single,
             Height = Math.Clamp(root.Size.Height - ReservedHeight, MinGridHeight, MaxGridHeight),
             Padding = new Thickness(0),
@@ -68,7 +72,7 @@ public static class MeetingScreenSourcePicker
         {
             XamlRoot = root,
             RequestedTheme = ThemeBrushes.CurrentTheme,
-            Title = "Choose what to record",
+            Title = new TextBlock { Text = "Choose what to record", Style = Resource<Style>("MuesliTitle2Style"), FontFamily = Resource<FontFamily>("MuesliFontFamilyBold"), FontWeight = Microsoft.UI.Text.FontWeights.Bold },
             PrimaryButtonText = "Record Screen",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
@@ -99,7 +103,7 @@ public static class MeetingScreenSourcePicker
             var showDisplays = ReferenceEquals(kinds.SelectedItem, kinds.Items[1]);
             var visible = sources.Where(source => source.IsDisplay == showDisplays).ToList();
             empty.Visibility = visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var source in visible) tiles.Items.Add(Tile(source, (width - TileGaps) / Math.Max(1, Math.Floor(width / MinTileWidth))));
+            foreach (var source in visible) tiles.Items.Add(Tile(source, tileWidth));
         }
         kinds.SelectionChanged += (_, _) => Render();
         tiles.SelectionChanged += (_, _) =>
@@ -118,9 +122,8 @@ public static class MeetingScreenSourcePicker
     private const double ReservedHeight = 400;
     private const double MinGridHeight = 180;
     private const double MaxGridHeight = 330;
-    private const double MinTileWidth = 210;
-    private const double TileGaps = 14;
-    private const double TileMargin = 4;
+    private const double MinTileWidth = 200;
+    private const double TileGap = 12;
     private const double ThumbnailHeight = 120;
     private static readonly AppIconCache Icons = new(Path.Combine(Path.GetTempPath(), "Muesli", "app-icons"));
 
@@ -168,11 +171,16 @@ public static class MeetingScreenSourcePicker
         var tile = new GridViewItem
         {
             Tag = source,
-            Width = width - TileMargin * 2,
-            Margin = new Thickness(0, 0, TileMargin * 2, TileMargin * 2),
-            Padding = new Thickness(10),
+            Width = width,
+            Margin = new Thickness(0, 0, TileGap, TileGap),
+            Padding = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Content = new StackPanel { Spacing = 6, Children = { preview, heading, subtitle } }
+            Content = new Border
+            {
+                Padding = new Thickness(9), CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1), BorderBrush = ThemeBrushes.Get("MuesliBorderBrush"),
+                Child = new StackPanel { Spacing = 8, Children = { preview, heading, subtitle } }
+            }
         };
         AutomationProperties.SetName(tile, $"{source.Title}, {source.Subtitle}");
         ToolTipService.SetToolTip(tile, source.DisplayName);

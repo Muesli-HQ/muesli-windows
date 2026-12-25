@@ -23,6 +23,20 @@ public sealed class MeetingPreviewTextTests
     }
 
     [Fact]
+    public void A_transcript_preview_shows_the_names_given_to_the_speakers()
+    {
+        var meeting = new PersistedMeeting
+        {
+            Transcript = "[10:00:00] SPEAKER_00: Good morning.\n[10:00:04] SPEAKER_01: Hello.",
+            SpeakerAliases = new() { ["SPEAKER_00"] = "Priya" }
+        };
+
+        Assert.Contains("Priya: Good morning.", MeetingPreviewText.For(meeting));
+        Assert.DoesNotContain("SPEAKER_00", MeetingPreviewText.For(meeting));
+        Assert.Contains("SPEAKER_01", MeetingPreviewText.For(meeting));
+    }
+
+    [Fact]
     public void Snippet_truncates_to_88_characters_and_reports_empty_notes()
     {
         Assert.Equal(new string('a', 85) + "...", MeetingPreviewText.Snippet(new string('a', 120)));

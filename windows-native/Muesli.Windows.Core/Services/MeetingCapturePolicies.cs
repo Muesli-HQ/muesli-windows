@@ -128,6 +128,8 @@ public sealed class MeetingAutoStopTracker
     public void SuppressWarning() => _warningSuppressed = true;
     public void DismissWarning() => _dismissed = true;
 
+    public bool ShouldStop(bool stopWhenMeetingEnds) => stopWhenMeetingEnds && CallEnded && !_dismissed;
+
     public bool Observe(string? visibleSourceKey, DateTimeOffset now, string? visiblePlatform = null, string? visibleLink = null,
         MeetingSourceAudio sourceAudio = MeetingSourceAudio.Unknown, bool visibleUsesMicrophone = false)
     {

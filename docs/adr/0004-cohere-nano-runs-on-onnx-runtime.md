@@ -20,7 +20,8 @@ Spanish and French:
 ## Decision
 
 - Nano follows Bodhan: two exported graphs run by `CohereNanoRecognizer` through the managed ONNX
-  Runtime API, FP16 on CUDA only and INT8 on the CPU only. `NativeAsrModelKind.CohereNano` is
+  Runtime API, FP16 on CUDA only and INT8 on the CPU only. The one exception is a lost graphics card
+  (ADR 0012): the loaded model then continues with its FP16 files on the processor. `NativeAsrModelKind.CohereNano` is
   separate from `CohereTranscribe`, which carries sherpa's configuration, a CPU preference and the
   low-memory Parakeet fallback.
 - On CUDA the encoder's cross-attention tensors stay in GPU memory between the two graphs. Copying
@@ -68,5 +69,6 @@ Spanish and French:
 ## Not done
 
 - The export leaves out the word timestamp heads, so meeting segments have proportional times, as
-  with Bodhan, and live dictation is not offered for Nano.
+  with Bodhan, and live dictation is not offered for Nano. It is not offered for Cohere Transcribe
+  either, although macOS does, because sherpa gives no word times for it.
 - Languages other than English, German, Spanish and French have not been checked.

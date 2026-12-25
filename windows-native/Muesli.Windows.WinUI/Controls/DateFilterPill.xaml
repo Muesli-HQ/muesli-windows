@@ -12,7 +12,9 @@
             AutomationProperties.Name="Filter by date"
             AutomationProperties.AutomationId="DateFilter">
         <StackPanel Orientation="Horizontal" Spacing="4">
-            <FontIcon Glyph="&#xE71C;" FontSize="11" VerticalAlignment="Center" />
+            <Viewbox Width="12" Height="12" VerticalAlignment="Center">
+                <PathIcon Width="16" Height="16" Data="{StaticResource MuesliFilterLinesIconData}" />
+            </Viewbox>
             <TextBlock x:Name="Label" VerticalAlignment="Center" />
         </StackPanel>
         <Button.Flyout>

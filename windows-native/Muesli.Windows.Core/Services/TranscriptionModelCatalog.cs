@@ -91,7 +91,7 @@ public static class TranscriptionModelCatalog
         new(
             DefaultModelId,
             "Parakeet v3",
-            "Fast transcription in 25 European languages, with word timings that help tell meeting speakers apart.",
+            "Fast, reliable dictation in 25 languages.",
             "25 European languages · automatic",
             "~600 MB",
             NativeAsrModelKind.Parakeet,
@@ -108,8 +108,8 @@ public static class TranscriptionModelCatalog
             PinnedFileBaseUrl: NativeParakeetClient.PinnedFileBaseUrl),
         new(
             "parakeet-unified-en-int8",
-            "Parakeet Unified English INT8",
-            "Newest Parakeet architecture for accurate English dictation, matching the current macOS recommendation.",
+            "Parakeet Unified",
+            "Accurate English dictation with the newest Parakeet architecture. For other languages, choose Parakeet v3.",
             "English",
             "478 MB download · ~633 MB installed",
             NativeAsrModelKind.ParakeetTransducer,
@@ -126,8 +126,8 @@ public static class TranscriptionModelCatalog
             "en"),
         new(
             "parakeet-v2-en-int8",
-            "Parakeet v2 English INT8",
-            "Older, dependable English-only Parakeet option retained by the current macOS catalog.",
+            "Parakeet v2",
+            "A quick, dependable English-only option. Choose it if you mainly dictate in English and prefer the older Parakeet model.",
             "English",
             "460 MB download · ~631 MB installed",
             NativeAsrModelKind.ParakeetTransducer,
@@ -148,7 +148,7 @@ public static class TranscriptionModelCatalog
         new(
             "whisper-tiny-multilingual",
             "Whisper Tiny Multilingual",
-            "Lightest multilingual Whisper option with automatic language detection.",
+            "The quickest Whisper download and lightest multilingual option for occasional notes. It gives up some accuracy on accents, noise, and longer speech. Auto-detect language by default, or choose one yourself.",
             "Multilingual · automatic",
             "111 MB download · ~100 MB installed",
             NativeAsrModelKind.Whisper,
@@ -165,7 +165,7 @@ public static class TranscriptionModelCatalog
         new(
             "whisper-tiny-en",
             "Whisper Tiny English",
-            "Smallest download and lowest memory use. Best for quick English dictation on slower PCs.",
+            "The quickest English-only Whisper option for lightweight notes. Choose it when you always speak English and do not need automatic language detection.",
             "English",
             "113 MB download · ~100 MB installed",
             NativeAsrModelKind.Whisper,
@@ -182,7 +182,7 @@ public static class TranscriptionModelCatalog
         new(
             "whisper-small-multilingual",
             "Whisper Small Multilingual",
-            "Balanced multilingual Whisper model with stronger accent and noise handling than Tiny.",
+            "A balanced multilingual Whisper option for everyday notes. It handles accents and background noise better than Tiny. Auto-detect language by default, or choose one yourself.",
             "Multilingual · automatic",
             "610 MB download · ~359 MB installed",
             NativeAsrModelKind.Whisper,
@@ -199,7 +199,7 @@ public static class TranscriptionModelCatalog
         new(
             "whisper-small-en",
             "Whisper Small English",
-            "Balanced English Whisper model with stronger accuracy than Tiny.",
+            "A balanced English-only Whisper option for everyday dictation. It handles accents and background noise better than Tiny when you do not need other languages.",
             "English",
             "606 MB download · ~360 MB installed",
             NativeAsrModelKind.Whisper,
@@ -216,7 +216,7 @@ public static class TranscriptionModelCatalog
         new(
             "whisper-medium-en",
             "Whisper Medium English",
-            "Higher-accuracy English Whisper model for imported recordings and difficult audio.",
+            "A larger English-only Whisper option for difficult accents and noisier recordings. It favors accuracy over download size and speed.",
             "English",
             "1.8 GB download · ~905 MB installed",
             NativeAsrModelKind.Whisper,
@@ -233,7 +233,7 @@ public static class TranscriptionModelCatalog
         new(
             "whisper-large-turbo-multilingual",
             "Whisper Large Turbo Multilingual",
-            "Strongest multilingual Whisper option in the current macOS catalog, optimized for difficult audio.",
+            "Whisper's strongest multilingual option. Better for mixed languages and difficult audio, with more processing time than Small. Auto-detect language by default, or pin a language.",
             "Multilingual · automatic",
             "538 MB download · ~989 MB installed",
             NativeAsrModelKind.Whisper,
@@ -249,8 +249,8 @@ public static class TranscriptionModelCatalog
             ""),
         new(
             "sensevoice-small-int8",
-            "SenseVoice Small INT8",
-            "Fast multilingual speech recognition with punctuation and inverse text normalization.",
+            "SenseVoice Small",
+            "A compact option for Mandarin, Cantonese, English, Japanese, and Korean, with punctuation included in the result. Quality varies by language and accent, so try it with your own voice before relying on it.",
             "Chinese, English, Japanese, Korean, Cantonese · automatic",
             "156 MB download · ~230 MB installed",
             NativeAsrModelKind.SenseVoice,
@@ -264,8 +264,8 @@ public static class TranscriptionModelCatalog
             }),
         new(
             "qwen3-asr-0.6b-int8",
-            "Qwen3-ASR 0.6B INT8",
-            "Modern multilingual recognizer with broad language and accent coverage.",
+            "Qwen3 ASR",
+            "Experimental multilingual transcription across 30 languages and 22 Chinese dialects. Accuracy can vary noticeably for accented English, so try it with your own voice before relying on it.",
             "30 languages plus Chinese dialects · automatic",
             "838 MB download · ~954 MB installed",
             NativeAsrModelKind.Qwen3Asr,
@@ -282,7 +282,7 @@ public static class TranscriptionModelCatalog
             }),
         new(
             "cohere-transcribe-int8-en",
-            "Cohere Transcribe INT8",
+            "Cohere Transcribe",
             "Large multilingual model configured for punctuated English transcription.",
             "English selected (model supports 14 languages)",
             "1.6 GB download · ~2.7 GB installed",
@@ -446,7 +446,7 @@ public static class TranscriptionModelCatalog
     /// </summary>
     public static bool IsSupportedOnThisPc(TranscriptionModelDefinition model) =>
         !model.NeedsGpu ||
-        ExecutionProviderService.PreferredProviders(ExecutionProviderRole.OfflineTranscription, model.Kind).Any(request => request.IsGpu);
+        ExecutionProviderService.ConfiguredProviders(ExecutionProviderRole.OfflineTranscription, model.Kind).Any(request => request.IsGpu);
 
     public const string UnsupportedOnThisPcMessage =
         "needs an NVIDIA GPU with the CUDA acceleration pack, and Transcription acceleration on the Models page must not be CPU only. The Lite variant runs on any PC.";

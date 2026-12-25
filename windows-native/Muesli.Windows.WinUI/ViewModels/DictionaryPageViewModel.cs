@@ -52,7 +52,7 @@ public partial class DictionaryPageViewModel(
     public bool ShowsShortcuts => Section == DictionaryEntryKind.Shortcut;
     public bool ShowsWords => !ShowsShortcuts;
     public bool ShowsSuggestionList => HasSuggestions && ShowsWords;
-    public bool IsTransferring => IsImporting || IsExporting;
+    private bool _transferring;
     public string AddLabel => ShowsShortcuts ? "Add shortcut" : "Add word";
     public string EmptyTitle => ShowsShortcuts ? "No shortcuts yet" : "No words yet";
     public string EmptyMessage => ShowsShortcuts
@@ -106,7 +106,7 @@ public partial class DictionaryPageViewModel(
     public string ThresholdText => $"{ThresholdPercent:0}";
     public string ThresholdLabel => $"{ThresholdPercent:0}%";
     public string ThresholdHelp =>
-        $"How close a spoken word must be to this spelling before Muesli replaces it, from {ThresholdMinimum:P0} " +
+        $"How close a spoken word must be to this spelling before muesli replaces it, from {ThresholdMinimum:P0} " +
         $"to {ThresholdMaximum:P0}. Mishearings you list are always replaced, and shortcuts must match exactly.";
 
     public void Load() => Reload();
@@ -167,17 +167,6 @@ public partial class DictionaryPageViewModel(
         OnPropertyChanged(nameof(ThresholdPercent));
         OnPropertyChanged(nameof(ThresholdText));
         OnPropertyChanged(nameof(ThresholdLabel));
-    }
-    partial void OnIsImportingChanged(bool value) => NotifyTransferState();
-    partial void OnIsExportingChanged(bool value) => NotifyTransferState();
-
-    private bool CanTransfer() => !IsTransferring;
-
-    private void NotifyTransferState()
-    {
-        OnPropertyChanged(nameof(IsTransferring));
-        ImportCommand.NotifyCanExecuteChanged();
-        ExportCommand.NotifyCanExecuteChanged();
     }
     partial void OnValidationMessageChanged(string value) => OnPropertyChanged(nameof(HasValidationMessage));
     partial void OnPhraseChanged(string value)
@@ -247,16 +236,22 @@ public partial class DictionaryPageViewModel(
         NotifyAliases();
     }
 
-    [RelayCommand]
-    private void MoveToWords(DictionaryListItem? item)
-    {
-        if (item is not null) Change(entries => DictionaryBook.MoveToWords(entries, item.Id), SaveFailed);
-    }
+    public event Action<int>? RowRemoved;
 
     [RelayCommand]
-    private void DeleteItem(DictionaryListItem? item)
+    private void MoveToWords(DictionaryListItem? item) => RemoveRow(item, DictionaryBook.MoveToWords);
+
+    [RelayCommand]
+    private void DeleteItem(DictionaryListItem? item) => RemoveRow(item, DictionaryBook.Remove);
+
+    private void RemoveRow(
+        DictionaryListItem? item,
+        Func<IReadOnlyList<DictionaryEntryRecord>, string, IReadOnlyList<DictionaryEntryRecord>> remove)
     {
-        if (item is not null) Change(entries => DictionaryBook.Remove(entries, item.Id), SaveFailed);
+        if (item is null) return;
+        var index = SectionItems.IndexOf(item);
+        Change(entries => remove(entries, item.Id), SaveFailed);
+        if (SectionItems.OfType<DictionaryListItem>().All(row => row.Id != item.Id)) RowRemoved?.Invoke(index);
     }
 
     [RelayCommand]
@@ -352,19 +347,21 @@ public partial class DictionaryPageViewModel(
         return true;
     }
 
-    [RelayCommand(CanExecute = nameof(CanTransfer))]
-    private async Task ExportAsync(CancellationToken cancellationToken)
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task ExportAsync()
     {
+        if (_transferring) return;
+        _transferring = true;
         string message;
         try
         {
             var picked = await filePickers.PickSaveFileAsync(
                 new FilePickerRequest("Export vocabulary and shortcuts", [".json"], "muesli-dictionary.json"),
-                cancellationToken);
+                CancellationToken.None);
             if (picked is null) return;
             IsExporting = true;
             var entries = _entries;
-            await Task.Run(() => DictionaryExchangeService.Export(picked.Path, entries), cancellationToken);
+            await Task.Run(() => DictionaryExchangeService.Export(picked.Path, entries));
             message = $"Exported {entries.Count} dictionary entries.";
         }
         catch (OperationCanceledException)
@@ -378,23 +375,26 @@ public partial class DictionaryPageViewModel(
         finally
         {
             IsExporting = false;
+            _transferring = false;
         }
         await dialogs.ShowInfoAsync(message, DialogTitle, CancellationToken.None);
     }
 
     /// <summary>macOS merges the file straight in (new words added, matching words updated) and reports the counts.</summary>
-    [RelayCommand(CanExecute = nameof(CanTransfer))]
-    private async Task ImportAsync(CancellationToken cancellationToken)
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task ImportAsync()
     {
+        if (_transferring) return;
+        _transferring = true;
         string message;
         try
         {
             var picked = await filePickers.PickOpenFileAsync(
                 new FilePickerRequest("Import vocabulary and shortcuts", [".json"]),
-                cancellationToken);
+                CancellationToken.None);
             if (picked is null) return;
             IsImporting = true;
-            var imported = await Task.Run(() => DictionaryExchangeService.Read(picked.Path), cancellationToken);
+            var imported = await Task.Run(() => DictionaryExchangeService.Read(picked.Path));
             var merge = DictionaryExchangeService.Merge(imported, library.LoadDictionary());
             if (merge.Added + merge.Updated == 0)
             {
@@ -421,6 +421,7 @@ public partial class DictionaryPageViewModel(
         finally
         {
             IsImporting = false;
+            _transferring = false;
         }
         await dialogs.ShowInfoAsync(message, DialogTitle, CancellationToken.None);
     }

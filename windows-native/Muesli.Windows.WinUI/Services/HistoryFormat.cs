@@ -115,5 +115,5 @@ public static class HistoryFormat
     public static bool CanExpand(string text) => text.Length > 160 || text.Count(character => character == '\n') > 2;
 
     /// <summary>macOS <c>displayedText</c> while collapsed: the first 160 characters and "…".</summary>
-    public static string Collapsed(string text) => text.Length > 160 ? text[..160].Trim() + "…" : text;
+    public static string Collapsed(string text) => text.Length > 160 ? ShortText.Shorten(text, 160).TrimStart() : text;
 }

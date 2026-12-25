@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Muesli.Windows.Cotypist;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.Services;
+using Muesli.Windows.WinUI.Themes;
 
 namespace Muesli.Windows.WinUI.Pages;
 
@@ -56,7 +57,6 @@ public sealed partial class ModelsPage
         var status = cotypist.StatusOf(model);
         var isSelected = model.Id == selectedId;
         var isInUse = isSelected && status.State == CotypistSetup.ModelState.Ready;
-        var resources = Application.Current.Resources;
 
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         title.Children.Add(new TextBlock { Text = model.Label, Style = (Style)Resources["ModelTitleStyle"] });
@@ -109,7 +109,7 @@ public sealed partial class ModelsPage
                 FontSize = 12,
                 MaxLines = 2,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)resources["MuesliErrorBrush"]
+                Foreground = ThemeBrushes.Get("MuesliErrorBrush")
             });
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -141,7 +141,7 @@ public sealed partial class ModelsPage
             Child = body,
             BorderThickness = new Thickness(isInUse ? 1.5 : 1)
         };
-        if (isInUse) card.BorderBrush = (Brush)resources["MuesliAccentBrush"];
+        if (isInUse) card.BorderBrush = ThemeBrushes.Get("MuesliAccentBrush");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, $"{model.Label} AutoType model");
         return card;
     }
@@ -155,8 +155,8 @@ public sealed partial class ModelsPage
         else
         {
             // No vendor mark in this build (Gemma): the cleanup cards' generic model glyph.
-            box.Background = (Brush)Application.Current.Resources["MuesliAccentMutedBrush"];
-            box.Child = new FontIcon { Glyph = "", FontSize = 16, Foreground = (Brush)Application.Current.Resources["MuesliAccentBrush"] };
+            box.Background = ThemeBrushes.Get("MuesliAccentMutedBrush");
+            box.Child = new FontIcon { Glyph = "", FontSize = 16, Foreground = ThemeBrushes.Get("MuesliAccentBrush") };
         }
         return box;
     }
@@ -174,14 +174,7 @@ public sealed partial class ModelsPage
     /// <summary>macOS setSettingFromUI("cotypist_model"): the new model loads at once while Cotypist is on.</summary>
     private static void UseForCotypist(CotypistModel model)
     {
-        try
-        {
-            App.Settings.Save(App.Settings.Load() with { CotypistModel = model.Id });
-        }
-        catch (InvalidOperationException)
-        {
-            return; // the settings file couldn't be read cleanly; saving would overwrite it
-        }
+        if (!App.Settings.TrySave(settings => settings with { CotypistModel = model.Id })) return;
         if (App.Cotypist is { IsOn: true } cotypist) cotypist.ModelChanged();
     }
 

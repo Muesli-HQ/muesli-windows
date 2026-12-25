@@ -8,6 +8,11 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public static class MeetingPreviewText
 {
+    public static string For(PersistedMeeting meeting) => Snippet(
+        !string.IsNullOrWhiteSpace(meeting.ManualNotes) && meeting.SessionState != MeetingSessionState.Completed ? meeting.ManualNotes
+        : string.IsNullOrWhiteSpace(meeting.Summary) ? SpeakerAliasService.Apply(meeting.Transcript ?? "", meeting.SpeakerAliases)
+        : SpeakerAliasService.ApplyToNotes(meeting.Summary, meeting.SpeakerAliases));
+
     public static string Snippet(string? source, int limit = 88)
     {
         var compact = Compact(PlainText(source ?? "", includeHeadings: false));

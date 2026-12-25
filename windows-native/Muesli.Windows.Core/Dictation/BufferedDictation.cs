@@ -12,8 +12,10 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public sealed class BufferedDictationPreviewDelivery(
     Func<BufferedTranscriptionUpdate, Task<bool>> deliver,
-    Action<BufferedTranscriptionUpdate, bool>? onResult = null)
+    Action<BufferedTranscriptionUpdate, bool>? onResult = null,
+    Func<string, string>? transformCommitted = null)
 {
+    private readonly Func<string, string> _transformCommitted = transformCommitted ?? TranscriptionEngineArtifactsFilter.ApplyToCommittedText;
     private readonly object _lock = new();
     private BufferedTranscriptionUpdate? _pending;
     private ulong _latestRevision;
@@ -29,8 +31,7 @@ public sealed class BufferedDictationPreviewDelivery(
             // Recognition keeps its hypothesis for agreement/alignment, but the destination receives only
             // committed groups. Never revise a visible draft while the user is speaking; final cleanup is a
             // separate write.
-            _pending = new BufferedTranscriptionUpdate(
-                TranscriptionEngineArtifactsFilter.ApplyToCommittedText(update.CommittedText), "", update.Revision);
+            _pending = new BufferedTranscriptionUpdate(_transformCommitted(update.CommittedText), "", update.Revision);
             _worker ??= Task.Run(RunAsync);
         }
     }
@@ -159,22 +160,46 @@ public static class BufferedDictationFinalizer
             session?.Cancel();
         }
     }
+
+    public static async Task<T> TranscribeOrRepeatAsync<T>(
+        BufferedTranscriptionSession session,
+        int? recordedSampleCount,
+        Func<string, Task<T>> reuse,
+        Func<Task<T>> wholeRecording,
+        Action<string>? onDecision = null,
+        TimeSpan? drainTimeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await TranscribeAsync(
+                session,
+                recordedSampleCount,
+                text => session.SwitchedToPieces ? throw new IncompleteStream("switched_to_pieces", text) : reuse(text),
+                wholeRecording,
+                onDecision,
+                drainTimeout,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (IncompleteStream incomplete)
+        {
+            onDecision?.Invoke($"whole_recording:{incomplete.Reason}");
+        }
+
+        return await wholeRecording().ConfigureAwait(false);
+    }
 }
 
-/// <summary>macOS BackendOption.supportsBufferedLiveTranscription: local Parakeet, Whisper and Bodhan.</summary>
+/// <summary>macOS BackendOption.supportsBufferedLiveTranscription: local Parakeet, Whisper, SenseVoice and Bodhan.</summary>
 public static class BufferedLiveDictationSupport
 {
     public static bool Supports(NativeAsrModelKind kind) =>
-        kind is NativeAsrModelKind.Parakeet or NativeAsrModelKind.ParakeetTransducer or NativeAsrModelKind.Whisper or NativeAsrModelKind.Bodhan;
+        kind is NativeAsrModelKind.Parakeet or NativeAsrModelKind.ParakeetTransducer or NativeAsrModelKind.Whisper
+            or NativeAsrModelKind.SenseVoice or NativeAsrModelKind.Bodhan;
 
     /// <summary>Timed agreement needs word timings; sherpa Whisper and Bodhan stream untimed chunks.</summary>
     public static bool HasWordTimings(NativeAsrModelKind kind) =>
         kind is NativeAsrModelKind.Parakeet or NativeAsrModelKind.ParakeetTransducer;
-
-    /// <summary>macOS MuesliSettingsDefinitions buffered_live_dictation unavailable reasons.</summary>
-    public static string? UnavailableReason(TranscriptionModelDefinition model, bool ready) =>
-        !Supports(model.Kind) ? "Select a local Parakeet, Whisper, or Bodhan model first."
-        : ready ? null : "Download the selected dictation model first.";
 }
 
 /// <summary>
@@ -233,8 +258,8 @@ public static class BufferedPreviewWindows
 {
     public static BufferedTranscriptionWindow FromSherpa(SherpaOnnx.OfflineRecognizerResult result, bool requiresWordTimings) =>
         requiresWordTimings
-            ? Window(result.Text ?? "", BuildWords(result.Tokens, result.Timestamps, result.Durations))
-            : new BufferedTranscriptionWindow(result.Text ?? "", []);
+            ? Window(result.Text ?? "", BuildWords(result.Tokens, result.Timestamps, null))
+            : new BufferedTranscriptionWindow(NativeOfflineAsrClient.SpokenText(result.Text), []);
 
     /// <summary>
     /// Text/token disagreement can recover when the next window supplies more context. Decoder errors stay
