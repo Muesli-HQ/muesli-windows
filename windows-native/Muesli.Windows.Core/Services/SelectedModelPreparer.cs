@@ -8,7 +8,7 @@ public enum ModelPreparationState
 }
 
 /// <summary>What the app is doing with the dictation model the user selected.</summary>
-public sealed record ModelPreparation(string ModelId, ModelPreparationState State);
+public sealed record ModelPreparation(string ModelId, ModelPreparationState State, Exception? Failure = null);
 
 /// <summary>
 /// Loads and warms the dictation model as soon as it is selected, as macOS does, so the first
@@ -124,7 +124,7 @@ public sealed class SelectedModelPreparer(
             }
             catch (Exception exception)
             {
-                outcome = new ModelPreparation(modelId, ModelPreparationState.Failed);
+                outcome = new ModelPreparation(modelId, ModelPreparationState.Failed, exception);
                 if (!_disposed)
                 {
                     reportFailure?.Invoke(modelId, exception);

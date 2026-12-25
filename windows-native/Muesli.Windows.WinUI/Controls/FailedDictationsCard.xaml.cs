@@ -13,7 +13,10 @@ public sealed partial class FailedDictationsCard : UserControl
         InitializeComponent();
         ViewModel.PropertyChanged += (_, _) => ShowWhenNeeded();
         ShowWhenNeeded();
-        Unloaded += (_, _) => ViewModel.Dispose();
+        Unloaded += (_, _) =>
+        {
+            if (!IsLoaded) ViewModel.Dispose();
+        };
     }
 
     private void ShowWhenNeeded() => Visibility = ViewModel.HasItems ? Visibility.Visible : Visibility.Collapsed;

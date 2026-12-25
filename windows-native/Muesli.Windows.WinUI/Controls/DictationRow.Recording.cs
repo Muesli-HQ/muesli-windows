@@ -59,9 +59,9 @@ public sealed partial class DictationRow
         try
         {
             var choice = await App.Dialogs.ConfirmAsync(
-                "The new transcript replaces this history entry when transcription succeeds. You can replay the original recording again.",
+                $"The new transcript from {model.DisplayName} replaces this history entry when transcription succeeds. You can replay the original recording again.",
                 "Replace this transcript?",
-                $"Retranscribe with {model.DisplayName}",
+                "Retranscribe",
                 "Cancel");
             if (choice == AppDialogChoice.Primary) await App.Dictation.RetranscribeAsync(item.Id, model.Id);
         }

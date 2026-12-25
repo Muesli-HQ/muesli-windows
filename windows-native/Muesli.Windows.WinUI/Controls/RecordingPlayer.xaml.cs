@@ -32,7 +32,10 @@ public sealed partial class RecordingPlayer : UserControl
         InitializeComponent();
         _clock.Tick += (_, _) => FollowPlayback();
         Loaded += (_, _) => Reload();
-        Unloaded += (_, _) => Close();
+        Unloaded += (_, _) =>
+        {
+            if (!IsLoaded) Close();
+        };
     }
 
     public string? RecordingPath

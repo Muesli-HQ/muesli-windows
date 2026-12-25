@@ -767,8 +767,9 @@ public sealed partial class ModelVariantItem : ObservableObject
     /// and never leaves a disabled-looking card unexplained. Failures have their own red line.
     /// </summary>
     public string StateNote =>
-        IsActive && _preparation?.State == ModelPreparationState.Failed
-            ? $"{DisplayName} could not be loaded. The next dictation tries again. If it still fails, choose another model, then delete this one and download it again."
+        IsActive && IsCompatible && _preparation is { State: ModelPreparationState.Failed } failed
+            ? failed.Failure is GpuDeviceLostException lost ? lost.Message
+            : $"{DisplayName} could not be loaded. The next dictation tries again. If it still fails, choose another model, then delete this one and download it again."
             : IsSelectedForAnyRole && HasFilesOnDisk && !IsBusy
                 ? $"In use for {SelectedRoleLabel}, so it can’t be deleted. Choose another model for that first."
                 : "";

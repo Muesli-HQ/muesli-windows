@@ -45,6 +45,7 @@ public sealed class WinUiDictationContext : IDisposable
     // A press of a switched-off shortcut, heard only because setup's test step keeps the hook on.
     private volatile bool _pressIgnored;
     private CancellationTokenSource? _retranscription;
+    private string _retryModelId = "";
     private int _disposed;
 
     // WPF dispatched every shortcut callback with DispatcherPriority.Send, so shortcut down, up,
@@ -88,7 +89,7 @@ public sealed class WinUiDictationContext : IDisposable
         _coordinator.CaptureLost += OnCaptureLost;
         _modelPreparer = new SelectedModelPreparer(
             _coordinator.PrepareModelAsync,
-            () => _delivering || _coordinator.IsRecording || _coordinator.IsBusy || _coordinator.IsTranscribing,
+            () => _delivering || _coordinator.IsRecording || _coordinator.IsBusy || _coordinator.IsTranscribing || IsTranscribingSavedRecording,
             (modelId, exception) => _log.Error($"The selected dictation model could not be prepared. model={modelId}", exception));
         _modelPreparer.Changed += preparation => ModelPreparationChanged?.Invoke(preparation);
         // The model selected at launch is loaded by PrepareMicrophone, away from start-up.
@@ -102,7 +103,7 @@ public sealed class WinUiDictationContext : IDisposable
         _coordinator.RecoveryStore = library.Recordings.Failed;
         Recovery = new DictationRecoveryQueue(
             library.Recordings.Failed,
-            (wavPath, token) => TranscribeSavedRecordingAsync(wavPath, _settings.Load().DictationModelId, token),
+            RetryWithSelectedModelAsync,
             SaveRecoveredDictation,
             () => _coordinator.ModelDisplayName);
         Recovery.Changed += RaiseChanged;
@@ -231,8 +232,10 @@ public sealed class WinUiDictationContext : IDisposable
         }
     }
 
+    private bool IsTranscribingSavedRecording => RetranscribingId is not null || Recovery?.RetryingId is not null;
+
     public bool CanRetryRecovery =>
-        !_coordinator.IsRecording && !IsBusy && !IsTranscribing && Recovery.RetryingId is null && RetranscribingId is null &&
+        !_coordinator.IsRecording && !IsBusy && !IsTranscribing && !IsTranscribingSavedRecording &&
         App.Meetings is not { IsRecording: true } and not { IsStarting: true };
 
     public async Task<DictationRetryResult> RetryFailedDictationAsync(Guid id)
@@ -256,6 +259,12 @@ public sealed class WinUiDictationContext : IDisposable
         }
     }
 
+    private Task<string> RetryWithSelectedModelAsync(string wavPath, CancellationToken cancellationToken)
+    {
+        _retryModelId = _settings.Load().DictationModelId;
+        return TranscribeSavedRecordingAsync(wavPath, _retryModelId, cancellationToken);
+    }
+
     private async Task<string> TranscribeSavedRecordingAsync(string wavPath, string modelId, CancellationToken cancellationToken)
     {
         var settings = _settings.Load();
@@ -265,12 +274,13 @@ public sealed class WinUiDictationContext : IDisposable
             await _coordinator.SwitchModelAsync(modelId, cancellationToken);
             if (!_coordinator.IsModelReady)
                 throw new InvalidOperationException($"Download {_coordinator.ModelDisplayName} in Models, then retry this recording.");
-            var result = await _transcription.TranscribeFileAsync("Dictation", wavPath, null, cancellationToken);
+            var result = await _transcription.TranscribeFileAsync("Dictation", wavPath, null, cancellationToken, timeWords: false);
             recognized = TranscriptionEngineArtifactsFilter.Apply(result.Text ?? "");
         }
         finally
         {
-            if (modelId != settings.DictationModelId) await _coordinator.SwitchModelAsync(settings.DictationModelId, CancellationToken.None);
+            var selected = _settings.Load().DictationModelId;
+            if (modelId != selected) await _coordinator.SwitchModelAsync(selected, CancellationToken.None);
         }
 
         return string.IsNullOrWhiteSpace(recognized)
@@ -285,7 +295,7 @@ public sealed class WinUiDictationContext : IDisposable
             record.StartedAt.LocalDateTime,
             text,
             (int)Math.Round(record.DurationSeconds * 1000),
-            _coordinator.ModelId));
+            _retryModelId));
     }
 
     private async Task<PreparedDictationText> PrepareLocalTextAsync(

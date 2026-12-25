@@ -46,7 +46,12 @@ public sealed partial class MeetingChatView
         }
         text.Loaded += (_, _) => Start();
         text.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => Start());
-        text.Unloaded += (_, _) => { sweep?.Stop(); sweep = null; };
+        text.Unloaded += (_, _) =>
+        {
+            if (text.IsLoaded) return;
+            sweep?.Stop();
+            sweep = null;
+        };
         return text;
     }
 

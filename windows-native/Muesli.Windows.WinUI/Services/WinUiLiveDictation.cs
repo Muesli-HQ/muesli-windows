@@ -152,7 +152,7 @@ internal sealed class WinUiLiveDictation(
             Session!,
             BufferedDictationFinalizer.RecordedSampleCount(wavPath),
             text => Task.FromResult(new TranscriptionResult(text, "ASR during capture: live dictation")),
-            () => transcription.TranscribeFileAsync("Dictation", wavPath, null, cancellationToken),
+            () => transcription.TranscribeFileAsync("Dictation", wavPath, null, cancellationToken, timeWords: false),
             decision => log($"buffered_finalizer {decision}"),
             cancellationToken: cancellationToken);
 

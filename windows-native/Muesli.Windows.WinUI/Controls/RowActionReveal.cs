@@ -19,7 +19,10 @@ internal sealed class RowActionReveal
         _row = row;
         _actions = actions;
         row.Loaded += (_, _) => Attach();
-        row.Unloaded += (_, _) => Detach();
+        row.Unloaded += (_, _) =>
+        {
+            if (!row.IsLoaded) Detach();
+        };
         Update();
     }
 

@@ -67,6 +67,7 @@ public sealed class SelectedModelPreparerTests
 
         host.Preparer.ReportWorking("other");
         Assert.Equal(ModelPreparationState.Failed, host.Preparer.Current!.State);
+        Assert.Equal("missing file", host.Preparer.Current.Failure!.Message);
         host.Preparer.ReportWorking("broken");
         Assert.Equal(ModelPreparationState.Ready, host.Preparer.Current!.State);
 

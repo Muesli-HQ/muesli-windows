@@ -44,11 +44,13 @@ public sealed partial class DictationRow : UserControl
         InitializeCorrection();
         Loaded += (_, _) =>
         {
+            App.Dictation.Changed -= OnDictationChanged;
             App.Dictation.Changed += OnDictationChanged;
             ShowRecording();
         };
         Unloaded += (_, _) =>
         {
+            if (IsLoaded) return;
             App.Dictation.Changed -= OnDictationChanged;
             _resizeEnd.Stop();
             HideConfirmation();

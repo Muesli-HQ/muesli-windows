@@ -36,3 +36,10 @@ control in the window, which is the chat box, and the chat box opens.
 
 When an app's icon cannot be found, the row shows a placeholder symbol and the tooltip
 "Dictated into" with the app's name. macOS does the same and never writes the name in the row.
+
+## Rows that move within the page (2026-12-25)
+
+When a list replaces a row, WinUI can raise `Unloaded` for the old position after `Loaded` for the new
+one. The recording player then cancelled its own loading and stayed on "Loading recording", and a row
+could lose its hover buttons and its progress. A control inside a list row therefore ignores
+`Unloaded` while `IsLoaded` is true, and subscribes in `Loaded` in a way that is safe to repeat.

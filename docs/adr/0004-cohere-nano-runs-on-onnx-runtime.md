@@ -79,7 +79,9 @@ The first word of a sentence starts within 0.24 s of Cohere's published time.
 - A long recording is cut with `CohereNanoChunker` for both, at 25 s for the 4-bit version.
 - The 4-bit version has no CUDA path, so a lost graphics card does not affect it.
 - `SelectedModelPreparer` loads a model as soon as it is selected. Every engine's `InitializeAsync`
-  keeps it warm afterwards, so there is one warm-up path.
+  keeps it warm afterwards, so there is one warm-up path. The preparer waits for a dictation, a retry
+  and a re-transcription, because all of them share one client and a switch in between would load the
+  wrong model.
 
 ## Tried and rejected
 
