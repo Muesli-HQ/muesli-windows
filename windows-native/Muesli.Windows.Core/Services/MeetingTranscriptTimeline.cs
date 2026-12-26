@@ -75,6 +75,22 @@ public static class MeetingTranscriptTimeline
         return last.StartOffsetMs + last.DurationMs + (remaining - consumed);
     }
 
+    // A saved voice sample must fit entirely within captured audio. A window
+    // straddling a gap could otherwise splice two speakers together.
+    internal static (long OffsetMs, int DurationMs)? TrackWindow(long startMs, int durationMs, IReadOnlyList<MeetingTrackPart> parts)
+    {
+        long consumed = 0;
+        foreach (var part in parts)
+        {
+            if (startMs < part.StartOffsetMs) return null;
+            var offset = startMs - part.StartOffsetMs;
+            if (offset < part.DurationMs)
+                return (consumed + offset, (int)Math.Min(durationMs, part.DurationMs - offset));
+            consumed += part.DurationMs;
+        }
+        return null;
+    }
+
     public static List<TranscriptSegment> Normalize(
         IEnumerable<TranscriptSegment>? segments,
         IReadOnlyList<MeetingTrackPart> parts)

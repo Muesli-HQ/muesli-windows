@@ -4,6 +4,21 @@ public static class TranscriptFormatter
 {
     private const int ConsolidationGapThresholdMs = 2000;
 
+    internal static Dictionary<string, string> Labels(IEnumerable<DiarizedSegment> diarizationSegments)
+    {
+        var speakerLabelMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        int nextSpeakerNumber = 1;
+        foreach (var seg in diarizationSegments.OrderBy(s => s.StartMs))
+        {
+            if (!speakerLabelMap.ContainsKey(seg.SpeakerId))
+            {
+                speakerLabelMap[seg.SpeakerId] = $"Speaker {nextSpeakerNumber++}";
+            }
+        }
+
+        return speakerLabelMap;
+    }
+
     public static string Merge(
         List<TranscriptSegment> micSegments,
         List<TranscriptSegment> systemSegments,
@@ -17,15 +32,7 @@ public static class TranscriptFormatter
         }
 
         // 1. Map raw diarization speaker IDs → "Speaker 1", "Speaker 2" in first-appearance order
-        var speakerLabelMap = new Dictionary<string, string>(StringComparer.Ordinal);
-        int nextSpeakerNumber = 1;
-        foreach (var seg in diarizationSegments.OrderBy(s => s.StartMs))
-        {
-            if (!speakerLabelMap.ContainsKey(seg.SpeakerId))
-            {
-                speakerLabelMap[seg.SpeakerId] = $"Speaker {nextSpeakerNumber++}";
-            }
-        }
+        var speakerLabelMap = Labels(diarizationSegments);
 
         // 2. Assign speaker labels to system transcript segments by time overlap
         var taggedSystem = systemSegments
@@ -57,7 +64,8 @@ public static class TranscriptFormatter
         {
             var timestamp = meetingStart.AddMilliseconds(t.Segment.StartMs);
             var text = t.Segment.Text.Trim();
-            return $"[{timestamp:HH:mm:ss}] {t.Speaker}: {text}";
+            // Saved turn headers are parsed again after cleanup or a locale change.
+            return FormattableString.Invariant($"[{timestamp:HH:mm:ss}] {t.Speaker}: {text}");
         }));
     }
 

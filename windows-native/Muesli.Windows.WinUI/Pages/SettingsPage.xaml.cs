@@ -11,6 +11,96 @@ public sealed partial class SettingsPage : Page
     /// <summary>Value controls that carry the responsive right-hand width, cached after first layout.</summary>
     private List<FrameworkElement>? _valueControls;
 
+    private async void ManageVoiceProfiles(object sender, RoutedEventArgs args)
+    {
+        var memory = Muesli.Windows.Services.VoiceMemory.Local;
+        var toggle = new ToggleSwitch { Header = "Suggest speakers on this PC", IsOn = memory.Enabled };
+        var automatic = new ToggleSwitch
+        {
+            Header = "Auto-name strong matches in new recordings",
+            IsEnabled = memory.Enabled, IsOn = memory.AutoEnabled
+        };
+        var names = new ComboBox { PlaceholderText = "Select a saved profile", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var forget = new Button { Content = "Forget selected profile", IsEnabled = false };
+        names.SelectionChanged += (_, _) => forget.IsEnabled = names.SelectedItem is string;
+        var clear = new Button { Content = "Delete all profiles…" };
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var confirm = false;
+        void Reload()
+        {
+            try
+            {
+                var profiles = memory.Names();
+                names.ItemsSource = profiles;
+                names.IsEnabled = profiles.Length > 0;
+                names.PlaceholderText = profiles.Length > 0 ? "Select a saved profile" : "No saved profiles";
+            }
+            catch (Exception) { message.Text = "Could not open profiles. You can still delete all profiles."; }
+        }
+        Reload();
+        toggle.Toggled += (_, _) =>
+        {
+            if (toggle.IsOn == memory.Enabled) return;
+            try
+            {
+                memory.Enable(toggle.IsOn);
+                automatic.IsEnabled = memory.Enabled;
+                automatic.IsOn = memory.AutoEnabled;
+                message.Text = memory.Enabled ? "Ready for new meetings." : "Paused. Saved profiles remain on this PC.";
+            }
+            catch (Exception) { toggle.IsOn = memory.Enabled; message.Text = "Could not change this setting."; }
+        };
+        automatic.Toggled += (_, _) =>
+        {
+            if (automatic.IsOn == memory.AutoEnabled) return;
+            try { memory.SetAutomatic(automatic.IsOn); }
+            catch (Exception) { automatic.IsOn = memory.AutoEnabled; message.Text = "Could not save automatic naming."; }
+        };
+        forget.Click += (_, _) =>
+        {
+            if (names.SelectedItem is not string name) return;
+            try { memory.Forget(name); message.Text = "Profile deleted."; Reload(); }
+            catch (Exception) { message.Text = "Could not delete this profile."; }
+        };
+        clear.Click += (_, _) =>
+        {
+            if (!confirm)
+            {
+                confirm = true;
+                clear.Content = "Confirm permanent deletion";
+                return;
+            }
+            try { memory.Clear(); message.Text = "Profiles and temporary samples cleared."; Reload(); }
+            catch (Exception) { message.Text = "Could not clear profiles."; }
+            confirm = false;
+            clear.Content = "Delete all profiles…";
+        };
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(toggle);
+        panel.Children.Add(automatic);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Automatic names require two supporting saved samples. Names can be wrong and may appear in exports. Correct them in Speaker names.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Changes take effect immediately. Turning this off clears temporary samples. Saved profiles remain until deleted, even if you delete a meeting. Forgetting a profile leaves confirmed transcript names unchanged.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        panel.Children.Add(names);
+        panel.Children.Add(forget);
+        panel.Children.Add(clear);
+        panel.Children.Add(message);
+        await new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Voice profiles",
+            Content = new ScrollViewer { Content = panel, MaxHeight = 460 },
+            CloseButtonText = "Done"
+        }.ShowAsync();
+    }
+
     private bool _claudeCodeCheckHovered;
     private bool _claudeCodeCheckFocused;
 

@@ -314,6 +314,11 @@ public sealed class LiveMeetingDiarizationSession : IDisposable
         Interlocked.Add(ref _blockProcessingMs, stopwatch.ElapsedMilliseconds);
     }
 
+    // Only a successfully completed live pass owns the speaker IDs used by the transcript.
+    internal float[]? Voice(string id) =>
+        _worker.IsCompletedSuccessfully && id.StartsWith("speaker_", StringComparison.Ordinal) &&
+        int.TryParse(id.AsSpan(8), out var index) ? _linker.Snapshot(index) : null;
+
     private static float[] CollectSpeakerAudio(float[] block, IEnumerable<NativeDiarizationClient.LocalSpeakerSegment> turns)
     {
         var audio = new List<float>();
@@ -427,7 +432,7 @@ public sealed record LiveDiarizationCompletion(
 /// </summary>
 public sealed class LiveSpeakerLinker
 {
-    /// <summary>Matches the cosine-distance threshold the whole-file clustering uses.</summary>
+    /// <summary>Minimum cosine similarity for linking a voice across live blocks.</summary>
     public const float DefaultThreshold = 0.5f;
 
     private const double MaxWeightSeconds = 20;
@@ -439,6 +444,9 @@ public sealed class LiveSpeakerLinker
     {
         _threshold = threshold;
     }
+
+    internal float[]? Snapshot(int index) =>
+        index >= 0 && index < _centroids.Count ? _centroids[index]?.ToArray() : null;
 
     public int SpeakerCount => _centroids.Count;
 

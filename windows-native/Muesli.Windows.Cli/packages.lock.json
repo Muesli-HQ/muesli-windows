@@ -258,6 +258,11 @@
         "resolved": "10.0.5",
         "contentHash": "2Njj2ree91ur3lWNyQrjlVgxtOz8hV7f92ezTdQc//2S1TEQiNJ6DR9/gxM91Sca0Khk28QjYiCy7C2fPgqcCw=="
       },
+      "System.Security.Cryptography.ProtectedData": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "qy6C3gQRTrfhFfuiIYU1jNwWfFdJpBVo1BARW7jgMm1zTEm3LRzLLyOLJGaAuKE+nZCGkEP71y4rj9NWjqLGdQ=="
+      },
       "muesli.windows.core": {
         "type": "Project",
         "dependencies": {
@@ -268,6 +273,7 @@
           "ModelContextProtocol.Core": "[2.5.0, )",
           "NAudio": "[2.2.1, )",
           "SharpCompress": "[0.48.1, )",
+          "System.Security.Cryptography.ProtectedData": "[10.0.0, )",
           "org.k2fsa.sherpa.onnx": "[1.13.4, )"
         }
       }

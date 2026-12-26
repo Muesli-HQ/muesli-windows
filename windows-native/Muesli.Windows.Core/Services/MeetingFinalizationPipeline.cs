@@ -195,6 +195,7 @@ internal sealed class MeetingFinalizationPipeline
                     Task.CompletedTask,
                     request.CancellationToken);
             }
+            var usedLive = false;
             List<DiarizedSegment> diarizationSegments = [];
             if (diarizationTask is not null)
             {
@@ -203,6 +204,7 @@ internal sealed class MeetingFinalizationPipeline
                 {
                     diarizationObserved = true;
                     var (diarization, diarizationMode) = await diarizationTask.ConfigureAwait(false);
+                    usedLive = diarizationMode == "live";
                     diarizationSegments = diarization.Segments ?? [];
                     if (diarizationSegments.Count == 0)
                     {
@@ -225,12 +227,31 @@ internal sealed class MeetingFinalizationPipeline
                 }
             }
 
+            var systemSegments = systemTranscript.Segments;
+            if (tracks.SystemPath is { } systemPath && systemSegments is { Count: > 0 } &&
+                request.LiveResult?.OwnershipMode != LiveTranscriptOwnershipMode.UnifiedLiveAndFinal &&
+                _transcriptionClient.SelectedModel.Kind == NativeAsrModelKind.Parakeet)
+            {
+                try
+                {
+                    systemSegments = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+                        systemPath, systemSegments, diarizationSegments,
+                        audio => _transcriptionClient.TranscribeAsync(audio, timeWords: true),
+                        request.CancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!request.CancellationToken.IsCancellationRequested)
+                {
+                    _logService?.Info($"Missing speaker recovery unavailable. category={ex.GetType().Name}");
+                }
+            }
+
             var micTimeline = _persistence.BuildTrackTimeline(journal, MeetingAudioChannel.Microphone);
             var systemTimeline = _persistence.BuildTrackTimeline(journal, MeetingAudioChannel.System);
+            var normalizedSpeakers = MeetingTranscriptTimeline.Normalize(diarizationSegments, systemTimeline);
             var merged = TranscriptFormatter.Merge(
                 MeetingTranscriptTimeline.Normalize(micTranscript.Segments, micTimeline),
-                MeetingTranscriptTimeline.Normalize(systemTranscript.Segments, systemTimeline),
-                MeetingTranscriptTimeline.Normalize(diarizationSegments, systemTimeline),
+                MeetingTranscriptTimeline.Normalize(systemSegments, systemTimeline),
+                normalizedSpeakers,
                 request.StartedAt);
             var durationMs = MeasureRecordedDurationMs(tracks);
             var cleanedWarnings = CleanupHealthWarnings(
@@ -259,6 +280,30 @@ internal sealed class MeetingFinalizationPipeline
                 UpdatedAtUtc = DateTimeOffset.UtcNow
             };
             _persistence.Save(journal);
+            if (terminalState == MeetingSessionState.Completed && tracks.SystemPath is { } voicePath)
+            {
+                if (journal.RetainRecording && journal.ResumedMeeting is null && diarizationSegments.Count > 0)
+                {
+                    try
+                    {
+                        SavedTrackTimeline.RecordBounds(voicePath, merged, request.StartedAt,
+                            diarizationSegments, normalizedSpeakers);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logService?.Info($"Saved speaker timing unavailable. category={ex.GetType().Name}");
+                    }
+                }
+                try
+                {
+                    VoiceMemory.Local.Capture(journal, merged, voicePath, diarizationSegments,
+                        normalizedSpeakers, usedLive ? request.LiveDiarization : null);
+                }
+                catch (Exception)
+                {
+                    _logService?.Info("Optional local speaker suggestions unavailable.");
+                }
+            }
             return new MeetingFinalizationOutcome(
                 new RecordedMeetingResult(
                     journal.SessionId,

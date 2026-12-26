@@ -447,6 +447,260 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         writer.Write(bytes, 0, bytes.Length);
     }
 
+    [Fact]
+    public void SavedReviewReaderAllowsMeetingDeletionWhileReading()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("deletable.wav");
+        WriteSilentWav(path, 4);
+        using (var audio = MeetingRecordingPlaybackService.OpenWaveReader(path))
+        {
+            File.Delete(path);
+            Assert.Equal(128, audio.Read(new byte[128], 0, 128));
+        }
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void SavedReviewRequiresTheOriginalSpeakerThroughoutTheSample()
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("bounds", "Meeting", DateTimeOffset.UtcNow, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, 33);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 0);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        const string text = "[09:00:00] Speaker 1: brief\n[09:00:18] Speaker 3: clear\n" +
+            "[09:00:25] Speaker 4: overlapping\n[09:00:32] You: end";
+        List<DiarizedSegment> turns = [new("a", 0, 800), new("b", 1000, 17000),
+            new("c", 18000, 24500), new("d", 25000, 32000), new("e", 27000, 28000)];
+        using (var unverified = new WaveFileReader(path))
+            Assert.Empty(SavedTrackTimeline.VerifiedWindows(unverified, text));
+        var length = new FileInfo(path).Length;
+        SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
+        Assert.Equal(length, new FileInfo(path).Length);
+        Assert.False(WavCrashRecovery.RepairHeader(path));
+        using var audio = new WaveFileReader(path);
+        Assert.Equal(("Speaker 3", 19000L, 5000), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
+        Assert.Empty(SavedTrackTimeline.VerifiedWindows(audio, text.Replace("Speaker 3", "Speaker 2")));
+    }
+
+    [Fact]
+    public void SavedReviewCanSelectALaterCleanTurnWhenTheGreetingIsTooShort()
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("later", "Meeting", DateTimeOffset.UtcNow, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, 31);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 0);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        const string text = "[09:00:00] Speaker 1: hi\n[09:00:10] You: reply\n" +
+            "[09:00:20] Speaker 1: clear\n[09:00:30] You: end";
+        List<DiarizedSegment> turns = [new("a", 0, 1000), new("b", 1000, 10000), new("a", 20000, 30000)];
+        SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
+        using var audio = new WaveFileReader(path);
+        Assert.Equal(("Speaker 1", 21000L, 5000), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
+    }
+
+    [Fact]
+    public void SavedReviewUsesTheRecordingClockAfterATimeZoneChange()
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var recorded = new DateTimeOffset(2026, 1, 1, 9, 0, 0, 250, TimeSpan.FromHours(1));
+        var journal = store.Create("clock", "Meeting", recorded, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, 8);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 0);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        const string text = "[09:00:00] Speaker 1: hello\n[09:00:07] You: hi";
+        List<DiarizedSegment> turns = [new("a", 0, 6500)];
+        SavedTrackTimeline.RecordBounds(path, text, recorded.DateTime, turns, turns);
+        using var audio = new WaveFileReader(path);
+        var relocated = recorded.ToOffset(TimeSpan.Zero);
+        Assert.Empty(VoiceMemory.TranscriptWindows(text, (int)relocated.TimeOfDay.TotalMilliseconds, SavedTrackTimeline.Read(audio)));
+        Assert.Equal(("Speaker 1", 750L, 5000), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
+    }
+
+    [Fact]
+    public void SavedRecordingMapsLateAndInterruptedCaptureWithoutIncludingGapsInPlayback()
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("timed", "Meeting", DateTimeOffset.UtcNow, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, 8);
+        using (var legacy = new WaveFileReader(part))
+            Assert.Throws<InvalidDataException>(() => SavedTrackTimeline.Read(legacy));
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 20250);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 40000);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        Assert.False(WavCrashRecovery.RepairHeader(path));
+        using var audio = new WaveFileReader(path);
+        Assert.Equal(TimeSpan.FromSeconds(16), audio.TotalTime);
+        var timeline = SavedTrackTimeline.Read(audio);
+        Assert.Equal(store.BuildTrackTimeline(journal, MeetingAudioChannel.System), timeline);
+        const string text = "[09:00:20] Speaker 1: early\n[09:00:27] Speaker 2: interrupted\n" +
+            "[09:00:34] Speaker 3: in gap\n[09:00:40] Speaker 2: later\n[09:00:46] You: end";
+        var windows = VoiceMemory.TranscriptWindows(text, (int)Start.TimeOfDay.TotalMilliseconds, timeline);
+        Assert.Equal([("Speaker 1", 750L, 5000), ("Speaker 2", 9000L, 4000)], windows);
+    }
+
+    [Theory]
+    [InlineData(5000, 11, 4000)]
+    [InlineData(5000, 5, 4000)]
+    [InlineData(4250, 11, 3250)]
+    [InlineData(4000, 11, 3000)]
+    [InlineData(3999, 11, 0)]
+    public void SavedReviewKeepsOnlyTheCleanSpeechBeforeAPause(int turnEnd, int recordingSeconds, int expectedMs)
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("pause", "Meeting", DateTimeOffset.UtcNow, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, recordingSeconds);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 0);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        const string text = "[09:00:00] Speaker 1: speech\n[09:00:10] You: reply";
+        List<DiarizedSegment> turns = [new("a", 0, turnEnd)];
+        SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
+        using var audio = new WaveFileReader(path);
+        var windows = SavedTrackTimeline.VerifiedWindows(audio, text);
+        if (expectedMs == 0) Assert.Empty(windows);
+        else Assert.Equal(("Speaker 1", 1000L, expectedMs), Assert.Single(windows));
+    }
+
+    [Theory]
+    [InlineData("Done.", " (", ")")]
+    [InlineData("Done", " [", "]")]
+    [InlineData("Done.", " “", "”")]
+    [InlineData("Done.", " \"", "\"")]
+    public void OpeningDelimitersBelongToTheNextSpeaker(string first, string opening, string closing)
+    {
+        var segments = ParakeetTimestampSegmenter.Build(
+            "Meeting system audio", $"{first}{opening}Next{closing}",
+            [first, opening, "Next", closing], [0.2f, 3f, 3.1f, 3.3f], null, 4000).Segments;
+        Assert.Equal([first, $"{opening.Trim()}Next{closing}"], segments.Select(s => s.Text));
+        Assert.Equal(3000, segments[1].StartMs);
+    }
+
+    [Fact]
+    public async Task DelayedPunctuationDoesNotCoverAnotherSpeakersTurn()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 7);
+        var segments = ParakeetTimestampSegmenter.Build(
+            "Meeting system audio", "Hello.", ["Hello", "."], [0.2f, 6f], null, 7000).Segments;
+        var first = Assert.Single(segments);
+        Assert.Equal("Hello.", first.Text);
+        Assert.Equal(200, first.StartMs);
+        Assert.Equal(280, first.EndMs);
+
+        List<DiarizedSegment> turns = [new("a", 0, 1100), new("b", 2400, 5500)];
+        var recovered = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, segments, turns, _ => Task.FromResult(new TranscriptionResult("Hi.", Segments: [Seg(0, 3000, "Hi.")])),
+            CancellationToken.None);
+        var transcript = TranscriptFormatter.Merge([], recovered, turns, Start);
+        Assert.Contains("Speaker 1: Hello.", transcript);
+        Assert.Contains("Speaker 2: Hi.", transcript);
+    }
+
+    [Fact]
+    public async Task OverlappingTurnsDoNotConsumeTheFourRecoveryAttempts()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 32);
+        List<DiarizedSegment> turns = [
+            new("a", 1000, 5000), new("b", 3000, 6000),
+            new("c", 6000, 10000), new("d", 7000, 11000),
+            new("a", 12000, 16000), new("b", 16000, 20000), new("c", 20000, 24000),
+            new("d", 24000, 28000), new("e", 28000, 32000)];
+        var attempts = 0;
+        var recovered = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, [Seg(0, 900, "first")], turns, _ =>
+            {
+                attempts++;
+                return Task.FromResult(new TranscriptionResult("reply", Segments: [Seg(0, 3000, "reply")]));
+            }, CancellationToken.None);
+        Assert.Equal(4, attempts);
+        Assert.Equal([0, 12000, 16000, 20000, 24000], recovered.Select(segment => segment.StartMs));
+    }
+
+    [Fact]
+    public async Task MissingWordDurationsPreserveBreaksBetweenSpeakersAndAllowAnInteriorTurnToBeRecovered()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 24);
+        var segments = ParakeetTimestampSegmenter.Build(
+            "Meeting system audio", "First voice Second voice. Return.",
+            ["First", " voice", " Second", " voice", ".", " Return."],
+            [5.92f, 6.24f, 8.16f, 8.56f, 10.08f, 23.52f],
+            [0, 0, 0, 0, -1, 0], 24000).Segments;
+        Assert.Equal(["First voice", "Second voice.", "Return."], segments.Select(s => s.Text));
+        Assert.True(segments[0].EndMs < 8100);
+        List<DiarizedSegment> turns = [new("a", 30, 6300), new("b", 8100, 13800),
+            new("c", 15674, 22221), new("a", 23500, 23900)];
+        var repaired = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, segments, turns, _ => Task.FromResult(new TranscriptionResult("Third.", Segments: [Seg(200, 6200, "Third.")])),
+            CancellationToken.None);
+        Assert.Equal(segments.Count + 1, repaired.Count);
+        Assert.Equal("Third.", repaired[^2].Text);
+        Assert.Equal(15874, repaired[^2].StartMs);
+        var transcript = TranscriptFormatter.Merge([], repaired, turns, Start);
+        Assert.Contains("Speaker 1: First voice", transcript);
+        Assert.Contains("Speaker 2: Second voice.", transcript);
+        Assert.Contains("Speaker 3: Third.", transcript);
+        Assert.Contains("Speaker 1: Return.", transcript);
+    }
+
+    [Fact]
+    public async Task MissingTrailingVoicesUseTheOriginalTimelineWithoutRepeatingEarlierSpeech()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 16);
+        List<TranscriptSegment> original = [Seg(200, 4500, "first", "System audio")];
+        List<DiarizedSegment> voices = [new("a", 0, 4600), new("b", 5000, 9000), new("a", 10000, 14000)];
+        var calls = 0;
+        var outputSegments = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, original, voices, bytes =>
+            {
+                using var clip = new WaveFileReader(new MemoryStream(bytes));
+                Assert.Equal(TimeSpan.FromSeconds(4), clip.TotalTime);
+                var text = ++calls == 1 ? "second" : "return";
+                return Task.FromResult(new TranscriptionResult(text, Segments: [Seg(100, 4100, text)]));
+            }, CancellationToken.None);
+
+        Assert.Single(original);
+        Assert.Equal(2, calls);
+        Assert.Equal(14000, outputSegments[^1].EndMs);
+        Assert.Equal("[09:00:00] Speaker 1: first\n[09:00:05] Speaker 2: second\n[09:00:10] Speaker 1: return",
+            TranscriptFormatter.Merge([], outputSegments, voices, Start));
+    }
+
+    [Fact]
+    public async Task TurnRecoverySkipsCoveredShortAndOverlappingTurnsAndHonorsCancellation()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 20);
+        List<TranscriptSegment> original = [Seg(0, 5000, "already transcribed", "System audio")];
+        List<DiarizedSegment> turns = [new("a", 0, 6000), new("b", 6100, 7100),
+            new("c", 8000, 13000), new("d", 12000, 16000)];
+        var unchanged = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, original, turns, _ => throw new InvalidOperationException(), CancellationToken.None);
+        Assert.Equal(original, unchanged);
+        turns.Add(new("a", 16500, 20000));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+                path, original, turns, _ => throw new InvalidOperationException(), new CancellationToken(true)));
+    }
+
     // ---- real multi-speaker qualification ----------------------------------------
 
     /// <summary>
@@ -501,22 +755,17 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         Assert.Contains("Speaker 1", merged);
         Assert.Contains("Speaker 2", merged);
 
-        // The first and last planted utterances are the same voice; they must not be split across
-        // two different identities by the merge.
-        var firstSpeaker = SpeakerFor(systemSegments[0], segments);
-        var returningSpeaker = SpeakerFor(systemSegments[^1], segments);
-        output.WriteLine($"first voice id={firstSpeaker}; returning voice id={returningSpeaker}");
-        Assert.False(string.IsNullOrEmpty(firstSpeaker));
+        // Check the labels rendered for the planted utterances, including the returning voice.
+        // Counting raw clusters alone would also pass when a single voice was fragmented.
+        var labels = merged.Split('\n')
+            .Where(line => line.Contains(": utterance ", StringComparison.Ordinal))
+            .Select(line => line.Split("] ")[1].Split(':')[0])
+            .ToArray();
+        Assert.Equal(order.Count, labels.Length);
+        Assert.All(labels, label => Assert.StartsWith("Speaker ", label));
+        Assert.Distinct(labels.Take(voices.Count));
+        Assert.Equal(labels[0], labels[^1]);
     }
-
-    private static string? SpeakerFor(TranscriptSegment segment, IReadOnlyList<DiarizedSegment> diarization) =>
-        diarization
-            .Select(candidate => (candidate.SpeakerId,
-                Overlap: Math.Max(0, Math.Min(segment.EndMs, candidate.EndMs) - Math.Max(segment.StartMs, candidate.StartMs))))
-            .Where(candidate => candidate.Overlap > 0)
-            .OrderByDescending(candidate => candidate.Overlap)
-            .Select(candidate => candidate.SpeakerId)
-            .FirstOrDefault();
 
     /// <summary>Concatenates mono 16 kHz voices with silence between them, reporting planted spans.</summary>
     private static List<(string Name, int StartMs, int EndMs)> ConcatenateWithGaps(
