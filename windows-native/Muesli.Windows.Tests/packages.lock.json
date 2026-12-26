@@ -130,6 +130,14 @@
           "System.Diagnostics.DiagnosticSource": "11.0.1"
         }
       },
+      "Microsoft.ML.OnnxRuntime.Managed": {
+        "type": "Transitive",
+        "resolved": "1.24.4",
+        "contentHash": "e5jsEo0HcCKDMkuRsMSievKoMv10Odv4MGmxbCin8SEm4Pto1qTpwti47xRwMtk9I/zVvfAiFIWquOq/0+22DA==",
+        "dependencies": {
+          "System.Numerics.Tensors": "9.0.0"
+        }
+      },
       "Microsoft.TestPlatform.ObjectModel": {
         "type": "Transitive",
         "resolved": "18.8.1",
@@ -434,7 +442,7 @@
       "muesli-cli": {
         "type": "Project",
         "dependencies": {
-          "Muesli.Windows.Core": "[0.2.0, )"
+          "Muesli.Windows.Core": "[0.2.1, )"
         }
       },
       "muesli.windows.core": {
@@ -443,6 +451,7 @@
           "LLamaSharp": "[0.27.0, )",
           "LLamaSharp.Backend.Cpu": "[0.27.0, )",
           "Microsoft.Data.Sqlite": "[10.0.11, )",
+          "Microsoft.ML.OnnxRuntime.Managed": "[1.24.4, )",
           "ModelContextProtocol.Core": "[2.5.0, )",
           "NAudio": "[2.2.1, )",
           "SharpCompress": "[0.48.1, )",
@@ -454,7 +463,7 @@
         "type": "Project",
         "dependencies": {
           "FlaUI.UIA3": "[5.0.0, )",
-          "Muesli.Windows.Core": "[0.2.0, )",
+          "Muesli.Windows.Core": "[0.2.1, )",
           "NAudio": "[2.2.1, )",
           "PdfPig": "[0.1.16, )",
           "System.Drawing.Common": "[10.0.11, )"

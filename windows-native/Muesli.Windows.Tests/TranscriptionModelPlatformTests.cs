@@ -5,7 +5,7 @@ public sealed class TranscriptionModelPlatformTests
     [Fact]
     public void CatalogPinsArchiveAndEveryRequiredFileAndRejectsUnknownRuntimeIds()
     {
-        Assert.Equal(12, TranscriptionModelCatalog.Models.Count);
+        Assert.Equal(13, TranscriptionModelCatalog.Models.Count);
         Assert.All(TranscriptionModelCatalog.Models, model =>
         {
             Assert.Matches("^[A-F0-9]{64}$", model.ArchiveSha256);
@@ -62,6 +62,84 @@ public sealed class TranscriptionModelPlatformTests
     }
 
     [Fact]
+    public void ANewInstallStartsOnTheRecommendedModelForDictationAndMeetings()
+    {
+        using var directory = new TestDirectory();
+        var store = new SettingsStore(directory.File("settings.json"), new InMemorySecretStore());
+
+        store.Save(store.Load());
+        var settings = store.Load();
+
+        Assert.Equal(TranscriptionModelCatalog.RecommendedModelId, settings.DictationModelId);
+        Assert.Equal(TranscriptionModelCatalog.RecommendedModelId, settings.FinalMeetingModelId);
+    }
+
+    [Theory]
+    [InlineData("{\"SchemaVersion\":15,\"DictationModelId\":\"whisper-small-en\",\"FinalMeetingModelId\":\"parakeet-v3\"}", "whisper-small-en")]
+    [InlineData("{\"SchemaVersion\":15}", "parakeet-v3")]
+    [InlineData("{ damaged", "parakeet-v3")]
+    public void AnExistingProfileIsNeverMovedToTheRecommendedModel(string saved, string dictationModel)
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("settings.json");
+        File.WriteAllText(path, saved);
+
+        var settings = new SettingsStore(path, new InMemorySecretStore()).Load();
+
+        Assert.Equal(dictationModel, settings.DictationModelId);
+        Assert.Equal("parakeet-v3", settings.FinalMeetingModelId);
+
+        // The next launch: a damaged file has been set aside by now, so no settings file is left.
+        var nextLaunch = new SettingsStore(path, new InMemorySecretStore()).Load();
+
+        Assert.Equal(dictationModel, nextLaunch.DictationModelId);
+        Assert.Equal("parakeet-v3", nextLaunch.FinalMeetingModelId);
+    }
+
+    [Theory]
+    [InlineData("settings.json.bak", "parakeet-v3")]
+    [InlineData("settings.json.bak.corrupt-20261224-abc.json", "parakeet-v3")]
+    // Another file's leftover: still a new install.
+    [InlineData("other.json.corrupt-20261224-abc.json", TranscriptionModelCatalog.RecommendedModelId)]
+    public void OnlyThisProfilesOwnLeftoversMakeItAnExistingOne(string leftover, string expected)
+    {
+        using var directory = new TestDirectory();
+        File.WriteAllText(directory.File(leftover), "{}");
+
+        var settings = new SettingsStore(directory.File("settings.json"), new InMemorySecretStore()).Load();
+
+        Assert.Equal(expected, settings.DictationModelId);
+        Assert.Equal(expected, settings.FinalMeetingModelId);
+    }
+
+    [Fact]
+    public async Task MeetingsAndImportsTimeTheirWordsAndDictationDoesNot()
+    {
+        var factory = new FakeSessionFactory();
+        // Through the shared pool, as in the app, so the choice must survive every layer.
+        var pool = new NativeTranscriptionModelSessionFactory(factory.Create);
+        using var client = new NativeTranscriptionClient(
+            TranscriptionModelCatalog.GetRequired("cohere-transcribe-2-nano-q4"), pool, _ => true);
+        var second = new float[16000];
+
+        var meeting = new MeetingRollingTranscriber(client);
+        meeting.Feed(new(LiveTranscriptChannel.System, second, 0));
+        await meeting.FinishAsync();
+        Assert.Equal([true], factory.Sessions[0].TimedWords);
+
+        // An imported file is titled after its name, which may well be "Dictation".
+        await client.TranscribeFileAsync("Dictation", "Dictation.wav");
+        Assert.Equal([true, true], factory.Sessions[0].TimedWords);
+
+        var dictation = new DictationRollingTranscriber(client);
+        dictation.Feed(null, new(LiveTranscriptChannel.Microphone, second, 0));
+        await dictation.FinishAsync("dictation.wav");
+        var dictated = factory.Sessions[0].TimedWords.Skip(2).ToList();
+        Assert.NotEmpty(dictated);
+        Assert.DoesNotContain(true, dictated);
+    }
+
+    [Fact]
     public void EarlierWindowsProfilePreservesItsExplicitAsrEngineDuringRoleMigration()
     {
         using var directory = new TestDirectory();
@@ -88,9 +166,9 @@ public sealed class TranscriptionModelPlatformTests
         using var client = new NativeTranscriptionClient(
             TranscriptionModelCatalog.GetRequired("parakeet-v3"), factory, _ => true);
 
-        var first = await client.TranscribeAsync([]);
+        var first = await client.TranscribeAsync([], timeWords: false);
         await client.SwitchModelAsync("sensevoice-small-int8");
-        var second = await client.TranscribeAsync([]);
+        var second = await client.TranscribeAsync([], timeWords: false);
 
         Assert.Equal("parakeet-v3", first.Text);
         Assert.Equal("sensevoice-small-int8", second.Text);
@@ -106,7 +184,7 @@ public sealed class TranscriptionModelPlatformTests
         var factory = new FakeSessionFactory(inference);
         using var client = new NativeTranscriptionClient(
             TranscriptionModelCatalog.GetRequired("parakeet-v3"), factory, _ => true);
-        var active = client.TranscribeAsync([]);
+        var active = client.TranscribeAsync([], timeWords: false);
         await factory.Created.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         var switching = client.SwitchModelAsync("whisper-tiny-en");
@@ -286,6 +364,33 @@ public sealed class TranscriptionModelPlatformTests
         Assert.Equal(TranscriptionModelStatus.Missing, lifecycle.Snapshot("qwen3-asr-0.6b-int8").Status);
     }
 
+    [Theory]
+    // Whisper holds its language in the loaded recognizer; Cohere Transcribe 2 reads it every time.
+    [InlineData("whisper-tiny-multilingual", "whisper-tiny-multilingual", true)]
+    [InlineData("whisper-tiny-multilingual", "cohere-transcribe-2-nano-q4", false)]
+    [InlineData("cohere-transcribe-2-nano-q4", "cohere-transcribe-2-nano-q4", false)]
+    public async Task ALanguageChangeReloadsOnlyAModelThatWasLoadedWithTheOldOne(
+        string loaded, string changed, bool reloads)
+    {
+        TranscriptionLanguageSelection.Reset();
+        try
+        {
+            var factory = new FakeSessionFactory();
+            using var client = new NativeTranscriptionClient(TranscriptionModelCatalog.GetRequired(loaded), factory, _ => true);
+            await client.InitializeAsync();
+
+            TranscriptionLanguageSelection.Apply(new Dictionary<string, string> { [changed] = "de" });
+            await client.InitializeAsync();
+
+            Assert.Equal(reloads ? 2 : 1, factory.Sessions.Count);
+            Assert.Equal(reloads, factory.Sessions[0].Disposed);
+        }
+        finally
+        {
+            TranscriptionLanguageSelection.Reset();
+        }
+    }
+
     private sealed class FakeSessionFactory : ITranscriptionModelSessionFactory
     {
         private readonly TaskCompletionSource<TranscriptionResult>? _inference;
@@ -306,13 +411,19 @@ public sealed class TranscriptionModelPlatformTests
     {
         public bool Disposed { get; private set; }
         public Task<ModelOperationResult> InitializeAsync() => Task.FromResult(new ModelOperationResult("ready", "fake"));
-        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes) =>
-            inference?.Task ?? Task.FromResult(new TranscriptionResult(modelId));
+        public List<bool> TimedWords { get; } = [];
+        public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords)
+        {
+            TimedWords.Add(timeWords);
+            return inference?.Task ?? Task.FromResult(new TranscriptionResult(modelId));
+        }
+
         public Task<TranscriptionResult> TranscribeFileAsync(
             string title,
             string filePath,
             IProgress<TranscriptionProgress>? progress = null,
-            CancellationToken cancellationToken = default) => TranscribeAsync([]);
+            CancellationToken cancellationToken = default,
+            bool timeWords = true) => TranscribeAsync([], timeWords);
         public void Dispose() => Disposed = true;
     }
 

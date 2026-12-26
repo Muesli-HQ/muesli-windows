@@ -34,7 +34,17 @@ public sealed class SettingsStore
     public MuesliSettings Load()
     {
         _saveSuppressedToPreserveUnreadableOrFutureData = false;
-        var result = _json.Load(_settingsPath, new MuesliSettings());
+        // Only a profile that never had a settings file is a new install. Anyone else keeps their
+        // model, even when the file is from before a model was saved in it, or was damaged and set
+        // aside by an earlier launch.
+        var defaults = AtomicJsonFile.WasEverSaved(_settingsPath)
+            ? new MuesliSettings()
+            : new MuesliSettings
+            {
+                DictationModelId = TranscriptionModelCatalog.RecommendedModelId,
+                FinalMeetingModelId = TranscriptionModelCatalog.RecommendedModelId
+            };
+        var result = _json.Load(_settingsPath, defaults);
         LastWarning = result.Warning;
         var settings = result.Value;
         if (settings.SchemaVersion > MuesliSettings.CurrentSchemaVersion)

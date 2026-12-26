@@ -488,7 +488,7 @@ public sealed class NativeDiarizationClient : IDisposable
             {
                 Directory.Delete(destinationDirectory, recursive: true);
             }
-            Directory.Move(Path.Combine(stagingPath, SegmentationDirectoryName), destinationDirectory);
+            await ModelFolderMove.MoveAsync(Path.Combine(stagingPath, SegmentationDirectoryName), destinationDirectory, cancellationToken);
             archive.Release();
         }
         finally

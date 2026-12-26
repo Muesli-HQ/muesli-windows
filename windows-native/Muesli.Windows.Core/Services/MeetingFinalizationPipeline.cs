@@ -235,7 +235,8 @@ internal sealed class MeetingFinalizationPipeline
                 try
                 {
                     systemSegments = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
-                        systemPath, systemSegments, diarizationSegments, _transcriptionClient.TranscribeAsync,
+                        systemPath, systemSegments, diarizationSegments,
+                        audio => _transcriptionClient.TranscribeAsync(audio, timeWords: true),
                         request.CancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!request.CancellationToken.IsCancellationRequested)

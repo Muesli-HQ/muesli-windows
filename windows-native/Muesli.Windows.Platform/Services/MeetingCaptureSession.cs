@@ -167,7 +167,7 @@ internal sealed class MeetingCaptureSession : IDisposable
             _repairHost?.AddWarning("Speech detection is unavailable. Live captions will use timed audio chunks.");
             _logService?.Info($"Meeting speech detection unavailable. category={exception.GetType().Name}");
         }
-        _rollingPreview = new MeetingRollingTranscriber(_transcription.TranscribeAsync, _rollingCommitted, vad, _rollingGaps);
+        _rollingPreview = new MeetingRollingTranscriber(_transcription, _rollingCommitted, vad, _rollingGaps);
         _rollingPreview.SnapshotChanged += OnRollingSnapshot;
         _rollingPreview.Failed += OnLiveTranscriptionFailed;
     }

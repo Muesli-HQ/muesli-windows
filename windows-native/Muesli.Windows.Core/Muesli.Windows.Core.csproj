@@ -26,6 +26,8 @@
     <PackageReference Include="LLamaSharp" Version="0.27.0" />
     <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.27.0" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.13.4" />
+    <!-- Managed API only: it calls the onnxruntime.dll that sherpa-onnx ships. Runs Cohere Transcribe 2. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.24.4" />
     <PackageReference Include="SharpCompress" Version="0.48.1" />
     <!-- MCP client for the connections chat can use. Muesli wraps its transports with its own size limits. -->
     <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />

@@ -42,7 +42,7 @@ public sealed class CpuCatalogInventoryTests
 
         var advertised = root.GetProperty("models").EnumerateArray().ToArray();
         var runtime = TranscriptionModelCatalog.Models;
-        Assert.Equal(12, runtime.Count);
+        Assert.Equal(13, runtime.Count);
         Assert.Equal(runtime.Count, advertised.Length);
 
         for (var index = 0; index < runtime.Count; index++)
@@ -79,10 +79,11 @@ public sealed class CpuCatalogInventoryTests
             }
         }
 
+        var preselected = Assert.Single(advertised, model => model.GetProperty("defaultForRoles").GetArrayLength() > 0);
         Assert.Equal(
             new[] { "dictation", "final-meeting-import" },
-            advertised[0].GetProperty("defaultForRoles").EnumerateArray().Select(item => item.GetString()).ToArray());
-        Assert.Equal(TranscriptionModelCatalog.DefaultModelId, advertised[0].GetProperty("id").GetString());
+            preselected.GetProperty("defaultForRoles").EnumerateArray().Select(item => item.GetString()).ToArray());
+        Assert.Equal(TranscriptionModelCatalog.RecommendedModelId, preselected.GetProperty("id").GetString());
     }
 
     [Fact]

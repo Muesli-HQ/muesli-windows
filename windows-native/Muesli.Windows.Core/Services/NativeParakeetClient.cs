@@ -53,7 +53,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
     // Windows trims an idle process's working set when other apps need memory, so a resident
     // model can still start cold. Past this idle time, InitializeAsync (run on hotkey-down) decodes
     // half a second of silence to fault the weights back in while the user is still speaking.
-    private static readonly TimeSpan RefreshAfterIdle = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan RefreshAfterIdle = TimeSpan.FromMinutes(5);
     private bool _disposed;
 
     public static string ModelCacheDirectory =>
@@ -258,7 +258,8 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         }
     }
 
-    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes)
+    /// <remarks>Parakeet returns token times with every result, so <paramref name="timeWords"/> changes nothing.</remarks>
+    public Task<TranscriptionResult> TranscribeAsync(byte[] audioBytes, bool timeWords)
     {
         return Task.Run(() => TranscribeStreamAsync(
             "Dictation",
@@ -278,7 +279,8 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         string title,
         string filePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool timeWords = true)
     {
         // Media Foundation resampling and sherpa-onnx inference are synchronous.
         // Execute the complete native path away from the WPF dispatcher.
@@ -837,7 +839,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
                 {
                     Directory.Delete(ModelPath, recursive: true);
                 }
-                Directory.Move(stagedModelPath, ModelPath);
+                await ModelFolderMove.MoveAsync(stagedModelPath, ModelPath, cancellationToken);
 
                 await VerifyModelFilesAsync(progress, cancellationToken, force: true);
                 _verificationSource = "full SHA-256 verification after download";
