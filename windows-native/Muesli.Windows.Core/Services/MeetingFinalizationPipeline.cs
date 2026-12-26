@@ -282,6 +282,18 @@ internal sealed class MeetingFinalizationPipeline
             _persistence.Save(journal);
             if (terminalState == MeetingSessionState.Completed && tracks.SystemPath is { } voicePath)
             {
+                if (journal.RetainRecording && journal.ResumedMeeting is null && diarizationSegments.Count > 0)
+                {
+                    try
+                    {
+                        SavedTrackTimeline.RecordBounds(voicePath, merged, request.StartedAt,
+                            diarizationSegments, normalizedSpeakers);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logService?.Info($"Saved speaker timing unavailable. category={ex.GetType().Name}");
+                    }
+                }
                 try
                 {
                     VoiceMemory.Local.Capture(journal.SessionId, merged, voicePath, diarizationSegments,

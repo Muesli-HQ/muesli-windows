@@ -448,6 +448,45 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
     }
 
     [Fact]
+    public void SavedReviewReaderAllowsMeetingDeletionWhileReading()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("deletable.wav");
+        WriteSilentWav(path, 4);
+        using (var audio = MeetingRecordingPlaybackService.OpenWaveReader(path))
+        {
+            File.Delete(path);
+            Assert.Equal(128, audio.Read(new byte[128], 0, 128));
+        }
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void SavedReviewRequiresTheOriginalSpeakerThroughoutTheSample()
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("bounds", "Meeting", DateTimeOffset.UtcNow, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, 33);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 0);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        const string text = "[09:00:00] Speaker 1: brief\n[09:00:18] Speaker 3: clear\n" +
+            "[09:00:25] Speaker 4: overlapping\n[09:00:32] You: end";
+        List<DiarizedSegment> turns = [new("a", 0, 800), new("b", 1000, 17000),
+            new("c", 18000, 24500), new("d", 25000, 32000), new("e", 27000, 28000)];
+        using (var unverified = new WaveFileReader(path))
+            Assert.Empty(SavedTrackTimeline.VerifiedWindows(unverified, text, Start));
+        var length = new FileInfo(path).Length;
+        SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
+        Assert.Equal(length, new FileInfo(path).Length);
+        Assert.False(WavCrashRecovery.RepairHeader(path));
+        using var audio = new WaveFileReader(path);
+        Assert.Equal(("Speaker 3", 19000L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text, Start)));
+        Assert.Empty(SavedTrackTimeline.VerifiedWindows(audio, text.Replace("Speaker 3", "Speaker 2"), Start));
+    }
+
+    [Fact]
     public void SavedRecordingMapsLateAndInterruptedCaptureWithoutIncludingGapsInPlayback()
     {
         using var directory = new TestDirectory();

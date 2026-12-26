@@ -46,6 +46,7 @@ public sealed class VoiceMemoryTests
         var historical = TranscriptFormatter.Merge(
             [new("m", "You", 27000, 28000, "reply")],
             [new("s", "System", 20000, 26000, "speech")], MeetingTranscriptTimeline.Normalize(turns, timeline), started);
+        SavedTrackTimeline.RecordBounds(savedPath, historical, started, turns, MeetingTranscriptTimeline.Normalize(turns, timeline));
         var reopened = new VoiceMemory(directory.Path);
         Assert.Equal(1, await reopened.ReviewRecordingAsync("saved", historical, started, savedPath));
         Assert.Equal("Fixture voice", reopened.Suggest("saved", historical)["Speaker 1"]);

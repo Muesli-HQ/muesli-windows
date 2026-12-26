@@ -106,11 +106,11 @@ public sealed partial class VoiceMemory
         var vectors = await Task.Run(async () =>
         {
             var result = new Dictionary<string, float[]>(StringComparer.OrdinalIgnoreCase);
-            using var audio = new WaveFileReader(path);
+            using var audio = MeetingRecordingPlaybackService.OpenWaveReader(path);
             if (audio.WaveFormat.SampleRate != 16000 || audio.WaveFormat.Channels != 1 ||
                 audio.WaveFormat.Encoding != WaveFormatEncoding.Pcm || audio.WaveFormat.BitsPerSample != 16)
                 return result;
-            var turns = TranscriptWindows(transcript, started, SavedTrackTimeline.Read(audio));
+            var turns = SavedTrackTimeline.VerifiedWindows(audio, transcript, started);
             if (turns.Count == 0) return result;
             var provider = audio.ToSampleProvider();
             using var diarizer = new NativeDiarizationClient { IsSingleTurnReview = true };

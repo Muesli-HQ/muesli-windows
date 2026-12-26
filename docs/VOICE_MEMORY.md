@@ -15,7 +15,7 @@ To correct a name, enter the original speaker number and the correct name. Check
 
 - Drop a single-event `.ics` file of up to 1 MiB into **Speaker names**. The attendee common names can strengthen a suggestion for the closest voice match. They cannot change the winning speaker or affect automatic naming. Muesli discards the guest list when you leave the meeting. No calendar account is connected.
 - For an earlier meeting, choose **Check saved recording for familiar voices**. This requires the original timestamped speaker turns and a saved 16 kHz mono system WAV with capture timing. Muesli stores each part's start and duration in the WAV so it can account for late starts and interruptions. Older recordings without timing and combined transcripts from resumed meetings cannot be scanned safely.
-- The scan checks one bounded turn for each of up to 32 speakers. It skips short turns, windows spanning a capture break and the final unbounded turn. Edits or clock changes can shift timestamps. Check playback before saving any name. A scan never assigns names automatically.
+- The scan checks up to one turn for each of the first 32 speakers. Muesli saves the start and end of a candidate clip in the WAV only if the original speaker detection assigned the entire clip to that speaker alone. These timings contain no names or voice samples. Scans skip unverified clips, short turns, capture breaks and the final unbounded turn. Check playback before saving any name. A scan never assigns names automatically.
 
 ## Privacy and deletion
 

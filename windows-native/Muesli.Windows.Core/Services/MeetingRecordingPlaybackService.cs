@@ -395,6 +395,11 @@ public sealed class MeetingRecordingPlaybackService : IDisposable
         if (!string.Equals(Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase))
             return new AudioFileReader(path);
 
+        return OpenWaveReader(path);
+    }
+
+    internal static WaveFileReader OpenWaveReader(string path)
+    {
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         try
         {

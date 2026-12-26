@@ -8,9 +8,12 @@ namespace Muesli.Windows.Services;
 // retained WAV so replacement, export and deletion cannot leave a stale side file.
 internal static class SavedTrackTimeline
 {
-    private const string ChunkId = "muT1";
+    private const string ChunkId = "muT2";
     private const int PartBytes = 2 * sizeof(long);
     private const int MaxParts = 16384;
+    private const int MaxSpeakers = 32;
+    private const int BoundBytes = 2 * sizeof(int);
+    private const int TableBytes = MaxSpeakers * BoundBytes;
 
     internal static void Append(Stream stream, IReadOnlyList<MeetingTrackPart> parts)
     {
@@ -18,12 +21,15 @@ internal static class SavedTrackTimeline
         using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
         stream.Position = stream.Length;
         writer.Write(Encoding.ASCII.GetBytes(ChunkId));
-        writer.Write(parts.Count * PartBytes);
+        writer.Write(parts.Count * PartBytes + TableBytes);
         foreach (var part in parts)
         {
             writer.Write(part.StartOffsetMs);
             writer.Write(part.DurationMs);
         }
+        // Diarization completes later. Reserve space now so recording a turn never
+        // changes the length or rewrites a header on the finished recording.
+        writer.Write(new byte[TableBytes]);
         // Only the RIFF container grows. The PCM data chunk keeps its original size.
         stream.Position = 4;
         writer.Write(checked((uint)(stream.Length - 8)));
@@ -39,16 +45,20 @@ internal static class SavedTrackTimeline
             BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) == stream.Length - offset - 8;
     }
 
-    internal static IReadOnlyList<MeetingTrackPart> Read(WaveFileReader audio)
+    private static RiffChunk TimingChunk(WaveFileReader audio)
     {
         var chunks = audio.ExtraChunks.Where(c => c.IdentifierAsString == ChunkId).ToArray();
-        if (chunks.Length != 1 || chunks[0].Length is <= 0 or > MaxParts * PartBytes ||
-            chunks[0].Length % PartBytes != 0) throw new InvalidDataException();
+        if (chunks.Length != 1 || chunks[0].Length is <= TableBytes or > MaxParts * PartBytes + TableBytes ||
+            (chunks[0].Length - TableBytes) % PartBytes != 0) throw new InvalidDataException();
+        return chunks[0];
+    }
 
-        var bytes = audio.GetChunkData(chunks[0]);
+    internal static IReadOnlyList<MeetingTrackPart> Read(WaveFileReader audio)
+    {
+        var bytes = audio.GetChunkData(TimingChunk(audio));
         var parts = new List<MeetingTrackPart>();
         long meetingEnd = 0, trackLength = 0;
-        for (var i = 0; i < bytes.Length; i += PartBytes)
+        for (var i = 0; i < bytes.Length - TableBytes; i += PartBytes)
         {
             var start = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(i));
             var duration = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(i + sizeof(long)));
@@ -63,5 +73,56 @@ internal static class SavedTrackTimeline
         if (Math.Abs(audio.TotalTime.TotalMilliseconds - trackLength) > parts.Count)
             throw new InvalidDataException();
         return parts;
+    }
+
+    // A missing transcript row can make a short utterance look arbitrarily long.
+    // Authorize a window only if the original diarization assigned the entire clip
+    // to its numbered speaker. Zero slots are never valid. No names or vectors.
+    internal static void RecordBounds(string path, string transcript, DateTime started,
+        IReadOnlyList<DiarizedSegment> raw, IReadOnlyList<DiarizedSegment> normalized)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var audio = new WaveFileReader(stream);
+        var chunk = TimingChunk(audio);
+        if (chunk.StreamPosition + chunk.Length != stream.Length) throw new InvalidDataException();
+        var windows = VoiceMemory.TranscriptWindows(transcript, started, Read(audio));
+        var bounds = new byte[TableBytes];
+        var labels = TranscriptFormatter.Labels(normalized);
+        foreach (var (speaker, label) in labels.Take(MaxSpeakers))
+        {
+            var window = windows.FirstOrDefault(w => w.Label == label);
+            if (window.Seconds == 0) continue;
+            var start = checked((int)window.OffsetMs);
+            var end = start + window.Seconds * 1000;
+            if (!raw.Any(t => t.SpeakerId == speaker && t.StartMs <= start && t.EndMs >= end) ||
+                raw.Any(t => t.SpeakerId != speaker && t.StartMs < end && t.EndMs > start)) continue;
+            var slot = int.Parse(label.AsSpan("Speaker ".Length)) - 1;
+            var entry = bounds.AsSpan(slot * BoundBytes, BoundBytes);
+            BinaryPrimitives.WriteInt32LittleEndian(entry, start);
+            BinaryPrimitives.WriteInt32LittleEndian(entry[4..], end);
+        }
+        stream.Position = stream.Length - TableBytes;
+        stream.Write(bounds);
+        stream.Flush(flushToDisk: true);
+    }
+
+    internal static List<(string Label, long OffsetMs, int Seconds)> VerifiedWindows(
+        WaveFileReader audio, string transcript, DateTime started)
+    {
+        var windows = VoiceMemory.TranscriptWindows(transcript, started, Read(audio));
+        var data = audio.GetChunkData(TimingChunk(audio));
+        var table = data.AsSpan(data.Length - TableBytes);
+        var verified = new List<(string Label, long OffsetMs, int Seconds)>();
+        for (var i = 0; i < MaxSpeakers; i++)
+        {
+            var entry = table.Slice(i * BoundBytes, BoundBytes);
+            var start = BinaryPrimitives.ReadInt32LittleEndian(entry);
+            var end = BinaryPrimitives.ReadInt32LittleEndian(entry[4..]);
+            if (end <= start) continue;
+            var window = windows.FirstOrDefault(w => w.Label == $"Speaker {i + 1}");
+            if (window.Seconds > 0 && window.OffsetMs == start && start + window.Seconds * 1000 == end)
+                verified.Add(window);
+        }
+        return verified;
     }
 }
