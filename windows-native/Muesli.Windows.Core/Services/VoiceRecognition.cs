@@ -97,7 +97,7 @@ public sealed partial class VoiceMemory
 
     // Historical speaker numbers may differ on a second diarization pass. Use the existing
     // transcript's clock and check for speech within that window. Never automatically rename.
-    public async Task<int> ReviewRecordingAsync(string id, string transcript, DateTime started, string path,
+    public async Task<int> ReviewRecordingAsync(string id, string transcript, string path,
         CancellationToken cancellationToken = default)
     {
         var generation = Generation;
@@ -110,7 +110,7 @@ public sealed partial class VoiceMemory
             if (audio.WaveFormat.SampleRate != 16000 || audio.WaveFormat.Channels != 1 ||
                 audio.WaveFormat.Encoding != WaveFormatEncoding.Pcm || audio.WaveFormat.BitsPerSample != 16)
                 return result;
-            var turns = SavedTrackTimeline.VerifiedWindows(audio, transcript, started);
+            var turns = SavedTrackTimeline.VerifiedWindows(audio, transcript);
             if (turns.Count == 0) return result;
             var provider = audio.ToSampleProvider();
             using var diarizer = new NativeDiarizationClient { IsSingleTurnReview = true };
@@ -156,13 +156,13 @@ public sealed partial class VoiceMemory
     }
 
     internal static List<(string Label, long OffsetMs, int Seconds)> TranscriptWindows(
-        string text, DateTime started, IReadOnlyList<MeetingTrackPart> timeline)
+        string text, int originMs, IReadOnlyList<MeetingTrackPart> timeline)
     {
         // A resumed meeting combines transcripts but can point to just the last system track.
         if (text.Contains(MeetingContinuation.ResumeSeparator, StringComparison.Ordinal)) return [];
         var rows = Regex.Matches(text, TurnPrefix);
         var turns = new List<(string Label, long OffsetMs, int Seconds)>();
-        var origin = (int)started.TimeOfDay.TotalSeconds;
+        var origin = originMs / 1000;
         int Offset(TimeOnly time) => ((int)time.ToTimeSpan().TotalSeconds - origin + 86400) % 86400;
         for (var i = 0; i + 1 < rows.Count; i++)
         {
@@ -172,8 +172,9 @@ public sealed partial class VoiceMemory
                 !TimeOnly.TryParseExact(rows[i + 1].Groups[1].Value, "HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var b)) continue;
             var start = Offset(a) + 1;
             var duration = Math.Min(5, Offset(b) - start - 1);
+            var startMs = start * 1000L - originMs % 1000;
             if (duration >= 3 &&
-                MeetingTranscriptTimeline.TrackWindowStartMs(start * 1000L, duration * 1000L, timeline) is long offsetMs)
+                MeetingTranscriptTimeline.TrackWindowStartMs(startMs, duration * 1000L, timeline) is long offsetMs)
                 turns.Add((label, offsetMs, duration));
         }
         // Equal-length candidates can differ in acoustic eligibility. Keep them

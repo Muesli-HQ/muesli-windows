@@ -140,7 +140,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         ShowStatus("Checking saved speaker turns on this PC…");
         try
         {
-            var count = await VoiceMemory.Local.ReviewRecordingAsync(meeting.Id, meeting.Transcript, meeting.CreatedAt, path, cancellationToken);
+            var count = await VoiceMemory.Local.ReviewRecordingAsync(meeting.Id, meeting.Transcript, path, cancellationToken);
             if (_disposed != 0 || _meeting?.Id != meeting.Id || _meeting.Transcript != meeting.Transcript) return;
             RefreshVoices();
             var checkedVoices = count == 1 ? "Checked one voice." : $"Checked {count} voices.";

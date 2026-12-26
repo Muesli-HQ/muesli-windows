@@ -53,7 +53,7 @@ public sealed class VoiceMemoryTests
             [new("s", "System", 20000, 26000, "speech")], MeetingTranscriptTimeline.Normalize(turns, timeline), started);
         SavedTrackTimeline.RecordBounds(savedPath, historical, started, turns, MeetingTranscriptTimeline.Normalize(turns, timeline));
         var reopened = new VoiceMemory(directory.Path);
-        Assert.Equal(1, await reopened.ReviewRecordingAsync("saved", historical, started, savedPath));
+        Assert.Equal(1, await reopened.ReviewRecordingAsync("saved", historical, savedPath));
         Assert.Equal("Fixture voice", reopened.Suggest("saved", historical)["Speaker 1"]);
         Assert.Empty(reopened.Automatic("saved", historical));
         reopened.SetAutomatic(true);
@@ -77,7 +77,7 @@ public sealed class VoiceMemoryTests
                 [new("m", "You", 7000, 8000, "reply")],
                 [new("s", "System", 0, 6000, "speech")], [new("a", 0, 6000)], started);
             Assert.Equal("[09:00:00] Speaker 1: speech\n[09:00:07] You: reply", transcript);
-            var windows = VoiceMemory.TranscriptWindows(transcript, started, [new(0, 8000)]);
+            var windows = VoiceMemory.TranscriptWindows(transcript, (int)started.TimeOfDay.TotalMilliseconds, [new(0, 8000)]);
             Assert.Equal(("Speaker 1", 1000L, 5), Assert.Single(windows));
         }
         finally
@@ -149,7 +149,7 @@ public sealed class VoiceMemoryTests
     {
         const string text = "[10:00:00] Speaker 1: hello\n[10:00:08] You: hi";
         Assert.Empty(VoiceMemory.TranscriptWindows(text + MeetingContinuation.ResumeSeparator + text,
-            new DateTime(2026, 1, 1, 10, 0, 0), [new(0, 12000)]));
+            (int)new TimeSpan(10, 0, 0).TotalMilliseconds, [new(0, 12000)]));
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public sealed class VoiceMemoryTests
     {
         var turns = VoiceMemory.TranscriptWindows(
             "[23:59:58] Speaker 2: long\n[00:00:05] You: reply\n[00:00:08] Speaker 1: short\n[00:00:10] Speaker 3: last",
-            new DateTime(2026, 1, 1, 23, 59, 57), [new(0, 15000)]);
+            (int)new TimeSpan(23, 59, 57).TotalMilliseconds, [new(0, 15000)]);
         Assert.Equal(("Speaker 2", 2000L, 5), Assert.Single(turns));
     }
 

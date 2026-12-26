@@ -8,12 +8,12 @@ namespace Muesli.Windows.Services;
 // retained WAV so replacement, export and deletion cannot leave a stale side file.
 internal static class SavedTrackTimeline
 {
-    private const string ChunkId = "muT2";
+    private const string ChunkId = "muT3";
     private const int PartBytes = 2 * sizeof(long);
     private const int MaxParts = 16384;
     private const int MaxSpeakers = 32;
     private const int BoundBytes = 2 * sizeof(int);
-    private const int TableBytes = MaxSpeakers * BoundBytes;
+    private const int TableBytes = sizeof(int) + MaxSpeakers * BoundBytes;
 
     internal static void Append(Stream stream, IReadOnlyList<MeetingTrackPart> parts)
     {
@@ -85,8 +85,12 @@ internal static class SavedTrackTimeline
         using var audio = new WaveFileReader(stream);
         var chunk = TimingChunk(audio);
         if (chunk.StreamPosition + chunk.Length != stream.Length) throw new InvalidDataException();
-        var windows = VoiceMemory.TranscriptWindows(transcript, started, Read(audio)).ToLookup(w => w.Label);
+        // The library converts CreatedAt to the current time zone on every load.
+        // Preserve the exact clock used to render the original transcript instead.
+        var originMs = (int)started.TimeOfDay.TotalMilliseconds;
+        var windows = VoiceMemory.TranscriptWindows(transcript, originMs, Read(audio)).ToLookup(w => w.Label);
         var bounds = new byte[TableBytes];
+        BinaryPrimitives.WriteInt32LittleEndian(bounds, originMs);
         var labels = TranscriptFormatter.Labels(normalized);
         foreach (var (speaker, label) in labels.Take(MaxSpeakers))
         {
@@ -97,7 +101,7 @@ internal static class SavedTrackTimeline
                 if (!raw.Any(t => t.SpeakerId == speaker && t.StartMs <= start && t.EndMs >= end) ||
                     raw.Any(t => t.SpeakerId != speaker && t.StartMs < end && t.EndMs > start)) continue;
                 var slot = int.Parse(label.AsSpan("Speaker ".Length)) - 1;
-                var entry = bounds.AsSpan(slot * BoundBytes, BoundBytes);
+                var entry = bounds.AsSpan(sizeof(int) + slot * BoundBytes, BoundBytes);
                 BinaryPrimitives.WriteInt32LittleEndian(entry, start);
                 BinaryPrimitives.WriteInt32LittleEndian(entry[4..], end);
                 break;
@@ -109,15 +113,17 @@ internal static class SavedTrackTimeline
     }
 
     internal static List<(string Label, long OffsetMs, int Seconds)> VerifiedWindows(
-        WaveFileReader audio, string transcript, DateTime started)
+        WaveFileReader audio, string transcript)
     {
-        var windows = VoiceMemory.TranscriptWindows(transcript, started, Read(audio)).ToLookup(w => w.Label);
         var data = audio.GetChunkData(TimingChunk(audio));
         var table = data.AsSpan(data.Length - TableBytes);
+        var originMs = BinaryPrimitives.ReadInt32LittleEndian(table);
+        if (originMs is < 0 or >= 86400000) throw new InvalidDataException();
+        var windows = VoiceMemory.TranscriptWindows(transcript, originMs, Read(audio)).ToLookup(w => w.Label);
         var verified = new List<(string Label, long OffsetMs, int Seconds)>();
         for (var i = 0; i < MaxSpeakers; i++)
         {
-            var entry = table.Slice(i * BoundBytes, BoundBytes);
+            var entry = table.Slice(sizeof(int) + i * BoundBytes, BoundBytes);
             var start = BinaryPrimitives.ReadInt32LittleEndian(entry);
             var end = BinaryPrimitives.ReadInt32LittleEndian(entry[4..]);
             if (end <= start) continue;

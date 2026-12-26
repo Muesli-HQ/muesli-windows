@@ -476,14 +476,14 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         List<DiarizedSegment> turns = [new("a", 0, 800), new("b", 1000, 17000),
             new("c", 18000, 24500), new("d", 25000, 32000), new("e", 27000, 28000)];
         using (var unverified = new WaveFileReader(path))
-            Assert.Empty(SavedTrackTimeline.VerifiedWindows(unverified, text, Start));
+            Assert.Empty(SavedTrackTimeline.VerifiedWindows(unverified, text));
         var length = new FileInfo(path).Length;
         SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
         Assert.Equal(length, new FileInfo(path).Length);
         Assert.False(WavCrashRecovery.RepairHeader(path));
         using var audio = new WaveFileReader(path);
-        Assert.Equal(("Speaker 3", 19000L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text, Start)));
-        Assert.Empty(SavedTrackTimeline.VerifiedWindows(audio, text.Replace("Speaker 3", "Speaker 2"), Start));
+        Assert.Equal(("Speaker 3", 19000L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
+        Assert.Empty(SavedTrackTimeline.VerifiedWindows(audio, text.Replace("Speaker 3", "Speaker 2")));
     }
 
     [Fact]
@@ -501,7 +501,27 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         List<DiarizedSegment> turns = [new("a", 0, 1000), new("b", 1000, 10000), new("a", 20000, 30000)];
         SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
         using var audio = new WaveFileReader(path);
-        Assert.Equal(("Speaker 1", 21000L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text, Start)));
+        Assert.Equal(("Speaker 1", 21000L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
+    }
+
+    [Fact]
+    public void SavedReviewUsesTheRecordingClockAfterATimeZoneChange()
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var recorded = new DateTimeOffset(2026, 1, 1, 9, 0, 0, 250, TimeSpan.FromHours(1));
+        var journal = store.Create("clock", "Meeting", recorded, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, 8);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 0);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        const string text = "[09:00:00] Speaker 1: hello\n[09:00:07] You: hi";
+        List<DiarizedSegment> turns = [new("a", 0, 6500)];
+        SavedTrackTimeline.RecordBounds(path, text, recorded.DateTime, turns, turns);
+        using var audio = new WaveFileReader(path);
+        var relocated = recorded.ToOffset(TimeSpan.Zero);
+        Assert.Empty(VoiceMemory.TranscriptWindows(text, (int)relocated.TimeOfDay.TotalMilliseconds, SavedTrackTimeline.Read(audio)));
+        Assert.Equal(("Speaker 1", 750L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
     }
 
     [Fact]
@@ -524,7 +544,7 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         Assert.Equal(store.BuildTrackTimeline(journal, MeetingAudioChannel.System), timeline);
         const string text = "[09:00:20] Speaker 1: early\n[09:00:27] Speaker 2: interrupted\n" +
             "[09:00:34] Speaker 3: in gap\n[09:00:40] Speaker 2: later\n[09:00:46] You: end";
-        var windows = VoiceMemory.TranscriptWindows(text, Start, timeline);
+        var windows = VoiceMemory.TranscriptWindows(text, (int)Start.TimeOfDay.TotalMilliseconds, timeline);
         Assert.Equal([("Speaker 1", 750L, 5), ("Speaker 2", 9000L, 4)], windows);
     }
 
