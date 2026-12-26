@@ -448,6 +448,74 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
     }
 
     [Fact]
+    public void SavedRecordingMapsLateAndInterruptedCaptureWithoutIncludingGapsInPlayback()
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("timed", "Meeting", DateTimeOffset.UtcNow, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, 8);
+        using (var legacy = new WaveFileReader(part))
+            Assert.Throws<InvalidDataException>(() => SavedTrackTimeline.Read(legacy));
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 20250);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 40000);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        Assert.False(WavCrashRecovery.RepairHeader(path));
+        using var audio = new WaveFileReader(path);
+        Assert.Equal(TimeSpan.FromSeconds(16), audio.TotalTime);
+        var timeline = SavedTrackTimeline.Read(audio);
+        Assert.Equal(store.BuildTrackTimeline(journal, MeetingAudioChannel.System), timeline);
+        const string text = "[09:00:20] Speaker 1: early\n[09:00:27] Speaker 2: interrupted\n" +
+            "[09:00:34] Speaker 3: in gap\n[09:00:40] Speaker 2: later\n[09:00:46] You: end";
+        var windows = VoiceMemory.TranscriptWindows(text, Start, timeline);
+        Assert.Equal([("Speaker 1", 750L, 5), ("Speaker 2", 9000L, 4)], windows);
+    }
+
+    [Fact]
+    public async Task DelayedPunctuationDoesNotCoverAnotherSpeakersTurn()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 7);
+        var segments = ParakeetTimestampSegmenter.Build(
+            "Meeting system audio", "Hello.", ["Hello", "."], [0.2f, 6f], null, 7000).Segments;
+        var first = Assert.Single(segments);
+        Assert.Equal("Hello.", first.Text);
+        Assert.Equal(200, first.StartMs);
+        Assert.Equal(280, first.EndMs);
+
+        List<DiarizedSegment> turns = [new("a", 0, 1100), new("b", 2400, 5500)];
+        var recovered = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, segments, turns, _ => Task.FromResult(new TranscriptionResult("Hi.", Segments: [Seg(0, 3000, "Hi.")])),
+            CancellationToken.None);
+        var transcript = TranscriptFormatter.Merge([], recovered, turns, Start);
+        Assert.Contains("Speaker 1: Hello.", transcript);
+        Assert.Contains("Speaker 2: Hi.", transcript);
+    }
+
+    [Fact]
+    public async Task OverlappingTurnsDoNotConsumeTheFourRecoveryAttempts()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("system.wav");
+        WriteSilentWav(path, 32);
+        List<DiarizedSegment> turns = [
+            new("a", 1000, 5000), new("b", 3000, 6000),
+            new("c", 6000, 10000), new("d", 7000, 11000),
+            new("a", 12000, 16000), new("b", 16000, 20000), new("c", 20000, 24000),
+            new("d", 24000, 28000), new("e", 28000, 32000)];
+        var attempts = 0;
+        var recovered = await MeetingGapRecoveryService.RecoverMissingTurnsAsync(
+            path, [Seg(0, 900, "first")], turns, _ =>
+            {
+                attempts++;
+                return Task.FromResult(new TranscriptionResult("reply", Segments: [Seg(0, 3000, "reply")]));
+            }, CancellationToken.None);
+        Assert.Equal(4, attempts);
+        Assert.Equal([0, 12000, 16000, 20000, 24000], recovered.Select(segment => segment.StartMs));
+    }
+
+    [Fact]
     public async Task MissingWordDurationsPreserveBreaksBetweenSpeakersAndAllowAnInteriorTurnToBeRecovered()
     {
         using var directory = new TestDirectory();

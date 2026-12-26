@@ -99,9 +99,7 @@ internal static partial class ParakeetTimestampSegmenter
             var pauseAfterTokenMs = Math.Max(0, nextStartMs - tokenEndMs);
             var segmentDurationMs = Math.Max(1, segmentEndMs - segmentStartMs);
             var hasSentenceBoundary = HasTerminalPunctuation(token);
-            // A delayed full stop belongs to the sentence before the pause.
-            var hasPauseBoundary = pauseAfterTokenMs >= PauseBoundaryMs &&
-                (index + 1 >= alignedTokenCount || !IsClosingPunctuation(tokens[index + 1]));
+            var hasPauseBoundary = pauseAfterTokenMs >= PauseBoundaryMs;
             var exceededDuration = segmentDurationMs >= MaximumSegmentDurationMs;
             var exceededTokenCount = segmentTokenCount >= MaximumTokensPerSegment;
 
@@ -111,6 +109,11 @@ internal static partial class ParakeetTimestampSegmenter
                 exceededTokenCount ||
                 index == alignedTokenCount - 1)
             {
+                // Delayed punctuation belongs to the words, but its timestamp can be
+                // several seconds into another speaker's turn. Keep the acoustic end.
+                while (index + 1 < alignedTokenCount && IsClosingPunctuation(tokens[index + 1]))
+                    textBuilder.Append(tokens[++index].Trim());
+
                 AddSegment(
                     segments,
                     speaker,

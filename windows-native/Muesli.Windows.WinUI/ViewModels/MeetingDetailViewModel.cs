@@ -153,6 +153,11 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
                 });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (System.IO.InvalidDataException)
+        {
+            if (_disposed == 0 && _meeting?.Id == meeting.Id)
+                ShowStatus("This recording has no reliable timing information for matching voices to speaker labels.", true);
+        }
         catch (Exception)
         {
             if (_disposed == 0 && _meeting?.Id == meeting.Id)

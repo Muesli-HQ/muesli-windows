@@ -22,13 +22,19 @@ internal static class MeetingGapRecoveryService
         var timeline = original.OrderBy(s => s.StartMs).ToArray();
         var cursor = 0;
         var missed = new List<DiarizedSegment>();
-        foreach (var turn in turns.OrderBy(t => t.StartMs))
+        var ordered = turns.OrderBy(t => t.StartMs).ToArray();
+        var previousEnd = 0;
+        for (var i = 0; i < ordered.Length; i++)
         {
+            var turn = ordered[i];
+            var overlaps = previousEnd > turn.StartMs ||
+                (i + 1 < ordered.Length && ordered[i + 1].StartMs < turn.EndMs);
+            previousEnd = Math.Max(previousEnd, turn.EndMs);
+            if (overlaps) continue;
             if (turn.StartMs < 0 || turn.EndMs - turn.StartMs is < 3000 or > 15000) continue;
             while (cursor < timeline.Length && timeline[cursor].EndMs <= turn.StartMs) cursor++;
             if (cursor < timeline.Length && timeline[cursor].StartMs < turn.EndMs) continue;
             missed.Add(turn);
-            if (missed.Count == 4) break;
         }
         if (missed.Count == 0) return original;
 
@@ -38,11 +44,11 @@ internal static class MeetingGapRecoveryService
             format.Encoding != WaveFormatEncoding.Pcm) return original;
         var bytesPerMs = format.AverageBytesPerSecond / 1000;
         var result = new List<TranscriptSegment>(original);
+        var attempts = 0;
         foreach (var turn in missed)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if ((long)turn.EndMs * bytesPerMs > reader.Length ||
-                turns.Any(other => other != turn && other.StartMs < turn.EndMs && other.EndMs > turn.StartMs)) continue;
+            if ((long)turn.EndMs * bytesPerMs > reader.Length) continue;
 
             // Use a memory WAV so a retry never leaves another recording on disk.
             reader.Position = (long)turn.StartMs * bytesPerMs;
@@ -51,6 +57,7 @@ internal static class MeetingGapRecoveryService
             using var clip = new MemoryStream();
             using (var writer = new WaveFileWriter(clip, format)) writer.Write(pcm, 0, pcm.Length);
             var recovered = await transcribe(clip.ToArray()).ConfigureAwait(false);
+            attempts++;
             cancellationToken.ThrowIfCancellationRequested();
             foreach (var segment in recovered.Segments ?? [])
             {
@@ -64,6 +71,7 @@ internal static class MeetingGapRecoveryService
                     EndMs = turn.StartMs + end
                 });
             }
+            if (attempts == 4) break;
         }
         return result.OrderBy(s => s.StartMs).ToList();
     }

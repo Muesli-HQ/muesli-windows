@@ -37,13 +37,22 @@ public sealed class VoiceMemoryTests
 
         memory.Capture("file", transcript, path, turns, turns, null);
         Assert.Equal("Fixture voice", memory.Suggest("file", transcript)["Speaker 1"]);
+        reader.Dispose();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("saved", "Meeting", new DateTimeOffset(started), "", "parakeet-v3", true, null);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, path, startOffsetMs: 20000);
+        var savedPath = store.BuildFinalTracks(journal).SystemPath!;
+        var timeline = store.BuildTrackTimeline(journal, MeetingAudioChannel.System);
+        var historical = TranscriptFormatter.Merge(
+            [new("m", "You", 27000, 28000, "reply")],
+            [new("s", "System", 20000, 26000, "speech")], MeetingTranscriptTimeline.Normalize(turns, timeline), started);
         var reopened = new VoiceMemory(directory.Path);
-        Assert.Equal(1, await reopened.ReviewRecordingAsync("saved", transcript, started, path));
-        Assert.Equal("Fixture voice", reopened.Suggest("saved", transcript)["Speaker 1"]);
-        Assert.Empty(reopened.Automatic("saved", transcript));
+        Assert.Equal(1, await reopened.ReviewRecordingAsync("saved", historical, started, savedPath));
+        Assert.Equal("Fixture voice", reopened.Suggest("saved", historical)["Speaker 1"]);
+        Assert.Empty(reopened.Automatic("saved", historical));
         reopened.SetAutomatic(true);
-        Assert.Empty(reopened.Automatic("saved", transcript));
-        Assert.True(reopened.Remember("saved", transcript, "Speaker 1", "Fixture voice"));
+        Assert.Empty(reopened.Automatic("saved", historical));
+        Assert.True(reopened.Remember("saved", historical, "Speaker 1", "Fixture voice"));
         reopened.Capture("next", transcript, path, turns, turns, null);
         Assert.Equal("Fixture voice", reopened.Automatic("next", transcript)["Speaker 1"]);
     }
@@ -111,7 +120,7 @@ public sealed class VoiceMemoryTests
     {
         const string text = "[10:00:00] Speaker 1: hello\n[10:00:08] You: hi";
         Assert.Empty(VoiceMemory.TranscriptWindows(text + MeetingContinuation.ResumeSeparator + text,
-            new DateTime(2026, 1, 1, 10, 0, 0)));
+            new DateTime(2026, 1, 1, 10, 0, 0), [new(0, 12000)]));
     }
 
     [Fact]
@@ -152,8 +161,8 @@ public sealed class VoiceMemoryTests
     {
         var turns = VoiceMemory.TranscriptWindows(
             "[23:59:58] Speaker 2: long\n[00:00:05] You: reply\n[00:00:08] Speaker 1: short\n[00:00:10] Speaker 3: last",
-            new DateTime(2026, 1, 1, 23, 59, 57));
-        Assert.Equal(("Speaker 2", 2, 5), Assert.Single(turns));
+            new DateTime(2026, 1, 1, 23, 59, 57), [new(0, 15000)]);
+        Assert.Equal(("Speaker 2", 2000L, 5), Assert.Single(turns));
     }
 
     [Fact]
