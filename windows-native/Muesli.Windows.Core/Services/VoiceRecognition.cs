@@ -115,12 +115,12 @@ public sealed partial class VoiceMemory
             var provider = audio.ToSampleProvider();
             using var diarizer = new NativeDiarizationClient { IsSingleTurnReview = true };
             using var extractor = CreateExtractor();
-            foreach (var (label, offsetMs, seconds) in turns.Take(32))
+            foreach (var (label, offsetMs, durationMs) in turns.Take(32))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (generation != Generation || !Enabled) break;
                 audio.Position = offsetMs * audio.WaveFormat.AverageBytesPerSecond / 1000;
-                var samples = new float[seconds * 16000];
+                var samples = new float[durationMs * 16];
                 if (provider.Read(samples, 0, samples.Length) != samples.Length) continue;
                 var speech = await diarizer.DiarizeSamplesAsync(samples, allowModelSetup: false).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -155,13 +155,13 @@ public sealed partial class VoiceMemory
         }
     }
 
-    internal static List<(string Label, long OffsetMs, int Seconds)> TranscriptWindows(
+    internal static List<(string Label, long OffsetMs, int DurationMs)> TranscriptWindows(
         string text, int originMs, IReadOnlyList<MeetingTrackPart> timeline)
     {
         // A resumed meeting combines transcripts but can point to just the last system track.
         if (text.Contains(MeetingContinuation.ResumeSeparator, StringComparison.Ordinal)) return [];
         var rows = Regex.Matches(text, TurnPrefix);
-        var turns = new List<(string Label, long OffsetMs, int Seconds)>();
+        var turns = new List<(string Label, long OffsetMs, int DurationMs)>();
         var origin = originMs / 1000;
         int Offset(TimeOnly time) => ((int)time.ToTimeSpan().TotalSeconds - origin + 86400) % 86400;
         for (var i = 0; i + 1 < rows.Count; i++)
@@ -173,12 +173,12 @@ public sealed partial class VoiceMemory
             var start = Offset(a) + 1;
             var duration = Math.Min(5, Offset(b) - start - 1);
             var startMs = start * 1000L - originMs % 1000;
-            if (duration >= 3 &&
-                MeetingTranscriptTimeline.TrackWindowStartMs(startMs, duration * 1000L, timeline) is long offsetMs)
-                turns.Add((label, offsetMs, duration));
+            if (duration >= 3 && MeetingTranscriptTimeline.TrackWindow(startMs, duration * 1000, timeline)
+                is { DurationMs: >= 3000 } window)
+                turns.Add((label, window.OffsetMs, window.DurationMs));
         }
         // Equal-length candidates can differ in acoustic eligibility. Keep them
         // in transcript order until the original speaker turns have been checked.
-        return turns.OrderByDescending(t => t.Seconds).ToList();
+        return turns.OrderByDescending(t => t.DurationMs).ToList();
     }
 }

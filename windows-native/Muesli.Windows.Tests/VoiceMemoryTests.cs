@@ -78,7 +78,7 @@ public sealed class VoiceMemoryTests
                 [new("s", "System", 0, 6000, "speech")], [new("a", 0, 6000)], started);
             Assert.Equal("[09:00:00] Speaker 1: speech\n[09:00:07] You: reply", transcript);
             var windows = VoiceMemory.TranscriptWindows(transcript, (int)started.TimeOfDay.TotalMilliseconds, [new(0, 8000)]);
-            Assert.Equal(("Speaker 1", 1000L, 5), Assert.Single(windows));
+            Assert.Equal(("Speaker 1", 1000L, 5000), Assert.Single(windows));
         }
         finally
         {
@@ -191,7 +191,7 @@ public sealed class VoiceMemoryTests
         var turns = VoiceMemory.TranscriptWindows(
             "[23:59:58] Speaker 2: long\n[00:00:05] You: reply\n[00:00:08] Speaker 1: short\n[00:00:10] Speaker 3: last",
             (int)new TimeSpan(23, 59, 57).TotalMilliseconds, [new(0, 15000)]);
-        Assert.Equal(("Speaker 2", 2000L, 5), Assert.Single(turns));
+        Assert.Equal(("Speaker 2", 2000L, 5000), Assert.Single(turns));
     }
 
     [Fact]

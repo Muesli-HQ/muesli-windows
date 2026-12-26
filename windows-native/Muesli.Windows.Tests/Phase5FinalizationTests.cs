@@ -482,7 +482,7 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         Assert.Equal(length, new FileInfo(path).Length);
         Assert.False(WavCrashRecovery.RepairHeader(path));
         using var audio = new WaveFileReader(path);
-        Assert.Equal(("Speaker 3", 19000L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
+        Assert.Equal(("Speaker 3", 19000L, 5000), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
         Assert.Empty(SavedTrackTimeline.VerifiedWindows(audio, text.Replace("Speaker 3", "Speaker 2")));
     }
 
@@ -501,7 +501,7 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         List<DiarizedSegment> turns = [new("a", 0, 1000), new("b", 1000, 10000), new("a", 20000, 30000)];
         SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
         using var audio = new WaveFileReader(path);
-        Assert.Equal(("Speaker 1", 21000L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
+        Assert.Equal(("Speaker 1", 21000L, 5000), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
     }
 
     [Fact]
@@ -521,7 +521,7 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         using var audio = new WaveFileReader(path);
         var relocated = recorded.ToOffset(TimeSpan.Zero);
         Assert.Empty(VoiceMemory.TranscriptWindows(text, (int)relocated.TimeOfDay.TotalMilliseconds, SavedTrackTimeline.Read(audio)));
-        Assert.Equal(("Speaker 1", 750L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
+        Assert.Equal(("Speaker 1", 750L, 5000), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text)));
     }
 
     [Fact]
@@ -545,7 +545,45 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
         const string text = "[09:00:20] Speaker 1: early\n[09:00:27] Speaker 2: interrupted\n" +
             "[09:00:34] Speaker 3: in gap\n[09:00:40] Speaker 2: later\n[09:00:46] You: end";
         var windows = VoiceMemory.TranscriptWindows(text, (int)Start.TimeOfDay.TotalMilliseconds, timeline);
-        Assert.Equal([("Speaker 1", 750L, 5), ("Speaker 2", 9000L, 4)], windows);
+        Assert.Equal([("Speaker 1", 750L, 5000), ("Speaker 2", 9000L, 4000)], windows);
+    }
+
+    [Theory]
+    [InlineData(5000, 11, 4000)]
+    [InlineData(5000, 5, 4000)]
+    [InlineData(4250, 11, 3250)]
+    [InlineData(4000, 11, 3000)]
+    [InlineData(3999, 11, 0)]
+    public void SavedReviewKeepsOnlyTheCleanSpeechBeforeAPause(int turnEnd, int recordingSeconds, int expectedMs)
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("pause", "Meeting", DateTimeOffset.UtcNow, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, recordingSeconds);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 0);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        const string text = "[09:00:00] Speaker 1: speech\n[09:00:10] You: reply";
+        List<DiarizedSegment> turns = [new("a", 0, turnEnd)];
+        SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
+        using var audio = new WaveFileReader(path);
+        var windows = SavedTrackTimeline.VerifiedWindows(audio, text);
+        if (expectedMs == 0) Assert.Empty(windows);
+        else Assert.Equal(("Speaker 1", 1000L, expectedMs), Assert.Single(windows));
+    }
+
+    [Theory]
+    [InlineData("Done.", " (", ")")]
+    [InlineData("Done", " [", "]")]
+    [InlineData("Done.", " “", "”")]
+    [InlineData("Done.", " \"", "\"")]
+    public void OpeningDelimitersBelongToTheNextSpeaker(string first, string opening, string closing)
+    {
+        var segments = ParakeetTimestampSegmenter.Build(
+            "Meeting system audio", $"{first}{opening}Next{closing}",
+            [first, opening, "Next", closing], [0.2f, 3f, 3.1f, 3.3f], null, 4000).Segments;
+        Assert.Equal([first, $"{opening.Trim()}Next{closing}"], segments.Select(s => s.Text));
+        Assert.Equal(3000, segments[1].StartMs);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -111,7 +112,7 @@ internal static partial class ParakeetTimestampSegmenter
             {
                 // Delayed punctuation belongs to the words, but its timestamp can be
                 // several seconds into another speaker's turn. Keep the acoustic end.
-                while (index + 1 < alignedTokenCount && IsClosingPunctuation(tokens[index + 1]))
+                while (index + 1 < alignedTokenCount && IsClosingPunctuation(tokens[index + 1], textBuilder))
                     textBuilder.Append(tokens[++index].Trim());
 
                 AddSegment(
@@ -253,8 +254,21 @@ internal static partial class ParakeetTimestampSegmenter
             normalizedText));
     }
 
-    private static bool IsClosingPunctuation(string? token) =>
-        !string.IsNullOrWhiteSpace(token) && token.Trim().All(char.IsPunctuation);
+    private static bool IsClosingPunctuation(string? token, StringBuilder preceding)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return false;
+        foreach (var c in token.AsSpan().Trim())
+        {
+            if (IsTerminalPunctuation(c) || c is ',' or ';' or ':' or '…' or '，' or '、' or '；' or '：' ||
+                char.GetUnicodeCategory(c) is UnicodeCategory.ClosePunctuation or UnicodeCategory.FinalQuotePunctuation)
+                continue;
+            // Straight quotes can also introduce the following speaker's words.
+            if (c is '"' or '\'' && !char.IsWhiteSpace(token[0]) && preceding.ToString().Count(ch => ch == c) % 2 == 1)
+                continue;
+            return false;
+        }
+        return true;
+    }
 
     private static bool HasTerminalPunctuation(string token)
     {

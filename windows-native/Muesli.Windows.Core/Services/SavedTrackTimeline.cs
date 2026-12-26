@@ -94,17 +94,28 @@ internal static class SavedTrackTimeline
         var labels = TranscriptFormatter.Labels(normalized);
         foreach (var (speaker, label) in labels.Take(MaxSpeakers))
         {
+            var bestDuration = 0;
             foreach (var window in windows[label])
             {
+                if (window.DurationMs <= bestDuration) break;
                 var start = checked((int)window.OffsetMs);
-                var end = start + window.Seconds * 1000;
-                if (!raw.Any(t => t.SpeakerId == speaker && t.StartMs <= start && t.EndMs >= end) ||
-                    raw.Any(t => t.SpeakerId != speaker && t.StartMs < end && t.EndMs > start)) continue;
+                // A pause before the next transcript row is not part of this voice.
+                // Keep the clean prefix, stopping at the first competing speaker.
+                var turnEnd = start;
+                var limit = start + window.DurationMs;
+                foreach (var turn in raw)
+                {
+                    if (turn.EndMs <= start || turn.StartMs >= limit) continue;
+                    if (turn.SpeakerId != speaker) limit = Math.Min(limit, turn.StartMs);
+                    else if (turn.StartMs <= start) turnEnd = Math.Max(turnEnd, turn.EndMs);
+                }
+                var end = Math.Min(limit, turnEnd);
+                if (end - start < 3000 || end - start <= bestDuration) continue;
                 var slot = int.Parse(label.AsSpan("Speaker ".Length)) - 1;
                 var entry = bounds.AsSpan(sizeof(int) + slot * BoundBytes, BoundBytes);
                 BinaryPrimitives.WriteInt32LittleEndian(entry, start);
                 BinaryPrimitives.WriteInt32LittleEndian(entry[4..], end);
-                break;
+                bestDuration = end - start;
             }
         }
         stream.Position = stream.Length - TableBytes;
@@ -112,7 +123,7 @@ internal static class SavedTrackTimeline
         stream.Flush(flushToDisk: true);
     }
 
-    internal static List<(string Label, long OffsetMs, int Seconds)> VerifiedWindows(
+    internal static List<(string Label, long OffsetMs, int DurationMs)> VerifiedWindows(
         WaveFileReader audio, string transcript)
     {
         var data = audio.GetChunkData(TimingChunk(audio));
@@ -120,16 +131,16 @@ internal static class SavedTrackTimeline
         var originMs = BinaryPrimitives.ReadInt32LittleEndian(table);
         if (originMs is < 0 or >= 86400000) throw new InvalidDataException();
         var windows = VoiceMemory.TranscriptWindows(transcript, originMs, Read(audio)).ToLookup(w => w.Label);
-        var verified = new List<(string Label, long OffsetMs, int Seconds)>();
+        var verified = new List<(string Label, long OffsetMs, int DurationMs)>();
         for (var i = 0; i < MaxSpeakers; i++)
         {
             var entry = table.Slice(sizeof(int) + i * BoundBytes, BoundBytes);
             var start = BinaryPrimitives.ReadInt32LittleEndian(entry);
             var end = BinaryPrimitives.ReadInt32LittleEndian(entry[4..]);
-            if (end <= start) continue;
-            var window = windows[$"Speaker {i + 1}"].FirstOrDefault(w =>
-                w.OffsetMs == start && start + w.Seconds * 1000 == end);
-            if (window.Seconds > 0) verified.Add(window);
+            if (start < 0 || end < start || end - start is < 3000 or > 5000) continue;
+            var label = $"Speaker {i + 1}";
+            if (windows[label].Any(w => w.OffsetMs == start && end - start <= w.DurationMs))
+                verified.Add((label, start, end - start));
         }
         return verified;
     }
