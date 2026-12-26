@@ -1,5 +1,6 @@
 using Muesli.Windows.Services;
 using NAudio.Wave;
+using System.Globalization;
 
 namespace Muesli.Windows.Tests;
 
@@ -60,6 +61,29 @@ public sealed class VoiceMemoryTests
         Assert.True(reopened.Remember("saved", historical, "Speaker 1", "Fixture voice"));
         reopened.Capture(new() { SessionId = "next" }, transcript, path, turns, turns, null);
         Assert.Equal("Fixture voice", reopened.Automatic("next", transcript)["Speaker 1"]);
+    }
+
+    [Fact]
+    public void TranscriptTimestampsRemainReadableWithALocalizedTimeSeparator()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            var finnish = new CultureInfo("fi-FI", useUserOverride: false);
+            finnish.DateTimeFormat.TimeSeparator = ".";
+            CultureInfo.CurrentCulture = finnish;
+            var started = new DateTime(2026, 1, 1, 9, 0, 0);
+            var transcript = TranscriptFormatter.Merge(
+                [new("m", "You", 7000, 8000, "reply")],
+                [new("s", "System", 0, 6000, "speech")], [new("a", 0, 6000)], started);
+            Assert.Equal("[09:00:00] Speaker 1: speech\n[09:00:07] You: reply", transcript);
+            var windows = VoiceMemory.TranscriptWindows(transcript, started, [new(0, 8000)]);
+            Assert.Equal(("Speaker 1", 1000L, 5), Assert.Single(windows));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 
     [Fact]

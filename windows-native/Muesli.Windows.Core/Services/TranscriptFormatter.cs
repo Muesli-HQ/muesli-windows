@@ -64,7 +64,8 @@ public static class TranscriptFormatter
         {
             var timestamp = meetingStart.AddMilliseconds(t.Segment.StartMs);
             var text = t.Segment.Text.Trim();
-            return $"[{timestamp:HH:mm:ss}] {t.Speaker}: {text}";
+            // Saved turn headers are parsed again after cleanup or a locale change.
+            return FormattableString.Invariant($"[{timestamp:HH:mm:ss}] {t.Speaker}: {text}");
         }));
     }
 
