@@ -176,6 +176,8 @@ public sealed partial class VoiceMemory
                 MeetingTranscriptTimeline.TrackWindowStartMs(start * 1000L, duration * 1000L, timeline) is long offsetMs)
                 turns.Add((label, offsetMs, duration));
         }
-        return turns.OrderByDescending(t => t.Seconds).DistinctBy(t => t.Label).ToList();
+        // Equal-length candidates can differ in acoustic eligibility. Keep them
+        // in transcript order until the original speaker turns have been checked.
+        return turns.OrderByDescending(t => t.Seconds).ToList();
     }
 }

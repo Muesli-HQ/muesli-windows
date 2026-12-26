@@ -296,7 +296,7 @@ internal sealed class MeetingFinalizationPipeline
                 }
                 try
                 {
-                    VoiceMemory.Local.Capture(journal.SessionId, merged, voicePath, diarizationSegments,
+                    VoiceMemory.Local.Capture(journal, merged, voicePath, diarizationSegments,
                         normalizedSpeakers, usedLive ? request.LiveDiarization : null);
                 }
                 catch (Exception)

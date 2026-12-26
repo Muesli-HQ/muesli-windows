@@ -32,10 +32,14 @@ public sealed class VoiceMemoryTests
         var transcript = TranscriptFormatter.Merge(
             [new("m", "You", 7000, 8000, "reply")],
             [new("s", "System", 0, 6000, "speech")], turns, started);
-        memory.Capture("live", transcript, path, turns, turns, live);
+        memory.Capture(new() { SessionId = "live" }, transcript, path, turns, turns, live);
         Assert.True(memory.Remember("live", transcript, "Speaker 1", "Fixture voice"));
 
-        memory.Capture("file", transcript, path, turns, turns, null);
+        var resumed = new MeetingSessionJournal { SessionId = "continuation", ResumedMeeting = new() { Id = "prior" } };
+        memory.Capture(resumed, transcript, path, turns, turns, live);
+        Assert.Empty(memory.Suggest(resumed.SessionId, transcript));
+        Assert.False(memory.Remember(resumed.SessionId, transcript, "Speaker 1", "Fixture voice"));
+        memory.Capture(new() { SessionId = "file" }, transcript, path, turns, turns, null);
         Assert.Equal("Fixture voice", memory.Suggest("file", transcript)["Speaker 1"]);
         reader.Dispose();
         var store = new MeetingSessionJournalStore(directory.Path);
@@ -54,7 +58,7 @@ public sealed class VoiceMemoryTests
         reopened.SetAutomatic(true);
         Assert.Empty(reopened.Automatic("saved", historical));
         Assert.True(reopened.Remember("saved", historical, "Speaker 1", "Fixture voice"));
-        reopened.Capture("next", transcript, path, turns, turns, null);
+        reopened.Capture(new() { SessionId = "next" }, transcript, path, turns, turns, null);
         Assert.Equal("Fixture voice", reopened.Automatic("next", transcript)["Speaker 1"]);
     }
 

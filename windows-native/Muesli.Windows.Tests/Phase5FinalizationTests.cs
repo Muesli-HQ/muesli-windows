@@ -487,6 +487,24 @@ public sealed class Phase5FinalizationTests(Xunit.Abstractions.ITestOutputHelper
     }
 
     [Fact]
+    public void SavedReviewCanSelectALaterCleanTurnWhenTheGreetingIsTooShort()
+    {
+        using var directory = new TestDirectory();
+        var store = new MeetingSessionJournalStore(directory.Path);
+        var journal = store.Create("later", "Meeting", DateTimeOffset.UtcNow, "Mic", "parakeet-v3", true, null);
+        var part = directory.File("part.wav");
+        WriteSilentWav(part, 31);
+        journal = store.AppendPart(journal, MeetingAudioChannel.System, part, startOffsetMs: 0);
+        var path = store.BuildFinalTracks(journal).SystemPath!;
+        const string text = "[09:00:00] Speaker 1: hi\n[09:00:10] You: reply\n" +
+            "[09:00:20] Speaker 1: clear\n[09:00:30] You: end";
+        List<DiarizedSegment> turns = [new("a", 0, 1000), new("b", 1000, 10000), new("a", 20000, 30000)];
+        SavedTrackTimeline.RecordBounds(path, text, Start, turns, turns);
+        using var audio = new WaveFileReader(path);
+        Assert.Equal(("Speaker 1", 21000L, 5), Assert.Single(SavedTrackTimeline.VerifiedWindows(audio, text, Start)));
+    }
+
+    [Fact]
     public void SavedRecordingMapsLateAndInterruptedCaptureWithoutIncludingGapsInPlayback()
     {
         using var directory = new TestDirectory();

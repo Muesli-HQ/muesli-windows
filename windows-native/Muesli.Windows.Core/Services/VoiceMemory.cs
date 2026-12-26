@@ -170,9 +170,12 @@ public sealed partial class VoiceMemory
         return float.IsFinite(length) && length > 0 ? v.Select(x => x / length).ToArray() : null;
     }
 
-    internal void Capture(string id, string text, string path, List<DiarizedSegment> raw,
+    internal void Capture(MeetingSessionJournal journal, string text, string path, List<DiarizedSegment> raw,
         List<DiarizedSegment> timeline, LiveMeetingDiarizationSession? live)
     {
+        // A continuation is persisted and deleted under the prior meeting ID.
+        // Its new session's speaker numbers have no standalone meeting to own them.
+        if (journal.ResumedMeeting is not null) return;
         var generation = Generation;
         if (!Enabled || raw.Count == 0 || string.IsNullOrWhiteSpace(text)) return;
         if (live is null && (!NativeDiarizationClient.IsReady || !NativeDiarizationClient.IsRuntimeAvailable)) return;
@@ -200,7 +203,7 @@ public sealed partial class VoiceMemory
             if (reader.Read(audio, 0, audio.Length) != audio.Length) continue;
             vectors[label] = Embed(extractor!, audio);
         }
-        Cache(id, text, vectors, generation);
+        Cache(journal.SessionId, text, vectors, generation);
     }
 
     private static SpeakerEmbeddingExtractor CreateExtractor() => new(new SpeakerEmbeddingExtractorConfig
