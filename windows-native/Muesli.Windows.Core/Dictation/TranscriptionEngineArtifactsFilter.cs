@@ -10,12 +10,52 @@ public static class TranscriptionEngineArtifactsFilter
 {
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
+    // Only decoder controls. Never match arbitrary tags, language codes, speaker changes,
+    // numeric timestamps or sound annotations in meeting and import text.
+    private const string Common = "end|endoftext|im_end|nospeech|notimestamp|nodiarize|noitn|pnc|startofcontext|startoftranscript";
+    private static readonly Regex Controls = ControlPattern(Common);
+    private static readonly Regex WhisperControls = ControlPattern(Common + "|notimestamps|transcribe|translate");
+    private static readonly Regex SenseVoiceBoundary = new(@"^(?:<s>\s*)+|(?:\s*</s>)+$", RegexOptions.CultureInvariant);
+
+    private static Regex ControlPattern(string names) =>
+        new(@"[ \t]?(?:<\|[ \t]*(?:" + names + @")[ \t]*\|>[ \t]*)+", Options);
+
+    /// <summary>Clean one decoder output, before joining chunks or applying user corrections.</summary>
+    internal static string StripControls(string? text, NativeAsrModelKind? model = null)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        if (!text.Contains('<')) return text;
+        if (model == NativeAsrModelKind.SenseVoice)
+            text = SenseVoiceBoundary.Replace(text, "");
+        if (!text.Contains("<|", StringComparison.Ordinal)) return text;
+
+        var pattern = model == NativeAsrModelKind.Whisper ? WhisperControls : Controls;
+        return pattern.Replace(text, match =>
+        {
+            var end = match.Index + match.Length;
+            // Preserve a quoted literal in code, e.g. print("<|end|>").
+            if (match.Index > 0 && end < text.Length && text[match.Index - 1] == text[end] &&
+                text[end] is '`' or '"' or '\'') return match.Value;
+            if (match.Index == 0 || end == text.Length || char.IsWhiteSpace(text[match.Index - 1]) ||
+                char.IsWhiteSpace(text[end]) || text[end] is ',' or '.' or ';' or ':' or '!' or '?' or '。' or '，' or '！' or '？')
+                return "";
+            return " ";
+        });
+    }
+
+    private static readonly Regex SpeechSymbols = new(@"<\s*(?:eou|eob|unk|blank|pad)\s*>", Options);
+
+    internal static string CleanLive(string? text)
+    {
+        var clean = StripControls(text);
+        return (clean.Contains('<') ? SpeechSymbols.Replace(clean, " ") : clean).Trim();
+    }
+
     private static readonly Regex[] Artifacts =
     [
         new(@"\[\s*(?:blank[_\s-]*audio|no[_\s-]*speech|silence|inaudible|music|applause|laughter|screaming|cheering)\s*\]", Options),
         new(@"[\[(<]\s*(?:speaking\s+in\s+)?(?:a\s+)?foreign\s+language\s*[\])>]", Options),
-        new(@"<\s*(?:eou|eob|unk|blank|pad)\s*>", Options),
-        new(@"<\|\s*(?:endoftext|nospeech|notimestamp|nodiarize|noitn|pnc|startofcontext|startoftranscript)\s*\|>", Options),
+        SpeechSymbols,
     ];
 
     private static readonly string[] PromptLeaks =
@@ -24,9 +64,9 @@ public static class TranscriptionEngineArtifactsFilter
         @"\bif a word is unclear,?\s*use the most likely word that fits well within the context of the overall sentence(?:\s+transcription)?\.?",
     ];
 
-    public static string Apply(string text)
+    public static string Apply(string? text)
     {
-        var stripped = text.Trim();
+        var stripped = StripControls(text).Trim();
         var removedArtifact = false;
         foreach (var artifact in Artifacts)
         {
@@ -45,8 +85,8 @@ public static class TranscriptionEngineArtifactsFilter
             stripped = Regex.Replace(stripped, $@"(?:^|\s+)(?:{leak})\s*$", " ", Options);
         }
 
-        stripped = Regex.Replace(stripped, @"\s{2,}", " ");
-        stripped = Regex.Replace(stripped, @"\s+([,.;:!?])", "$1");
+        if (removedArtifact) stripped = Regex.Replace(stripped, @"[ \t]{2,}", " ");
+        stripped = Regex.Replace(stripped, @"[ \t]+([,.;:!?])", "$1");
         return stripped.Trim();
     }
 }

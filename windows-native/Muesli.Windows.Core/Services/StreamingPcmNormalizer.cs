@@ -7,6 +7,8 @@ public sealed class StreamingPcmNormalizer
 {
     private readonly object _gate = new();
     private WaveFormat? _format;
+    private bool _float32;
+    private float[] _interleaved = [];
     private long _inputFrames;
     private long _outputSamples;
     private double _nextSourceFrame;
@@ -55,6 +57,7 @@ public sealed class StreamingPcmNormalizer
     private void Reset(WaveFormat format)
     {
         var preserveOutputOffset = _format is not null;
+        _float32 = SpeechAudio.StandardFormat(format).Encoding == WaveFormatEncoding.IeeeFloat;
         _format = format;
         _inputFrames = 0;
         if (!preserveOutputOffset) _outputSamples = 0;
@@ -65,38 +68,47 @@ public sealed class StreamingPcmNormalizer
 
     private static bool SameFormat(WaveFormat first, WaveFormat second) =>
         first.SampleRate == second.SampleRate && first.Channels == second.Channels &&
-        first.BitsPerSample == second.BitsPerSample && first.Encoding == second.Encoding;
+        first.BitsPerSample == second.BitsPerSample && first.BlockAlign == second.BlockAlign && first.Encoding == second.Encoding &&
+        (first as WaveFormatExtensible)?.SubFormat == (second as WaveFormatExtensible)?.SubFormat;
 
-    private static float[] DecodeMono(byte[] buffer, int bytesRecorded, WaveFormat format)
+    private float[] DecodeMono(byte[] buffer, int bytesRecorded, WaveFormat format)
     {
-        var bytesPerSample = Math.Max(1, format.BitsPerSample / 8);
-        var bytesPerFrame = bytesPerSample * format.Channels;
-        var frames = Math.Max(0, bytesRecorded / bytesPerFrame);
+        if ((uint)bytesRecorded > buffer.Length || bytesRecorded % format.BlockAlign != 0)
+            throw new InvalidDataException($"Incomplete live audio packet ({SpeechAudio.Describe(format)}, {bytesRecorded} bytes).");
+
+        var bytesPerSample = format.BitsPerSample / 8;
+        var channels = format.Channels;
+        var frames = bytesRecorded / format.BlockAlign;
         var mono = new float[frames];
-        var float32 = format.Encoding == WaveFormatEncoding.IeeeFloat ||
-                      (format.Encoding == WaveFormatEncoding.Extensible && format.BitsPerSample == 32);
-        for (var frame = 0; frame < frames; frame++)
+        var window = Math.Max(1, format.SampleRate / 100);
+        if (channels > 2 && _interleaved.Length < window * channels)
+            _interleaved = new float[window * channels];
+
+        var offset = 0;
+        for (var start = 0; start < frames; start += window)
         {
-            double total = 0;
-            for (var channel = 0; channel < format.Channels; channel++)
+            var count = Math.Min(window, frames - start);
+            for (var frame = 0; frame < count; frame++)
             {
-                var offset = (frame * bytesPerFrame) + (channel * bytesPerSample);
-                total += float32 ? BitConverter.ToSingle(buffer, offset) : format.BitsPerSample switch
+                double total = 0;
+                for (var ch = 0; ch < channels; ch++, offset += bytesPerSample)
                 {
-                    16 => BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(offset, 2)) / 32768f,
-                    24 => ReadInt24(buffer, offset) / 8388608f,
-                    32 => BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(offset, 4)) / 2147483648f,
-                    _ => throw new NotSupportedException($"Live PCM conversion does not support {format.BitsPerSample}-bit {format.Encoding} audio.")
-                };
+                    var sample = _float32 ? BitConverter.ToSingle(buffer, offset) : format.BitsPerSample switch
+                    {
+                        8 => (buffer[offset] - 128) / 128f,
+                        16 => BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(offset, 2)) / 32768f,
+                        24 => SpeechAudio.ReadInt24(buffer, offset) / 8388608f,
+                        32 => BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(offset, 4)) / 2147483648f,
+                        _ => throw new InvalidDataException(SpeechAudio.Describe(format))
+                    };
+                    if (channels > 2) _interleaved[frame * channels + ch] = sample;
+                    else if (float.IsFinite(sample)) total += sample;
+                }
+                if (channels <= 2) mono[start + frame] = (float)Math.Clamp(total / channels, -1, 1);
             }
-            mono[frame] = (float)Math.Clamp(total / format.Channels, -1, 1);
+            if (channels > 2)
+                SpeechAudio.MixArray(_interleaved.AsSpan(0, count * channels), channels, mono.AsSpan(start, count));
         }
         return mono;
-    }
-
-    private static int ReadInt24(byte[] buffer, int offset)
-    {
-        var value = buffer[offset] | (buffer[offset + 1] << 8) | (buffer[offset + 2] << 16);
-        return (value & 0x800000) == 0 ? value : value | unchecked((int)0xFF000000);
     }
 }

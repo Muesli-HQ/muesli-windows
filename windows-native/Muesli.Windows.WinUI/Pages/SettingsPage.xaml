@@ -489,14 +489,14 @@
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10">
                                 <StackPanel MinWidth="0">
-                                    <TextBlock Text="Local transcript cleanup" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Local AI cleanup" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock Text="{x:Bind ViewModel.LocalCleanupHelp, Mode=OneWay}" Style="{StaticResource RowHelpStyle}"
                                                AutomationProperties.AutomationId="LocalCleanupHelp" />
                                 </StackPanel>
                                 <ToggleSwitch Grid.Column="1"
                                               Style="{StaticResource SettingsToggleStyle}"
                                               IsOn="{x:Bind ViewModel.EnableLocalCleanup, Mode=TwoWay}"
-                                              AutomationProperties.Name="Local transcript cleanup"
+                                              AutomationProperties.Name="Local AI cleanup"
                                               AutomationProperties.AutomationId="LocalCleanupToggle" />
                             </Grid>
                         </StackPanel>

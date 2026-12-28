@@ -69,6 +69,14 @@ public sealed class DictationCoordinator : IDisposable
         _audioCaptureService.LevelChanged += OnLevelChanged;
     }
 
+    public event Action? MicrophoneStartupFailed
+    {
+        add => _audioCaptureService.StartupFailed += value;
+        remove => _audioCaptureService.StartupFailed -= value;
+    }
+
+    public bool MicrophoneStartupExpired => _audioCaptureService.StartupExpired;
+
     public event EventHandler? DeviceListChanged;
     public event EventHandler<AudioRouteChangedEventArgs>? RouteChanged;
     public event EventHandler<AudioLevelEventArgs>? LevelChanged;
@@ -226,7 +234,7 @@ public sealed class DictationCoordinator : IDisposable
             var preCaptureMs = startTimer.ElapsedMilliseconds;
             try
             {
-                await _audioCaptureService.StartAsync(microphoneName);
+                await _audioCaptureService.StartAsync(microphoneName, monitorStartup: true);
                 _log.Info($"Dictation capture opened. gateMs={gateMs}; preCaptureMs={preCaptureMs - gateMs}; " +
                     $"captureOpenMs={startTimer.ElapsedMilliseconds - preCaptureMs}; {_audioCaptureService.LastStartTiming}; " +
                     $"availableMiB={DictationMemoryPolicy.Describe(availableMemory)}; " +
@@ -320,7 +328,7 @@ public sealed class DictationCoordinator : IDisposable
     public async Task<TranscriptionResult> StopForOnboardingTestAsync(CancellationToken cancellationToken)
     {
         var stopResult = await StopAsync($"setup-{Guid.NewGuid().ToString("N")[..8]}", cancellationToken, keepLatestDictationAlias: false);
-        return stopResult.Transcription;
+        return stopResult.Transcription with { Text = TranscriptionEngineArtifactsFilter.Apply(stopResult.Transcription.Text) };
     }
 
     public async Task<DictationStopResult> StopAsync(string traceId)

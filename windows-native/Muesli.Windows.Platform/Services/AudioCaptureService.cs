@@ -22,6 +22,8 @@ public sealed class AudioCaptureService : IDisposable
     private readonly string _mergedPrefix;
     private CaptureSession? _session;
     private PreparedCapture? _prepared;
+    private long _formatRevision;
+    private MicrophoneStartup? _startup;
     private string? _preferredDeviceName;
     private bool _usingFallback;
     private long _sampleCount;
@@ -55,6 +57,9 @@ public sealed class AudioCaptureService : IDisposable
     }
 
     public CaptureCleanupResult StartupCleanupResult { get; }
+
+    internal event Action? StartupFailed;
+    internal bool StartupExpired => Volatile.Read(ref _startup)?.ExpiredWithoutAudio == true;
 
     public event EventHandler? DeviceListChanged;
     public event EventHandler<AudioRouteChangedEventArgs>? RouteChanged;
@@ -102,7 +107,8 @@ public sealed class AudioCaptureService : IDisposable
         {
             if (Volatile.Read(ref _disposed) != 0 || _session is not null) return;
             var key = NormalizeDeviceKey(preferredDeviceName);
-            if (Volatile.Read(ref _prepared)?.Key == key) return;
+            var revision = Volatile.Read(ref _formatRevision);
+            if (_prepared is { } existing && existing.Key == key && existing.FormatRevision == revision) return;
             DisposePrepared();
             var device = PickDevice(key);
             var formFactor = DefaultRenderRouteInspector.ReadFormFactor(device);
@@ -118,7 +124,7 @@ public sealed class AudioCaptureService : IDisposable
                 throw;
             }
             // Endpoint properties cost about 80 ms per read; pay for them here, not at key-down.
-            Volatile.Write(ref _prepared, new PreparedCapture(key, device, capture, device.ID, device.FriendlyName));
+            Volatile.Write(ref _prepared, new PreparedCapture(key, device, capture, device.ID, device.FriendlyName, revision));
         }
         finally
         {
@@ -135,7 +141,7 @@ public sealed class AudioCaptureService : IDisposable
     {
         if (Interlocked.Exchange(ref _prepared, null) is { } prepared)
         {
-            if (prepared.Key == key)
+            if (prepared.Key == key && prepared.FormatRevision == Volatile.Read(ref _formatRevision))
             {
                 try
                 {
@@ -162,7 +168,7 @@ public sealed class AudioCaptureService : IDisposable
         LastStartTiming = $"prepared=False; pickDeviceMs={pickMs}; {LastStartTiming}";
     }
 
-    public async Task StartAsync(string? preferredDeviceName)
+    public async Task StartAsync(string? preferredDeviceName, bool monitorStartup = false)
     {
         var entryTimer = Stopwatch.StartNew();
         await Task.Yield();
@@ -180,6 +186,7 @@ public sealed class AudioCaptureService : IDisposable
             _sampleCount = 0;
             _sumSquares = 0;
             _peak = 0;
+            _startup = monitorStartup ? new MicrophoneStartup() : null;
             _startedAt = DateTimeOffset.UtcNow;
             _lastLevelNotificationTicks = 0;
 
@@ -208,11 +215,66 @@ public sealed class AudioCaptureService : IDisposable
                     _session?.DeviceName ?? SystemDefaultMicrophone,
                     "The selected microphone is unavailable. Recording is using the current Windows default microphone."));
             }
+
+            if (_startup is { } startup) _ = WatchStartupAsync(startup);
         }
         finally
         {
             _operationGate.Release();
         }
+    }
+
+    private async Task WatchStartupAsync(MicrophoneStartup attempt)
+    {
+        await Task.Delay(MicrophoneStartup.TimeoutMilliseconds).ConfigureAwait(false);
+        if (attempt.HasAudio || Volatile.Read(ref _disposed) != 0) return;
+
+        try
+        {
+            await _operationGate.WaitAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            var action = attempt.OnTimeout(_startup);
+            if (action == MicrophoneStartupAction.None) return;
+
+            // The entire attempt had zero packets, including any route changes. Neither the
+            // rolling decoder nor the retained last-dictation file has received anything.
+            var log = new AppLogService();
+            try
+            {
+                StopAndCleanupUnderGate(deleteFiles: true);
+                if (action == MicrophoneStartupAction.Reopen)
+                {
+                    log.Info("Dictation microphone sent no buffers for 1000 ms. Reopening once.");
+                    var retry = new MicrophoneStartup(retry: true);
+                    _startup = retry;
+                    StartSegment(_usingFallback ? PickDefaultCaptureDevice() : PickDevice(_preferredDeviceName));
+                    _ = WatchStartupAsync(retry);
+                    log.Info($"Dictation microphone reopened. {LastStartTiming}");
+                    return;
+                }
+            }
+            catch (Exception exception)
+            {
+                log.Error("Could not reopen the dictation microphone.", exception);
+            }
+
+            // Keep the failed attempt until stop/cancel. A queued Stop must report this too.
+            Volatile.Write(ref _startup, attempt);
+            log.Info("Dictation microphone startup failed. No audio buffers received.");
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+        StartupFailed?.Invoke();
     }
 
     public async Task<CapturedAudio> StopAsync(bool keepLatestDictationAlias = true)
@@ -227,6 +289,18 @@ public sealed class AudioCaptureService : IDisposable
             current?.StopAndDispose();
             stopStarted.Stop();
 
+            var heldMs = Math.Max(1, (int)(DateTimeOffset.UtcNow - _startedAt).TotalMilliseconds);
+            var startup = Interlocked.Exchange(ref _startup, null);
+            if (startup is { HasAudio: false })
+            {
+                // A WAV containing only its header can exceed 44 bytes. Never retain it as audio.
+                if (heldMs >= HotkeyTriggerTiming.ShortDiscardMilliseconds)
+                {
+                    StopAndCleanupUnderGate(deleteFiles: true);
+                    throw new MicrophoneNoAudioException();
+                }
+                keepLatestDictationAlias = false;
+            }
             var segmentPaths = _segments.Select(segment => segment.Path).ToList();
             if (segmentPaths.Count == 0)
             {
@@ -255,7 +329,6 @@ public sealed class AudioCaptureService : IDisposable
                 preparation = $"{segmentPaths.Count} route-safe WASAPI segments normalized to 16 kHz mono";
             }
 
-            var heldMs = Math.Max(1, (int)(DateTimeOffset.UtcNow - _startedAt).TotalMilliseconds);
             var byteLength = new FileInfo(transcriptionPath).Length;
             if (keepLatestDictationAlias && BenchmarkCaptureRetentionPolicy.ShouldRetain(byteLength, heldMs))
             {
@@ -401,6 +474,7 @@ public sealed class AudioCaptureService : IDisposable
                 path,
                 deviceId,
                 deviceName,
+                _startup,
                 AccumulateLevels,
                 exception => CaptureFaulted?.Invoke(
                     this,
@@ -409,7 +483,7 @@ public sealed class AudioCaptureService : IDisposable
             _session = createdSession;
             var beforeStartMs = stepTimer.ElapsedMilliseconds;
             capture.StartRecording();
-            LastStartTiming = $"wasapiClientMs={clientMs}; writerMs={writerMs}; " +
+            LastStartTiming = $"audio={SpeechAudio.Describe(capture.WaveFormat)}; wasapiClientMs={clientMs}; writerMs={writerMs}; " +
                 $"sessionMs={beforeStartMs - clientMs - writerMs}; " +
                 $"startRecordingMs={stepTimer.ElapsedMilliseconds - beforeStartMs}; device={deviceName}";
         }
@@ -577,6 +651,7 @@ public sealed class AudioCaptureService : IDisposable
 
     private void StopAndCleanupUnderGate(bool deleteFiles)
     {
+        _startup = null;
         var session = Interlocked.Exchange(ref _session, null);
         session?.StopAndDispose();
         if (deleteFiles)
@@ -619,22 +694,7 @@ public sealed class AudioCaptureService : IDisposable
             {
                 var reader = new AudioFileReader(path);
                 readers.Add(reader);
-                ISampleProvider provider = reader;
-                if (provider.WaveFormat.Channels == 2)
-                {
-                    provider = new StereoToMonoSampleProvider(provider);
-                }
-                else if (provider.WaveFormat.Channels > 2)
-                {
-                    var mono = new MultiplexingSampleProvider([provider], 1);
-                    mono.ConnectInputToOutput(0, 0);
-                    provider = mono;
-                }
-                if (provider.WaveFormat.SampleRate != 16000)
-                {
-                    provider = new WdlResamplingSampleProvider(provider, 16000);
-                }
-                providers.Add(provider);
+                providers.Add(SpeechAudio.ForSavedTrack(reader));
             }
 
             WaveFileWriter.CreateWaveFile16(destinationPath, new ConcatenatingSampleProvider(providers));
@@ -691,6 +751,7 @@ public sealed class AudioCaptureService : IDisposable
     private sealed class CaptureSession
     {
         private readonly object _writerGate = new();
+        private readonly MicrophoneStartup? _startup;
         private readonly Action<byte[], int, WaveFormat?> _accumulateLevels;
         private readonly Action<Exception> _captureFaulted;
         private WaveFileWriter? _writer;
@@ -702,6 +763,7 @@ public sealed class AudioCaptureService : IDisposable
             string path,
             string deviceId,
             string deviceName,
+            MicrophoneStartup? startup,
             Action<byte[], int, WaveFormat?> accumulateLevels,
             Action<Exception> captureFaulted)
         {
@@ -710,6 +772,7 @@ public sealed class AudioCaptureService : IDisposable
             Path = path;
             DeviceId = deviceId;
             DeviceName = deviceName;
+            _startup = startup;
             _accumulateLevels = accumulateLevels;
             _captureFaulted = captureFaulted;
             Capture.DataAvailable += OnDataAvailable;
@@ -725,7 +788,8 @@ public sealed class AudioCaptureService : IDisposable
         {
             lock (_writerGate)
             {
-                _writer?.Write(args.Buffer, 0, args.BytesRecorded);
+                if (_writer is null || _startup?.AcceptPacket(args.BytesRecorded) == false) return;
+                _writer.Write(args.Buffer, 0, args.BytesRecorded);
             }
             _accumulateLevels(args.Buffer, args.BytesRecorded, Capture.WaveFormat);
         }
@@ -790,8 +854,16 @@ public sealed class AudioCaptureService : IDisposable
             }
         }
 
-        public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) =>
+        public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key)
+        {
+            // Mark stale immediately, including a client still being initialized. COM teardown
+            // stays on the next Prepare/Start under the operation gate, never in this callback.
+            if (MicrophoneFormatChange.Invalidates(Volatile.Read(ref owner._prepared)?.DeviceId, pwstrDeviceId, key))
+            {
+                Interlocked.Increment(ref owner._formatRevision);
+            }
             owner.DeviceListChanged?.Invoke(owner, EventArgs.Empty);
+        }
     }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -1002,4 +1074,5 @@ internal sealed record PreparedCapture(
     MMDevice Device,
     WasapiCapture Capture,
     string DeviceId,
-    string DeviceName);
+    string DeviceName,
+    long FormatRevision);

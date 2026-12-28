@@ -69,6 +69,7 @@ public sealed class WinUiDictationContext : IDisposable
         // Off the stop path: transcription starts at once while media resumes beside it.
         _coordinator.CaptureEnded += () => _ = Task.Run(_quieting.RestoreAsync);
         _coordinator.LevelChanged += OnRecordingLevelChanged;
+        _coordinator.MicrophoneStartupFailed += OnMicrophoneStartupFailed;
         _modelPreparer = new SelectedModelPreparer(
             _coordinator.PrepareModelAsync,
             () => _delivering || _coordinator.IsRecording || _coordinator.IsBusy || _coordinator.IsTranscribing,
@@ -430,7 +431,18 @@ public sealed class WinUiDictationContext : IDisposable
         return RunSerializedAsync(CancelCoreAsync, "cancel");
     }
 
-    private async Task CancelCoreAsync()
+    private void OnMicrophoneStartupFailed() => EnqueueHotkeyWork(async () =>
+    {
+        // Stop, Escape or the next shortcut may have won the race with the timeout.
+        if (!_coordinator.IsRecording || !_coordinator.MicrophoneStartupExpired) return;
+        var route = _auxiliarySession ? _testRoute : null;
+        await EndWithoutTextAsync(MicrophoneNoAudioException.UserMessage);
+        if (route is not null) Post(() => route.Failed(MicrophoneNoAudioException.UserMessage));
+    }, "microphone-startup-failed");
+
+    private Task CancelCoreAsync() => EndWithoutTextAsync(null);
+
+    private async Task EndWithoutTextAsync(string? failure)
     {
         _auxiliarySession = false;
         StopTimers();
@@ -438,12 +450,12 @@ public sealed class WinUiDictationContext : IDisposable
         ReleaseHostedSession();
         await _coordinator.CancelAsync();
         await _quieting.RestoreAsync();
-        _ = _analytics?.Finish(AnalyticsOutcome.Cancelled);
+        _ = _analytics?.Finish(failure is null ? AnalyticsOutcome.Cancelled : AnalyticsOutcome.Failed);
         _analytics = null;
         _hotkeyState.Reset();
         _pasteTarget = IntPtr.Zero;
-        Status = "Dictation cancelled";
-        _log.Info($"Dictation cancelled. trace={_captureTraceId ?? "not-started"}");
+        Status = failure ?? "Dictation cancelled";
+        _log.Info($"{failure ?? "Dictation cancelled."} trace={_captureTraceId ?? "not-started"}");
         RaiseChanged();
     }
 
@@ -474,6 +486,7 @@ public sealed class WinUiDictationContext : IDisposable
         ReleaseHostedSession();
         _hotkey.Dispose();
         _coordinator.LevelChanged -= OnRecordingLevelChanged;
+        _coordinator.MicrophoneStartupFailed -= OnMicrophoneStartupFailed;
         _coordinator.Dispose();
         _cleanup.Dispose();
         _operationCancellation?.Dispose();
@@ -841,7 +854,8 @@ public sealed class WinUiDictationContext : IDisposable
                     recognized,
                     settings.EnableLocalCleanup,
                     settings.RemoveFillerWords,
-                    _library.LoadDictionary());
+                    _library.LoadDictionary(),
+                    TranscriptionLanguageSelection.Resolve(TranscriptionModelCatalog.Get(_coordinator.ModelId)));
             var text = prepared.Text;
             pipelineMs = stageStarted.ElapsedMilliseconds;
             _operationCancellation.Token.ThrowIfCancellationRequested();
@@ -921,6 +935,12 @@ public sealed class WinUiDictationContext : IDisposable
         {
             Status = persisted ? "Dictation saved; insertion cancelled" : "Dictation cancelled";
             analyticsOutcome = persisted ? AnalyticsOutcome.Partial : AnalyticsOutcome.Cancelled;
+        }
+        catch (MicrophoneNoAudioException exception)
+        {
+            // Stopped before the first-buffer timeout, or while the failure was queued.
+            audioKept = false;
+            Status = exception.Message;
         }
         catch (HostedDictationException exception)
         {

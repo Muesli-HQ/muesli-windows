@@ -21,6 +21,16 @@ public static partial class FillerWordFilter
 
     public static string Apply(string text)
     {
+        var filtered = RemoveFillers(text);
+        if (string.IsNullOrWhiteSpace(filtered)) return filtered;
+        filtered = WhitespaceBeforePunctuation().Replace(filtered, "$1");
+        return char.IsLower(filtered[0])
+            ? char.ToUpperInvariant(filtered[0]) + filtered[1..]
+            : filtered;
+    }
+
+    internal static string RemoveFillers(string text)
+    {
         if (string.IsNullOrWhiteSpace(text))
         {
             return text;
@@ -59,16 +69,7 @@ public static partial class FillerWordFilter
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
-        filtered = WhitespaceBeforePunctuation().Replace(filtered, "$1");
-        filtered = RepeatedWhitespace().Replace(filtered, " ").Trim();
-        if (filtered.Length == 0)
-        {
-            return filtered;
-        }
-
-        return char.IsLower(filtered[0])
-            ? char.ToUpperInvariant(filtered[0]) + filtered[1..]
-            : filtered;
+        return RepeatedWhitespace().Replace(filtered, " ").Trim();
     }
 
     [GeneratedRegex(@"\s+([,.;:!?])", RegexOptions.CultureInvariant)]

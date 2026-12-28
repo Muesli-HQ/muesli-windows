@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Services;
-using NAudio.Wave;
 
 return await MuesliCommandHost.RunAsync(args);
 
@@ -232,33 +231,7 @@ internal static class MuesliCommandHost
         }
     }
 
-    private static float[] ReadMono16kSamples(string path)
-    {
-        using var reader = new NAudio.Wave.AudioFileReader(path);
-        using var resampler = new NAudio.Wave.MediaFoundationResampler(
-            reader.ToMono().ToWaveProvider16(),
-            new NAudio.Wave.WaveFormat(16000, 16, 1))
-        {
-            ResamplerQuality = 60
-        };
-        var buffer = new byte[16000 * 2];
-        var samples = new List<float>(1024 * 1024);
-        while (true)
-        {
-            var read = resampler.Read(buffer, 0, buffer.Length);
-            if (read <= 0)
-            {
-                break;
-            }
-
-            for (var index = 0; index + 1 < read; index += 2)
-            {
-                samples.Add(BitConverter.ToInt16(buffer, index) / 32768f);
-            }
-        }
-
-        return samples.ToArray();
-    }
+    private static float[] ReadMono16kSamples(string path) => SpeechAudio.ReadFile(path, out _, out _);
 
     private static async Task<int> RunCudaPackAsync(IReadOnlyList<string> args, CudaPackOperation operation)
     {

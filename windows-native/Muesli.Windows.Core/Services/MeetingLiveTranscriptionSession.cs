@@ -208,7 +208,7 @@ internal sealed class NativeLiveRecognizer : ILiveRecognizer
         var state = _streams[channel];
         state.Stream.AcceptWaveform(16000, samples);
         while (recognizer.IsReady(state.Stream)) recognizer.Decode(state.Stream);
-        state.Text = Clean(recognizer.GetResult(state.Stream).Text);
+        state.Text = TranscriptionEngineArtifactsFilter.CleanLive(recognizer.GetResult(state.Stream).Text);
         return state.Text;
     }
 
@@ -229,11 +229,9 @@ internal sealed class NativeLiveRecognizer : ILiveRecognizer
         var state = _streams[channel];
         state.Stream.InputFinished();
         while (recognizer.IsReady(state.Stream)) recognizer.Decode(state.Stream);
-        state.Text = Clean(recognizer.GetResult(state.Stream).Text);
+        state.Text = TranscriptionEngineArtifactsFilter.CleanLive(recognizer.GetResult(state.Stream).Text);
         return state.Text;
     }
-
-    private static string Clean(string? text) => Regex.Replace(text ?? "", @"<[^>]+>", " ").Trim();
 
     public void Dispose()
     {
