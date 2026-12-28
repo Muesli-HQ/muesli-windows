@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -109,6 +110,11 @@ internal static partial class ParakeetTimestampSegmenter
                 exceededTokenCount ||
                 index == alignedTokenCount - 1)
             {
+                // Delayed punctuation belongs to the words, but its timestamp can be
+                // several seconds into another speaker's turn. Keep the acoustic end.
+                while (index + 1 < alignedTokenCount && IsClosingPunctuation(tokens[index + 1], textBuilder))
+                    textBuilder.Append(tokens[++index].Trim());
+
                 AddSegment(
                     segments,
                     speaker,
@@ -139,17 +145,17 @@ internal static partial class ParakeetTimestampSegmenter
             durationMs = SecondsToMilliseconds(durations[index]);
         }
 
-        if (durationMs <= 0 && index + 1 < alignedTokenCount)
+        if (durationMs <= 0 || durationMs > MaximumTokenDurationMs)
         {
-            durationMs = ClampTimestamp(timestamps[index + 1], audioEndMs) - tokenStartMs;
+            // A model without usable durations still supplies token starts. Extending
+            // the token to the next start would swallow even a multi-second pause.
+            var interval = index + 1 < alignedTokenCount
+                ? ClampTimestamp(timestamps[index + 1], audioEndMs) - tokenStartMs
+                : 0;
+            durationMs = interval > 0 && interval < PauseBoundaryMs + DefaultTokenDurationMs
+                ? interval : DefaultTokenDurationMs;
         }
 
-        if (durationMs <= 0)
-        {
-            durationMs = DefaultTokenDurationMs;
-        }
-
-        durationMs = Math.Min(durationMs, MaximumTokenDurationMs);
         if (tokenStartMs >= audioEndMs)
         {
             return audioEndMs;
@@ -246,6 +252,22 @@ internal static partial class ParakeetTimestampSegmenter
             Math.Max(0, startMs),
             Math.Max(startMs + 1, endMs),
             normalizedText));
+    }
+
+    private static bool IsClosingPunctuation(string? token, StringBuilder preceding)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return false;
+        foreach (var c in token.AsSpan().Trim())
+        {
+            if (IsTerminalPunctuation(c) || c is ',' or ';' or ':' or '…' or '，' or '、' or '；' or '：' ||
+                char.GetUnicodeCategory(c) is UnicodeCategory.ClosePunctuation or UnicodeCategory.FinalQuotePunctuation)
+                continue;
+            // Straight quotes can also introduce the following speaker's words.
+            if (c is '"' or '\'' && !char.IsWhiteSpace(token[0]) && preceding.ToString().Count(ch => ch == c) % 2 == 1)
+                continue;
+            return false;
+        }
+        return true;
     }
 
     private static bool HasTerminalPunctuation(string token)

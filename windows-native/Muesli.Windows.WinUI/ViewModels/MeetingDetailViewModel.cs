@@ -103,6 +103,83 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     /// <summary>Raised when the meeting this page was showing no longer exists.</summary>
     public event EventHandler? MeetingRemoved;
     public event EventHandler? RecordingStarted;
+    public bool VoiceEnabled => VoiceMemory.Local.Enabled;
+    [ObservableProperty] public partial bool RememberVoice { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<SpeakerAliasItem> VoiceSuggestions { get; private set; } = [];
+
+    private HashSet<string>? _attendees;
+
+    public void ApplyInvitation(string invitation)
+    {
+        if (_disposed != 0 || _meeting is null || !VoiceEnabled) return;
+        _attendees = VoiceMemory.Invitees(invitation);
+        RefreshVoices();
+        ShowStatus(_attendees.Count switch
+        {
+            0 => "No attendee names found. Use one .ics event with named guests.",
+            1 => "Using one attendee name for suggestions in this meeting only.",
+            var count => $"Using {count} attendee names for suggestions in this meeting only."
+        });
+    }
+
+    [RelayCommand]
+    private async Task ReviewSavedVoicesAsync(CancellationToken cancellationToken)
+    {
+        if (_meeting is not { } meeting || !VoiceEnabled) return;
+        var path = meeting.SystemAudioPath;
+        if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
+        {
+            ShowStatus("This meeting has no saved system recording.", true);
+            return;
+        }
+        if (meeting.Transcript.Contains(MeetingContinuation.ResumeSeparator, StringComparison.Ordinal))
+        {
+            ShowStatus("This meeting combines recordings. Speaker timestamps may refer to a different track.", true);
+            return;
+        }
+        ShowStatus("Checking saved speaker turns on this PC…");
+        try
+        {
+            var count = await VoiceMemory.Local.ReviewRecordingAsync(meeting.Id, meeting.Transcript, path, cancellationToken);
+            if (_disposed != 0 || _meeting?.Id != meeting.Id || _meeting.Transcript != meeting.Transcript) return;
+            RefreshVoices();
+            var checkedVoices = count == 1 ? "Checked one voice." : $"Checked {count} voices.";
+            ShowStatus(count == 0 ? "No clear speaker turns found. Check recording format and timestamps." :
+                VoiceSuggestions.Count switch
+                {
+                    0 => $"{checkedVoices} No suggestions.",
+                    1 => $"{checkedVoices} One suggestion. Verify against playback before saving.",
+                    var total => $"{checkedVoices} {total} suggestions. Verify against playback before saving."
+                });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (System.IO.InvalidDataException)
+        {
+            if (_disposed == 0 && _meeting?.Id == meeting.Id)
+                ShowStatus("This recording has no reliable timing information for matching voices to speaker labels.", true);
+        }
+        catch (Exception)
+        {
+            if (_disposed == 0 && _meeting?.Id == meeting.Id)
+                ShowStatus("Could not check this recording. Verify the saved audio and local diarization models.", true);
+        }
+    }
+
+    private void RefreshVoices()
+    {
+        OnPropertyChanged(nameof(VoiceEnabled));
+        VoiceSuggestions = [];
+        if (_meeting is not { } current || !VoiceEnabled) return;
+        try
+        {
+            VoiceSuggestions = VoiceMemory.Local.Suggest(current.Id, current.Transcript, _attendees)
+                .Where(p => !current.SpeakerAliases.Keys.Contains(p.Key, StringComparer.OrdinalIgnoreCase)
+                    && !current.SpeakerAliases.Values.Contains(p.Value, StringComparer.OrdinalIgnoreCase))
+                .Select(p => new SpeakerAliasItem(p.Key, p.Value)).ToList();
+        }
+        catch (Exception) { ShowStatus("Could not read local voice profiles.", true); }
+    }
+
     public string MeetingId => _meeting?.Id ?? "";
     [ObservableProperty] public partial IReadOnlyList<PersistedMeeting> RelatedMeetings { get; private set; } = [];
     public bool HasRelatedMeetings => RelatedMeetings.Count > 0;
@@ -233,6 +310,10 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     public void Load(string meetingId)
     {
         FlushNotes();
+        ReviewSavedVoicesCommand.Cancel();
+        RememberVoice = false;
+        VoiceSuggestions = [];
+        _attendees = null;
         _meeting = _library.FindMeeting(meetingId);
         HasMeeting = _meeting is not null;
         if (_meeting is null)
@@ -584,6 +665,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         if (choice != AppDialogChoice.Primary) return;
         if (_library.DeleteMeeting(_meeting.Id))
         {
+            ReviewSavedVoicesCommand.Cancel();
             _meeting = null;
             HasMeeting = false;
             Title = "Meeting not found";
@@ -638,11 +720,27 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         if (_meeting is null || string.IsNullOrWhiteSpace(AliasSource) || string.IsNullOrWhiteSpace(AliasReplacement)) return;
         try
         {
+            var remember = RememberVoice;
+            RememberVoice = false;
+            var source = AliasSource.Trim();
+            var name = AliasReplacement.Trim();
+            var original = _meeting;
             _meeting = _runtime.SaveSpeakerAlias(WithStoredBackgroundFields(_meeting), AliasSource, AliasReplacement);
             AliasSource = "";
             AliasReplacement = "";
             ApplyMeeting(_meeting);
             ClearStatus();
+            if (remember)
+            {
+                try
+                {
+                    if (VoiceMemory.Local.Remember(original.Id, original.Transcript, source, name))
+                        ShowStatus("Name saved. Voice remembered on this device.", false);
+                    else
+                        ShowStatus("Name saved only for this meeting. Sample already saved or unavailable.", true);
+                }
+                catch (Exception) { ShowStatus("Name saved for this meeting. Could not save voice profile.", true); }
+            }
         }
         catch (Exception exception) { ShowStatus($"Could not save speaker name: {exception.Message}", true); }
     }
@@ -708,6 +806,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         SelectedTemplate = TemplateNames.FirstOrDefault(name => string.Equals(name, savedTemplate, StringComparison.OrdinalIgnoreCase))
             ?? TemplateNames.FirstOrDefault(name => string.Equals(name, "Standard Meeting Notes", StringComparison.OrdinalIgnoreCase))
             ?? TemplateNames.FirstOrDefault() ?? "Standard Meeting Notes";
+        RefreshVoices();
         SpeakerAliases = meeting.SpeakerAliases
             .OrderBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase)
             .Select(pair => new SpeakerAliasItem(pair.Key, pair.Value)).ToList();
@@ -893,6 +992,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     {
         if (Volatile.Read(ref _disposed) == 0) FlushNotes();
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        ReviewSavedVoicesCommand.Cancel();
+        _attendees = null;
         _meetings.Changed -= OnMeetingRuntimeChanged;
         _runtime.Dispose();
     }

@@ -310,7 +310,10 @@ public sealed class MeetingSessionJournalStore
             var systemPath = CombineTrackUnderGate(
                 journal,
                 journal.SystemParts,
-                Path.Combine(destinationDirectory, journal.RetainRecording ? $"system{suffix}.wav" : "system-final.wav"));
+                Path.Combine(destinationDirectory, journal.RetainRecording ? $"system{suffix}.wav" : "system-final.wav"),
+                journal.RetainRecording && journal.ResumedMeeting is null &&
+                    journal.SystemPartOffsetsMs.Count == journal.SystemParts.Count
+                    ? BuildTrackTimeline(journal, MeetingAudioChannel.System) : null);
             return new MeetingAudioPaths(micPath, systemPath);
         }
     }
@@ -390,7 +393,8 @@ public sealed class MeetingSessionJournalStore
     private string? CombineTrackUnderGate(
         MeetingSessionJournal journal,
         IReadOnlyList<string> relativeParts,
-        string destinationPath)
+        string destinationPath,
+        IReadOnlyList<MeetingTrackPart>? timeline = null)
     {
         if (relativeParts.Count == 0)
         {
@@ -406,7 +410,7 @@ public sealed class MeetingSessionJournalStore
             return null;
         }
 
-        return CombineAudioFiles(sources, destinationPath);
+        return CombineAudioFiles(sources, destinationPath, sources.Count == relativeParts.Count ? timeline : null);
     }
 
     private static string? AppendPriorTrack(string? prior, string? current)
@@ -417,7 +421,8 @@ public sealed class MeetingSessionJournalStore
         return CombineAudioFiles([prior, current], combined);
     }
 
-    private static string CombineAudioFiles(IReadOnlyList<string> sources, string destinationPath)
+    private static string CombineAudioFiles(IReadOnlyList<string> sources, string destinationPath,
+        IReadOnlyList<MeetingTrackPart>? timeline = null)
     {
         var temporaryPath = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
         var readers = new List<AudioFileReader>();
@@ -450,6 +455,7 @@ public sealed class MeetingSessionJournalStore
             WaveFileWriter.CreateWaveFile16(temporaryPath, new ConcatenatingSampleProvider(providers));
             using (var stream = new FileStream(temporaryPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
+                if (timeline is not null) SavedTrackTimeline.Append(stream, timeline);
                 stream.Flush(flushToDisk: true);
             }
             // Release readers before replacing the newly assembled track, including on Windows.
@@ -606,7 +612,8 @@ public static class WavCrashRecovery
         var expectedDataSize = checked((uint)(stream.Length - dataOffset - 8));
         var currentRiffSize = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4, 4));
         var currentDataSize = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(dataOffset + 4, 4));
-        if (currentRiffSize == expectedRiffSize && currentDataSize == expectedDataSize)
+        if (currentRiffSize == expectedRiffSize && (currentDataSize == expectedDataSize ||
+            SavedTrackTimeline.IsTimelineTrailer(stream, dataOffset + 8L + currentDataSize)))
         {
             return false;
         }

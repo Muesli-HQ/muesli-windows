@@ -291,6 +291,28 @@ trigger here only marks or clears rows derived from its own record, and it must 
   answer, and any answer in another chat that had read it.
 - Moving a meeting to another folder changes what a chat can search, never an answer.
 
+### Voice Memory (version 4)
+
+Voice Memory uses the active library connection. These tables are outside full-text search.
+
+| Table | Columns and lifetime |
+| --- | --- |
+| `speaker_profiles` | Integer `id` and `encrypted_name` (a DPAPI-protected UTF-8 blob). One person can have up to eight explicitly enrolled samples. |
+| `speaker_embeddings` | Integer `id` in enrollment order, `profile_id`, `model_hash`, `encrypted_vector` (DPAPI-protected binary floats) and unique nullable `source_hash`. Deleting the profile removes its samples. |
+| `meeting_speakers` | A meeting's `meeting_id` and original `speaker_key` identify one `embedding_id`. Deleting either the meeting or the sample removes the link. Removing a meeting leaves the enrolled sample available. |
+| `voice_profile_import` | One row (`id = 1`) with the old encrypted file's `file_hash`, committed with the import to make retries safe. |
+
+To find the source of an enrolled sample, join `speaker_embeddings.id` to
+`meeting_speakers.embedding_id`. The existing `speaker_aliases` table stores transcript
+display names independently. Reassigning a sample, updating links and evicting an old
+sample happen in one transaction. New samples require an existing meeting.
+
+WinUI imports the profile's previous `profiles.bin` with the current Windows user's DPAPI
+key. It compares the old hashes of meeting ID and speaker key to existing aliases.
+An unmatched old sample stays unlinked. The file is removed only after commit.
+The two device opt-in markers stay outside the database. A database copy includes
+encrypted voice data and meeting links. Treat it as sensitive.
+
 ### `schema_migrations`
 
 One row per applied schema step: `version`, `description`, `applied_at_utc`. It is a readable
@@ -299,7 +321,7 @@ history. The authoritative version is `PRAGMA user_version`.
 ## Versioning
 
 - `PRAGMA user_version` is the schema version. This build writes and expects
-  `PersistenceSchema.CurrentVersion`, which is **3**.
+  `PersistenceSchema.CurrentVersion`, which is **4**.
 - `PRAGMA application_id` is `0x4D534C31` (`MSL1`). It marks a file as a Muesli library.
 - `SchemaMigrator.Migrate` applies every step newer than the file's version, each in its own
   transaction together with its version stamp.
@@ -317,10 +339,10 @@ database to upgrade from.
 | 1 | The initial schema. |
 | 2 | `dictations.app_id` and `dictations.app_name`: the app a dictation was pasted into. Both NULL on existing rows. No index: one on `(app_id, created_at_utc)` slowed date-sorted searches. |
 | 3 | The chat tables, indexes and triggers (`meeting_chat_*`). No existing table changes, but `meetings`, `meeting_notes`, `meeting_transcripts`, `speaker_aliases` and `dictations` gain triggers. |
+| 4 | Adds the Voice Memory tables and indexes. Existing history and aliases are unchanged. |
 
-Once a build at version 2 has opened a library, v0.1.0 and v0.1.1 refuse it as coming from a newer Muesli.
-
-v0.2.0 ships versions 2 and 3, so both are frozen: the next change is version 4.
+Version 4 is a forward-only upgrade. Builds supporting only versions 1–3, including
+v0.2.1, refuse an upgraded library even when voice suggestions are disabled.
 
 ## How to evolve the schema safely
 

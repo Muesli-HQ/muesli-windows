@@ -33,6 +33,8 @@ public sealed class NativeDiarizationClient : IDisposable
     private long _initialModelLoadMs;
     private bool _disposed;
 
+    internal bool IsSingleTurnReview { get; init; }
+
     public static string ModelCacheDirectory =>
         Environment.GetEnvironmentVariable("MUESLI_NATIVE_DIARIZATION_CACHE") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "muesli", "native-diarization");
@@ -107,12 +109,16 @@ public sealed class NativeDiarizationClient : IDisposable
     public readonly record struct LocalSpeakerSegment(float Start, float End, int Speaker);
 
     /// <summary>Diarizes one block of 16 kHz mono samples with the shared model.</summary>
-    public async Task<IReadOnlyList<LocalSpeakerSegment>> DiarizeSamplesAsync(float[] samples)
+    public Task<IReadOnlyList<LocalSpeakerSegment>> DiarizeSamplesAsync(float[] samples) =>
+        DiarizeSamplesAsync(samples, allowModelSetup: true);
+
+    internal async Task<IReadOnlyList<LocalSpeakerSegment>> DiarizeSamplesAsync(float[] samples, bool allowModelSetup)
     {
         await _gate.WaitAsync();
         try
         {
-            await EnsureModelsAsync();
+            if (allowModelSetup) await EnsureModelsAsync();
+            else if (!IsReady) throw new InvalidOperationException("Local diarization models are unavailable.");
             return await Task.Run(() =>
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
@@ -273,7 +279,7 @@ public sealed class NativeDiarizationClient : IDisposable
         diarizer.Process(samples);
     }
 
-    private static OfflineSpeakerDiarizationConfig BuildConfig(string provider)
+    private OfflineSpeakerDiarizationConfig BuildConfig(string provider)
     {
         var config = new OfflineSpeakerDiarizationConfig
         {
@@ -286,7 +292,9 @@ public sealed class NativeDiarizationClient : IDisposable
         config.Embedding.Model = EmbeddingModelPath;
         config.Embedding.NumThreads = ThreadCount(provider);
         config.Embedding.Provider = provider;
-        config.Clustering.Threshold = 0.50f;
+        // Within a meeting, short fragments of a returning speaker can otherwise form
+        // separate clusters. Keep the stricter check for a saved turn used for enrollment.
+        config.Clustering.Threshold = IsSingleTurnReview ? 0.50f : 0.65f;
         return config;
     }
 

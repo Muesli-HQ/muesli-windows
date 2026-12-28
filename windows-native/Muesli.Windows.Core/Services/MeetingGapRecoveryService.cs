@@ -8,6 +8,74 @@ internal static class MeetingGapRecoveryService
     /// <summary>Live sample indices are produced by <see cref="StreamingPcmNormalizer"/> at this rate.</summary>
     internal const int LiveSampleRate = 16000;
 
+    // Parakeet can finish decoding at a speaker change even though the system track
+    // continues. Retry only whole, isolated turns with no transcript overlap. Keep the
+    // original text intact and bound the extra inference to four short turns.
+    internal static async Task<List<TranscriptSegment>> RecoverMissingTurnsAsync(
+        string audioPath,
+        List<TranscriptSegment> original,
+        IReadOnlyList<DiarizedSegment> turns,
+        Func<byte[], Task<TranscriptionResult>> transcribe,
+        CancellationToken cancellationToken)
+    {
+        if (original.Count == 0 || !turns.Select(t => t.SpeakerId).Distinct().Skip(1).Any()) return original;
+        var timeline = original.OrderBy(s => s.StartMs).ToArray();
+        var cursor = 0;
+        var missed = new List<DiarizedSegment>();
+        var ordered = turns.OrderBy(t => t.StartMs).ToArray();
+        var previousEnd = 0;
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var turn = ordered[i];
+            var overlaps = previousEnd > turn.StartMs ||
+                (i + 1 < ordered.Length && ordered[i + 1].StartMs < turn.EndMs);
+            previousEnd = Math.Max(previousEnd, turn.EndMs);
+            if (overlaps) continue;
+            if (turn.StartMs < 0 || turn.EndMs - turn.StartMs is < 3000 or > 15000) continue;
+            while (cursor < timeline.Length && timeline[cursor].EndMs <= turn.StartMs) cursor++;
+            if (cursor < timeline.Length && timeline[cursor].StartMs < turn.EndMs) continue;
+            missed.Add(turn);
+        }
+        if (missed.Count == 0) return original;
+
+        using var reader = new WaveFileReader(audioPath);
+        var format = reader.WaveFormat;
+        if (format.SampleRate != LiveSampleRate || format.Channels != 1 || format.BitsPerSample != 16 ||
+            format.Encoding != WaveFormatEncoding.Pcm) return original;
+        var bytesPerMs = format.AverageBytesPerSecond / 1000;
+        var result = new List<TranscriptSegment>(original);
+        var attempts = 0;
+        foreach (var turn in missed)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if ((long)turn.EndMs * bytesPerMs > reader.Length) continue;
+
+            // Use a memory WAV so a retry never leaves another recording on disk.
+            reader.Position = (long)turn.StartMs * bytesPerMs;
+            var pcm = new byte[(turn.EndMs - turn.StartMs) * bytesPerMs];
+            reader.ReadExactly(pcm);
+            using var clip = new MemoryStream();
+            using (var writer = new WaveFileWriter(clip, format)) writer.Write(pcm, 0, pcm.Length);
+            var recovered = await transcribe(clip.ToArray()).ConfigureAwait(false);
+            attempts++;
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var segment in recovered.Segments ?? [])
+            {
+                var end = Math.Min(turn.EndMs - turn.StartMs, segment.EndMs);
+                if (segment.StartMs < 0 || segment.StartMs >= end || !segment.Text.Any(char.IsLetterOrDigit)) continue;
+                result.Add(segment with
+                {
+                    Id = $"turn_{result.Count}_{segment.Id}",
+                    Speaker = "System audio",
+                    StartMs = turn.StartMs + segment.StartMs,
+                    EndMs = turn.StartMs + end
+                });
+            }
+            if (attempts == 4) break;
+        }
+        return result.OrderBy(s => s.StartMs).ToList();
+    }
+
     public static Task<(TranscriptionResult Microphone, TranscriptionResult System)> BuildUnifiedOwnerResultsAsync(
         MeetingLiveTranscriptionResult live,
         MeetingAudioPaths tracks,

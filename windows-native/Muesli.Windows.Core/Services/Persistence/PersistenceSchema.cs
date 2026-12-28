@@ -19,7 +19,7 @@ public sealed record SchemaMigration(int Version, string Description, Action<Sql
 public static class PersistenceSchema
 {
     /// <summary>The schema this build writes and expects.</summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public const string DictationKind = "dictation";
     public const string MeetingKind = "meeting";
@@ -234,7 +234,40 @@ public static class PersistenceSchema
         new SchemaMigration(
             3,
             "Chat: threads, turns, what each answer was written from, and the meeting passage index.",
-            connection => Execute(connection, MeetingChatSchema.Sql))
+            connection => Execute(connection, MeetingChatSchema.Sql)),
+
+        new SchemaMigration(
+            4,
+            "Encrypted speaker profiles, voice embeddings and their source meetings.",
+            connection => Execute(connection, """
+                CREATE TABLE speaker_profiles (
+                    id              INTEGER PRIMARY KEY,
+                    encrypted_name  BLOB NOT NULL
+                ) STRICT;
+
+                CREATE TABLE speaker_embeddings (
+                    id               INTEGER PRIMARY KEY,
+                    profile_id       INTEGER NOT NULL REFERENCES speaker_profiles(id) ON DELETE CASCADE,
+                    model_hash       TEXT NOT NULL,
+                    encrypted_vector BLOB NOT NULL,
+                    source_hash      TEXT UNIQUE
+                ) STRICT;
+
+                CREATE INDEX ix_embeddings_profile ON speaker_embeddings(profile_id, id);
+                CREATE INDEX ix_embeddings_model ON speaker_embeddings(model_hash, profile_id);
+
+                CREATE TABLE meeting_speakers (
+                    meeting_id       TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                    speaker_key      TEXT NOT NULL COLLATE NOCASE,
+                    embedding_id     INTEGER NOT NULL UNIQUE REFERENCES speaker_embeddings(id) ON DELETE CASCADE,
+                    PRIMARY KEY (meeting_id, speaker_key)
+                ) STRICT;
+
+                CREATE TABLE voice_profile_import (
+                    id               INTEGER PRIMARY KEY CHECK (id = 1),
+                    file_hash        TEXT NOT NULL
+                ) STRICT;
+                """))
     ];
 
     internal static void Execute(SqliteConnection connection, string sql)

@@ -17,6 +17,36 @@ public sealed partial class MeetingDetailPage : Page
         App.Dialogs,
         App.UiDispatcher);
 
+    private void VoiceCalendarOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(global::Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            e.AcceptedOperation = global::Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+    }
+
+    private async void VoiceCalendarDrop(object sender, DragEventArgs e)
+    {
+        var id = ViewModel.MeetingId;
+        var content = "";
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            if (items.Count == 1 && items[0] is global::Windows.Storage.StorageFile file &&
+                file.FileType.Equals(".ics", StringComparison.OrdinalIgnoreCase) &&
+                (await file.GetBasicPropertiesAsync()).Size <= 1048576)
+                content = await global::Windows.Storage.FileIO.ReadTextAsync(file);
+        }
+        catch (Exception) { /* Invalid or unreadable invitations leave no attendee hints. */ }
+        if (ViewModel.MeetingId == id && ViewModel.VoiceEnabled) ViewModel.ApplyInvitation(content);
+    }
+
+    private void ReviewVoice(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { Tag: SpeakerAliasItem pair } || !ViewModel.VoiceSuggestions.Contains(pair)) return;
+        ViewModel.RememberVoice = false;
+        ViewModel.AliasSource = pair.Source;
+        ViewModel.AliasReplacement = pair.Replacement;
+    }
+
     public MeetingDetailPage()
     {
         InitializeComponent();

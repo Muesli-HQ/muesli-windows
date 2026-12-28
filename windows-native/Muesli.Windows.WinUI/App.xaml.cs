@@ -138,7 +138,7 @@ public partial class App : Application
     {
         try
         {
-            return new WinUiLibraryContext(profile);
+            return new WinUiLibraryContext(profile, VoiceMemory.Local);
         }
         catch (LibraryUnavailableException unavailable)
         {

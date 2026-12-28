@@ -838,6 +838,20 @@ public sealed class WinUiMeetingContext : IDisposable
         };
         if (_coordinator.ResumedMeeting is { } prior) meeting = MeetingContinuation.AppendRecording(prior, meeting);
         meeting = MeetingNotesComposer.ApplyRecordedMeeting(meeting, _library.FindMeeting(meeting.Id));
+        try
+        {
+            var automatic = VoiceMemory.Local.Automatic(meeting.Id, meeting.Transcript);
+            if (automatic.Count > 0)
+            {
+                var aliases = new Dictionary<string, string>(meeting.SpeakerAliases, StringComparer.Ordinal);
+                foreach (var (label, name) in automatic)
+                    if (!aliases.Keys.Contains(label, StringComparer.OrdinalIgnoreCase) &&
+                        !aliases.Values.Contains(name, StringComparer.OrdinalIgnoreCase))
+                        aliases.TryAdd(label, name);
+                meeting = meeting with { SpeakerAliases = aliases };
+            }
+        }
+        catch (Exception) { _log.Info("Automatic speaker naming unavailable. Saving the original speaker labels."); }
         SaveMeeting(meeting);
         return meeting;
     }
@@ -896,8 +910,17 @@ public sealed class WinUiMeetingContext : IDisposable
             cancellationToken,
             removeFillerWords: settings.RemoveFillerWords);
         if (_library.FindMeeting(meeting.Id) is not { } beforeCleanup) return meeting;
-        meeting = beforeCleanup with { Transcript = transcript, WordCount = CountWords(transcript) };
-        SaveMeeting(meeting);
+        if (beforeCleanup.Transcript == meeting.Transcript)
+        {
+            meeting = beforeCleanup with { Transcript = transcript, WordCount = CountWords(transcript) };
+            SaveMeeting(meeting);
+            VoiceMemory.Local.RebindAfterCleanup(meeting.Id, beforeCleanup.Transcript, transcript);
+        }
+        else
+        {
+            // Keep an edit made while cleanup was running, including its original speaker mapping.
+            meeting = beforeCleanup;
+        }
         var summarySettings = settings;
         var template = _library.LoadMeetingTemplates().FirstOrDefault(item =>
             string.Equals(item.Name, summarySettings.MeetingSummaryTemplate, StringComparison.OrdinalIgnoreCase));

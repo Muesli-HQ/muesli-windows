@@ -1147,6 +1147,15 @@
 
                     <TextBlock Text="RECORDING" Style="{StaticResource SettingsSectionLabelStyle}" />
                     <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Padding="16,10" Spacing="8">
+                            <TextBlock Text="Local speaker suggestions" Style="{StaticResource RowTitleStyle}" />
+                            <TextBlock Text="Off by default. When enabled, Muesli keeps temporary voice samples in memory for up to eight recent meetings until exit. Save a profile with permission in Speaker names. Names and voice vectors are encrypted for this Windows account. No extra recordings are saved."
+                                       Style="{StaticResource RowHelpStyle}" TextWrapping="Wrap" />
+                            <Button Content="Manage voice profiles" Click="ManageVoiceProfiles"
+                                    AutomationProperties.AutomationId="ManageVoiceProfilesButton" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
                         <StackPanel>
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
