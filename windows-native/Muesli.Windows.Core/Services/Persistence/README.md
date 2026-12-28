@@ -17,7 +17,8 @@ not the macOS `DictationStore` database and nothing syncs between them.
 | File | Role |
 | --- | --- |
 | `MuesliDatabase.cs` | Owns the single connection, the pragmas and the transaction scope. Refuses a database without Muesli's application id. |
-| `PersistenceSchema.cs` | The schema, as an ordered list of numbered migrations: version 1 (initial), version 2 (the app a dictation was pasted into) and version 3 (chat). |
+| `PersistenceSchema.cs` | Numbered migrations for the initial library (1), paste targets (2), chat (3) and Voice Memory (4). |
+| `SqliteVoiceProfileStore.cs` | Encrypted names and binary voice samples, verified enrollment sources and one-time import of older profiles. Deleting a meeting drops its links. Forgetting a profile drops its samples. |
 | `MeetingChatSchema.cs` | The SQL of version 3: chat tables, the passage index and the triggers that keep both honest. |
 | `SchemaMigrator.cs` | Applies pending migrations; refuses a database from a newer build. |
 | `LibraryDatabaseStartup.cs` | The launch check: ready, create for a new profile, or refuse with a reason. |

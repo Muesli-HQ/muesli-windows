@@ -1,4 +1,5 @@
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Persistence;
 using NAudio.Wave;
 using System.Globalization;
 
@@ -6,6 +7,22 @@ namespace Muesli.Windows.Tests;
 
 public sealed class VoiceMemoryTests
 {
+    private static MuesliDatabase Library(params string[] meetings)
+    {
+        var database = MuesliDatabase.OpenInMemory();
+        database.Write(connection =>
+        {
+            foreach (var id in meetings)
+            {
+                using var insert = Db.Command(connection, """
+                    INSERT INTO meetings (id, title, created_at_utc, updated_at_utc) VALUES ($id, 'Test', 1, 1);
+                    """).Bind("$id", id);
+                insert.ExecuteNonQuery();
+            }
+        });
+        return database;
+    }
+
     // A single 16 kHz mono speech.wav with continuous speech between seconds 1 and 6.
     // Reusing a clip verifies compatibility of the three extraction paths, not recognition accuracy.
     [QualificationFact("MUESLI_VOICE_MEMORY_FIXTURE_DIR")]
@@ -14,7 +31,8 @@ public sealed class VoiceMemoryTests
         var path = Path.Combine(Environment.GetEnvironmentVariable("MUESLI_VOICE_MEMORY_FIXTURE_DIR")!, "speech.wav");
         Assert.True(NativeDiarizationClient.IsReady && NativeDiarizationClient.IsRuntimeAvailable);
         using var directory = new TestDirectory();
-        var memory = new VoiceMemory(directory.Path);
+        using var database = Library("live", "saved");
+        var memory = new VoiceMemory(directory.Path, database);
         memory.Enable(true);
         using var reader = new AudioFileReader(path);
         Assert.Equal(16000, reader.WaveFormat.SampleRate);
@@ -52,7 +70,7 @@ public sealed class VoiceMemoryTests
             [new("m", "You", 27000, 28000, "reply")],
             [new("s", "System", 20000, 26000, "speech")], MeetingTranscriptTimeline.Normalize(turns, timeline), started);
         SavedTrackTimeline.RecordBounds(savedPath, historical, started, turns, MeetingTranscriptTimeline.Normalize(turns, timeline));
-        var reopened = new VoiceMemory(directory.Path);
+        var reopened = new VoiceMemory(directory.Path, database);
         Assert.Equal(1, await reopened.ReviewRecordingAsync("saved", historical, savedPath));
         Assert.Equal("Fixture voice", reopened.Suggest("saved", historical)["Speaker 1"]);
         Assert.Empty(reopened.Automatic("saved", historical));
@@ -91,7 +109,8 @@ public sealed class VoiceMemoryTests
     {
         if (!OperatingSystem.IsWindows()) return;
         using var directory = new TestDirectory();
-        var memory = new VoiceMemory(directory.Path);
+        using var database = Library("meeting");
+        var memory = new VoiceMemory(directory.Path, database);
         memory.Enable(true);
         const string original = "[09:00:00] Speaker 1: Um, hello there.\n[09:00:07] You: Hi.";
         const string cleaned = "[09:00:00] Speaker 1: Hello there.\r\n[09:00:07] You: Hi.";
@@ -159,7 +178,8 @@ public sealed class VoiceMemoryTests
         var root = Directory.CreateTempSubdirectory("voice-memory-");
         try
         {
-            var memory = new VoiceMemory(root.FullName);
+            using var database = Library("meeting-4");
+            var memory = new VoiceMemory(root.FullName, database);
             memory.Enable(true);
             const string label = "Speaker 1";
             Dictionary<string, float[]> sample = new() { [label] = [1, 0] };
@@ -224,7 +244,8 @@ public sealed class VoiceMemoryTests
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         try
         {
-            var memory = new VoiceMemory(root);
+            using var database = Library("one", "two");
+            var memory = new VoiceMemory(root, database);
             const string label = "Speaker 1";
             const string name = "Test Person";
             Assert.False(memory.Enabled);
@@ -238,8 +259,8 @@ public sealed class VoiceMemoryTests
             Assert.False(memory.Remember("one", "edited", label, name));
             Assert.True(memory.Remember("one", "x", label, name));
             Assert.False(memory.Remember("one", "x", label, name));
-            Assert.DoesNotContain(name, File.ReadAllText(Path.Combine(root, "profiles.bin")));
-            var reopened = new VoiceMemory(root);
+            Assert.False(File.Exists(Path.Combine(root, "profiles.bin")));
+            var reopened = new VoiceMemory(root, database);
             Assert.Empty(reopened.Suggest("one", "x"));
             reopened.Cache("two", "y", new() { [label] = [4, 0] });
             Assert.Equal(name, reopened.Suggest("two", "y")[label]);

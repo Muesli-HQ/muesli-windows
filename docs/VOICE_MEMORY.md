@@ -19,7 +19,9 @@ To correct a name, enter the original speaker number and the correct name. Check
 
 ## Privacy and deletion
 
-Muesli stores names, voice vectors, the model fingerprint and hashed meeting-label references under `%LOCALAPPDATA%\Muesli\VoiceMemory\`, separately for each Muesli profile. Windows DPAPI protects the file for the current Windows user. Other software running as that user may be able to decrypt it. Treat these profiles as sensitive biometric data.
+Muesli stores enrolled voice profiles in the active library, normally `%APPDATA%\muesli\data\muesli.db`. Windows DPAPI protects each profile name and voice vector for the current Windows user. The database also holds the model fingerprint, a source hash and the meeting ID and speaker label for linked samples. These links and the meeting's own aliases are readable in SQLite. Other software running as the same user may be able to decrypt the protected fields. Treat the database and its backups as sensitive biometric data.
+
+The first launch upgrades the library to schema 4. Older builds, including v0.2.1, cannot open that library. WinUI imports an existing encrypted `profiles.bin` from the matching subfolder of `%LOCALAPPDATA%\Muesli\VoiceMemory\`. The original file remains until the import commits. Samples whose old source hash cannot be matched to a saved alias stay usable without a meeting link. The opt-in switches stay local to this Windows user and Muesli profile.
 
 Voice Memory saves no additional audio and sends no voice data to a service. Names saved in meetings can appear in exports and in optional online workflows that use transcripts.
 

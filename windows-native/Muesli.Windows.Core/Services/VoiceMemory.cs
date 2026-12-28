@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
+using Muesli.Windows.Services.Persistence;
 using NAudio.Wave;
 using SherpaOnnx;
 
@@ -9,28 +9,69 @@ namespace Muesli.Windows.Services;
 // No profile data on meeting records. Only explicitly enrolled speakers reach disk.
 public sealed partial class VoiceMemory
 {
-    public static VoiceMemory Local { get; } = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Muesli", "VoiceMemory", ProfileKey()));
+    public static VoiceMemory Local { get; } = new();
+    private string _root = "";
+    private SqliteVoiceProfileStore? _profiles;
+    private (string Name, float[] Vector)[]? _known;
+    private SqliteVoiceProfileStore Profiles => _profiles ?? throw new InvalidOperationException("No voice library is open.");
 
-    private static string ProfileKey()
+    private VoiceMemory() { }
+
+    internal VoiceMemory(string root, MuesliDatabase database)
     {
-        var path = Muesli.Windows.Core.Profiles.MuesliProfilePaths.Current().RootDirectory;
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
+        _root = root;
+        _profiles = new(database, Path.Combine(root, "profiles.bin"));
     }
-    private readonly string _root;
+
+    // WinUI owns the profile lease and the connection. Opening a library from a
+    // command-line reader never imports profiles or changes device opt-ins.
+    public void AttachLibrary(string profileRoot, MuesliDatabase database)
+    {
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profileRoot.ToUpperInvariant())));
+        lock (_gate)
+        {
+            ClearRecent();
+            _root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Muesli", "VoiceMemory", key);
+            var profiles = new SqliteVoiceProfileStore(database, Path.Combine(_root, "profiles.bin"));
+            _profiles = profiles;
+            _ = Task.Run(() =>
+            {
+                lock (_gate)
+                {
+                    if (_profiles != profiles) return;
+                    try
+                    {
+                        profiles.ImportIfNeeded();
+                        if (Enabled) _known ??= profiles.LoadModel(NativeDiarizationClient.EmbeddingModelSha256);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        // A locked or unreadable legacy file must not prevent startup.
+                        // Explicit profile operations retry and surface the failure.
+                    }
+                }
+            });
+        }
+    }
+
+    public void DetachLibrary()
+    {
+        lock (_gate)
+        {
+            ClearRecent();
+            _profiles = null;
+        }
+    }
+
     private readonly object _gate = new();
     private const int RecentMeetingLimit = 8;
-    private const int SamplesPerProfile = 8;
     private readonly OrderedDictionary<string, Dictionary<string, float[]>> _recent = new();
     // A scan may still be in native code when the user clears samples or turns recognition off.
     private long _generation;
     internal long Generation => Volatile.Read(ref _generation);
     private string Marker => Path.Combine(_root, "enabled");
-    private string Store => Path.Combine(_root, "profiles.bin");
-    internal VoiceMemory(string root) => _root = root;
-    private sealed record Profile(string Name, string Model, float[] Vector, string? Source = null);
-    public bool Enabled => OperatingSystem.IsWindows() && File.Exists(Marker);
+    public bool Enabled => _profiles != null && OperatingSystem.IsWindows() && File.Exists(Marker);
 
     public void Enable(bool enabled)
     {
@@ -50,44 +91,17 @@ public sealed partial class VoiceMemory
         }
     }
 
-    private List<Profile> Read()
-    {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        if (!File.Exists(Store)) return [];
-        var bytes = ProtectedData.Unprotect(File.ReadAllBytes(Store), null, DataProtectionScope.CurrentUser);
-        try { return JsonSerializer.Deserialize<List<Profile>>(bytes) ?? throw new InvalidDataException(); }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
-    }
-
-    private void Write(List<Profile> profiles)
-    {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        if (profiles.Count == 0) { File.Delete(Store); return; }
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(profiles);
-        var temp = Store + "." + Guid.NewGuid().ToString("N");
-        try
-        {
-            File.WriteAllBytes(temp, ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser));
-            File.Move(temp, Store, true);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(bytes);
-            File.Delete(temp);
-        }
-    }
-
     public string[] Names()
     {
-        lock (_gate) return Read().Select(p => p.Name).Distinct().Order().ToArray();
+        lock (_gate) return Profiles.Names();
     }
 
     public void Forget(string name)
     {
         lock (_gate)
         {
-            var profiles = Read();
-            if (profiles.RemoveAll(p => p.Name == name) > 0) Write(profiles);
+            Profiles.Forget(name);
+            _known = null;
         }
     }
 
@@ -96,7 +110,7 @@ public sealed partial class VoiceMemory
         lock (_gate)
         {
             ClearRecent();
-            if (Directory.Exists(_root)) File.Delete(Store);
+            Profiles.Clear();
         }
     }
 
@@ -106,6 +120,7 @@ public sealed partial class VoiceMemory
         {
             _generation++;
             _recent.Clear();
+            _known = null;
         }
     }
 
@@ -148,18 +163,9 @@ public sealed partial class VoiceMemory
                 !_recent.TryGetValue(Key(id, text), out var speakers) ||
                 !speakers.TryGetValue(label.Trim(), out var vector) || Unit(vector) is not { } normalized)
                 return false;
-            var profiles = Read();
-            var source = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id + "/" + label.Trim().ToUpperInvariant())));
-            var model = NativeDiarizationClient.EmbeddingModelSha256;
-            var canonical = profiles.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Name ?? name;
-            var previous = profiles.FirstOrDefault(p => p.Source == source);
-            if (previous?.Name == canonical && previous.Model == model) return false;
-            // A correction moves this explicit sample instead of teaching two people the same voice.
-            profiles.RemoveAll(p => p.Source == source || (p.Name == canonical && p.Model != model));
-            while (profiles.Count(p => p.Name == canonical) >= SamplesPerProfile)
-                profiles.RemoveAt(profiles.FindIndex(p => p.Name == canonical));
-            profiles.Add(new(canonical, model, normalized, source));
-            Write(profiles);
+            if (!Profiles.Remember(id, label, name, NativeDiarizationClient.EmbeddingModelSha256, normalized))
+                return false;
+            _known = null;
             return true;
         }
     }

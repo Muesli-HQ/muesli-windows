@@ -71,7 +71,7 @@ public sealed class SqliteLibraryStorageTests
         using var directory = new TestDirectory();
         using var database = MuesliDatabase.Open(directory.File("muesli.db"));
         Assert.Equal(PersistenceSchema.CurrentVersion, database.SchemaVersion);
-        Assert.Equal(new[] { 1, 2, 3 }, database.Read(SchemaMigrator.ReadHistory).Select(item => item.Version));
+        Assert.Equal(new[] { 1, 2, 3, 4 }, database.Read(SchemaMigrator.ReadHistory).Select(item => item.Version));
         Assert.Equal(PersistenceSchema.ApplicationId, database.Read(connection =>
             Db.Command(connection, "PRAGMA application_id;").ScalarInt32()));
         var tables = database.Read(connection =>

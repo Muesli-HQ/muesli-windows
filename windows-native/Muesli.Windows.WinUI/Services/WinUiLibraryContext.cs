@@ -14,8 +14,9 @@ namespace Muesli.Windows.WinUI.Services;
 public sealed class WinUiLibraryContext : IDisposable
 {
     private readonly IMuesliProfileLease? _profileLease;
+    private readonly VoiceMemory? _voices;
 
-    public WinUiLibraryContext(IMuesliProfilePaths paths)
+    public WinUiLibraryContext(IMuesliProfilePaths paths, VoiceMemory? voices = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         Directory.CreateDirectory(paths.RootDirectory);
@@ -32,7 +33,8 @@ public sealed class WinUiLibraryContext : IDisposable
             // reads or converts JSON history from earlier development builds.
             var startup = LibraryDatabaseStartup.Prepare(paths.DataDirectory);
             if (!startup.IsReady) throw new LibraryUnavailableException(startup);
-            History = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
+            var history = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
+            History = history;
             Profile = paths;
             AppIcons = new AppIconCache(Path.Combine(paths.RootDirectory, "app-icons"), IsAppInUse);
             // This process holds the profile lease, so no icon is being written: every temporary
@@ -42,6 +44,8 @@ public sealed class WinUiLibraryContext : IDisposable
             // A deletion's pruning can be cut short (the app closed after the delete committed, or a
             // file was briefly locked), so every start prunes again, off the startup path. It is
             // safe beside a dictation being saved: both sides take the cache's lock.
+            _voices = voices;
+            _voices?.AttachLibrary(paths.RootDirectory, history.Store.Database);
             _ = Task.Run(PruneAppIcons);
         }
         catch
@@ -163,7 +167,7 @@ public sealed class WinUiLibraryContext : IDisposable
         if (meeting is null) return false;
         if (History is SqliteLibraryHistoryAdapter sqlite) sqlite.DeleteMeeting(id);
         else History.SaveMeetings(History.LoadMeetings().Where(item => item.Id != id), afterExplicitDeletion: true);
-        VoiceMemory.Local.Drop(id);
+        _voices?.Drop(id);
         HistoryChanged?.Invoke();
         // macOS deletes the saved recording with the meeting. Only Muesli-owned capture files under
         // recordings/<id> are touched; imported originals are never deleted.
@@ -278,7 +282,7 @@ public sealed class WinUiLibraryContext : IDisposable
         var count = History.LoadMeetings().Count;
         if (count == 0) return 0;
         History.SaveMeetings([], afterExplicitDeletion: true);
-        VoiceMemory.Local.ClearRecent();
+        _voices?.ClearRecent();
         HistoryChanged?.Invoke();
         return count;
     }
@@ -398,6 +402,7 @@ public sealed class WinUiLibraryContext : IDisposable
 
     public void Dispose()
     {
+        _voices?.DetachLibrary();
         (History as IDisposable)?.Dispose();
         _profileLease?.Dispose();
     }

@@ -51,6 +51,7 @@ public sealed class ReleasedLibraryTests
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
+    [InlineData(3)]
     public async Task AnUpgradedLibraryKeepsItsHistoryAndChatCanUseIt(int releasedVersion)
     {
         using var directory = new TestDirectory();

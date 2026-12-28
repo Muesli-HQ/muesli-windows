@@ -48,8 +48,7 @@ public sealed partial class VoiceMemory
         {
             if (!Enabled || (automatic && !AutoEnabled) ||
                 !_recent.TryGetValue(Key(id, text), out var speakers)) return [];
-            var known = Read().Where(p => p.Model == NativeDiarizationClient.EmbeddingModelSha256)
-                .Select(p => (p.Name, p.Vector)).ToArray();
+            var known = _known ??= Profiles.LoadModel(NativeDiarizationClient.EmbeddingModelSha256);
             return speakers.Select(s => (Label: s.Key, Name: Choose(s.Value, known, false, attendees)))
                 .Where(s => s.Name != null).GroupBy(s => s.Name!)
                 .Where(g => g.Count() == 1 && (!automatic || Choose(speakers[g.Single().Label], known, true) == g.Key))
