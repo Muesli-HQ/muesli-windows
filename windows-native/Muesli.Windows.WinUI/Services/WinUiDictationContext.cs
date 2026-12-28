@@ -29,7 +29,7 @@ public sealed class WinUiDictationContext : IDisposable
     private bool _privateAtStart;
     private bool _voiceNote;
     private string? _captureTraceId;
-    private volatile bool _auxiliarySession;
+    private readonly AuxiliaryCaptureOwnership _auxiliary = new();
     private volatile bool _delivering;
     private IHostedDictationSession? _hostedSession;
     private volatile DictationTestRoute? _testRoute;
@@ -228,25 +228,55 @@ public sealed class WinUiDictationContext : IDisposable
     /// True while an auxiliary (setup test or Computer Use) capture owns the microphone. Its owner
     /// stops it without persisting; the normal stop path must never save or paste it.
     /// </summary>
-    public bool IsAuxiliarySession => _auxiliarySession;
+    public bool IsAuxiliarySession => _auxiliary.IsActive;
 
-    public async Task StartAuxiliaryAsync(string? microphoneName = null)
+    // Planner calls originate on the UI thread. Serialize the ownership check with microphone
+    // failure and ordinary shortcut handling so a delayed stop cannot take a newer recording.
+    internal Task StartPlannerCaptureAsync(CancellationTokenSource session, string? microphoneName, Action<string?> interrupted) =>
+        RunSerializedAsync(() => session.IsCancellationRequested
+            ? Task.CompletedTask
+            : StartAuxiliaryAsync(session, microphoneName, interrupted), "planner-start");
+
+    internal bool IsPlannerRecording(CancellationTokenSource session) =>
+        _auxiliary.IsOwnedBy(session) && IsRecording;
+
+    internal async Task<string> StopPlannerCaptureAsync(CancellationTokenSource session)
+    {
+        var token = session.Token;
+        var text = "";
+        await RunSerializedAsync(async () =>
+        {
+            text = await StopWithoutPersistingAsync(session, token);
+        }, "planner-stop");
+        return text;
+    }
+
+    internal Task CancelPlannerCaptureAsync(CancellationTokenSource session) =>
+        RunSerializedAsync(() => _auxiliary.TryEnd(session) ? CancelCoreAsync() : Task.CompletedTask, "planner-cancel");
+
+    private async Task StartAuxiliaryAsync(object owner, string? microphoneName, Action<string?> interrupted)
     {
         ThrowIfDisposed();
         if (IsRecording || IsBusy) return;
+        _auxiliary.Begin(owner, interrupted);
         Status = "Listening";
         RaiseChanged();
-        _auxiliarySession = true;
-        await _coordinator.StartAsync(microphoneName ?? _coordinator.PickPreferredMicrophone(), DictationSessionKind.Auxiliary);
-        if (!_coordinator.IsRecording) _auxiliarySession = false;
+        try
+        {
+            await _coordinator.StartAsync(microphoneName ?? _coordinator.PickPreferredMicrophone(), DictationSessionKind.Auxiliary);
+        }
+        finally
+        {
+            if (!_coordinator.IsRecording) _auxiliary.TryEnd(owner);
+        }
         Status = _coordinator.IsRecording ? "Listening" : "Ready";
         RaiseChanged();
     }
 
-    public async Task<string> StopWithoutPersistingAsync(CancellationToken cancellationToken = default)
+    private async Task<string> StopWithoutPersistingAsync(object owner, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        if (!_coordinator.IsRecording) return "";
+        if (!_auxiliary.TryEnd(owner) || !_coordinator.IsRecording) return "";
         Status = "Transcribing locally…";
         RaiseChanged();
         try
@@ -257,9 +287,11 @@ public sealed class WinUiDictationContext : IDisposable
             RaiseChanged();
             return text;
         }
-        finally
+        catch (MicrophoneNoAudioException exception)
         {
-            _auxiliarySession = false;
+            Status = exception.Message;
+            RaiseChanged();
+            throw;
         }
     }
 
@@ -290,7 +322,7 @@ public sealed class WinUiDictationContext : IDisposable
         // dropped. A dictation started from the dashboard or the tray is not the shortcut's.
         if (!enabled) EnqueueHotkeyWork(async () =>
         {
-            if (_hotkeyState.State == DictationHotkeyState.Idle || _auxiliarySession)
+            if (_hotkeyState.State == DictationHotkeyState.Idle || IsAuxiliarySession)
             {
                 if (!_coordinator.IsRecording && !_coordinator.IsBusy) ResetHotkeyDictationState();
             }
@@ -371,12 +403,15 @@ public sealed class WinUiDictationContext : IDisposable
                 return;
             }
 
-            await StartAuxiliaryAsync(route.Microphone());
-            if (IsRecording) Post(route.Listening);
+            await StartAuxiliaryAsync(route, route.Microphone(), failure =>
+            {
+                // Escape and key conflicts already have their own setup messages.
+                if (failure is not null) route.Failed(failure);
+            });
+            if (_auxiliary.IsOwnedBy(route) && IsRecording) Post(route.Listening);
         }
         catch (Exception exception)
         {
-            _auxiliarySession = false;
             var message = MicrophoneAccessDiagnostics.DescribeFailure(exception);
             _log.Error("Setup dictation test could not start.", exception);
             Post(() => route.Failed(message));
@@ -385,7 +420,7 @@ public sealed class WinUiDictationContext : IDisposable
 
     private async Task StopTestAsync(DictationTestRoute route)
     {
-        if (!_auxiliarySession || !IsRecording) return;
+        if (!_auxiliary.IsOwnedBy(route) || !IsRecording) return;
         // Owning the operation token is what lets Escape reach a test that is still transcribing:
         // the hook's cancel predicate sees a live operation, and RequestCancellation cancels it
         // straight away instead of waiting behind this work on the serialized chain.
@@ -393,7 +428,7 @@ public sealed class WinUiDictationContext : IDisposable
         _operationCancellation = cancellation;
         try
         {
-            var text = await StopWithoutPersistingAsync(cancellation.Token);
+            var text = await StopWithoutPersistingAsync(route, cancellation.Token);
             Post(() => route.Captured(text));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -435,16 +470,14 @@ public sealed class WinUiDictationContext : IDisposable
     {
         // Stop, Escape or the next shortcut may have won the race with the timeout.
         if (!_coordinator.IsRecording || !_coordinator.MicrophoneStartupExpired) return;
-        var route = _auxiliarySession ? _testRoute : null;
         await EndWithoutTextAsync(MicrophoneNoAudioException.UserMessage);
-        if (route is not null) Post(() => route.Failed(MicrophoneNoAudioException.UserMessage));
     }, "microphone-startup-failed");
 
     private Task CancelCoreAsync() => EndWithoutTextAsync(null);
 
     private async Task EndWithoutTextAsync(string? failure)
     {
-        _auxiliarySession = false;
+        var notifyOwner = _auxiliary.Interrupt(failure);
         StopTimers();
         RequestCancellation();
         ReleaseHostedSession();
@@ -455,6 +488,7 @@ public sealed class WinUiDictationContext : IDisposable
         _hotkeyState.Reset();
         _pasteTarget = IntPtr.Zero;
         Status = failure ?? "Dictation cancelled";
+        if (notifyOwner is not null) Post(notifyOwner);
         _log.Info($"{failure ?? "Dictation cancelled."} trace={_captureTraceId ?? "not-started"}");
         RaiseChanged();
     }
@@ -770,10 +804,10 @@ public sealed class WinUiDictationContext : IDisposable
         // Nothing is restored for an auxiliary capture, which never quieted anything.
         if (!_coordinator.IsRecording)
         {
-            if (!_auxiliarySession) await _quieting.RestoreAsync();
+            if (!IsAuxiliarySession) await _quieting.RestoreAsync();
             return;
         }
-        if (_auxiliarySession)
+        if (IsAuxiliarySession)
         {
             // A setup test or Computer Use command is stopped by its owner, never saved or pasted.
             _log.Info("Dictation stop ignored for an auxiliary capture.");
