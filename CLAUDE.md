@@ -8,6 +8,25 @@ Shared behavior belongs in `Muesli.Windows.Core` or `Muesli.Windows.Platform`. T
 owns active pages, view models, dialogs, activation, and packaged Windows App SDK integration.
 There is no Python worker in the shipping runtime.
 
+## Shared Windows handoffs
+
+For maintainers with the private context checkout, Codex and Claude use the same
+`~/muesli-context-backup/Context/windows/` folder across machines and source worktrees.
+Keep private notes outside this repository. Contributors without access can use public PRs
+and Git history and continue without the private skills.
+
+- Before substantial work, use `muesli-windows-historical-context` to refresh a clean
+  checkout, find earlier decisions, and verify them against current source and PR state.
+- Before switching machines, pausing significant work, or ending a session, use
+  `muesli-windows-context-handoff`. Record the branch and SHA, machine, agent, lane,
+  decisions, failed attempts, verification gaps, and next action. Flag uncommitted files.
+- On PR review, enqueue, or merge, use `muesli-windows-merge-pr-handoff`. Update one
+  record per Windows PR in place. Verify the merge SHA before marking it merged.
+- Publish only reviewed, authorized Markdown to the private backup. Exclude credentials,
+  raw chats, recordings, and user data. If offline or facing conflicting edits, preserve
+  drafts and report pending sync. Never force-push or overwrite another session's work.
+  The handoff workflow grants no permission to push, approve, or merge application code.
+
 ## Build and launch
 
 Use only **A, B, or C** for local Windows development on each machine. Codex and Claude share
