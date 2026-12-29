@@ -16,7 +16,7 @@ dotnet build .\windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj -
 ```
 
 WinUI must be launched through `winapp run` (the script above), not by executing the generated
-`.exe` directly. A normal launch reads the production library at `%APPDATA%\muesli`; use
+`.exe` directly. A normal launch reads the production library at `%USERPROFILE%\Muesli`; use
 `scripts/run-winui-preview.ps1` only for an isolated profile.
 
 To test a branch while another Muesli build keeps running, launch it as a development slot:
@@ -25,8 +25,8 @@ To test a branch while another Muesli build keeps running, launch it as a develo
 .\scripts\run-windows-dev.ps1 -Slot A
 ```
 
-That registers the build as its own package (`MuesliDevA`) with its own profile at
-`%APPDATA%\MuesliDevA` and its own single-instance scope. Model downloads are shared with every
+That registers the build as its own package (`MuesliDevA`) with its own library at
+`%USERPROFILE%\MuesliDevA`, settings at `%APPDATA%\MuesliDevA` and its own single-instance scope. Model downloads are shared with every
 other build through `%USERPROFILE%\.cache\muesli`.
 
 ## Package

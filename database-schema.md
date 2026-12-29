@@ -15,13 +15,36 @@ syncs between them.
 
 ## Where the database lives
 
-The database is `muesli.db` in the `data` folder of the active profile.
+The database is `muesli.db` in the `data` folder of the active profile's library folder.
 
 | Build | Database |
 | --- | --- |
-| Normal build (`Muesli.Windows`) | `%APPDATA%\muesli\data\muesli.db` |
-| Development slot (`MuesliDevA`, `MuesliDevB`, ...) | `%APPDATA%\MuesliDev<Slot>\data\muesli.db` |
+| Normal build (`Muesli.Windows`) | `%USERPROFILE%\Muesli\data\muesli.db` |
+| Development slot (`MuesliDevA`, `MuesliDevB`, ...) | `%USERPROFILE%\MuesliDev<Slot>\data\muesli.db` |
 | Isolated preview or test (`MUESLI_PROFILE_ROOT` or `--profile-root`) | `<root>\data\muesli.db` |
+
+Settings, logs and caches are not in the library folder. They stay in `%APPDATA%\muesli`, which Windows
+manages for a packaged app and may remove on uninstall.
+
+If something that is not Muesli's already has the library folder's name, the library goes into a second
+folder beside it, `%USERPROFILE%\Muesli Library` (`MuesliDev<Slot> Library` for a slot).
+`LibraryLocation.Find` looks at both folders, without writing, every time: a library in either one is
+opened, and one is created only when neither folder has one and neither looks as if it might. Two
+libraries, a damaged marker, or a database without a marker are reported and nothing is written.
+
+What makes a folder a library is its marker, `muesli-library.json`. `kind`, `format`, `libraryId` and
+`state` must all be there and valid. The states are `Empty` (no history yet; the database is created),
+`Ready` (the database must be there) and `Erasing` (a confirmed deletion that has not finished).
+`ManagedLibrary.Prepare` runs before the database is opened and never deletes anything. For `Erasing` the
+app asks the user again. An isolated profile has no marker, and a folder with one cannot be used as an
+isolated profile.
+
+`LibraryEraser` deletes a whole library: only files whose whole name is one Muesli generates
+(`LibraryFiles`), in the library's own folders, one at a time, never through a link (`HeldFolder`), the database
+last. **A new kind of file in the library must be added to `LibraryFiles`.**
+
+Development builds before the first Store release kept their library in `%APPDATA%\muesli`. This build does
+not look for it, move it or delete it.
 
 `MuesliProfilePaths.Current()` resolves the profile; `PersistencePaths.DatabasePathFor` adds the
 file name. While the app runs you will also see `muesli.db-wal` and `muesli.db-shm` beside it.
@@ -404,9 +427,9 @@ Never edit a user's database by hand, and never open it for writing while Muesli
 To look at the schema of a live database, open it read-only and stay with metadata:
 
 ```powershell
-sqlite3 -readonly "$env:APPDATA\muesli\data\muesli.db" ".tables"
-sqlite3 -readonly "$env:APPDATA\muesli\data\muesli.db" ".schema dictations"
-sqlite3 -readonly "$env:APPDATA\muesli\data\muesli.db" "PRAGMA user_version; PRAGMA application_id; PRAGMA quick_check; PRAGMA foreign_key_check;"
+sqlite3 -readonly "$env:USERPROFILE\Muesli\data\muesli.db" ".tables"
+sqlite3 -readonly "$env:USERPROFILE\Muesli\data\muesli.db" ".schema dictations"
+sqlite3 -readonly "$env:USERPROFILE\Muesli\data\muesli.db" "PRAGMA user_version; PRAGMA application_id; PRAGMA quick_check; PRAGMA foreign_key_check;"
 ```
 
 To work on a copy, quit Muesli first and copy `muesli.db`. Do not copy a live `muesli.db`

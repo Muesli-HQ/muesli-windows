@@ -31,7 +31,7 @@ for active inference and disposes the previous recognizer deterministically.
 - sherpa-onnx online Nemotron 3.5 plus native Silero VAD for opt-in live meetings
 - sherpa-onnx native speaker diarization for recorded meetings
 - LLamaSharp / llama.cpp optional GGUF transcript cleanup
-- Persistent data and settings under `%APPDATA%\muesli`
+- Persistent library under `%USERPROFILE%\Muesli`, outside AppData; settings and logs under `%APPDATA%\muesli`
 
 ## Build
 
@@ -45,7 +45,7 @@ dotnet build .\windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj -
 .\scripts\run-windows.ps1
 ```
 
-This uses the supported packaged launch path and opens the production `%APPDATA%\muesli` profile.
+This uses the supported packaged launch path and opens the production `%USERPROFILE%\Muesli` library.
 The retired WPF product shell and WPF indicator companion were removed. The floating indicator and meeting prompts are WinUI windows in the app process.
 
 ## Command line (`muesli-cli`)

@@ -94,7 +94,7 @@ public sealed class AppIconCache(string directory, Func<string, bool>? isAppInUs
     /// </summary>
     public int DeleteAbandonedTemporaryFiles(TimeSpan olderThan)
     {
-        if (!System.IO.Directory.Exists(Directory)) return 0;
+        if (!System.IO.Directory.Exists(Directory) || Persistence.LibraryFiles.MayBeBehindLink(Directory)) return 0;
         var deleted = 0;
         foreach (var file in System.IO.Directory.EnumerateFiles(Directory, "*.tmp"))
         {
@@ -114,7 +114,7 @@ public sealed class AppIconCache(string directory, Func<string, bool>? isAppInUs
 
     private int PruneLocked(Func<IEnumerable<string?>> appIdsInUse)
     {
-        if (!System.IO.Directory.Exists(Directory)) return 0;
+        if (!System.IO.Directory.Exists(Directory) || Persistence.LibraryFiles.MayBeBehindLink(Directory)) return 0;
         DeleteAbandonedTemporaryFiles(TimeSpan.FromMinutes(1));
         var keep = appIdsInUse().OfType<string>().ToHashSet(StringComparer.Ordinal);
         var deleted = 0;

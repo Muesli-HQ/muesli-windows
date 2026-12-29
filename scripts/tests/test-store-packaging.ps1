@@ -43,6 +43,26 @@ try {
     $manifest.Package.Applications.Application.VisualElements.DisplayName = $store.displayName
     $manifest.Package.Identity.Version = '0.3.0.1'
     Assert-Rejected { Assert-MuesliStoreManifestIdentity -Manifest $manifest -StoreIdentity $store -ExpectedVersion '0.3.0.1' } 'final component'
+    $manifest.Package.Identity.Version = $version
+    Assert-MuesliManifestCapabilities -Manifest $manifest
+    $capabilities = $manifest.Package.Capabilities.InnerXml
+    $rescap = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities'
+    $manifest.Package.Capabilities.InnerXml = $capabilities + "<r:Capability xmlns:r='$rescap' Name='unvirtualizedResources' />"
+    Assert-Rejected { Assert-MuesliManifestCapabilities -Manifest $manifest } 'not approved: Capability:unvirtualizedResources'
+    foreach ($name in @('runFullTrust', 'microphone')) {
+        $manifest.Package.Capabilities.InnerXml = $capabilities
+        $node = $manifest.SelectSingleNode("//*[local-name()='Capabilities']/*[@Name='$name']")
+        [void]$node.ParentNode.RemoveChild($node)
+        Assert-Rejected { Assert-MuesliManifestCapabilities -Manifest $manifest } "missing a required capability"
+    }
+    $manifest.Package.Capabilities.InnerXml = $capabilities
+    $properties = $manifest.SelectSingleNode("//*[local-name()='Properties']")
+    foreach ($element in @('FileSystemWriteVirtualization', 'RegistryWriteVirtualization')) {
+        $node = $properties.AppendChild($manifest.CreateElement('d', $element, 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/6'))
+        $node.InnerText = 'disabled'
+        Assert-Rejected { Assert-MuesliManifestCapabilities -Manifest $manifest } 'normal write virtualization'
+        [void]$properties.RemoveChild($node)
+    }
     $invalidPath = Join-Path $scratch 'invalid.json'
     $invalid = $store | ConvertTo-Json | ConvertFrom-Json
     $invalid.publisher = 'CN=AppPublisher'

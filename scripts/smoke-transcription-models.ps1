@@ -18,7 +18,7 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($AudioPath)) {
-    $AudioPath = Join-Path $env:APPDATA "muesli\captures\last-dictation.wav"
+    $AudioPath = Join-Path $env:USERPROFILE "Muesli\captures\last-dictation.wav"
 }
 $AudioPath = [IO.Path]::GetFullPath($AudioPath)
 if (-not (Test-Path -LiteralPath $AudioPath -PathType Leaf)) {

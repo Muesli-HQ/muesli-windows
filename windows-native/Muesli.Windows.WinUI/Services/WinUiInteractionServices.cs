@@ -294,7 +294,7 @@ public sealed class WinUiClipboardService : IClipboardService
     public async Task SetImageFileAsync(string path, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path));
+        var file = await StorageFile.GetFileFromPathAsync(Muesli.Windows.Services.PhysicalPath.Of(Path.GetFullPath(path)));
         var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
         package.SetBitmap(RandomAccessStreamReference.CreateFromFile(file));
         Clipboard.SetContent(package);
@@ -349,7 +349,7 @@ public sealed class WinUiShareService(Func<nint> windowHandle) : IShareService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path));
+        var file = await StorageFile.GetFileFromPathAsync(Muesli.Windows.Services.PhysicalPath.Of(Path.GetFullPath(path)));
         IDataTransferManagerInterop interop = DataTransferManager.As<IDataTransferManagerInterop>();
         var abi = interop.GetForWindow(windowHandle(), DataTransferManagerIid);
         var manager = WinRT.MarshalInterface<DataTransferManager>.FromAbi(abi);

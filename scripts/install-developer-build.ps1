@@ -10,8 +10,8 @@
       2. unpacks it into %LOCALAPPDATA%\MuesliDeveloperBuild\<version>,
       3. registers it for the current user (no administrator rights).
 
-    The unpacked folder IS the installed app, so it must stay where it is. History and settings
-    live in %APPDATA%\muesli and are not touched.
+    The unpacked folder IS the installed app, so it must stay where it is. Your library
+    is in %USERPROFILE%\Muesli and is not touched by installing or removing the package.
 
     This file is published with each unsigned release as Install-MuesliDeveloperBuild.ps1 and has
     no dependency on the rest of the repository.

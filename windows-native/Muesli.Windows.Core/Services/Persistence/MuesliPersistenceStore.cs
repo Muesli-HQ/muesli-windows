@@ -10,7 +10,7 @@ public static class PersistencePaths
 {
     public const string DatabaseFileName = "muesli.db";
 
-    /// <summary>The active profile's data directory, for example %APPDATA%\muesli\data.</summary>
+    /// <summary>The active profile's data directory, for example %USERPROFILE%\Muesli\data.</summary>
     public static string DefaultDataDirectory =>
         Muesli.Windows.Core.Profiles.MuesliProfilePaths.Current().DataDirectory;
 

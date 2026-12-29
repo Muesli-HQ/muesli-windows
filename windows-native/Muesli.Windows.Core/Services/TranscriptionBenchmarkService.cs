@@ -195,9 +195,7 @@ public sealed class TranscriptionBenchmarkService
 
     private static string? FindBenchmarkAudioPath()
     {
-        var captures = Path.Combine(
-                             Muesli.Windows.Core.Profiles.MuesliProfilePaths.Current().RootDirectory,
-            "captures");
+        var captures = Muesli.Windows.Core.Profiles.MuesliProfilePaths.Current().CaptureDirectory;
         return new[]
             {
                 Path.Combine(captures, "last-dictation.wav"),

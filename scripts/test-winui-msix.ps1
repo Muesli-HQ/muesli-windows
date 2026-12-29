@@ -38,6 +38,7 @@ $report = [ordered]@{
     msixPath = $resolvedMsix
     skipLaunch = [bool]$SkipLaunch
     identity = $null
+    capabilitiesPassed = $false
     nativeInventoryPassed = $false
     nativeInventoryPath = ""
     priResourceMapName = $null
@@ -74,6 +75,10 @@ try {
     & (Join-Path $PSScriptRoot "extract-win32-manifest.ps1") -MsixPath $resolvedMsix -OutputPath $manifestEntry | Out-Null
     [xml]$manifest = Get-Content -LiteralPath $manifestEntry -Raw
     Remove-Item -LiteralPath $manifestEntry -Force -ErrorAction SilentlyContinue
+
+    # Read from the finished package, so this is what an installer or the Store sees.
+    try { Assert-MuesliManifestCapabilities -Manifest $manifest; $report.capabilitiesPassed = $true }
+    catch { $failures.Add($_.Exception.Message) }
 
     $identity = $manifest.Package.Identity
     $report.identity = [ordered]@{

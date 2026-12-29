@@ -10,7 +10,9 @@
 
     A slot differs from the normal build in three ways, all derived from its package name at
     run time (see MuesliDevSlot.cs):
-      * its profile is %APPDATA%\MuesliDev<Slot>, never the production %APPDATA%\muesli;
+      * its library is %USERPROFILE%\MuesliDev<Slot> and its settings and logs are in
+        %APPDATA%\MuesliDev<Slot>, never the production folders. As in the installed app, the library
+        goes into "MuesliDev<Slot> Library" when something else has the first name;
       * it has its own single-instance scope;
       * it appears as "Muesli Dev <Slot>" in Start, the window title and the tray tooltip, and its
         taskbar and Start icons carry the slot letter in a slot-specific colour.
@@ -56,6 +58,7 @@ $slotRoot = Join-Path $projectDirectory "bin\dev-slots\$packageName"
 $slotLayout = Join-Path $slotRoot 'AppX'
 $slotManifest = Join-Path $slotRoot 'AppxManifest.xml'
 $profileRoot = Join-Path $env:APPDATA $packageName
+$libraryRoot = Join-Path $env:USERPROFILE $packageName
 
 # Only this slot's process: the normal Muesli and other slots keep running.
 Get-Process -Name 'Muesli.Windows.WinUI' -ErrorAction SilentlyContinue |
@@ -216,7 +219,8 @@ if ($iconImages) {
 
 Write-Host "Launching $packageName ($Configuration, x64)..." -ForegroundColor Cyan
 Write-Host "Layout: $slotLayout ($copied copied, $removed removed)" -ForegroundColor DarkGray
-Write-Host "Profile: $profileRoot" -ForegroundColor DarkGray
+Write-Host "Library: $libraryRoot" -ForegroundColor DarkGray
+Write-Host "Settings and logs: $profileRoot (Windows may keep them in the package's own folder)" -ForegroundColor DarkGray
 $registration = @{ Register = $true; Path = (Join-Path $slotLayout 'AppxManifest.xml'); ForceUpdateFromAnyVersion = $true }
 try {
     Add-AppxPackage @registration
@@ -241,11 +245,12 @@ $process = Get-Process -Name 'Muesli.Windows.WinUI' -ErrorAction SilentlyContinu
     Where-Object { $_.Path -and $_.Path.StartsWith($slotRoot, [StringComparison]::OrdinalIgnoreCase) } |
     Sort-Object StartTime -Descending |
     Select-Object -First 1
-if (-not $process) { throw "$packageName exited within $Wait second(s). Check $profileRoot\logs for startup details." }
+if (-not $process) { throw "$packageName exited within $Wait second(s). Check the logs in $profileRoot\logs or $env:LOCALAPPDATA\Packages\$($package.PackageFamilyName)\LocalCache\Roaming\$packageName\logs." }
 
 [pscustomobject]@{
     ProcessId = $process.Id
     Package = $packageName
+    LibraryRoot = $libraryRoot
     ProfileRoot = $profileRoot
     AppUserModelId = $aumid
     WindowTitle = $process.MainWindowTitle

@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Muesli.Windows.Services;
+using Muesli.Windows.Services.Persistence;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Core.Services;
@@ -22,6 +23,16 @@ public sealed record SettingsPermissionItem(
     public string GrantActionName => $"Grant {Name} access in Windows Settings";
 }
 
+/// <summary>Deletes the open library, which only the app shell can do: every part of the app has it open.</summary>
+public interface ILibraryDeletion
+{
+    /// <summary>Why the library cannot be deleted at the moment, in words for the user, or null.</summary>
+    string? ReasonNotNow();
+
+    /// <summary>Closes the library, deletes it and restarts the app. Returns only if it could not begin, with the reason.</summary>
+    Task<string?> DeleteAndRestartAsync();
+}
+
 public partial class SettingsPageViewModel : ObservableObject, IDisposable
 {
     private readonly WinUiSettingsContext _settingsContext;
@@ -31,6 +42,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private readonly WinUiComputerUseContext _computerUse;
     private readonly WinUiDictationContext _dictation;
     private readonly Action<bool> _applyDetection;
+    private readonly ILibraryDeletion _libraryDeletion;
     private readonly WindowsMicrophoneAccessService _microphone = new();
 
     public SettingsPageViewModel(
@@ -40,8 +52,10 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         IAppDialogService dialogs,
         WinUiComputerUseContext computerUse,
         WinUiDictationContext dictation,
-        Action<bool> applyDetection)
+        Action<bool> applyDetection,
+        ILibraryDeletion libraryDeletion)
     {
+        _libraryDeletion = libraryDeletion;
         _settingsContext = settingsContext;
         _library = library;
         _startup = startup;
@@ -165,6 +179,10 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         ("1e1e2e", "Default"), ("2563eb", "Blue"), ("ef4444", "Red"), ("f59e0b", "Amber"),
         ("10b981", "Green"), ("8b5cf6", "Purple"), ("ec4899", "Pink")
     ];
+    /// <summary>Where the library is, as shown in Settings.</summary>
+    public string LibraryPath => _library.Profile.LibraryDirectory;
+    [ObservableProperty] public partial string LibrarySizeLabel { get; private set; } = "Calculating size…";
+
     [ObservableProperty] public partial string StatusMessage { get; private set; } = "";
     [ObservableProperty] public partial bool IsStatusOpen { get; set; }
     [ObservableProperty] public partial bool IsStatusError { get; private set; }
@@ -741,6 +759,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     public async Task LoadAsync()
     {
         _tracking = false;
+        _ = RefreshLibraryStorageAsync();
         var settings = _settingsContext.Load();
         ApplySnapshot(settings);
         try
@@ -873,6 +892,61 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             probe.Captured ? "Capture verified" : probe.Failure.ToString(),
             string.Join(" ", new[] { probe.PolicyHint, probe.Message }.Where(text => !string.IsNullOrWhiteSpace(text)))));
         ShowStatus(probe.Captured ? "Microphone capture verified. No audio was retained." : probe.Message, !probe.Captured);
+    }
+
+    /// <summary>Counted off the UI thread: a library can hold thousands of recordings.</summary>
+    private async Task RefreshLibraryStorageAsync()
+    {
+        try
+        {
+            var directory = LibraryPath;
+            var bytes = await Task.Run(() => LibraryFiles.MeasureBytes(directory));
+            LibrarySizeLabel = $"{LibraryFiles.FormatSize(bytes)} on this PC";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LibrarySizeLabel = "Size unavailable";
+        }
+    }
+
+    [RelayCommand]
+    private void OpenLibraryFolder()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = LibraryPath, UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or IOException)
+        {
+            ShowStatus($"The folder could not be opened: {exception.Message}", isError: true);
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteLibraryAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (_libraryDeletion.ReasonNotNow() is { } reason)
+            {
+                ShowStatus(reason, isError: true);
+                return;
+            }
+
+            var choice = await _dialogs.ConfirmAsync(
+                $"This permanently deletes every dictation, meeting, note, transcript, saved recording, recovery file, chat, folder, template and dictionary entry in {LibraryPath}. It cannot be undone.\n\n" +
+                "Files you imported from other folders, exported notes, settings, sign-ins and downloaded models are not deleted. Muesli restarts when it is done.",
+                "Delete your entire Muesli library?",
+                "Delete library",
+                "Cancel",
+                cancellationToken);
+            if (choice != AppDialogChoice.Primary) return;
+            if (await _libraryDeletion.DeleteAndRestartAsync() is { } failure) ShowStatus(failure, isError: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ShowStatus($"The library was not deleted. {exception.Message}", isError: true);
+        }
     }
 
     [RelayCommand]
