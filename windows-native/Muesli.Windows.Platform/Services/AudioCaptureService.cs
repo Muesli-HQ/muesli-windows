@@ -58,6 +58,12 @@ public sealed class AudioCaptureService : IDisposable
 
     public CaptureCleanupResult StartupCleanupResult { get; }
 
+    /// <summary>
+    /// Synthetic audio for tests. When set, no path in this class opens a real microphone,
+    /// including the startup retry and route recovery.
+    /// </summary>
+    internal Func<IWaveIn>? SyntheticSource { get; init; }
+
     internal event Action? StartupFailed;
     internal bool StartupExpired => Volatile.Read(ref _startup)?.ExpiredWithoutAudio == true;
 
@@ -101,7 +107,7 @@ public sealed class AudioCaptureService : IDisposable
     /// </summary>
     public async Task PrepareAsync(string? preferredDeviceName)
     {
-        if (InitializeCaptureDevice is null) return;
+        if (InitializeCaptureDevice is null || SyntheticSource is not null) return;
         await _operationGate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -139,6 +145,12 @@ public sealed class AudioCaptureService : IDisposable
 
     private void StartPreferredSegment(string key)
     {
+        if (SyntheticSource is not null)
+        {
+            StartSegment(null);
+            return;
+        }
+
         if (Interlocked.Exchange(ref _prepared, null) is { } prepared)
         {
             if (prepared.Key == key && prepared.FormatRevision == Volatile.Read(ref _formatRevision))
@@ -451,14 +463,15 @@ public sealed class AudioCaptureService : IDisposable
     private MMDevice PickDefaultCaptureDevice() => DefaultCaptureEndpointPolicy.Resolve(_deviceEnumerator);
 
     private void StartSegment(
-        MMDevice device,
+        MMDevice? device,
         WasapiCapture? prepared = null,
         string? knownDeviceId = null,
         string? knownDeviceName = null)
     {
         var path = Path.Combine(_captureDirectory, $"{_segmentPrefix}{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}-{Guid.NewGuid():N}.wav");
         var stepTimer = Stopwatch.StartNew();
-        var capture = prepared ?? new WasapiCapture(device) { ShareMode = AudioClientShareMode.Shared };
+        var capture = SyntheticSource?.Invoke() ?? prepared ??
+            new WasapiCapture(device) { ShareMode = AudioClientShareMode.Shared };
         var clientMs = stepTimer.ElapsedMilliseconds;
         CaptureSession? createdSession = null;
         try
@@ -466,8 +479,8 @@ public sealed class AudioCaptureService : IDisposable
             var writer = new WaveFileWriter(path, capture.WaveFormat);
             var writerMs = stepTimer.ElapsedMilliseconds - clientMs;
             // Each endpoint property read is a property-store round trip; read them once.
-            var deviceId = knownDeviceId ?? device.ID;
-            var deviceName = knownDeviceName ?? device.FriendlyName;
+            var deviceId = knownDeviceId ?? device?.ID ?? "synthetic";
+            var deviceName = knownDeviceName ?? device?.FriendlyName ?? "Synthetic source";
             createdSession = new CaptureSession(
                 capture,
                 writer,
@@ -758,7 +771,7 @@ public sealed class AudioCaptureService : IDisposable
         private int _stopped;
 
         public CaptureSession(
-            WasapiCapture capture,
+            IWaveIn capture,
             WaveFileWriter writer,
             string path,
             string deviceId,
@@ -779,7 +792,7 @@ public sealed class AudioCaptureService : IDisposable
             Capture.RecordingStopped += OnRecordingStopped;
         }
 
-        public WasapiCapture Capture { get; }
+        public IWaveIn Capture { get; }
         public string Path { get; }
         public string DeviceId { get; }
         public string DeviceName { get; }

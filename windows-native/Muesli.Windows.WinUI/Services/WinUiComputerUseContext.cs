@@ -19,6 +19,8 @@ public sealed class WinUiComputerUseContext : IDisposable
     private ComputerUsePlannerService? _planner;
     private ComputerUseActivationToken? _activation;
     private readonly GlobalHotkeyService _voiceHotkey = new();
+    private readonly Func<MuesliSettings, ComputerUsePlannerService> _createPlanner;
+    private readonly Func<MuesliSettings, ComputerUseWindowTarget?> _captureTarget;
     public Action? CaptureStarted { get; set; }
     public Func<ComputerUseAction, CancellationToken, Task<bool>>? ConfirmActionAsync { get; set; }
 
@@ -36,7 +38,20 @@ public sealed class WinUiComputerUseContext : IDisposable
         WinUiLibraryContext library,
         WinUiSettingsContext settings,
         WinUiDictationContext dictation)
+        : this(library, settings, dictation, null, null)
     {
+    }
+
+    /// <summary>Takes the planner and target lookup, so tests never send a command or read the desktop.</summary>
+    internal WinUiComputerUseContext(
+        WinUiLibraryContext library,
+        WinUiSettingsContext settings,
+        WinUiDictationContext dictation,
+        Func<MuesliSettings, ComputerUsePlannerService>? createPlanner,
+        Func<MuesliSettings, ComputerUseWindowTarget?>? captureTarget)
+    {
+        _createPlanner = createPlanner ?? CreatePlanner;
+        _captureTarget = captureTarget ?? CaptureAllowedTarget;
         _library = library;
         _settings = settings;
         _dictation = dictation;
@@ -135,7 +150,7 @@ public sealed class WinUiComputerUseContext : IDisposable
 
         // A second press while start is queued must not replace the owner of that request.
         if (_running || _sessionCancellation is not null) return;
-        _planner = CreatePlanner(settings);
+        _planner = _createPlanner(settings);
         _activation = _planner.BeginExplicitVoicePlannerActivation();
 
         var session = _sessionCancellation = new CancellationTokenSource();
@@ -172,7 +187,7 @@ public sealed class WinUiComputerUseContext : IDisposable
     {
         if (!_listening || _sessionCancellation is not { } session) return;
         var settings = _settings.Load();
-        _target = CaptureAllowedTarget(settings);
+        _target = _captureTarget(settings);
         _listening = false;
         _running = true;
         RaiseChanged();
@@ -181,6 +196,8 @@ public sealed class WinUiComputerUseContext : IDisposable
             Status = "Transcribing the explicit planner command locally.";
             var transcript = await _dictation.StopPlannerCaptureAsync(session);
             if (!ReferenceEquals(_sessionCancellation, session)) return;
+            // Recognition can return text even though Escape cancelled it.
+            session.Token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(transcript))
             {
                 Status = "No planner command was detected; nothing was executed.";

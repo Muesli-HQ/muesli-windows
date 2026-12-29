@@ -11,7 +11,6 @@ public sealed class WinUiDictationContext : IDisposable
     private readonly WinUiSettingsContext _settings;
     private readonly IUiDispatcher _dispatcher;
     private readonly AppLogService _log = new();
-    private readonly NativeTranscriptionClient _transcription;
     private readonly DictationCoordinator _coordinator;
     private readonly TranscriptionPipelineService _pipeline;
     private readonly NativeTextCleanupService _cleanup;
@@ -25,6 +24,10 @@ public sealed class WinUiDictationContext : IDisposable
     private string? _wantedModel;
     private CancellationTokenSource? _timerCancellation;
     private CancellationTokenSource? _operationCancellation;
+    // The Computer Use session whose recording is being transcribed. Its owner creates and disposes
+    // it; this class only signals it. Kept apart from _operationCancellation, which ordinary
+    // dictation replaces and disposes.
+    private CancellationTokenSource? _plannerSession;
     private IntPtr _pasteTarget;
     private bool _privateAtStart;
     private bool _voiceNote;
@@ -52,20 +55,37 @@ public sealed class WinUiDictationContext : IDisposable
         WinUiSettingsContext settings,
         IUiDispatcher dispatcher,
         Func<bool>? meetingActive = null)
+        : this(
+            library,
+            settings,
+            dispatcher,
+            new DictationCoordinator(new NativeTranscriptionClient(settings.Load().DictationModelId)),
+            new WinUiMediaPlaybackControl(),
+            meetingActive)
+    {
+    }
+
+    /// <summary>Takes the recorder and recognizer, so tests can run without a microphone or a model.</summary>
+    internal WinUiDictationContext(
+        WinUiLibraryContext library,
+        WinUiSettingsContext settings,
+        IUiDispatcher dispatcher,
+        DictationCoordinator coordinator,
+        IMediaPlaybackControl media,
+        Func<bool>? meetingActive = null)
     {
         _library = library;
         _settings = settings;
         _dispatcher = dispatcher;
         _meetingActive = meetingActive ?? (() => false);
         _quieting = new DictationAudioQuieting(
-            new WinUiMediaPlaybackControl(),
+            media,
             new WindowsSystemOutputMute(),
             (message, exception) => _log.Error(message, exception));
         // Turning the shortcut off in Shortcuts takes effect at once, without re-registering.
         _settings.Changed += OnSettingsChanged;
         var current = settings.Load();
-        _transcription = new NativeTranscriptionClient(current.DictationModelId);
-        _coordinator = new DictationCoordinator(_transcription);
+        _coordinator = coordinator;
         // Off the stop path: transcription starts at once while media resumes beside it.
         _coordinator.CaptureEnded += () => _ = Task.Run(_quieting.RestoreAsync);
         _coordinator.LevelChanged += OnRecordingLevelChanged;
@@ -157,25 +177,8 @@ public sealed class WinUiDictationContext : IDisposable
                 // WPF's cancellation predicate. Escape must reach a dictation that is merely armed
                 // or preparing, one that is transcribing, and one whose operation token is still
                 // live — not only an actively recording one.
-                () => DictationCancellationPolicy.CanCancel(
-                    _hotkeyState.IsLive,
-                    _coordinator.IsRecording,
-                    _coordinator.IsTranscribing,
-                    _coordinator.IsBusy,
-                    _operationCancellation is not null),
-                () =>
-                {
-                    // StopAsync can spend seconds in inference. Signal its token before the
-                    // serialized shortcut chain reaches the rest of cancellation cleanup. Cancel()
-                    // runs token callbacks inline, so it must not run on the keyboard-hook thread.
-                    _ = Task.Run(RequestCancellation);
-                    EnqueueHotkeyWork(CancelCoreAsync, "escape");
-                    if (_testKeyHeld && _testRoute is { } route)
-                    {
-                        _testKeyHeld = false;
-                        Post(() => route.Failed("Test cancelled. Hold the shortcut to try again."));
-                    }
-                },
+                () => CanCancelWithEscape,
+                () => _ = OnEscape(),
                 () =>
                 {
                     if (_testKeyHeld && _testRoute is { } route)
@@ -201,6 +204,40 @@ public sealed class WinUiDictationContext : IDisposable
             _log.Error("WinUI dictation hotkey registration failed.", exception);
         }
         RaiseChanged();
+    }
+
+    /// <summary>Whether the keyboard hook takes Escape instead of passing it to the focused app.</summary>
+    internal bool CanCancelWithEscape => DictationCancellationPolicy.CanCancel(
+        _hotkeyState.IsLive,
+        _coordinator.IsRecording,
+        _coordinator.IsTranscribing,
+        _coordinator.IsBusy,
+        _operationCancellation is not null || _plannerSession is not null);
+
+    /// <summary>
+    /// The keyboard hook's Escape callback. The returned task completes once the active operation
+    /// has been signalled; the rest of the cleanup follows on the serialized chain.
+    /// </summary>
+    internal Task OnEscape()
+    {
+        // Taken at the key press: transcription can finish before the signal below runs, and the
+        // planner it belongs to must still see the cancellation.
+        var planner = _plannerSession;
+        // StopAsync can spend seconds in inference. Signal its token before the
+        // serialized shortcut chain reaches the rest of cancellation cleanup. Cancel()
+        // runs token callbacks inline, so it must not run on the keyboard-hook thread.
+        var signalled = Task.Run(() =>
+        {
+            Signal(planner);
+            RequestCancellation();
+        });
+        EnqueueHotkeyWork(CancelCoreAsync, "escape");
+        if (_testKeyHeld && _testRoute is { } route)
+        {
+            _testKeyHeld = false;
+            Post(() => route.Failed("Test cancelled. Hold the shortcut to try again."));
+        }
+        return signalled;
     }
 
     /// <summary>
@@ -244,10 +281,20 @@ public sealed class WinUiDictationContext : IDisposable
     {
         var token = session.Token;
         var text = "";
-        await RunSerializedAsync(async () =>
+        // Published before queueing, so Escape also reaches a stop still waiting for its turn.
+        _plannerSession = session;
+        try
         {
-            text = await StopWithoutPersistingAsync(session, token);
-        }, "planner-stop");
+            await RunSerializedAsync(async () =>
+            {
+                text = await StopWithoutPersistingAsync(session, token);
+            }, "planner-stop");
+        }
+        finally
+        {
+            // Left behind, it would make the hook swallow every Escape. A newer session's is kept.
+            Interlocked.CompareExchange(ref _plannerSession, null, session);
+        }
         return text;
     }
 
@@ -495,9 +542,15 @@ public sealed class WinUiDictationContext : IDisposable
 
     private void RequestCancellation()
     {
+        Signal(_operationCancellation);
+        Signal(_plannerSession);
+    }
+
+    private static void Signal(CancellationTokenSource? operation)
+    {
         try
         {
-            _operationCancellation?.Cancel();
+            operation?.Cancel();
         }
         catch (ObjectDisposedException)
         {
@@ -514,7 +567,7 @@ public sealed class WinUiDictationContext : IDisposable
         // Quitting mid-dictation must not leave the user's speakers muted or their music paused.
         try { Task.Run(_quieting.RestoreAsync).Wait(TimeSpan.FromSeconds(2)); }
         catch (Exception exception) { _log.Error("Could not restore audio while closing.", exception); }
-        _operationCancellation?.Cancel();
+        RequestCancellation();
         // Closes the provider's socket or request first; the coordinator waits for an in-flight
         // transcription when it is disposed, and would otherwise wait out the provider's timeout.
         ReleaseHostedSession();

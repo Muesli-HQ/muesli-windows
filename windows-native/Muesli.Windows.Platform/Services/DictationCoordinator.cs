@@ -16,7 +16,7 @@ public sealed class DictationCoordinator : IDisposable
     private static readonly TimeSpan PreloadDelay = TimeSpan.FromSeconds(20);
     private readonly NativeTranscriptionClient _transcriptionClient;
     private readonly AppLogService _log = new();
-    private readonly AudioCaptureService _audioCaptureService = new();
+    private readonly AudioCaptureService _audioCaptureService;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _disposed;
     private int _cancelRequested;
@@ -55,7 +55,17 @@ public sealed class DictationCoordinator : IDisposable
     public DictationCoordinator(
         NativeTranscriptionClient? transcriptionClient = null,
         SoundFeedbackService? soundFeedback = null)
+        : this(transcriptionClient, soundFeedback, new AudioCaptureService())
     {
+    }
+
+    /// <summary>Owns and disposes <paramref name="audioCaptureService"/>.</summary>
+    internal DictationCoordinator(
+        NativeTranscriptionClient? transcriptionClient,
+        SoundFeedbackService? soundFeedback,
+        AudioCaptureService audioCaptureService)
+    {
+        _audioCaptureService = audioCaptureService;
         _transcriptionClient = transcriptionClient ?? new NativeTranscriptionClient();
         SoundFeedback = soundFeedback ?? new SoundFeedbackService(
             new DictationCuePlayer(
