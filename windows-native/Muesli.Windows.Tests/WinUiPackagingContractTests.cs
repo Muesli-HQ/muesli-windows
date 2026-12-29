@@ -101,6 +101,61 @@ public sealed class WinUiPackagingContractTests
     }
 
     [Fact]
+    public void CodeThatLaunchNeedsStaysPrecompiled()
+    {
+        var project = XDocument.Load(WinUiPath("Muesli.Windows.WinUI.csproj"));
+        var excluded = project.Descendants("PublishReadyToRunExclude")
+            .SelectMany(item => ((string?)item.Attribute("Include") ?? "").Split(';', StringSplitOptions.TrimEntries))
+            .ToList();
+
+        // The SDK matches exact file names and ignores a name that matches nothing.
+        Assert.NotEmpty(excluded);
+        Assert.All(excluded, name => Assert.EndsWith(".dll", name, StringComparison.Ordinal));
+        Assert.Equal(excluded.Count, excluded.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        // Without these two the dashboard compiles about 1,700 more methods at every launch.
+        Assert.DoesNotContain("Microsoft.WinUI.dll", excluded);
+        Assert.DoesNotContain("Microsoft.InteractiveExperiences.Projection.dll", excluded);
+        // First dictation, transcription and history.
+        Assert.DoesNotContain(excluded, name =>
+            name.StartsWith("Muesli", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("NAudio", StringComparison.Ordinal) ||
+            name is "sherpa-onnx.dll" or "Microsoft.Data.Sqlite.dll" or "WinRT.Runtime.dll" or "System.Numerics.Tensors.dll");
+    }
+
+    [Fact]
+    public void OnlyRuntimeFilesNothingLoadsAreLeftOut()
+    {
+        // The app and the command line tool list the same runtime folder in their own deps.json;
+        // .NET refuses to start a program whose list names a missing file.
+        foreach (var project in new[] { "Muesli.Windows.WinUI.csproj", Path.Combine("..", "Muesli.Windows.Cli", "Muesli.Windows.Cli.csproj") })
+        {
+            Assert.Single(
+                XDocument.Load(WinUiPath(project)).Descendants("Import"),
+                import => (string?)import.Attribute("Project") == @"..\DotNetRuntimePayload.targets");
+        }
+
+        var targets = XDocument.Load(WinUiPath(Path.Combine("..", "DotNetRuntimePayload.targets")));
+        var target = targets.Descendants("Target").Single();
+        Assert.Equal("'$(Configuration)' != 'Debug'", (string?)target.Attribute("Condition"));
+        var condition = (string?)target.Descendants("_UnusedDotNetRuntimeFile").Single().Attribute("Condition") ?? "";
+        var pattern = System.Text.RegularExpressions.Regex.Match(condition, @"'(\^.+\$)'").Groups[1].Value;
+
+        foreach (var unused in new[]
+                 {
+                     "Microsoft.DiaSymReader.Native.amd64.dll", "clrgc.dll", "clrgcexp.dll", "mscordbi.dll",
+                     "mscordaccore_amd64_amd64_10.0.1126.37416.dll"
+                 })
+            Assert.Matches(pattern, unused);
+        foreach (var needed in new[]
+                 {
+                     "coreclr.dll", "clrjit.dll", "clretwrc.dll", "mscordaccore.dll", "mscorrc.dll", "hostfxr.dll",
+                     "hostpolicy.dll", "msquic.dll", "System.IO.Compression.Native.dll", "System.Private.CoreLib.dll"
+                 })
+            Assert.DoesNotMatch(pattern, needed);
+    }
+
+    [Fact]
     public void PackagedShellDoesNotTrimReflectionBasedSerialization()
     {
         var project = File.ReadAllText(WinUiPath("Muesli.Windows.WinUI.csproj"));

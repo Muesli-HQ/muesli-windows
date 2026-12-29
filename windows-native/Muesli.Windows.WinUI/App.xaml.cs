@@ -64,7 +64,17 @@ public partial class App : Application
     /// <summary>Hosts the WPF indicator companion, the floating pill's only renderer.</summary>
     public static WinUiIndicatorHost? IndicatorHost { get; private set; }
 
-    public static MeetingLiveTranscriptWindow LiveTranscript { get; private set; } = null!;
+    /// <summary>
+    /// The live transcript panel of a recording meeting. It is hidden until then, so launch does not
+    /// build it: it is created in a quiet moment after the dashboard is up, or on first use if that is sooner.
+    /// Use from the UI thread only.
+    /// </summary>
+    public static MeetingLiveTranscriptWindow LiveTranscript => _liveTranscript ??= CreateLiveTranscript();
+
+    /// <summary>The panel if it exists yet, for callers that only dismiss it.</summary>
+    public static MeetingLiveTranscriptWindow? ExistingLiveTranscript => _liveTranscript;
+
+    private static MeetingLiveTranscriptWindow? _liveTranscript;
 
     /// <summary>The global shortcut that starts or stops a meeting (off unless turned on in Shortcuts).</summary>
     public static WinUiMeetingHotkey MeetingHotkey { get; private set; } = null!;
@@ -72,6 +82,8 @@ public partial class App : Application
     internal static TelemetryDeckClient? Telemetry { get; private set; }
     private static readonly System.Net.Http.HttpClient TelemetryHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
 
+    // Declared first so it starts before anything else here: XAML then loads while these run.
+    private readonly Task _startupWarmup = StartupWarmup.Begin();
     private AppInstance? _mainInstance;
     private SingleInstanceCoordinator? _desktopInstance;
     private MeetingAutoStopTracker? _autoStop;
@@ -287,8 +299,6 @@ public partial class App : Application
         IndicatorHost = new WinUiIndicatorHost(Dictation, Meetings, ComputerUse, UiDispatcher);
         IndicatorHost.Start();
         _dictionarySuggestions = new DictionarySuggestionPrompts(Dictation, Settings, Library, UiDispatcher, () => IndicatorHost?.CurrentFrame);
-        LiveTranscript = new MeetingLiveTranscriptWindow(Meetings, UiDispatcher, Clipboard);
-        TrackTheme(LiveTranscript);
         var mainWindow = (MainWindow)Window;
         Tray = new WindowsTrayIconService(
             UiDispatcher,
@@ -421,6 +431,15 @@ public partial class App : Application
         // This guard must run even when automatic meeting detection is disabled.
         _meetingDiskMonitor = new System.Threading.Timer(
             _ => MonitorMeetingDiskSpace(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        var liveTranscriptTimer = new DispatcherTimer { Interval = LiveTranscriptPreparationDelay };
+        liveTranscriptTimer.Tick += (_, _) =>
+        {
+            // Building a window holds the UI thread briefly, so wait for a pause in typing and clicking.
+            if (UserIsActive()) return;
+            liveTranscriptTimer.Stop();
+            _ = LiveTranscript;
+        };
+        liveTranscriptTimer.Start();
         Window.Closed += (_, _) =>
         {
                 _meetingDiskMonitor?.Dispose();
@@ -431,7 +450,8 @@ public partial class App : Application
                 _dictionarySuggestions?.Dispose();
                 Tray.Dispose();
                 IndicatorHost?.Dispose();
-                LiveTranscript.Dispose();
+                liveTranscriptTimer.Stop();
+                _liveTranscript?.Dispose();
                 MeetingDetection.Dispose();
                 ComputerUse.Dispose();
                 MeetingHotkey?.Dispose();
@@ -832,6 +852,28 @@ public partial class App : Application
     }
 
     public static void ShowLiveTranscript() => LiveTranscript.ShowForActiveMeeting();
+
+    /// <summary>Long enough for the dashboard to be drawn and usable first.</summary>
+    private static readonly TimeSpan LiveTranscriptPreparationDelay = TimeSpan.FromSeconds(3);
+
+    private static bool UserIsActive()
+    {
+        var input = new LastInputInfo { Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<LastInputInfo>() };
+        return GetLastInputInfo(ref input) && unchecked((uint)Environment.TickCount - input.Time) < 1000;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct LastInputInfo { public uint Size, Time; }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInputInfo input);
+
+    private static MeetingLiveTranscriptWindow CreateLiveTranscript()
+    {
+        var window = new MeetingLiveTranscriptWindow(Meetings, UiDispatcher, Clipboard);
+        TrackTheme(window);
+        return window;
+    }
 
     public static void ShowComputerUseConfirmation(string preview, string notice)
     {

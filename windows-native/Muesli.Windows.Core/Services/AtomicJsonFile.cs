@@ -182,6 +182,13 @@ public sealed class AtomicJsonFile
 
     private static string BackupPath(string path) => $"{path}.bak";
 
+    /// <summary>Builds the serializer's type information for <typeparamref name="T"/> without touching a file.</summary>
+    internal static void Warm<T>()
+    {
+        using var document = JsonDocument.Parse("{}");
+        document.RootElement.Deserialize<T>(JsonOptions);
+    }
+
     private static T DeserializeWithRetry<T>(string path)
     {
         for (var attempt = 1; ; attempt++)

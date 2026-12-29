@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    Files of the self-contained .NET runtime that Muesli never loads, about 2.8 MB compressed.
+    The app and muesli-cli share one runtime folder in the package and each lists the runtime's
+    files in its own deps.json, so both projects import this. Debug builds keep every file.
+
+      Microsoft.DiaSymReader.Native  reads Windows-format PDBs; the package ships no symbols.
+      clrgc, clrgcexp                alternative garbage collectors, used only if configured.
+      mscordbi                       the live-debugging library. A debugger can still collect and
+                                     read crash dumps: mscordaccore.dll stays.
+      mscordaccore_amd64_*           an identical second copy of mscordaccore.dll, named for
+                                     symbol servers.
+  -->
+  <Target Name="RemoveUnusedDotNetRuntimeFiles" AfterTargets="ResolveRuntimePackAssets" Condition="'$(Configuration)' != 'Debug'">
+    <ItemGroup>
+      <_UnusedDotNetRuntimeFile Include="@(RuntimePackAsset)"
+                                Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Filename)%(Extension)', '^(Microsoft\.DiaSymReader\.Native\..+|clrgc|clrgcexp|mscordbi|mscordaccore_.+)\.dll$'))" />
+      <RuntimePackAsset Remove="@(_UnusedDotNetRuntimeFile)" />
+      <ReferenceCopyLocalPaths Remove="@(_UnusedDotNetRuntimeFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -138,6 +138,32 @@
   </PropertyGroup>
 
   <!--
+    Dependencies that ship as IL instead of ReadyToRun, to keep the package under 100 MB. Nothing
+    is removed: the runtime compiles the methods that are used on first call. Muesli's own
+    assemblies and the audio, transcription and database libraries stay precompiled. Names are
+    matched exactly (no wildcards).
+  -->
+  <ItemGroup>
+    <!-- Windows projection: 9 MB compressed when precompiled, and launch uses about 100 of its
+         methods. Microsoft.WinUI and Microsoft.InteractiveExperiences.Projection must stay
+         precompiled: launch uses about 1,700 of theirs, and compiling those slows the dashboard. -->
+    <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
+    <PublishReadyToRunExclude Include="Microsoft.Web.WebView2.Core.Projection.dll;Microsoft.Windows.Management.Deployment.Projection.dll" />
+    <!-- Model archives and PDF import. -->
+    <PublishReadyToRunExclude Include="SharpCompress.dll" />
+    <PublishReadyToRunExclude Include="UglyToad.PdfPig.dll;UglyToad.PdfPig.Core.dll;UglyToad.PdfPig.DocumentLayoutAnalysis.dll;UglyToad.PdfPig.Fonts.dll;UglyToad.PdfPig.Tokenization.dll;UglyToad.PdfPig.Tokens.dll" />
+    <!-- MCP, local text cleanup and the managed ONNX Runtime wrapper, with their helpers. -->
+    <PublishReadyToRunExclude Include="ModelContextProtocol.Core.dll;Microsoft.Extensions.AI.Abstractions.dll;System.Linq.Async.dll;System.Interactive.Async.dll" />
+    <PublishReadyToRunExclude Include="LLamaSharp.dll;CommunityToolkit.HighPerformance.dll;Microsoft.ML.OnnxRuntime.dll" />
+    <!-- UI Automation, icon and share-image drawing, and Windows management helpers. -->
+    <PublishReadyToRunExclude Include="FlaUI.Core.dll;FlaUI.UIA3.dll" />
+    <PublishReadyToRunExclude Include="System.Drawing.Common.dll;System.Private.Windows.Core.dll;System.Private.Windows.GdiPlus.dll" />
+    <PublishReadyToRunExclude Include="System.CodeDom.dll;System.Configuration.ConfigurationManager.dll;System.Diagnostics.EventLog.dll;System.Diagnostics.PerformanceCounter.dll;System.Management.dll" />
+  </ItemGroup>
+
+  <Import Project="..\DotNetRuntimePayload.targets" />
+
+  <!--
     Stage the shared Swift MuesliCoreABI bridge and its native dependency closure
     beside the packaged application (loose winapp layout and nested AppX layout).
     The Swift toolchain and shared package are resolved by

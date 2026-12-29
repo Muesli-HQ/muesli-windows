@@ -342,7 +342,7 @@ public sealed class WinUiIndicatorHost : IDisposable
                 break;
 
             case IndicatorCommandType.HoverExit:
-                App.LiveTranscript.ScheduleHoverExit();
+                App.ExistingLiveTranscript?.ScheduleHoverExit();
                 break;
         }
     }

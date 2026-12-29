@@ -27,4 +27,6 @@
     <ProjectReference Include="..\Muesli.Windows.Core\Muesli.Windows.Core.csproj" />
   </ItemGroup>
 
+  <Import Project="..\DotNetRuntimePayload.targets" />
+
 </Project>
