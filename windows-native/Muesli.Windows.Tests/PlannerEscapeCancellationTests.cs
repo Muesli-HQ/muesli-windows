@@ -95,7 +95,7 @@ namespace Muesli.Windows.Tests
             await _recognizer.Entered.Task.WaitAsync(Timeout);
             Assert.True(_dictation.CanCancelWithEscape);
 
-            await _dictation.OnEscape().WaitAsync(Timeout);
+            _ = _dictation.OnEscape();
             await stop.WaitAsync(Timeout);
 
             Assert.False(_recognizer.Blocked.Task.IsCompleted);
@@ -106,18 +106,96 @@ namespace Muesli.Windows.Tests
             await AssertNextCommandRunsAsync();
         });
 
+        // The hook discards the callback's task, so nothing below waits for it.
+        [Fact]
+        public Task EscapeHasCancelledTheSessionWhenTheHookReturns() => InAppAsync(async () =>
+        {
+            _recognizer.Answer = () => _recognizer.Blocked.Task;
+            using var session = new CancellationTokenSource();
+            await _dictation.StartPlannerCaptureAsync(session, null, _ => { }).WaitAsync(Timeout);
+            await Task.Delay(HotkeyTriggerTiming.ShortDiscardMilliseconds + 200);
+            var stop = _dictation.StopPlannerCaptureAsync(session);
+            await _recognizer.Entered.Task.WaitAsync(Timeout);
+            using var release = new ManualResetEventSlim();
+            var callback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.Token.Register(() =>
+            {
+                release.Wait(Timeout);
+                callback.SetResult();
+            });
+
+            var signalled = _dictation.OnEscape();
+
+            Assert.True(session.IsCancellationRequested);
+            // A slow callback must not hold up the hook, which Windows removes when it stalls.
+            Assert.False(callback.Task.IsCompleted);
+            release.Set();
+            await callback.Task.WaitAsync(Timeout);
+            await signalled.WaitAsync(Timeout);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stop.WaitAsync(Timeout));
+
+            // The same key press has nothing to say to a session that starts later.
+            _recognizer.Blocked.SetResult(new TranscriptionResult(""));
+            _recognizer.Answer = () => Task.FromResult(new TranscriptionResult("a newer command"));
+            using var newer = new CancellationTokenSource();
+            await _dictation.StartPlannerCaptureAsync(newer, null, _ => { }).WaitAsync(Timeout);
+            await Task.Delay(HotkeyTriggerTiming.ShortDiscardMilliseconds + 200);
+            Assert.Equal("a newer command", await _dictation.StopPlannerCaptureAsync(newer).WaitAsync(Timeout));
+            Assert.False(newer.IsCancellationRequested);
+        });
+
+        [Fact]
+        public Task EscapeStopsACommandWhoseBlockedRecognitionIsReleasedAtOnce() => InAppAsync(async () =>
+        {
+            _recognizer.Answer = () => _recognizer.Blocked.Task;
+            var stop = await StopSpeakingAsync();
+            await _recognizer.Entered.Task.WaitAsync(Timeout);
+
+            _ = _dictation.OnEscape();
+            _recognizer.Blocked.SetResult(new TranscriptionResult("open the cancelled file"));
+
+            await stop.WaitAsync(Timeout);
+            await AssertStoppedWithoutPlanningAsync();
+            await AssertNextCommandRunsAsync();
+        });
+
         [Fact]
         public Task EscapeStopsACommandWhoseRecognitionReturnsTextAnyway() => InAppAsync(async () =>
         {
+            // Whatever the hook only queued cannot run until the command has ended.
+            using var pool = new BusyThreadPool();
             _recognizer.Answer = () =>
             {
-                Assert.True(_dictation.OnEscape().Wait(Timeout));
+                pool.Fill();
+                _ = _dictation.OnEscape();
                 return Task.FromResult(new TranscriptionResult("open the cancelled file"));
             };
 
             await (await StopSpeakingAsync()).WaitAsync(Timeout);
+            pool.Release();
 
             await AssertStoppedWithoutPlanningAsync();
+            await AssertNextCommandRunsAsync();
+        });
+
+        [Fact]
+        public Task ThePlannerLettingGoRightAfterEscapeStillEndsBlockedRecognition() => InAppAsync(async () =>
+        {
+            _recognizer.Answer = () => _recognizer.Blocked.Task;
+            var stop = await StopSpeakingAsync();
+            await _recognizer.Entered.Task.WaitAsync(Timeout);
+
+            // Escape's callbacks are still queued when the planner lets its session go.
+            using var pool = new BusyThreadPool();
+            pool.Fill();
+            _ = _dictation.OnEscape();
+            await _computerUse.CancelAsync();
+            pool.Release();
+
+            await stop.WaitAsync(Timeout);
+            Assert.False(_recognizer.Blocked.Task.IsCompleted);
+            await AssertStoppedWithoutPlanningAsync();
+            _recognizer.Blocked.SetResult(new TranscriptionResult("open the abandoned file"));
             await AssertNextCommandRunsAsync();
         });
 
@@ -176,6 +254,24 @@ namespace Muesli.Windows.Tests
             Assert.Equal("open the next file", _planner.LastCommand);
             Assert.False(_planner.LastToken.IsCancellationRequested);
             Assert.False(_dictation.CanCancelWithEscape);
+        }
+
+        /// <summary>Occupies the thread pool, so work queued after <see cref="Fill"/> waits for <see cref="Release"/>.</summary>
+        private sealed class BusyThreadPool : IDisposable
+        {
+            private readonly ManualResetEvent _release = new(false);
+
+            public void Fill()
+            {
+                // Well above the threads the pool adds while a test holds it.
+                for (var index = 0; index < 200; index++)
+                    ThreadPool.UnsafeQueueUserWorkItem(_ => _release.WaitOne(Timeout), null);
+            }
+
+            public void Release() => _release.Set();
+
+            // Left to the finalizer: a queued item may still be about to wait on it.
+            public void Dispose() => Release();
         }
 
         private sealed class Recognizer : ITranscriptionModelSessionFactory, ITranscriptionModelSession

@@ -215,22 +215,16 @@ public sealed class WinUiDictationContext : IDisposable
         _operationCancellation is not null || _plannerSession is not null);
 
     /// <summary>
-    /// The keyboard hook's Escape callback. The returned task completes once the active operation
-    /// has been signalled; the rest of the cleanup follows on the serialized chain.
+    /// The keyboard hook's Escape callback. The active operation is cancelled by the time this
+    /// returns, so recognition finishing right after cannot get past it. The returned task completes
+    /// once its callbacks have run; the rest of the cleanup follows on the serialized chain.
     /// </summary>
     internal Task OnEscape()
     {
-        // Taken at the key press: transcription can finish before the signal below runs, and the
-        // planner it belongs to must still see the cancellation.
-        var planner = _plannerSession;
-        // StopAsync can spend seconds in inference. Signal its token before the
-        // serialized shortcut chain reaches the rest of cancellation cleanup. Cancel()
-        // runs token callbacks inline, so it must not run on the keyboard-hook thread.
-        var signalled = Task.Run(() =>
-        {
-            Signal(planner);
-            RequestCancellation();
-        });
+        // StopAsync can spend seconds in inference. Cancel its token before the serialized
+        // shortcut chain reaches the rest of cancellation cleanup, and only the operations live at
+        // this key press, never one that starts later.
+        var signalled = Task.WhenAll(SignalAsync(_operationCancellation), SignalAsync(_plannerSession));
         EnqueueHotkeyWork(CancelCoreAsync, "escape");
         if (_testKeyHeld && _testRoute is { } route)
         {
@@ -544,6 +538,23 @@ public sealed class WinUiDictationContext : IDisposable
     {
         Signal(_operationCancellation);
         Signal(_plannerSession);
+    }
+
+    /// <summary>
+    /// Cancels before the first await, and so before returning to the caller. Token callbacks run
+    /// on the thread pool: Cancel() would run them inline, on the keyboard-hook thread.
+    /// </summary>
+    private static async Task SignalAsync(CancellationTokenSource? operation)
+    {
+        if (operation is null) return;
+        try
+        {
+            await operation.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The operation finished and was released while the hook callback arrived.
+        }
     }
 
     private static void Signal(CancellationTokenSource? operation)

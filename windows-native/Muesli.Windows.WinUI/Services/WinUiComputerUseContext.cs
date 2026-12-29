@@ -121,7 +121,7 @@ public sealed class WinUiComputerUseContext : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _sessionCancellation?.Cancel();
-        _sessionCancellation?.Dispose();
+        ReleaseSession();
         _http.Dispose();
         _voiceHotkey.Dispose();
     }
@@ -241,11 +241,21 @@ public sealed class WinUiComputerUseContext : IDisposable
     {
         _listening = false;
         _running = false;
-        _sessionCancellation?.Dispose();
-        _sessionCancellation = null;
+        ReleaseSession();
         _target = null;
         _planner = null;
         _activation = null;
+    }
+
+    /// <summary>
+    /// Escape cancels the session with CancelAsync, whose callbacks may still be waiting to run.
+    /// Disposing now would drop them and leave recognition to be waited out, so a cancelled session
+    /// is only let go; it has no timer or parent registration left to free.
+    /// </summary>
+    private void ReleaseSession()
+    {
+        if (_sessionCancellation is { IsCancellationRequested: false } session) session.Dispose();
+        _sessionCancellation = null;
     }
 
     private ComputerUsePlannerService CreatePlanner(MuesliSettings settings)
