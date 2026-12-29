@@ -308,14 +308,14 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
                 cancellationToken);
         }
 
-        var samples = ReadResampledMonoSamples(filePath, out var audioDurationMs, progress, cancellationToken);
+        var samples = SpeechAudio.ReadFile(filePath, out var audioDurationMs, out var format, progress, cancellationToken);
         preprocessingStarted.Stop();
         return await TranscribeSamplesAsync(
             title,
             samples,
             sampleRate: 16000,
             audioDurationMs,
-            "direct in-memory downmix/resample; no temporary WAV",
+            $"{format} to 16 kHz mono",
             preprocessingStarted.ElapsedMilliseconds,
             progress,
             cancellationToken);
@@ -342,7 +342,8 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
 
         var sampleReadStarted = Stopwatch.StartNew();
         audioStream.Position = 0;
-        var samples = ReadMonoSamples(audioStream, out var sampleRate, out var audioDurationMs);
+        using var reader = new WaveFileReader(audioStream);
+        var samples = SpeechAudio.ReadWav(reader, out var audioDurationMs, progress, cancellationToken, audioStream.Length);
         sampleReadStarted.Stop();
         var preprocessingMs = priorPreprocessingMs + sampleReadStarted.ElapsedMilliseconds;
 
@@ -351,7 +352,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
             return await TranscribeSamplesAsync(
                 title,
                 samples,
-                sampleRate,
+                SpeechAudio.Rate,
                 audioDurationMs,
                 preprocessingStatus,
                 preprocessingMs,
@@ -469,7 +470,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         var result = Decode(samples, sampleRate);
         startedAt.Stop();
 
-        var text = result.Text?.Trim() ?? "";
+        var text = TranscriptionEngineArtifactsFilter.StripControls(result.Text).Trim();
         var segmentation = ParakeetTimestampSegmenter.Build(
             title,
             text,
@@ -535,7 +536,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
             Array.Copy(samples, chunk.Start, piece, 0, chunk.Length);
             var result = Decode(piece, sampleRate);
             progress?.Report(TranscriptionProgress.Transcribing((index + 1.0) / chunks.Count));
-            var pieceText = result.Text?.Trim() ?? "";
+            var pieceText = TranscriptionEngineArtifactsFilter.StripControls(result.Text).Trim();
             if (pieceText.Length == 0) continue;
             if (text.Length > 0) text.Append(' ');
             text.Append(pieceText);
@@ -1047,99 +1048,6 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
     {
         DeleteLegacyModelCache();
         TryDelete(Path.Combine(ModelCacheDirectory, $"{ModelDirectoryName}.tar.bz2"));
-    }
-
-    private static float[] ReadMonoSamples(Stream audioStream, out int sampleRate, out int durationMs)
-    {
-        using var reader = new WaveFileReader(audioStream);
-        sampleRate = reader.WaveFormat.SampleRate;
-        durationMs = (int)reader.TotalTime.TotalMilliseconds;
-        if (reader.WaveFormat.Channels != 1 || sampleRate != 16000)
-        {
-            throw new InvalidOperationException(
-                $"Parakeet expects 16 kHz mono WAV input, but received {sampleRate} Hz with {reader.WaveFormat.Channels} channels.");
-        }
-
-        var sampleProvider = reader.ToSampleProvider();
-        var estimatedSamples = Math.Max(1, (int)(reader.Length / Math.Max(1, reader.WaveFormat.BlockAlign)));
-        var samples = new float[estimatedSamples];
-        var total = 0;
-        while (total < samples.Length)
-        {
-            var read = sampleProvider.Read(samples, total, samples.Length - total);
-            if (read <= 0)
-            {
-                break;
-            }
-
-            total += read;
-        }
-
-        return total == samples.Length ? samples : samples[..total];
-    }
-
-    private static float[] ReadResampledMonoSamples(
-        string sourcePath,
-        out int durationMs,
-        IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default)
-    {
-        using var reader = new AudioFileReader(sourcePath);
-        var monoProvider = reader.ToMono();
-        var outputFormat = new WaveFormat(16000, 16, 1);
-        var waveProvider = monoProvider.ToWaveProvider16();
-        using var resampler = new MediaFoundationResampler(waveProvider, outputFormat)
-        {
-            ResamplerQuality = 60
-        };
-
-        var expectedBytes = (long)Math.Ceiling(reader.TotalTime.TotalSeconds * outputFormat.AverageBytesPerSecond);
-        // Throttled: one report per decoded buffer floods the dispatcher and blocks the Cancel button.
-        var throttle = new ThrottledTranscriptionProgress(progress);
-        var estimatedBytes = Math.Max(
-            outputFormat.AverageBytesPerSecond,
-            (int)Math.Ceiling(reader.TotalTime.TotalSeconds * outputFormat.AverageBytesPerSecond) +
-            outputFormat.AverageBytesPerSecond);
-        var pcmBytes = new byte[estimatedBytes];
-        var totalBytes = 0;
-        while (true)
-        {
-            // Decoding a long video is the slowest part of an import, so it has to yield to Cancel.
-            cancellationToken.ThrowIfCancellationRequested();
-            if (totalBytes == pcmBytes.Length)
-            {
-                Array.Resize(ref pcmBytes, checked(pcmBytes.Length * 2));
-            }
-
-            var read = resampler.Read(pcmBytes, totalBytes, pcmBytes.Length - totalBytes);
-            if (read <= 0)
-            {
-                break;
-            }
-
-            totalBytes += read;
-            if (expectedBytes > 0)
-            {
-                throttle.Report(TranscriptionStage.Decoding, totalBytes / (double)expectedBytes);
-            }
-        }
-
-        var sampleCount = totalBytes / sizeof(short);
-        durationMs = (int)Math.Round(sampleCount * 1000.0 / 16000);
-        if (sampleCount < 160 || durationMs <= 0)
-        {
-            throw new InvalidDataException(
-                $"Windows could not decode an audio track from '{Path.GetFileName(sourcePath)}'. " +
-                "Install the required Windows media codec or convert the file to WAV, MP3, or M4A and try again.");
-        }
-
-        var samples = new float[sampleCount];
-        for (var index = 0; index < sampleCount; index++)
-        {
-            samples[index] = BitConverter.ToInt16(pcmBytes, index * sizeof(short)) / 32768f;
-        }
-
-        return samples;
     }
 
     private static bool IsParakeetReadyWav(string sourcePath)

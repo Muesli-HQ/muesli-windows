@@ -242,12 +242,23 @@ public static class AudioBufferMetrics
             }
         }
 
-        if (format.Encoding == NAudio.Wave.WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32)
+        if (format.BitsPerSample == 32 &&
+            (format.Encoding == NAudio.Wave.WaveFormatEncoding.IeeeFloat ||
+             format is NAudio.Wave.WaveFormatExtensible ext && ext.ToStandardWaveFormat().Encoding == NAudio.Wave.WaveFormatEncoding.IeeeFloat))
         {
             for (var offset = 0; offset + 4 <= bytesRecorded; offset += 4)
             {
                 Add(BitConverter.ToSingle(buffer, offset));
             }
+        }
+        else if (format.BitsPerSample == 8)
+        {
+            for (var offset = 0; offset < bytesRecorded; offset++) Add((buffer[offset] - 128) / 128f);
+        }
+        else if (format.BitsPerSample == 24)
+        {
+            for (var offset = 0; offset + 3 <= bytesRecorded; offset += 3)
+                Add(SpeechAudio.ReadInt24(buffer, offset) / 8388608f);
         }
         else if (format.BitsPerSample == 16)
         {

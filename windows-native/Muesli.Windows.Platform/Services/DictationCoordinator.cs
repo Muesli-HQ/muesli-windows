@@ -16,7 +16,7 @@ public sealed class DictationCoordinator : IDisposable
     private static readonly TimeSpan PreloadDelay = TimeSpan.FromSeconds(20);
     private readonly NativeTranscriptionClient _transcriptionClient;
     private readonly AppLogService _log = new();
-    private readonly AudioCaptureService _audioCaptureService = new();
+    private readonly AudioCaptureService _audioCaptureService;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _disposed;
     private int _cancelRequested;
@@ -55,7 +55,17 @@ public sealed class DictationCoordinator : IDisposable
     public DictationCoordinator(
         NativeTranscriptionClient? transcriptionClient = null,
         SoundFeedbackService? soundFeedback = null)
+        : this(transcriptionClient, soundFeedback, new AudioCaptureService())
     {
+    }
+
+    /// <summary>Owns and disposes <paramref name="audioCaptureService"/>.</summary>
+    internal DictationCoordinator(
+        NativeTranscriptionClient? transcriptionClient,
+        SoundFeedbackService? soundFeedback,
+        AudioCaptureService audioCaptureService)
+    {
+        _audioCaptureService = audioCaptureService;
         _transcriptionClient = transcriptionClient ?? new NativeTranscriptionClient();
         SoundFeedback = soundFeedback ?? new SoundFeedbackService(
             new DictationCuePlayer(
@@ -68,6 +78,14 @@ public sealed class DictationCoordinator : IDisposable
         _audioCaptureService.RouteChanged += OnRouteChanged;
         _audioCaptureService.LevelChanged += OnLevelChanged;
     }
+
+    public event Action? MicrophoneStartupFailed
+    {
+        add => _audioCaptureService.StartupFailed += value;
+        remove => _audioCaptureService.StartupFailed -= value;
+    }
+
+    public bool MicrophoneStartupExpired => _audioCaptureService.StartupExpired;
 
     public event EventHandler? DeviceListChanged;
     public event EventHandler<AudioRouteChangedEventArgs>? RouteChanged;
@@ -226,7 +244,7 @@ public sealed class DictationCoordinator : IDisposable
             var preCaptureMs = startTimer.ElapsedMilliseconds;
             try
             {
-                await _audioCaptureService.StartAsync(microphoneName);
+                await _audioCaptureService.StartAsync(microphoneName, monitorStartup: true);
                 _log.Info($"Dictation capture opened. gateMs={gateMs}; preCaptureMs={preCaptureMs - gateMs}; " +
                     $"captureOpenMs={startTimer.ElapsedMilliseconds - preCaptureMs}; {_audioCaptureService.LastStartTiming}; " +
                     $"availableMiB={DictationMemoryPolicy.Describe(availableMemory)}; " +
@@ -320,7 +338,7 @@ public sealed class DictationCoordinator : IDisposable
     public async Task<TranscriptionResult> StopForOnboardingTestAsync(CancellationToken cancellationToken)
     {
         var stopResult = await StopAsync($"setup-{Guid.NewGuid().ToString("N")[..8]}", cancellationToken, keepLatestDictationAlias: false);
-        return stopResult.Transcription;
+        return stopResult.Transcription with { Text = TranscriptionEngineArtifactsFilter.Apply(stopResult.Transcription.Text) };
     }
 
     public async Task<DictationStopResult> StopAsync(string traceId)

@@ -43,12 +43,20 @@ public sealed class TranscriptionPipelineService
         string rawText,
         bool enableCleanup,
         bool removeFillerWords,
-        IEnumerable<DictionaryEntryRecord> dictionaryEntries)
+        IEnumerable<DictionaryEntryRecord> dictionaryEntries,
+        string languageCode = "en")
     {
-        var cleaned = await CleanupAsync(rawText, enableCleanup, "dictation");
+        // The fast path never probes model files, loads a vocabulary or waits for inference.
+        var cleaned = enableCleanup ? await CleanupAsync(rawText, true, "dictation") : rawText;
+        // English pronouns and punctuation rules would corrupt e.g. the Polish conjunction "i".
+        var useRules = !enableCleanup && languageCode == "en";
         if (removeFillerWords)
         {
-            cleaned = FillerWordFilter.Apply(cleaned);
+            cleaned = useRules ? FillerWordFilter.RemoveFillers(cleaned) : FillerWordFilter.Apply(cleaned);
+        }
+        if (useRules)
+        {
+            cleaned = FastDictationCleanup.Apply(cleaned);
         }
 
         // Canonical shared-core transcript normalization, applied exactly once at the domain

@@ -204,7 +204,7 @@ internal sealed class DictationRollingTranscriber
 
             var tailDecode = Stopwatch.StartNew();
             if (tail.Length > 0)
-                _completed.Add((tailStart, tail.Length, await _decode(ToWav(tail)).ConfigureAwait(false)));
+                _completed.Add((tailStart, tail.Length, await DecodeAsync(tail).ConfigureAwait(false)));
             tailDecode.Stop();
             if (AnEmptyChunkHadSpeech()) return await FallbackAsync(fullAudioPath, "empty-chunk").ConfigureAwait(false);
 
@@ -283,7 +283,11 @@ internal sealed class DictationRollingTranscriber
     private async Task<TranscriptionResult> FallbackAsync(string path, string reason)
     {
         var result = await _fallback(path).ConfigureAwait(false);
-        return result with { Diagnostic = $"Rolling fallback: {reason}{Environment.NewLine}{result.Diagnostic}" };
+        return result with
+        {
+            Text = TranscriptionEngineArtifactsFilter.StripControls(result.Text).Trim(),
+            Diagnostic = $"Rolling fallback: {reason}{Environment.NewLine}{result.Diagnostic}"
+        };
     }
 
     public async Task DrainAsync()
@@ -308,11 +312,19 @@ internal sealed class DictationRollingTranscriber
         catch { /* A discarded capture has no transcript to recover. */ }
     }
 
+    private async Task<TranscriptionResult> DecodeAsync(float[] samples)
+    {
+        var result = await _decode(ToWav(samples)).ConfigureAwait(false);
+        // A control-only chunk is empty for the existing lost-speech recovery check.
+        var text = TranscriptionEngineArtifactsFilter.StripControls(result.Text);
+        return text == result.Text ? result : result with { Text = text };
+    }
+
     private async Task DecodeAfterAsync(Task previous, long start, float[] samples)
     {
         await previous.ConfigureAwait(false);
         var decode = Stopwatch.StartNew();
-        var result = await _decode(ToWav(samples)).ConfigureAwait(false);
+        var result = await DecodeAsync(samples).ConfigureAwait(false);
         decode.Stop();
         _completed.Add((start, samples.Length, result));
         _chunkDecodeMs.Add(decode.ElapsedMilliseconds);

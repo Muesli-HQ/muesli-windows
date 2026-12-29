@@ -165,7 +165,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         return Task.Run(async () =>
         {
             await using var stream = new MemoryStream(audioBytes);
-            var samples = ReadMonoWavSamples(stream, out var durationMs);
+            using var reader = new WaveFileReader(stream);
+            var samples = SpeechAudio.ReadWav(reader, out var durationMs, sourceBytes: audioBytes.Length);
             return await TranscribeSamplesAsync("Dictation", samples, durationMs, "memory WAV", timeWords);
         });
     }
@@ -180,13 +181,13 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         return Task.Run(async () =>
         {
             var preprocessing = Stopwatch.StartNew();
-            var samples = ReadResampledMonoSamples(filePath, out var durationMs, progress, cancellationToken);
+            var samples = SpeechAudio.ReadFile(filePath, out var durationMs, out var format, progress, cancellationToken);
             preprocessing.Stop();
             return await TranscribeSamplesAsync(
                 title,
                 samples,
                 durationMs,
-                $"in-memory 16 kHz mono conversion ({preprocessing.ElapsedMilliseconds} ms)",
+                $"{format} to 16 kHz mono ({preprocessing.ElapsedMilliseconds} ms)",
                 timeWords,
                 progress,
                 cancellationToken);
@@ -244,7 +245,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     var result = stream?.Result;
                     var transcript = result is null ? TranscribeCohere2(chunk, timeWords) : null;
                     var words = transcript?.Words;
-                    var chunkText = (transcript?.Text ?? result?.Text)?.Trim() ?? "";
+                    var chunkText = TranscriptionEngineArtifactsFilter.StripControls(transcript?.Text ?? result?.Text, _model.Kind).Trim();
                     if (!string.IsNullOrWhiteSpace(chunkText))
                     {
                         texts.Add(chunkText);
@@ -258,7 +259,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                         words?.Select(word => word.Text).ToArray() ?? result?.Tokens,
                         words?.Select(word => word.Start).ToArray() ?? result?.Timestamps,
                         words?.Select(word => word.Duration).ToArray() ?? result?.Durations,
-                        chunkDurationMs);
+                        chunkDurationMs, _model.Kind);
                     timestampModes.Add(chunkSegmentation.Mode);
                     foreach (var segment in chunkSegmentation.Segments)
                     {
@@ -835,90 +836,6 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     private static int ThreadCount(string provider) => provider.Equals("cuda", StringComparison.OrdinalIgnoreCase)
         ? Math.Clamp(Environment.ProcessorCount, 1, 4)
         : Math.Clamp(Environment.ProcessorCount, 1, 8);
-
-    private static float[] ReadMonoWavSamples(Stream audioStream, out int durationMs)
-    {
-        using var reader = new WaveFileReader(audioStream);
-        if (reader.WaveFormat.SampleRate != 16000 || reader.WaveFormat.Channels != 1)
-        {
-            throw new InvalidOperationException("Native transcription expects 16 kHz mono WAV input for live dictation.");
-        }
-
-        durationMs = (int)reader.TotalTime.TotalMilliseconds;
-        var provider = reader.ToSampleProvider();
-        var samples = new float[Math.Max(1, (int)(reader.Length / Math.Max(1, reader.WaveFormat.BlockAlign)))];
-        var total = 0;
-        while (total < samples.Length)
-        {
-            var read = provider.Read(samples, total, samples.Length - total);
-            if (read <= 0)
-            {
-                break;
-            }
-
-            total += read;
-        }
-
-        return total == samples.Length ? samples : samples[..total];
-    }
-
-    private static float[] ReadResampledMonoSamples(
-        string sourcePath,
-        out int durationMs,
-        IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default)
-    {
-        using var reader = new AudioFileReader(sourcePath);
-        var outputFormat = new WaveFormat(16000, 16, 1);
-        using var resampler = new MediaFoundationResampler(reader.ToMono().ToWaveProvider16(), outputFormat)
-        {
-            ResamplerQuality = 60
-        };
-
-        var expectedBytes = (long)Math.Ceiling(reader.TotalTime.TotalSeconds * outputFormat.AverageBytesPerSecond);
-        // Throttled: one report per decoded buffer floods the dispatcher and blocks the Cancel button.
-        var throttle = new ThrottledTranscriptionProgress(progress);
-        var bytes = new byte[Math.Max(
-            outputFormat.AverageBytesPerSecond,
-            (int)Math.Ceiling(reader.TotalTime.TotalSeconds * outputFormat.AverageBytesPerSecond) + outputFormat.AverageBytesPerSecond)];
-        var totalBytes = 0;
-        while (true)
-        {
-            // Decoding a long video is the slowest part of an import, so it has to yield to Cancel.
-            cancellationToken.ThrowIfCancellationRequested();
-            if (totalBytes == bytes.Length)
-            {
-                Array.Resize(ref bytes, checked(bytes.Length * 2));
-            }
-
-            var read = resampler.Read(bytes, totalBytes, bytes.Length - totalBytes);
-            if (read <= 0)
-            {
-                break;
-            }
-
-            totalBytes += read;
-            if (expectedBytes > 0)
-            {
-                throttle.Report(TranscriptionStage.Decoding, totalBytes / (double)expectedBytes);
-            }
-        }
-
-        var sampleCount = totalBytes / sizeof(short);
-        durationMs = (int)Math.Round(sampleCount * 1000.0 / 16000);
-        if (sampleCount < 160)
-        {
-            throw new InvalidDataException($"Windows could not decode an audio track from '{Path.GetFileName(sourcePath)}'.");
-        }
-
-        var samples = new float[sampleCount];
-        for (var i = 0; i < sampleCount; i++)
-        {
-            samples[i] = BitConverter.ToInt16(bytes, i * sizeof(short)) / 32768f;
-        }
-
-        return samples;
-    }
 
     private static void TryDeleteFile(string path)
     {

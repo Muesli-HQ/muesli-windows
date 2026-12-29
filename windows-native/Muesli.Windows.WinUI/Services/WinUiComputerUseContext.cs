@@ -19,6 +19,8 @@ public sealed class WinUiComputerUseContext : IDisposable
     private ComputerUsePlannerService? _planner;
     private ComputerUseActivationToken? _activation;
     private readonly GlobalHotkeyService _voiceHotkey = new();
+    private readonly Func<MuesliSettings, ComputerUsePlannerService> _createPlanner;
+    private readonly Func<MuesliSettings, ComputerUseWindowTarget?> _captureTarget;
     public Action? CaptureStarted { get; set; }
     public Func<ComputerUseAction, CancellationToken, Task<bool>>? ConfirmActionAsync { get; set; }
 
@@ -36,7 +38,20 @@ public sealed class WinUiComputerUseContext : IDisposable
         WinUiLibraryContext library,
         WinUiSettingsContext settings,
         WinUiDictationContext dictation)
+        : this(library, settings, dictation, null, null)
     {
+    }
+
+    /// <summary>Takes the planner and target lookup, so tests never send a command or read the desktop.</summary>
+    internal WinUiComputerUseContext(
+        WinUiLibraryContext library,
+        WinUiSettingsContext settings,
+        WinUiDictationContext dictation,
+        Func<MuesliSettings, ComputerUsePlannerService>? createPlanner,
+        Func<MuesliSettings, ComputerUseWindowTarget?>? captureTarget)
+    {
+        _createPlanner = createPlanner ?? CreatePlanner;
+        _captureTarget = captureTarget ?? CaptureAllowedTarget;
         _library = library;
         _settings = settings;
         _dictation = dictation;
@@ -92,9 +107,10 @@ public sealed class WinUiComputerUseContext : IDisposable
     public async Task CancelAsync()
     {
         _sessionCancellation?.Cancel();
-        if (_listening && _dictation.IsRecording)
+        if (!_running && _sessionCancellation is { } session)
         {
-            await _dictation.CancelAsync();
+            await _dictation.CancelPlannerCaptureAsync(session);
+            if (!ReferenceEquals(session, _sessionCancellation)) return;
         }
         ResetSession();
         Status = "Computer Use stopped; the planner session was discarded.";
@@ -105,7 +121,7 @@ public sealed class WinUiComputerUseContext : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _sessionCancellation?.Cancel();
-        _sessionCancellation?.Dispose();
+        ReleaseSession();
         _http.Dispose();
         _voiceHotkey.Dispose();
     }
@@ -132,16 +148,24 @@ public sealed class WinUiComputerUseContext : IDisposable
             return;
         }
 
-        if (_running) return;
-        _planner = CreatePlanner(settings);
+        // A second press while start is queued must not replace the owner of that request.
+        if (_running || _sessionCancellation is not null) return;
+        _planner = _createPlanner(settings);
         _activation = _planner.BeginExplicitVoicePlannerActivation();
 
-        _sessionCancellation?.Dispose();
-        _sessionCancellation = new CancellationTokenSource();
+        var session = _sessionCancellation = new CancellationTokenSource();
         try
         {
-            await _dictation.StartAuxiliaryAsync(settings.MicrophoneName);
-            _listening = _dictation.IsRecording;
+            await _dictation.StartPlannerCaptureAsync(session, settings.MicrophoneName, failure =>
+            {
+                // The UI can receive an interruption after a new planner session has started.
+                if (_disposed != 0 || !ReferenceEquals(_sessionCancellation, session)) return;
+                ResetSession();
+                Status = failure ?? "Computer Use stopped.";
+                RaiseChanged();
+            });
+            if (!ReferenceEquals(_sessionCancellation, session) || session.IsCancellationRequested) return;
+            _listening = _dictation.IsPlannerRecording(session);
             if (!_listening)
             {
                 throw new InvalidOperationException("The microphone did not enter the recording state.");
@@ -151,6 +175,7 @@ public sealed class WinUiComputerUseContext : IDisposable
         }
         catch (Exception exception)
         {
+            if (!ReferenceEquals(_sessionCancellation, session)) return;
             ResetSession();
             Status = $"Could not start planner voice capture ({exception.GetType().Name}).";
             _log.Info("Computer Use voice capture could not start; commandLogged=false.");
@@ -160,17 +185,19 @@ public sealed class WinUiComputerUseContext : IDisposable
 
     private async Task StopListeningAsync()
     {
-        if (!_listening) return;
+        if (!_listening || _sessionCancellation is not { } session) return;
         var settings = _settings.Load();
-        _target = CaptureAllowedTarget(settings);
+        _target = _captureTarget(settings);
         _listening = false;
         _running = true;
         RaiseChanged();
         try
         {
             Status = "Transcribing the explicit planner command locally.";
-            var transcript = await _dictation.StopWithoutPersistingAsync(
-                _sessionCancellation?.Token ?? CancellationToken.None);
+            var transcript = await _dictation.StopPlannerCaptureAsync(session);
+            if (!ReferenceEquals(_sessionCancellation, session)) return;
+            // Recognition can return text even though Escape cancelled it.
+            session.Token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(transcript))
             {
                 Status = "No planner command was detected; nothing was executed.";
@@ -183,10 +210,13 @@ public sealed class WinUiComputerUseContext : IDisposable
                 Status = "Focus an allowed application before stopping voice capture. Nothing was sent or executed.";
                 return;
             }
-            var result = await _planner.RunAsync(command, ComputerUseConfiguration.BuildOptions(settings),
-                _sessionCancellation?.Token ?? CancellationToken.None);
+            var result = await _planner.RunAsync(command, ComputerUseConfiguration.BuildOptions(settings), session.Token);
             _trace.Append(TraceFilePath, result);
             Status = ComputerUseConfiguration.DescribeResult(result);
+        }
+        catch (MicrophoneNoAudioException exception)
+        {
+            Status = exception.Message;
         }
         catch (OperationCanceledException)
         {
@@ -199,8 +229,11 @@ public sealed class WinUiComputerUseContext : IDisposable
         }
         finally
         {
-            ResetSession();
-            RaiseChanged();
+            if (ReferenceEquals(_sessionCancellation, session))
+            {
+                ResetSession();
+                RaiseChanged();
+            }
         }
     }
 
@@ -208,11 +241,21 @@ public sealed class WinUiComputerUseContext : IDisposable
     {
         _listening = false;
         _running = false;
-        _sessionCancellation?.Dispose();
-        _sessionCancellation = null;
+        ReleaseSession();
         _target = null;
         _planner = null;
         _activation = null;
+    }
+
+    /// <summary>
+    /// Escape cancels the session with CancelAsync, whose callbacks may still be waiting to run.
+    /// Disposing now would drop them and leave recognition to be waited out, so a cancelled session
+    /// is only let go; it has no timer or parent registration left to free.
+    /// </summary>
+    private void ReleaseSession()
+    {
+        if (_sessionCancellation is { IsCancellationRequested: false } session) session.Dispose();
+        _sessionCancellation = null;
     }
 
     private ComputerUsePlannerService CreatePlanner(MuesliSettings settings)

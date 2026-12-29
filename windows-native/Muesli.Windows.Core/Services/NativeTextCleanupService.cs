@@ -284,7 +284,7 @@ public sealed class NativeTextCleanupService : IDisposable
         var inferenceParams = new InferenceParams
         {
             MaxTokens = Math.Min(1024, Math.Max(96, text.Length / 2 + 64)),
-            AntiPrompts = ["<|end|>", "RAW TRANSCRIPT:", "Instructions:"],
+            AntiPrompts = ["<|end|>", "<|im_end|>", "<|endoftext|>", "RAW TRANSCRIPT:", "Instructions:"],
             SamplingPipeline = new DefaultSamplingPipeline
             {
                 Temperature = 0.1f,
@@ -298,7 +298,10 @@ public sealed class NativeTextCleanupService : IDisposable
             builder.Append(token);
         }
 
-        return ExtractCleanedText(builder.ToString());
+        // InteractiveExecutor can yield the stop string (even across token boundaries)
+        // before stopping. Filter each generated body before reattaching its speaker.
+        var cleaned = ExtractCleanedText(builder.ToString());
+        return cleaned.Length == 0 ? text : cleaned;
     }
 
     private void EnsureModelLoaded(string modelPath)
@@ -364,7 +367,7 @@ public sealed class NativeTextCleanupService : IDisposable
                 """;
     }
 
-    private static string ExtractCleanedText(string text)
+    internal static string ExtractCleanedText(string text)
     {
         var cleaned = text.Trim();
         var markerIndex = cleaned.LastIndexOf("CLEANED TEXT:", StringComparison.OrdinalIgnoreCase);
@@ -373,6 +376,7 @@ public sealed class NativeTextCleanupService : IDisposable
             cleaned = cleaned[(markerIndex + "CLEANED TEXT:".Length)..].Trim();
         }
 
+        cleaned = TranscriptionEngineArtifactsFilter.StripControls(cleaned);
         return cleaned.Trim('"', '\'', ' ', '\r', '\n', '\t');
     }
 

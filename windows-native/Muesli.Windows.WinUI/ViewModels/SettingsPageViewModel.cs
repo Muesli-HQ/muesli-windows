@@ -149,14 +149,15 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsHoldToTalk { get; private set; } = true;
 
     /// <summary>
-    /// Cleanup needs a downloaded cleanup model; without one the switch would do nothing, so the
-    /// row says so instead of staying silent.
+    /// Distinguish the fast dictation rules from optional on-device model cleanup.
     /// </summary>
     // A file lookup only: Status() would load the model's vocabulary on the UI thread.
     public string LocalCleanupHelp =>
-        EnableLocalCleanup && !NativeTextCleanupService.IsModelCached
-            ? "No cleanup model is downloaded, so transcripts are not polished yet. Download one in Models."
-            : "Polish transcripts on this PC. Nothing is sent to the cloud.";
+        !EnableLocalCleanup
+            ? "English dictation uses quick rules for spacing and capitalization. Turn on AI for more editing."
+            : !NativeTextCleanupService.IsModelCached
+                ? "Download a cleanup model in Models to enable AI editing."
+                : "A model on this PC polishes transcripts. This can add several seconds.";
     [ObservableProperty] public partial bool ComputerUseEnabled { get; set; }
     [ObservableProperty] public partial bool ShareUsageAnalytics { get; set; }
     [ObservableProperty] public partial bool ShowFloatingIndicator { get; set; }

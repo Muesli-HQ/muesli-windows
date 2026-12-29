@@ -17,7 +17,8 @@ internal static partial class ParakeetTimestampSegmenter
         IReadOnlyList<string>? tokens,
         IReadOnlyList<float>? timestamps,
         IReadOnlyList<float>? durations,
-        int audioDurationMs)
+        int audioDurationMs,
+        NativeAsrModelKind? model = null)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -42,7 +43,7 @@ internal static partial class ParakeetTimestampSegmenter
             durations,
             alignedTokenCount,
             speaker,
-            audioDurationMs);
+            audioDurationMs, model);
         if (segments.Count == 0)
         {
             return new ParakeetSegmentationResult(
@@ -63,7 +64,8 @@ internal static partial class ParakeetTimestampSegmenter
         IReadOnlyList<float>? durations,
         int alignedTokenCount,
         string speaker,
-        int audioDurationMs)
+        int audioDurationMs,
+        NativeAsrModelKind? model)
     {
         var audioEndMs = Math.Max(1, audioDurationMs);
         var segments = new List<TranscriptSegment>();
@@ -114,7 +116,7 @@ internal static partial class ParakeetTimestampSegmenter
                     speaker,
                     segmentStartMs,
                     Math.Max(segmentStartMs + 1, segmentEndMs),
-                    textBuilder.ToString());
+                    TranscriptionEngineArtifactsFilter.StripControls(textBuilder.ToString(), model));
                 textBuilder.Clear();
                 segmentStartMs = -1;
                 segmentEndMs = -1;

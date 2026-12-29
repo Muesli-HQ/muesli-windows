@@ -151,7 +151,8 @@ public sealed class NativeDiarizationClient : IDisposable
     private DiarizationResult DiarizeFileCore(string filePath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var samples = ReadMonoSamples(filePath, out var sampleRate);
+        var samples = SpeechAudio.ReadFile(filePath, out var durationMs, out var format);
+        const int sampleRate = SpeechAudio.Rate;
         var modelWasReused = _diarizer is not null;
         EnsureDiarizer();
         if (_diarizer!.SampleRate != sampleRate)
@@ -171,11 +172,12 @@ public sealed class NativeDiarizationClient : IDisposable
         return new DiarizationResult(
             "",
             "en",
-            samples.Length * 1000 / sampleRate,
+            durationMs,
             segments,
             new List<string>
             {
                 "ASR engine: native-sherpa-onnx-diarization",
+                $"Audio preprocessing: {format} to 16 kHz mono",
                 $"Diarization segments: {segments.Count}",
                 $"Diarization provider: {_provider}",
                 $"Diarization model reused: {modelWasReused}",
@@ -578,26 +580,6 @@ public sealed class NativeDiarizationClient : IDisposable
         {
             // Partial staging data is never loaded and can be cleaned on the next setup attempt.
         }
-    }
-
-    private static float[] ReadMonoSamples(string filePath, out int sampleRate)
-    {
-        using var reader = new AudioFileReader(filePath);
-        if (reader.WaveFormat.Channels != 1)
-        {
-            throw new InvalidOperationException("Native diarization requires mono audio.");
-        }
-
-        sampleRate = reader.WaveFormat.SampleRate;
-        var samples = new List<float>((int)(reader.Length / Math.Max(1, reader.WaveFormat.BlockAlign)));
-        var buffer = new float[reader.WaveFormat.SampleRate * reader.WaveFormat.Channels];
-        int read;
-        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
-        {
-            samples.AddRange(buffer.Take(read));
-        }
-
-        return samples.ToArray();
     }
 
     public void Dispose()

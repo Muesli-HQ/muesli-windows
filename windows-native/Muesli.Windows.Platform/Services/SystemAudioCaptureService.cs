@@ -399,22 +399,7 @@ public sealed class SystemAudioCaptureService : IDisposable
             {
                 var reader = new AudioFileReader(sourcePath);
                 readers.Add(reader);
-                ISampleProvider provider = reader;
-                if (provider.WaveFormat.Channels == 2)
-                {
-                    provider = new StereoToMonoSampleProvider(provider);
-                }
-                else if (provider.WaveFormat.Channels > 2)
-                {
-                    var mono = new MultiplexingSampleProvider([provider], 1);
-                    mono.ConnectInputToOutput(0, 0);
-                    provider = mono;
-                }
-                if (provider.WaveFormat.SampleRate != 16000)
-                {
-                    provider = new WdlResamplingSampleProvider(provider, 16000);
-                }
-                providers.Add(provider);
+                providers.Add(SpeechAudio.ForSavedTrack(reader));
             }
             WaveFileWriter.CreateWaveFile16(destinationPath, new ConcatenatingSampleProvider(providers));
         }
