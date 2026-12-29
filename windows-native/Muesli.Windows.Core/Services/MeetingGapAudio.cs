@@ -31,8 +31,10 @@ public static class MeetingGapAudio
     /// Deletes a clip this process made. Never throws: a clip that is still in use after a moment, by a
     /// virus scanner for example, is taken at the next start.
     /// </summary>
-    internal static void Delete(string path)
+    /// <param name="wait">How to wait before trying again. Tests use it to change what happens in between.</param>
+    internal static void Delete(string path, Action<TimeSpan>? wait = null)
     {
+        wait ??= Thread.Sleep;
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -43,7 +45,7 @@ public static class MeetingGapAudio
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 if (attempt == 5) return;
-                Thread.Sleep(50 * attempt);
+                wait(TimeSpan.FromMilliseconds(50 * attempt));
             }
         }
     }

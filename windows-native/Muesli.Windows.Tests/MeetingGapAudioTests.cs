@@ -28,9 +28,17 @@ public sealed class MeetingGapAudioTests
         return path;
     }
 
-    private static Task Recover(string recording, string clips, Func<string, Task<TranscriptionResult>> transcribe) =>
-        MeetingGapRecoveryService.BuildUnifiedOwnerResultsAsync(
-            OneGap, new MeetingAudioPaths(recording, null), "offline-final", (_, path) => transcribe(path), clips, CancellationToken.None);
+    private static async Task<string> Recover(
+        string recording, string clips, Func<string, Task<TranscriptionResult>> transcribe, Action<TimeSpan>? waitToDelete = null) =>
+        (await MeetingGapRecoveryService.BuildUnifiedOwnerResultsAsync(
+            OneGap, new MeetingAudioPaths(recording, null), "offline-final", (_, path) => transcribe(path), clips,
+            CancellationToken.None, waitToDelete)).Microphone.Text;
+
+    /// <summary>Opens a clip the way a virus scanner does: others may read it, and nobody can delete it.</summary>
+    private static FileStream Hold(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+    private static readonly Task<TranscriptionResult> Recovered = Task.FromResult(
+        new TranscriptionResult("recovered", null, 900, [new TranscriptSegment("seg1", "You", 0, 900, "recovered")]));
 
     private static string Put(params string[] path)
     {
@@ -99,22 +107,107 @@ public sealed class MeetingGapAudioTests
         Assert.Empty(Directory.GetFiles(clips));
     }
 
-    [Fact]
-    public async Task AClipBrieflyInUseIsStillRemoved()
+    /// <summary>The clip is let go during one of the waits, so nothing here depends on how fast the PC is.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public async Task AClipBrieflyInUseIsStillRemoved(int releasedDuringWait)
     {
         using var directory = new TestDirectory();
         var clips = directory.File("clips");
-        Task released = Task.CompletedTask;
+        var waits = new List<double>();
+        FileStream? scanner = null;
 
-        await Recover(Recording(directory), clips, path =>
+        var text = await Recover(Recording(directory), clips, path =>
         {
-            var scanner = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            released = Task.Run(async () => { await Task.Delay(120); scanner.Dispose(); });
-            return Task.FromResult(new TranscriptionResult(""));
+            scanner = Hold(path);
+            return Recovered;
+        }, wait =>
+        {
+            waits.Add(wait.TotalMilliseconds);
+            Assert.Single(Directory.GetFiles(clips));
+            if (waits.Count == releasedDuringWait) scanner!.Dispose();
         });
 
-        await released;
+        Assert.Equal("recovered", text);
         Assert.Empty(Directory.GetFiles(clips));
+        Assert.Equal(new double[] { 50, 100, 150, 200 }.Take(releasedDuringWait), waits);
+    }
+
+    [Fact]
+    public async Task AClipHeldLongerThanTheRetriesIsLeftForALaterStart()
+    {
+        using var directory = new TestDirectory();
+        var profile = MuesliProfilePaths.Managed(directory.File("state"), directory.File("Muesli"));
+        var clips = MeetingGapAudio.DirectoryIn(profile);
+        var unrelated = Put(clips, "holiday.wav");
+        var waits = new List<double>();
+        FileStream? scanner = null;
+
+        // The transcript is not lost over a file that could not be deleted.
+        Assert.Equal("recovered", await Recover(Recording(directory), clips, path =>
+        {
+            scanner = Hold(path);
+            return Recovered;
+        }, wait => waits.Add(wait.TotalMilliseconds)));
+
+        using (scanner)
+        {
+            Assert.Equal([50, 100, 150, 200], waits);
+            Assert.True(File.Exists(scanner!.Name));
+            // The app's own waits run out without an error too.
+            MeetingGapAudio.Delete(scanner.Name);
+            Assert.True(File.Exists(scanner.Name));
+            // A start while it is still held opens the library, and says that nothing was deleted.
+            StartOnce(profile);
+            Assert.Equal(0, MeetingGapAudio.DeleteAbandoned(clips));
+            Assert.True(File.Exists(scanner.Name));
+        }
+
+        StartOnce(profile);
+        Assert.Equal([unrelated], Directory.GetFiles(clips));
+        Assert.Equal("content", File.ReadAllText(unrelated));
+    }
+
+    /// <summary>A start and an end of the app, on a thread of its own because the profile is released by the thread that took it.</summary>
+    private static void StartOnce(MuesliProfilePaths profile)
+    {
+        Exception? failure = null;
+        var app = new Thread(() => failure = Record.Exception(() => new WinUiLibraryContext(profile, _ => { }).Dispose()));
+        app.Start();
+        app.Join();
+        Assert.Null(failure);
+    }
+
+    [Fact]
+    public void DeletingTheLibraryDoesNotClaimSuccessWhileAClipIsHeld()
+    {
+        using var directory = new TestDirectory();
+        var profile = MuesliProfilePaths.Managed(directory.File("state"), directory.File("Muesli"));
+        Assert.True(ManagedLibrary.Prepare(profile).IsReady);
+        var clip = Put(MeetingGapAudio.DirectoryIn(profile), $"muesli-gap-{Unique}.wav");
+        var earlier = Put(profile.CaptureDirectory, "recordings", "meet_1767000000000_0a1b2c3d", $".muesli-gap-{Unique}.wav");
+        string[] unrelated = [Put(MeetingGapAudio.DirectoryIn(profile), "holiday.wav"), Put(profile.CaptureDirectory, "holiday.wav")];
+
+        LibraryEraser.Begin(profile);
+        using (Hold(clip))
+        using (Hold(earlier))
+        {
+            // Held for all of it, so its own retries run out whatever the PC is doing.
+            var refused = LibraryEraser.Finish(profile);
+            Assert.False(refused.Completed);
+            Assert.Equal(new[] { clip, earlier }.Order(StringComparer.Ordinal), refused.FailedPaths.Order(StringComparer.Ordinal));
+            Assert.DoesNotContain("was deleted", refused.Message);
+            Assert.Equal(LibraryState.Erasing, LibraryMarker.Read(profile.LibraryDirectory).Marker!.State);
+            // The next start asks again instead of opening an empty library.
+            Assert.Equal(LibraryStartupOutcome.DeletionUnfinished, ManagedLibrary.Prepare(profile).Outcome);
+            Assert.True(File.Exists(clip) && File.Exists(earlier));
+        }
+
+        var erased = LibraryEraser.Finish(profile);
+        Assert.Equal((true, 2), (erased.Completed, erased.DeletedFiles));
+        Assert.False(File.Exists(clip) || File.Exists(earlier));
+        Assert.All(unrelated, file => Assert.Equal("content", File.ReadAllText(file)));
     }
 
     [Fact]

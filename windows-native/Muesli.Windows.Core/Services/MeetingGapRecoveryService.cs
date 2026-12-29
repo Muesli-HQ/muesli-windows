@@ -28,10 +28,11 @@ internal static class MeetingGapRecoveryService
         string recoveryModelId,
         Func<string, string, Task<TranscriptionResult>> transcribe,
         string clipDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<TimeSpan>? waitToDelete = null)
     {
-        var mic = await BuildChannelAsync(LiveTranscriptChannel.Microphone, tracks.MicrophonePath, live, recoveryModelId, transcribe, clipDirectory, cancellationToken).ConfigureAwait(false);
-        var system = await BuildChannelAsync(LiveTranscriptChannel.System, tracks.SystemPath, live, recoveryModelId, transcribe, clipDirectory, cancellationToken).ConfigureAwait(false);
+        var mic = await BuildChannelAsync(LiveTranscriptChannel.Microphone, tracks.MicrophonePath, live, recoveryModelId, transcribe, clipDirectory, waitToDelete, cancellationToken).ConfigureAwait(false);
+        var system = await BuildChannelAsync(LiveTranscriptChannel.System, tracks.SystemPath, live, recoveryModelId, transcribe, clipDirectory, waitToDelete, cancellationToken).ConfigureAwait(false);
         return (mic, system);
     }
 
@@ -42,6 +43,7 @@ internal static class MeetingGapRecoveryService
         string recoveryModelId,
         Func<string, string, Task<TranscriptionResult>> transcribe,
         string clipDirectory,
+        Action<TimeSpan>? waitToDelete,
         CancellationToken cancellationToken)
     {
         var segments = live.Committed
@@ -58,7 +60,7 @@ internal static class MeetingGapRecoveryService
             foreach (var gap in live.Gaps.Where(gap => gap.Channel == channel))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var clip = CreateClip(audioPath, gap, clipDirectory);
+                using var clip = CreateClip(audioPath, gap, clipDirectory, waitToDelete);
                 if (clip.Path is null) continue;
                 var recovered = await transcribe("Meeting gap recovery", clip.Path).ConfigureAwait(false);
                 foreach (var segment in recovered.Segments ?? [])
@@ -83,7 +85,7 @@ internal static class MeetingGapRecoveryService
             segments);
     }
 
-    private static GapClip CreateClip(string sourcePath, LiveTranscriptGap gap, string clipDirectory)
+    private static GapClip CreateClip(string sourcePath, LiveTranscriptGap gap, string clipDirectory, Action<TimeSpan>? waitToDelete)
     {
         using var reader = new WaveFileReader(sourcePath);
         var sampleRate = reader.WaveFormat.SampleRate;
@@ -100,7 +102,7 @@ internal static class MeetingGapRecoveryService
         if (endFrame <= startFrame) return new GapClip(null, 0);
 
         // Owned from before the file exists, so a clip that could not be finished is removed too.
-        var clip = new GapClip(MeetingGapAudio.NewClipPath(clipDirectory), (int)Math.Round(startFrame * 1000.0 / sampleRate));
+        var clip = new GapClip(MeetingGapAudio.NewClipPath(clipDirectory), (int)Math.Round(startFrame * 1000.0 / sampleRate), waitToDelete);
         try
         {
             reader.Position = startFrame * bytesPerFrame;
@@ -130,13 +132,13 @@ internal static class MeetingGapRecoveryService
     internal static long ToSourceFrame(long liveSample, int sourceSampleRate, long totalFrames) =>
         (long)Math.Clamp(Math.Round(Math.Max(0, liveSample) * (sourceSampleRate / (double)LiveSampleRate)), 0, totalFrames);
 
-    private sealed class GapClip(string? path, int startMs) : IDisposable
+    private sealed class GapClip(string? path, int startMs, Action<TimeSpan>? waitToDelete = null) : IDisposable
     {
         public string? Path { get; } = path;
         public int StartMs { get; } = startMs;
         public void Dispose()
         {
-            if (Path is not null) MeetingGapAudio.Delete(Path);
+            if (Path is not null) MeetingGapAudio.Delete(Path, waitToDelete);
         }
     }
 }
