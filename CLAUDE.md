@@ -10,24 +10,32 @@ There is no Python worker in the shipping runtime.
 
 ## Build and launch
 
+Use only **A, B, or C** for local Windows development on each machine. Codex and Claude share
+these three lanes across all checkouts, PRs, benchmarks, and QA sessions. Never create a slot
+named after a branch, PR, task, or agent.
+
+1. Check `Get-AppxPackage MuesliDev* | Select-Object Name, InstallLocation` and
+   `Get-Process Muesli.Windows.WinUI -ErrorAction SilentlyContinue | Select-Object Id, Path`.
+   Reuse this task's lane. For new work, choose the first free lane in A/B/C order.
+   An installed lane is reusable. Check for active builds and manual testing before replacing it.
+2. Keep the same lane through verification and report the machine and letter. If all three are
+   busy, wait or coordinate a handoff. Never stop another session or use production as overflow.
+3. Build and launch from the intended checkout. Substitute the chosen letter for A.
+
 ```powershell
-dotnet build .\windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj --no-restore -p:Platform=x64
-.\scripts\run-windows.ps1 -SkipBuild
+powershell -ExecutionPolicy Bypass -File .\scripts\run-windows-dev.ps1 -Slot A
 ```
 
-WinUI must be launched through `winapp run` (the script above), not by executing the generated
-`.exe` directly. A normal launch reads the production library at `%USERPROFILE%\Muesli`; use
-`scripts/run-winui-preview.ps1` only for an isolated profile.
+The launcher builds by default. Use `-SkipBuild` only after building the same checkout with
+`dotnet build .\windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj --no-restore -p:Platform=x64`.
 
-To test a branch while another Muesli build keeps running, launch it as a development slot:
+Verify that the running executable is under the intended checkout's `bin\dev-slots\MuesliDevA\AppX`.
+If Windows launches a different checkout, stop and resolve the registration before testing.
+Only close instances you started in your own lane. Preserve lane data, settings, permissions,
+and the shared model cache. `-FreshProfile` skips initial settings seeding and does not reset a lane.
 
-```powershell
-.\scripts\run-windows-dev.ps1 -Slot A
-```
-
-That registers the build as its own package (`MuesliDevA`) with its own library at
-`%USERPROFILE%\MuesliDevA`, settings at `%APPDATA%\MuesliDevA` and its own single-instance scope. Model downloads are shared with every
-other build through `%USERPROFILE%\.cache\muesli`.
+Use `scripts\run-windows.ps1` only when testing the regular package is explicitly requested.
+Always launch through a packaged launcher. Never run the WinUI executable directly.
 
 ## Package
 
