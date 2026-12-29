@@ -39,7 +39,8 @@ public sealed class AppLogService
         Directory.CreateDirectory(LogDirectory);
         Process.Start(new ProcessStartInfo
         {
-            FileName = LogDirectory,
+            // File Explorer cannot see the packaged app's view of AppData, only where the log really is.
+            FileName = File.Exists(CurrentLogPath) ? PhysicalPath.FolderOf(CurrentLogPath) : LogDirectory,
             UseShellExecute = true
         });
     }
@@ -130,7 +131,7 @@ public sealed class AppLogService
     {
         try
         {
-            if (!Directory.Exists(LogDirectory))
+            if (!Directory.Exists(LogDirectory) || Persistence.LibraryFiles.MayBeBehindLink(LogDirectory))
             {
                 return;
             }

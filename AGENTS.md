@@ -33,8 +33,8 @@
 - Launch packaged WinUI with:
   `powershell -ExecutionPolicy Bypass -File scripts\run-windows.ps1 -SkipBuild`
 - Never launch the WinUI executable directly. Package identity is required; use `winapp run` through the script.
-- Normal manual testing uses the production profile at `%APPDATA%\muesli`. Use `scripts/run-winui-preview.ps1` only for an explicitly isolated test profile.
-- After launch, inspect the latest `%APPDATA%\muesli\logs\muesli-*.log` slice and confirm no fresh `ERROR`, `Unhandled UI exception`, or `XamlParseException`.
+- Normal manual testing uses the production library at `%USERPROFILE%\Muesli`, with settings and logs in `%APPDATA%\muesli`. Use `scripts/run-winui-preview.ps1` only for an explicitly isolated test profile.
+- After launch, inspect the latest `muesli-*.log` slice (in `%APPDATA%\muesli\logs`, or `%LOCALAPPDATA%\Packages\<package family>\LocalCache\Roaming\muesli\logs` when Windows redirects AppData) and confirm no fresh `ERROR`, `Unhandled UI exception`, or `XamlParseException`.
 - If the change is packaging-related, also run the relevant MSIX package smoke tests.
 
 ## Shared Swift Core (MuesliCore)
@@ -53,7 +53,7 @@
 - `Muesli.Windows.WinUI/Pages/` and `ViewModels/` — feature UI.
 - `Muesli.Windows.Core/` — platform-neutral domain, persistence, and transcription behavior.
 - `Muesli.Windows.Platform/` — Windows capture, hotkey, shell, and OS integrations.
-- Data is stored in `%APPDATA%\muesli\` (SQLite, JSON settings, logs, and captures).
+- The library (SQLite and captures) is in `%USERPROFILE%\Muesli\`, or `%USERPROFILE%\Muesli Library\` when something else has that name, and survives uninstall. Settings (JSON), logs and caches are in `%APPDATA%\muesli\`. Never delete, move or adopt a folder without a valid `muesli-library.json`, and never continue deleting a library at startup without asking. Do not store user content in AppData, and do not add `unvirtualizedResources` or disable write virtualization: Microsoft denied that exception.
 
 ## Known Risks
 

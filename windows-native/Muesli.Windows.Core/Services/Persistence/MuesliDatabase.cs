@@ -234,7 +234,16 @@ public sealed class MuesliDatabase : IDisposable
     private static void RejectForeignDatabase(SqliteConnection connection)
     {
         var version = SchemaMigrator.ReadVersion(connection);
-        if (version == 0) return;
+        if (version == 0)
+        {
+            // Muesli stamps a version with its first table, so tables without one are another program's.
+            using var tables = connection.CreateCommand();
+            tables.CommandText = "SELECT COUNT(*) FROM sqlite_master;";
+            if (Convert.ToInt32(tables.ExecuteScalar() ?? 0) > 0)
+                throw new UnsupportedDatabaseException("This database was not written by Muesli.");
+            return;
+        }
+
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA application_id;";

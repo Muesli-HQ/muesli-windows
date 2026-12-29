@@ -52,7 +52,7 @@ public sealed class WinUiMeetingContext : IDisposable
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
         _transcription = new NativeTranscriptionClient(_settings.FinalMeetingModelId);
-        _coordinator = new MeetingRecordingCoordinator(_transcription, _log);
+        _coordinator = new MeetingRecordingCoordinator(_transcription, _log, gapAudioDirectory: MeetingGapAudio.DirectoryIn(library.Profile));
         _coordinator.StateChanged += (_, _) =>
         {
             _recoverable = null;
@@ -440,7 +440,7 @@ public sealed class WinUiMeetingContext : IDisposable
     /// Never faults: a failure is logged and the meeting keeps its saved transcript, so a new
     /// meeting is never blocked by the notes of the last one.
     /// </summary>
-    private Task<PersistedMeeting> QueueNotes(PersistedMeeting meeting, bool reportStages = false)
+    internal Task<PersistedMeeting> QueueNotes(PersistedMeeting meeting, bool reportStages = false)
     {
         var settings = _settings;
         var token = _lifetime.Token;

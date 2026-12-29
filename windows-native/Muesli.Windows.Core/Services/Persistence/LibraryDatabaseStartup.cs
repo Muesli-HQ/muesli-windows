@@ -18,7 +18,35 @@ public enum LibraryStartupOutcome
     DatabaseFromNewerBuild,
 
     /// <summary>The database was written by an unreleased development build.</summary>
-    DatabaseFromPreReleaseBuild
+    DatabaseFromPreReleaseBuild,
+
+    /// <summary>The library folder could not be used.</summary>
+    LocationUnavailable,
+
+    /// <summary>Every name the library folder could have is taken by something that is not Muesli's.</summary>
+    LocationInUse,
+
+    /// <summary>There are two libraries, or a folder that may be one and cannot be recognized for certain.</summary>
+    LocationAmbiguous,
+
+    /// <summary>A deletion the user confirmed was interrupted. The user is asked again before anything more is deleted.</summary>
+    DeletionUnfinished
+}
+
+/// <summary>What is expected of a database when the app starts.</summary>
+public enum LibraryDatabaseUse
+{
+    /// <summary>The library has one, so a missing one is a problem to report.</summary>
+    Existing,
+
+    /// <summary>The profile has one, or has never been used and gets one.</summary>
+    ExistingOrNew,
+
+    /// <summary>
+    /// The library has never held anything, so its database is created, or completed when creating it was
+    /// interrupted.
+    /// </summary>
+    New
 }
 
 public sealed record LibraryStartupResult
@@ -29,6 +57,12 @@ public sealed record LibraryStartupResult
     public string Message { get; init; } = "";
 
     public string DatabasePath { get; init; } = "";
+
+    /// <summary>The library's folder: the one that was opened, or the one the message is about.</summary>
+    public string LibraryDirectory { get; init; } = "";
+
+    /// <summary>Which library was opened, or empty for a profile that is not an installed app's.</summary>
+    public string LibraryId { get; init; } = "";
 
     /// <summary>True when this call created the database for a new profile.</summary>
     public bool CreatedDatabase { get; init; }
@@ -54,11 +88,15 @@ public sealed class LibraryUnavailableException(LibraryStartupResult result) : P
 /// </summary>
 public static class LibraryDatabaseStartup
 {
-    public static LibraryStartupResult Prepare(string dataDirectory)
+    public static LibraryStartupResult Prepare(string dataDirectory, LibraryDatabaseUse use = LibraryDatabaseUse.ExistingOrNew)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
         var directory = Path.GetFullPath(dataDirectory);
         var databasePath = PersistencePaths.DatabasePathFor(directory);
+        // A library known to have a database reports it missing, so there the whole folder has to go.
+        var toStartOver = use == LibraryDatabaseUse.Existing
+            ? $"To start with an empty library, move {Path.GetDirectoryName(directory)} somewhere else."
+            : "To start with an empty library, move muesli.db out of that folder.";
 
         if (!File.Exists(databasePath))
         {
@@ -83,6 +121,18 @@ public static class LibraryDatabaseStartup
                 };
             }
 
+            if (use == LibraryDatabaseUse.Existing)
+            {
+                return new LibraryStartupResult
+                {
+                    Outcome = LibraryStartupOutcome.DatabaseMissing,
+                    DatabasePath = databasePath,
+                    Message =
+                        $"The Muesli library database is missing from {directory}. Nothing was changed. " +
+                        $"If muesli.db was moved, put it back. {toStartOver}"
+                };
+            }
+
             using (MuesliDatabase.Open(databasePath))
             {
             }
@@ -97,14 +147,15 @@ public static class LibraryDatabaseStartup
 
         try
         {
-            using (MuesliDatabase.OpenExisting(databasePath))
+            using (use == LibraryDatabaseUse.New ? MuesliDatabase.Open(databasePath) : MuesliDatabase.OpenExisting(databasePath))
             {
             }
 
             return new LibraryStartupResult
             {
                 Outcome = LibraryStartupOutcome.Ready,
-                DatabasePath = databasePath
+                DatabasePath = databasePath,
+                CreatedDatabase = use == LibraryDatabaseUse.New
             };
         }
         catch (UnsupportedDatabaseException)
@@ -138,7 +189,7 @@ public static class LibraryDatabaseStartup
                 DatabasePath = databasePath,
                 Message =
                     $"The Muesli library database in {directory} could not be opened and may be damaged. " +
-                    "It was not changed. To start with an empty library, move muesli.db out of that folder."
+                    $"It was not changed. {toStartOver}"
             };
         }
     }

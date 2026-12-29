@@ -38,7 +38,7 @@ the pinned private Swift repository and the built-in GitHub token cannot read it
 The job:
 
 1. Validates the shared-core lock and installs any required pinned Swift dependencies.
-2. Runs cross-platform Store manifest and test-result gate tests.
+2. Runs cross-platform Store manifest, capability and test-result gate tests.
 3. Runs the Release Windows product tests and records the TRX, including skipped tests.
 4. Builds the unsigned x64 MSIX and normalizes its payload. Main app and indicator carry their
    .NET runtimes; Windows App SDK and required app-local C++ runtime files are checked explicitly.
@@ -100,9 +100,46 @@ components with the final component zero; increase the product version for later
 Before certification, qualify packaged behavior on Windows and run the Windows App Certification
 Kit. The first submission also needs pricing/markets, properties, age ratings, real screenshots,
 privacy/support URLs, and a Store listing. Explain `runFullTrust` (native desktop integration,
-global dictation hotkeys, WASAPI audio, indicator companion) and `unvirtualizedResources` (preserving
-local profile/history across upgrades/uninstall) in the restricted-capability submission fields.
-Approval of those capabilities is Microsoft's decision, not a claim made by this build.
+global dictation hotkeys, WASAPI audio) in the restricted-capability submission field; it is the only
+restricted capability the package declares. Approval is Microsoft's decision, not a claim made by this
+build. The packager and `test-winui-msix.ps1` fail if the finished manifest declares any capability
+other than `runFullTrust` and `microphone`, or turns Windows' write virtualization off.
+
+## Resubmitting after the 10.6.3 denial
+
+Microsoft denied `unvirtualizedResources` under policy 10.6.3 and asked about technical necessity,
+scope, Windows 11 selective exclusions, evidence, and what happens to user data on uninstall. The
+package no longer asks for an exception, so there is nothing to justify. Suggested certification notes,
+all of which describe this build:
+
+> We removed the `unvirtualizedResources` restricted capability and the package-wide
+> `FileSystemWriteVirtualization` setting. Muesli no longer needs either, or any selective exclusion:
+> it runs with Windows' standard virtualization.
+>
+> The user's library (dictations, meetings, transcripts, notes and saved recordings) is now stored in
+> `%USERPROFILE%\Muesli`, an ordinary folder outside AppData that is created automatically on first use.
+> If a folder with that name already exists and is not Muesli's, it is left untouched and the library is
+> stored in `%USERPROFILE%\Muesli Library`.
+> Settings, logs and caches remain in AppData, where Windows virtualizes them for a new installation and
+> removes them on uninstall.
+>
+> Uninstalling does not delete the library. The app says so in Settings > General > Data and storage,
+> which also shows its size and location, opens the folder, and offers "Delete library", a confirmed
+> permanent deletion of the files Muesli created. Nothing is deleted without that confirmation, and an
+> interrupted deletion asks again. The library can also be deleted in File Explorer after uninstalling. Data stays
+> on the PC unless the user chooses a cloud provider. The privacy policy linked in this submission
+> lists every location, what is kept, and how to delete it.
+>
+> To check: start the app, make a dictation, open Settings > General > Data and storage, uninstall,
+> reinstall, and see the dictation again. Then use Delete library.
+>
+> Restricted capability in use: `runFullTrust`, for a desktop app that registers a global dictation
+> shortcut, pastes text into the app in front, and records microphone and meeting audio with WASAPI.
+
+Before pasting this, run those steps with the package being submitted and correct anything that differs.
+Make sure the privacy URL in Partner Center shows the version of `WINDOWS_PRIVACY.md` that describes
+this storage. Remove any `unvirtualizedResources` justification left in the submission. Do not send
+results for a Windows version that was not tested.
 
 Keep publication manual during initial certification. Do not publish or change the website button
 until the Store-delivered build is qualified. No Store API credentials are needed for manual upload.

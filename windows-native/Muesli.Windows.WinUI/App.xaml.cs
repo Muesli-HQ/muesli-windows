@@ -138,14 +138,12 @@ public partial class App : Application
     {
         try
         {
-            return new WinUiLibraryContext(profile);
+            return new WinUiLibraryContext(profile, deleteTheRest: AskToDeleteTheRest);
         }
         catch (LibraryUnavailableException unavailable)
         {
             _log.Error($"Library unavailable at startup. outcome={unavailable.Result.Outcome}");
-            const uint ok = 0x0, warning = 0x30, setForeground = 0x10000, topMost = 0x40000;
-            var title = MuesliDevSlot.Current is { } slot ? $"Muesli ({slot})" : "Muesli";
-            MessageBoxW(IntPtr.Zero, unavailable.Result.Message, title, ok | warning | setForeground | topMost);
+            ShowSystemWarning(unavailable.Result.Message);
             return null;
         }
     }
@@ -438,12 +436,13 @@ public partial class App : Application
                 Meetings.Dispose();
                 Dictation.Dispose();
                 Models.Dispose();
-                Library.Dispose();
+                CloseLibrary();
                 _desktopInstance?.Dispose();
+                RestartIfRequested();
         };
         Window.Activate();
         _ = telemetry.SessionStarted();
-        _log.Info($"Muesli WinUI starting. AppVersion={typeof(App).Assembly.GetName().Version}. Profile={Library.Profile.RootDirectory}.");
+        _log.Info($"Muesli WinUI starting. AppVersion={typeof(App).Assembly.GetName().Version}. Profile={Library.Profile.RootDirectory}. Library={Library.Profile.LibraryDirectory}.");
         Dictation.RegisterHotkey();
         MeetingHotkey = new WinUiMeetingHotkey(Settings, UiDispatcher, ToggleMeetingRecordingAsync);
         MeetingHotkey.Register();

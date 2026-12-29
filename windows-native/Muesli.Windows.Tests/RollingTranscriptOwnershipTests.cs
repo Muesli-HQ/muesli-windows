@@ -81,7 +81,7 @@ public sealed class RollingTranscriptOwnershipTests
         var (microphone, system) = await MeetingGapRecoveryService.BuildUnifiedOwnerResultsAsync(
             live, new MeetingAudioPaths(null, null), "m",
             (title, path) => { transcribed.Add(path); return Task.FromResult(new TranscriptionResult("")); },
-            CancellationToken.None);
+            Path.GetTempPath(), CancellationToken.None);
 
         // No gaps: nothing is re-transcribed, and the transcript is what was heard during the meeting.
         Assert.Empty(transcribed);

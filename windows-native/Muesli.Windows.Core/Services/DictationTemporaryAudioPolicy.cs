@@ -10,7 +10,7 @@ public static class DictationTemporaryAudioPolicy
     public static CaptureCleanupResult CleanupInterruptedFiles(string captureDirectory)
     {
         var directory = Path.GetFullPath(captureDirectory);
-        if (!Directory.Exists(directory))
+        if (!Directory.Exists(directory) || Persistence.LibraryFiles.MayBeBehindLink(directory))
         {
             return new CaptureCleanupResult(0, []);
         }

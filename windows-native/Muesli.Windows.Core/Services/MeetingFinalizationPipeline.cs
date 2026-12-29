@@ -34,6 +34,7 @@ internal sealed class MeetingFinalizationPipeline
     private readonly NativeDiarizationClient _diarizationClient;
     private readonly MeetingPersistenceBoundary _persistence;
     private readonly AppLogService? _logService;
+    private readonly string? _gapAudioDirectory;
 
     /// <summary>Raised as finalization moves between steps, for the processing pill.</summary>
     public event Action<MeetingProcessingStage>? StageChanged;
@@ -42,8 +43,10 @@ internal sealed class MeetingFinalizationPipeline
         NativeTranscriptionClient transcriptionClient,
         MeetingPersistenceBoundary persistence,
         NativeDiarizationClient? diarizationClient = null,
-        AppLogService? logService = null)
+        AppLogService? logService = null,
+        string? gapAudioDirectory = null)
     {
+        _gapAudioDirectory = gapAudioDirectory;
         _transcriptionClient = transcriptionClient;
         _persistence = persistence;
         _diarizationClient = diarizationClient ?? new NativeDiarizationClient();
@@ -155,6 +158,7 @@ internal sealed class MeetingFinalizationPipeline
                     request.LiveResult,
                     tracks,
                     _transcriptionClient,
+                    _gapAudioDirectory ?? MeetingGapAudio.DirectoryIn(Muesli.Windows.Core.Profiles.MuesliProfilePaths.Current()),
                     request.CancellationToken).ConfigureAwait(false);
                 micTranscript = owned.Microphone;
                 systemTranscript = owned.System;

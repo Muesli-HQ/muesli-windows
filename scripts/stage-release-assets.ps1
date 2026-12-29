@@ -90,7 +90,7 @@ It is meant for developers and testers. A signed build for everyone is planned t
 
 The script checks the download against ``$($names.Checksums)``, unpacks the package into
 ``%LOCALAPPDATA%\MuesliDeveloperBuild`` and registers it for your user. It needs no administrator rights.
-Your history and settings stay in ``%APPDATA%\muesli``. Speech models are not included; you download them inside the app.
+Your history and recordings are in ``%USERPROFILE%\Muesli`` and stay there when you update or remove Muesli. Speech models are not included; you download them inside the app.
 
 To remove it: ``Get-AppxPackage Muesli.Windows | Remove-AppxPackage``, then delete ``%LOCALAPPDATA%\MuesliDeveloperBuild``.
 

@@ -59,10 +59,12 @@ public partial class AboutPageViewModel(
         }
 
         RuntimeVersion = RuntimeInformation.FrameworkDescription;
-        ProfilePath = library.Profile.RootDirectory;
-        LogDirectory = library.Profile.LogDirectory;
+        // Shown so the user can go there, so these are the places File Explorer can see. The log is a
+        // file this installation wrote, so its folder is where Windows keeps the app's own files.
+        LogDirectory = File.Exists(_log.CurrentLogPath) ? PhysicalPath.FolderOf(_log.CurrentLogPath) : library.Profile.LogDirectory;
+        ProfilePath = Path.GetDirectoryName(LogDirectory) ?? library.Profile.RootDirectory;
         DataDirectory = library.Profile.DataDirectory;
-        SettingsFilePath = library.Profile.SettingsPath;
+        SettingsFilePath = PhysicalPath.Of(library.Profile.SettingsPath);
         ModelCachePath = _diagnostics.ModelCacheDirectory;
 
         var update = settings.Load();

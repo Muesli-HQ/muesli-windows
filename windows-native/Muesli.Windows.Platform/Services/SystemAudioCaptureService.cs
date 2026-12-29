@@ -429,10 +429,7 @@ public sealed class SystemAudioCaptureService : IDisposable
 
     private static string DefaultCaptureDirectory()
     {
-        var directory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "muesli",
-            "captures");
+        var directory = Muesli.Windows.Core.Profiles.MuesliProfilePaths.Current().CaptureDirectory;
         Directory.CreateDirectory(directory);
         return directory;
     }

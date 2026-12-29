@@ -82,6 +82,12 @@ internal sealed class MuesliCleanProfile : IDisposable
                 Path.Combine(AppDataRoot, "muesli"),
                 StringComparison.OrdinalIgnoreCase),
             "The UI harness must never use the developer's production profile as its writable root.");
+        var installed = Muesli.Windows.Core.Profiles.MuesliProfilePaths.Production().PreferredLibraryDirectory!;
+        Assert.All(
+            new[] { installed, Muesli.Windows.Services.Persistence.LibraryLocation.FallbackFor(installed) },
+            library => Assert.False(
+                (Path.GetFullPath(MuesliRoot) + '\\').StartsWith(library + '\\', StringComparison.OrdinalIgnoreCase),
+                "The UI harness must never use the developer's own library."));
         Assert.True(
             SeedPopulatedData || !File.Exists(Path.Combine(MuesliRoot, "windows-dictations.json")),
             "Only the explicitly populated harness profile may contain seeded dictation history.");

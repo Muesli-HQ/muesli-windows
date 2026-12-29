@@ -69,7 +69,8 @@ public sealed partial class SettingsPage : Page
         App.Dialogs,
         App.ComputerUse,
         App.Dictation,
-        App.ApplyMeetingDetection);
+        App.ApplyMeetingDetection,
+        App.LibraryDeletion);
 
     public SettingsPage()
     {
