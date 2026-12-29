@@ -27,14 +27,40 @@
 ### Testing Workflow
 
 - **After every project update made by Codex, automatically build and launch/relaunch Muesli with its dashboard visibly open and foregrounded before reporting completion.**
-- Kill running `Muesli.Windows.WinUI.exe` or legacy `Muesli.exe` before rebuilding when needed.
-- Build with:
-  `dotnet build windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj --no-restore -p:Platform=x64`
-- Launch packaged WinUI with:
-  `powershell -ExecutionPolicy Bypass -File scripts\run-windows.ps1 -SkipBuild`
-- Never launch the WinUI executable directly. Package identity is required; use `winapp run` through the script.
-- Normal manual testing uses the production library at `%USERPROFILE%\Muesli`, with settings and logs in `%APPDATA%\muesli`. Use `scripts/run-winui-preview.ps1` only for an explicitly isolated test profile.
-- After launch, inspect the latest `muesli-*.log` slice (in `%APPDATA%\muesli\logs`, or `%LOCALAPPDATA%\Packages\<package family>\LocalCache\Roaming\muesli\logs` when Windows redirects AppData) and confirm no fresh `ERROR`, `Unhandled UI exception`, or `XamlParseException`.
+
+#### Reusable Windows dev lanes
+
+Use only **A, B, or C** for local Windows development on each machine. Codex and Claude share
+these three lanes across all checkouts, PRs, benchmarks, and QA sessions. Never create a slot
+named after a branch, PR, task, or agent.
+
+1. Check `Get-AppxPackage MuesliDev* | Select-Object Name, InstallLocation` and
+   `Get-Process Muesli.Windows.WinUI -ErrorAction SilentlyContinue | Select-Object Id, Path`.
+   Reuse this task's lane. For new work, choose the first free lane in A/B/C order.
+   An installed lane is reusable. Check for active builds and manual testing before replacing it.
+2. Keep the same lane through verification and report the machine and letter. If all three are
+   busy, wait or coordinate a handoff. Never stop another session or use production as overflow.
+3. Build and launch from the intended checkout. Substitute the chosen letter for A.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run-windows-dev.ps1 -Slot A
+```
+
+The launcher builds by default. Use `-SkipBuild` only after building the same checkout with
+`dotnet build .\windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj --no-restore -p:Platform=x64`.
+
+Verify that the running executable is under the intended checkout's `bin\dev-slots\MuesliDevA\AppX`.
+If Windows launches a different checkout, stop and resolve the registration before testing.
+Only close instances you started in your own lane. Preserve lane data, settings, permissions,
+and the shared model cache. `-FreshProfile` skips initial settings seeding and does not reset a lane.
+
+Use `scripts\run-windows.ps1` only when testing the regular package is explicitly requested.
+Always launch through a packaged launcher. Never run the WinUI executable directly.
+
+After launch, check the latest `muesli-*.log` entries in the chosen lane's
+`%APPDATA%\MuesliDevA\logs` or its package's `LocalCache\Roaming\MuesliDevA\logs` for fresh
+`ERROR`, `Unhandled UI exception`, or `XamlParseException` entries.
+
 - If the change is packaging-related, also run the relevant MSIX package smoke tests.
 
 ## Shared Swift Core (MuesliCore)
