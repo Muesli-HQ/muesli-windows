@@ -103,8 +103,7 @@ existing Store workflow and hands it over with the Microsoft Store Developer CLI
 This path needs, once:
 
 - The app already **published** in the Store once, by hand through Partner Center: the listing,
-  screenshots, age rating, pricing and the justification for `runFullTrust` and
-  `unvirtualizedResources`, submitted, certified and live. Microsoft's CLI cannot make the first
+  screenshots, age rating, pricing and the justification for `runFullTrust`, submitted, certified and live. Microsoft's CLI cannot make the first
   publication; it only publishes updates to an app that is already in the Store. Until then every
   `-StoreSubmission` run fails at the Store step.
 - A Microsoft Entra app registration linked to the Partner Center account, with these repository

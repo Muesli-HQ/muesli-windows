@@ -12,12 +12,14 @@ internal static class MeetingGapRecoveryService
         MeetingLiveTranscriptionResult live,
         MeetingAudioPaths tracks,
         NativeTranscriptionClient recoveryClient,
+        string clipDirectory,
         CancellationToken cancellationToken) =>
         BuildUnifiedOwnerResultsAsync(
             live,
             tracks,
             recoveryClient.ModelId,
             (title, path) => recoveryClient.TranscribeFileAsync(title, path),
+            clipDirectory,
             cancellationToken);
 
     internal static async Task<(TranscriptionResult Microphone, TranscriptionResult System)> BuildUnifiedOwnerResultsAsync(
@@ -25,10 +27,12 @@ internal static class MeetingGapRecoveryService
         MeetingAudioPaths tracks,
         string recoveryModelId,
         Func<string, string, Task<TranscriptionResult>> transcribe,
-        CancellationToken cancellationToken)
+        string clipDirectory,
+        CancellationToken cancellationToken,
+        Action<TimeSpan>? waitToDelete = null)
     {
-        var mic = await BuildChannelAsync(LiveTranscriptChannel.Microphone, tracks.MicrophonePath, live, recoveryModelId, transcribe, cancellationToken).ConfigureAwait(false);
-        var system = await BuildChannelAsync(LiveTranscriptChannel.System, tracks.SystemPath, live, recoveryModelId, transcribe, cancellationToken).ConfigureAwait(false);
+        var mic = await BuildChannelAsync(LiveTranscriptChannel.Microphone, tracks.MicrophonePath, live, recoveryModelId, transcribe, clipDirectory, waitToDelete, cancellationToken).ConfigureAwait(false);
+        var system = await BuildChannelAsync(LiveTranscriptChannel.System, tracks.SystemPath, live, recoveryModelId, transcribe, clipDirectory, waitToDelete, cancellationToken).ConfigureAwait(false);
         return (mic, system);
     }
 
@@ -38,6 +42,8 @@ internal static class MeetingGapRecoveryService
         MeetingLiveTranscriptionResult live,
         string recoveryModelId,
         Func<string, string, Task<TranscriptionResult>> transcribe,
+        string clipDirectory,
+        Action<TimeSpan>? waitToDelete,
         CancellationToken cancellationToken)
     {
         var segments = live.Committed
@@ -54,7 +60,7 @@ internal static class MeetingGapRecoveryService
             foreach (var gap in live.Gaps.Where(gap => gap.Channel == channel))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var clip = CreateClip(audioPath, gap);
+                using var clip = CreateClip(audioPath, gap, clipDirectory, waitToDelete);
                 if (clip.Path is null) continue;
                 var recovered = await transcribe("Meeting gap recovery", clip.Path).ConfigureAwait(false);
                 foreach (var segment in recovered.Segments ?? [])
@@ -79,7 +85,7 @@ internal static class MeetingGapRecoveryService
             segments);
     }
 
-    private static GapClip CreateClip(string sourcePath, LiveTranscriptGap gap)
+    private static GapClip CreateClip(string sourcePath, LiveTranscriptGap gap, string clipDirectory, Action<TimeSpan>? waitToDelete)
     {
         using var reader = new WaveFileReader(sourcePath);
         var sampleRate = reader.WaveFormat.SampleRate;
@@ -95,10 +101,12 @@ internal static class MeetingGapRecoveryService
         var endFrame = Math.Min(totalFrames, Math.Max(startFrame, requestedEnd));
         if (endFrame <= startFrame) return new GapClip(null, 0);
 
-        var destination = Path.Combine(Path.GetDirectoryName(sourcePath)!, $".muesli-gap-{Guid.NewGuid():N}.wav");
-        reader.Position = startFrame * bytesPerFrame;
-        using (var writer = new WaveFileWriter(destination, reader.WaveFormat))
+        // Owned from before the file exists, so a clip that could not be finished is removed too.
+        var clip = new GapClip(MeetingGapAudio.NewClipPath(clipDirectory), (int)Math.Round(startFrame * 1000.0 / sampleRate), waitToDelete);
+        try
         {
+            reader.Position = startFrame * bytesPerFrame;
+            using var writer = new WaveFileWriter(clip.Path!, reader.WaveFormat);
             var remaining = (endFrame - startFrame) * bytesPerFrame;
             var buffer = new byte[64 * 1024];
             while (remaining > 0)
@@ -108,8 +116,13 @@ internal static class MeetingGapRecoveryService
                 writer.Write(buffer, 0, read);
                 remaining -= read;
             }
+            return clip;
         }
-        return new GapClip(destination, (int)Math.Round(startFrame * 1000.0 / sampleRate));
+        catch
+        {
+            clip.Dispose();
+            throw;
+        }
     }
 
     private static bool Overlaps(TranscriptSegment first, TranscriptSegment second) =>
@@ -119,13 +132,13 @@ internal static class MeetingGapRecoveryService
     internal static long ToSourceFrame(long liveSample, int sourceSampleRate, long totalFrames) =>
         (long)Math.Clamp(Math.Round(Math.Max(0, liveSample) * (sourceSampleRate / (double)LiveSampleRate)), 0, totalFrames);
 
-    private sealed class GapClip(string? path, int startMs) : IDisposable
+    private sealed class GapClip(string? path, int startMs, Action<TimeSpan>? waitToDelete = null) : IDisposable
     {
         public string? Path { get; } = path;
         public int StartMs { get; } = startMs;
         public void Dispose()
         {
-            try { if (Path is not null && File.Exists(Path)) File.Delete(Path); } catch { }
+            if (Path is not null) MeetingGapAudio.Delete(Path, waitToDelete);
         }
     }
 }

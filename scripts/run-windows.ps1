@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Uses the packaged WinApp launch path required by the Windows App SDK. With no
-    ProfileRoot argument, Muesli opens the real production profile at %APPDATA%\muesli.
+    ProfileRoot argument, Muesli opens the real production library at %USERPROFILE%\Muesli.
 
 .PARAMETER ProfileRoot
     Optional isolated profile root. Omit it to use the real Muesli library.
@@ -43,7 +43,7 @@ $hadProfileOverride = Test-Path Env:MUESLI_PROFILE_ROOT
 $previousProfileOverride = $env:MUESLI_PROFILE_ROOT
 if ([string]::IsNullOrWhiteSpace($ProfileRoot)) {
     Remove-Item Env:MUESLI_PROFILE_ROOT -ErrorAction SilentlyContinue
-    $profileDescription = Join-Path $env:APPDATA 'muesli'
+    $profileDescription = "library $(Join-Path $env:USERPROFILE 'Muesli'), settings and logs $(Join-Path $env:APPDATA 'muesli')"
 } else {
     $ProfileRoot = [IO.Path]::GetFullPath($ProfileRoot)
     New-Item -ItemType Directory -Path $ProfileRoot -Force | Out-Null
@@ -110,7 +110,7 @@ Start-Sleep -Seconds $Wait
 $process = Get-Process -Name 'Muesli.Windows.WinUI' -ErrorAction SilentlyContinue |
     Sort-Object StartTime -Descending |
     Select-Object -First 1
-if (-not $process) { throw "Muesli exited within $Wait second(s). Check $profileDescription\logs for startup details." }
+if (-not $process) { throw "Muesli exited within $Wait second(s). Check its logs folder for startup details ($profileDescription)." }
 
 [pscustomobject]@{
     ProcessId = $process.Id

@@ -51,6 +51,21 @@ function Assert-MuesliStoreManifestIdentity {
     if ($version.Revision -ne 0) { throw 'Store package version must reserve its final component as zero.' }
 }
 
+# The capabilities the Store has been asked for, and nothing else. Microsoft denied
+# unvirtualizedResources (policy 10.6.3); the library lives outside AppData, so the package has no use
+# for it or for switching Windows' file or registry write virtualization off.
+function Assert-MuesliManifestCapabilities {
+    param([Parameter(Mandatory)][xml]$Manifest)
+    $allowed = @('Capability:runFullTrust', 'DeviceCapability:microphone')
+    $declared = @($Manifest.SelectNodes("/*[local-name()='Package']/*[local-name()='Capabilities']/*") | ForEach-Object { "$($_.LocalName):$($_.GetAttribute('Name'))" })
+    $unexpected = @($declared | Where-Object { $_ -cnotin $allowed })
+    if ($unexpected.Count -gt 0) { throw "Package declares a capability that is not approved: $($unexpected -join ', ')." }
+    $missing = @($allowed | Where-Object { $_ -cnotin $declared })
+    if ($missing.Count -gt 0) { throw "Package is missing a required capability: $($missing -join ', ')." }
+    $virtualization = @($Manifest.SelectNodes("//*[contains(local-name(), 'Virtualization')]"))
+    if ($virtualization.Count -gt 0) { throw "Package must keep Windows' normal write virtualization: remove $($virtualization[0].LocalName)." }
+}
+
 function Read-MuesliPassingWindowsTestResults {
     param([Parameter(Mandatory)][string]$Path)
     [xml]$trx = Get-Content -LiteralPath $Path -Raw

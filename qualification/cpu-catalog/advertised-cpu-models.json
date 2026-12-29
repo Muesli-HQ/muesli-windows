@@ -19,7 +19,7 @@
     "requiredCorpusCategories": ["short-command", "paragraph", "dictionary", "numbers-punctuation", "accent", "silence", "background-noise"]
   },
   "smokeScript": "scripts/smoke-transcription-models.ps1",
-  "defaultSmokeAudio": "%APPDATA%/muesli/captures/last-dictation.wav",
+  "defaultSmokeAudio": "%USERPROFILE%/Muesli/captures/last-dictation.wav",
   "notes": "Qualification contract for the twelve advertised Windows CPU offline ASR families. This file is not L10 pass evidence. Do not mark MOD-02 Complete from this inventory.",
   "models": [
     {

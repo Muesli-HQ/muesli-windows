@@ -84,7 +84,12 @@ public sealed class CaptureStorageService
 
             try
             {
-                if (File.Exists(path))
+                // Muesli makes this folder itself, so a link in its place leads to someone else's files.
+                if (Persistence.LibraryFiles.IsLinkedDirectory(Path.Combine(_recordingsDirectory, meetingId)))
+                {
+                    failed.Add(path);
+                }
+                else if (File.Exists(path))
                 {
                     File.Delete(path);
                     deleted++;

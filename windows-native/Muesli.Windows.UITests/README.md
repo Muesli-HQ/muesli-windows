@@ -4,7 +4,7 @@ This project launches the built production 'Muesli.exe' out of process and
 drives the dashboard through Windows UI Automation. It is an explicit opt-in
 gate for an interactive desktop. Each run creates a deterministic seed profile
 under the OS temporary directory and passes it to the production shell through
-'MUESLI_PROFILE_ROOT', so the developer's '%APPDATA%\\muesli' history is never
+'MUESLI_PROFILE_ROOT', so the developer's own library ('%USERPROFILE%\\Muesli') is never
 parked, modified, or used by the test process.
 
 Run only on a disposable or otherwise approved interactive desktop:

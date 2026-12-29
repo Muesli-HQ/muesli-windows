@@ -1,5 +1,6 @@
 using System.Reflection;
 using Muesli.Windows.Core.Profiles;
+using Muesli.Windows.Services.Persistence;
 
 namespace Muesli.Windows.Cli;
 
@@ -12,8 +13,15 @@ public sealed record CliHost
     /// <summary>Looks up an environment variable; null when unset.</summary>
     public required Func<string, string?> Environment { get; init; }
 
-    /// <summary>The profile root used when neither an option nor a variable names one.</summary>
-    public required Func<string> DefaultProfileRoot { get; init; }
+    /// <summary>The library folder used when neither an option nor a variable names one.</summary>
+    public required Func<string> DefaultLibraryDirectory { get; init; }
+
+    /// <summary>
+    /// Why the default library cannot be read although the user may have one: its marker is damaged, for
+    /// example. Null when there is nothing to report. Saying so matters, because the same state would
+    /// otherwise look like a library with no history.
+    /// </summary>
+    public Func<string?> DefaultLibraryProblem { get; init; } = () => null;
 
     public required Func<DateTimeOffset> Now { get; init; }
 
@@ -31,9 +39,10 @@ public sealed record CliHost
     {
         Environment = System.Environment.GetEnvironmentVariable,
 
-        // The app's own rule: a development slot's package identity selects that slot's profile,
-        // and everything else is the production profile.
-        DefaultProfileRoot = () => MuesliProfilePaths.Current().RootDirectory,
+        // The app's own rule: a development slot's package identity selects that slot's library,
+        // and everything else is the installed one.
+        DefaultLibraryDirectory = () => MuesliProfilePaths.Current().LibraryDirectory,
+        DefaultLibraryProblem = () => ManagedLibrary.ReasonNotReadable(MuesliProfilePaths.Current()),
         Now = () => DateTimeOffset.UtcNow,
         ExecutablePath = System.Environment.ProcessPath ?? "",
         AppVersion = typeof(CliHost).Assembly

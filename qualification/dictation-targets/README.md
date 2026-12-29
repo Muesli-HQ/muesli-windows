@@ -2,7 +2,7 @@
 
 This folder is the Windows Phase 2 paste-target kit. It is **not** passing
 evidence. Each report must come from a fresh real dictation whose 12-character
-hex `trace=` id is copied from `%APPDATA%\muesli\logs\muesli-*.log`. Do not
+hex `trace=` id is copied from the latest `muesli-*.log` (**About > Open logs**). Do not
 fabricate TraceIds. Do not put expected or observed transcript text, or window
 titles, in logs or report arguments.
 

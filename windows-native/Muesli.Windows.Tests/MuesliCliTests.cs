@@ -1095,7 +1095,7 @@ public sealed class MuesliCliTests
         {
             ReadAttributes = readAttributes,
             Environment = variables.GetValueOrDefault,
-            DefaultProfileRoot = () => profile.Path,
+            DefaultLibraryDirectory = () => profile.Path,
             Now = () => Now,
             ExecutablePath = @"C:\tools\muesli-cli.exe",
             AppVersion = "9.9.9"

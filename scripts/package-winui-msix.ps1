@@ -229,6 +229,7 @@ function Rebuild-MsixPayload {
             Copy-Item -LiteralPath $source -Destination (Join-Path $scratch ([IO.Path]::GetFileName($source)).ToLowerInvariant()) -Force
         }
 
+        Assert-MuesliManifestCapabilities -Manifest ([xml](Get-Content -LiteralPath (Join-Path $scratch 'AppxManifest.xml') -Raw))
         if ($Store) {
             [xml]$builtManifest = Get-Content -LiteralPath (Join-Path $scratch 'AppxManifest.xml') -Raw
             Assert-MuesliStoreManifestIdentity -Manifest $builtManifest -StoreIdentity $storeIdentity -ExpectedVersion "$($release.Version).0"

@@ -81,9 +81,17 @@ public sealed class VersionIdentityContractTests
         // No Windows App Runtime or VC++ redistributable has to be installed first.
         Assert.Contains("<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>", project, StringComparison.Ordinal);
         Assert.Contains("'vcomp140.dll'", package, StringComparison.Ordinal);
-        // History lives in the real %APPDATA%\muesli and survives uninstall.
-        Assert.Contains("FileSystemWriteVirtualization>disabled<", manifest, StringComparison.Ordinal);
-        Assert.Contains("unvirtualizedResources", manifest, StringComparison.Ordinal);
+        // The library survives uninstall because it is outside AppData, which needs no exception from
+        // Windows' write virtualization. Microsoft denied unvirtualizedResources (Store policy 10.6.3).
+        Assert.DoesNotContain("Virtualization", manifest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("unvirtualizedResources", manifest, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(["microphone", "runFullTrust"], AppxManifest().Descendants()
+            .Where(element => element.Name.LocalName is "Capability" or "DeviceCapability")
+            .Select(element => element.Attribute("Name")!.Value).Order(StringComparer.Ordinal));
+        // Both the packager and the check of the finished package enforce the same list.
+        var smoke = File.ReadAllText(TestRepositoryLayout.Combine("scripts", "test-winui-msix.ps1"));
+        Assert.Contains("Assert-MuesliManifestCapabilities", package, StringComparison.Ordinal);
+        Assert.Contains("Assert-MuesliManifestCapabilities", smoke, StringComparison.Ordinal);
         Assert.DoesNotContain("10.0.17763", manifest, StringComparison.Ordinal);
     }
 

@@ -19,7 +19,7 @@ public static class CliApp
             ["muesli-cli spec"]),
         new("info", "muesli-cli info [--db-path <path>] [--support-dir <dir>]",
             "Show resolved support and database paths.",
-            ["muesli-cli info", "muesli-cli info --support-dir \"%APPDATA%\\MuesliDevA\""]),
+            ["muesli-cli info", "muesli-cli info --support-dir \"%USERPROFILE%\\MuesliDevA\""]),
         new("meetings list", "muesli-cli meetings list [--limit <n>] [--folder-id <id>]",
             "List recent meetings.",
             ["muesli-cli meetings list --limit 5"]),
@@ -53,7 +53,7 @@ public static class CliApp
         new("--db-path", "--db-path <path>",
             "Read this database file. Accepted by every command; overrides MUESLI_DB_PATH."),
         new("--support-dir", "--support-dir <dir>",
-            "Read the library in this profile folder (its data\\muesli.db). Accepted by every command; overrides MUESLI_SUPPORT_DIR."),
+            "Read the library in this folder (its data\\muesli.db). Accepted by every command; overrides MUESLI_SUPPORT_DIR."),
         new("--profile-root", "--profile-root <dir>",
             "The app's own name for --support-dir.")
     ];
@@ -147,6 +147,7 @@ public static class CliApp
             {
                 NoPositionals(arguments);
                 var exists = CliLibraryLocation.Probe(location.DatabasePath, host.ReadAttributes, out var problem);
+                if (location.IsDefault) problem ??= host.DefaultLibraryProblem();
                 return (new InfoPayload
                 {
                     SupportDirectory = location.SupportDirectory,
@@ -344,6 +345,11 @@ public static class CliApp
     /// </summary>
     private static bool Exists(CliLibraryLocation location, CliHost host)
     {
+        if (location.IsDefault && host.DefaultLibraryProblem() is { } notReady)
+        {
+            throw CliException.DatabaseUnavailable(notReady, "Open Muesli to sort this out, then run this command again.");
+        }
+
         var exists = CliLibraryLocation.Probe(location.DatabasePath, host.ReadAttributes, out var problem);
         return problem is null
             ? exists

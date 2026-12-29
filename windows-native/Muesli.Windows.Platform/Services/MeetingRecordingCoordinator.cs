@@ -26,7 +26,8 @@ public sealed class MeetingRecordingCoordinator : IDisposable
     public MeetingRecordingCoordinator(
         NativeTranscriptionClient transcriptionClient,
         AppLogService? logService = null,
-        MeetingSessionJournalStore? journalStore = null)
+        MeetingSessionJournalStore? journalStore = null,
+        string? gapAudioDirectory = null)
     {
         _transcriptionClient = transcriptionClient;
         _logService = logService;
@@ -36,7 +37,8 @@ public sealed class MeetingRecordingCoordinator : IDisposable
         _finalization = new MeetingFinalizationPipeline(
             transcriptionClient,
             _persistence,
-            logService: logService);
+            logService: logService,
+            gapAudioDirectory: gapAudioDirectory);
         _finalization.StageChanged += stage => ProcessingStageChanged?.Invoke(this, stage);
         _capture = new MeetingCaptureSession(_persistence, transcriptionClient, logService);
         _recovery = new MeetingRecoveryWorkflow(_persistence, logService);

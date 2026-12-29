@@ -126,7 +126,7 @@ public sealed class WaveformPeakCache : IWaveformPeakCache
         CancellationToken cancellationToken = default)
     {
         var canonical = Canonicalize(sourcePath);
-        if (!Directory.Exists(RootPath))
+        if (!Directory.Exists(RootPath) || Persistence.LibraryFiles.MayBeBehindLink(RootPath))
         {
             return;
         }
@@ -156,7 +156,7 @@ public sealed class WaveformPeakCache : IWaveformPeakCache
 
     public async Task<int> CleanupAsync(CancellationToken cancellationToken = default)
     {
-        if (!Directory.Exists(RootPath))
+        if (!Directory.Exists(RootPath) || Persistence.LibraryFiles.MayBeBehindLink(RootPath))
         {
             return 0;
         }

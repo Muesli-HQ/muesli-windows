@@ -24,7 +24,7 @@ into a reference and call it reviewed.
 `scripts/smoke-transcription-models.ps1` reads model IDs from
 `advertised-cpu-models.json` in catalog order. It does not download models
 unless `-Prepare` is passed. Default audio is
-`%APPDATA%\muesli\captures\last-dictation.wav` — that operator capture is not a
+`%USERPROFILE%\Muesli\captures\last-dictation.wav` — that operator capture is not a
 checked-in fixture.
 
 A later qualification run should pass an explicit reviewed WAV:

@@ -15,25 +15,39 @@ public sealed class WinUiLibraryContext : IDisposable
 {
     private readonly IMuesliProfileLease? _profileLease;
 
-    public WinUiLibraryContext(IMuesliProfilePaths paths)
+    private readonly string _libraryId;
+
+    /// <param name="deleteTheRest">
+    /// Asks the user again about a deletion that was interrupted: true deletes the rest, false keeps what
+    /// is left. Without it such a library is only reported.
+    /// </param>
+    public WinUiLibraryContext(IMuesliProfilePaths paths, Action<string>? log = null, Func<LibraryStartupResult, bool>? deleteTheRest = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
+        // The library folders are not created here: until ManagedLibrary has decided which folder the
+        // library is in, putting anything in one could make a missing library look like an empty one.
         Directory.CreateDirectory(paths.RootDirectory);
-        Directory.CreateDirectory(paths.DataDirectory);
-        Directory.CreateDirectory(paths.CaptureDirectory);
         Directory.CreateDirectory(paths.LogDirectory);
         _profileLease = WindowsProfileLeaseFactory.Instance.TryAcquire(paths, TimeSpan.Zero)
             ?? throw new InvalidOperationException(
                 $"The WinUI profile is already in use: {paths.RootDirectory}");
         try
         {
-            // SQLite is the only history store. The check creates an empty database for a new
-            // profile and otherwise refuses with a reason the shell shows the user; it never
-            // reads or converts JSON history from earlier development builds.
-            var startup = LibraryDatabaseStartup.Prepare(paths.DataDirectory);
+            // Before the library is looked at, so a meeting clip left by a crash goes even when it cannot be opened.
+            MeetingGapAudio.DeleteAbandoned(MeetingGapAudio.DirectoryIn(paths));
+
+            // SQLite is the only history store. The check finds or creates the library and otherwise
+            // refuses with a reason the shell shows the user; it never reads or converts JSON history
+            // from earlier development builds.
+            log ??= message => new AppLogService().Info(message);
+            var startup = ManagedLibrary.Prepare(paths, log);
+            if (startup.Outcome == LibraryStartupOutcome.DeletionUnfinished && deleteTheRest is not null)
+                startup = ManagedLibrary.ContinueUnfinishedDeletion(paths, deleteTheRest(startup), log);
             if (!startup.IsReady) throw new LibraryUnavailableException(startup);
-            History = SqliteLibraryHistoryAdapter.Open(paths.DataDirectory);
-            Profile = paths;
+            _libraryId = startup.LibraryId;
+            Profile = paths.WithLibrary(startup.LibraryDirectory);
+            Directory.CreateDirectory(Profile.CaptureDirectory);
+            History = SqliteLibraryHistoryAdapter.Open(Profile.DataDirectory);
             AppIcons = new AppIconCache(Path.Combine(paths.RootDirectory, "app-icons"), IsAppInUse);
             // This process holds the profile lease, so no icon is being written: every temporary
             // icon file left by an earlier run is abandoned.
@@ -392,6 +406,30 @@ public sealed class WinUiLibraryContext : IDisposable
             LibraryMetrics.CurrentStreakDays(dictations.Select(item => item.Timestamp.Date), DateTime.Today),
             LibraryMetrics.LongestStreakDays(dictations.Select(item => item.Timestamp.Date)),
             History.LastWarning);
+    }
+
+    /// <summary>Why the open library cannot be deleted by the app, or null.</summary>
+    public string? ReasonNotDeletable() => LibraryEraser.ReasonNotAllowed(Profile, _libraryId);
+
+    /// <summary>Records that the user confirmed deleting the open library. <see cref="DisposeAndErase"/> does it.</summary>
+    public void ConfirmDeletion() => LibraryEraser.Begin(Profile, _libraryId);
+
+    /// <summary>
+    /// Closes the library and deletes it, still holding the profile so no other Muesli can open it in
+    /// between. If something cannot be deleted now, the next launch asks the user again. Call it in place
+    /// of <see cref="Dispose"/>.
+    /// </summary>
+    public LibraryEraseResult DisposeAndErase()
+    {
+        try
+        {
+            (History as IDisposable)?.Dispose();
+            return LibraryEraser.Finish(Profile);
+        }
+        finally
+        {
+            _profileLease?.Dispose();
+        }
     }
 
     public void Dispose()

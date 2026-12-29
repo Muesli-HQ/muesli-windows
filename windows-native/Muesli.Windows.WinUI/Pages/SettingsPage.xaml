@@ -292,26 +292,65 @@
                         </ItemsRepeater>
                     </Border>
 
-                    <TextBlock Text="DATA" Style="{StaticResource SettingsSectionLabelStyle}" />
+                    <TextBlock Text="DATA AND STORAGE" Style="{StaticResource SettingsSectionLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
                     <Border Style="{StaticResource SettingsCardStyle}">
-                        <StackPanel Spacing="12" Padding="16">
-                            <!-- P5-04: the platform limitation that used to occupy a whole Sync tab,
-                                 stated once in the section it actually describes. The permission list
-                                 above carries the matching "Calendar / iPhone sync - Not available" row. -->
-                            <TextBlock Text="Your dictations and meetings stay on this PC."
-                                       Style="{StaticResource RowHelpStyle}"
-                                       Margin="0"
-                                       AutomationProperties.AutomationId="LocalOnlyLibraryNotice" />
-                            <StackPanel x:Name="DataActions" Orientation="Horizontal" Spacing="12">
-                                <Button Command="{x:Bind ViewModel.ClearDictationsCommand}"
-                                        Content="Clear dictation history"
+                        <StackPanel>
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Library on this PC" Style="{StaticResource RowTitleStyle}" />
+                                    <!-- The platform limitation that used to occupy a whole Sync tab, stated once in
+                                         the section it describes. The permission list above carries the matching
+                                         "Calendar / iPhone sync - Not available" row. -->
+                                    <TextBlock Text="Your dictations, meetings and recordings stay on this PC. They are kept when you uninstall Muesli and found again when you reinstall it."
+                                               Style="{StaticResource RowHelpStyle}"
+                                               AutomationProperties.AutomationId="LocalOnlyLibraryNotice" />
+                                    <TextBlock Text="{x:Bind ViewModel.LibraryPath}"
+                                               Style="{StaticResource RowHelpStyle}"
+                                               IsTextSelectionEnabled="True"
+                                               AutomationProperties.AutomationId="LibraryFolderPath" />
+                                    <TextBlock Text="{x:Bind ViewModel.LibrarySizeLabel, Mode=OneWay}"
+                                               Style="{StaticResource RowHelpStyle}"
+                                               AutomationProperties.LiveSetting="Polite"
+                                               AutomationProperties.AutomationId="LibrarySize" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Command="{x:Bind ViewModel.OpenLibraryFolderCommand}"
+                                        Content="Open folder"
+                                        Style="{StaticResource CompactActionStyle}"
+                                        AutomationProperties.Name="Open library folder"
+                                        AutomationProperties.AutomationId="OpenLibraryFolderButton" />
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Clear history" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Remove only your dictations or only your meetings." Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <StackPanel x:Name="DataActions" Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                    <Button Command="{x:Bind ViewModel.ClearDictationsCommand}"
+                                            Content="Clear dictation history"
+                                            Style="{StaticResource DestructiveActionStyle}"
+                                            AutomationProperties.AutomationId="ClearDictationHistoryButton" />
+                                    <Button Command="{x:Bind ViewModel.ClearMeetingsCommand}"
+                                            Content="Clear meeting history"
+                                            Style="{StaticResource DestructiveActionStyle}"
+                                            AutomationProperties.AutomationId="ClearMeetingHistoryButton" />
+                                </StackPanel>
+                            </Grid>
+                            <Border Style="{StaticResource DividerStyle}" />
+                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
+                                <StackPanel MinWidth="0">
+                                    <TextBlock Text="Delete library" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Permanently delete all history, notes, recordings and chats on this PC. Files you imported and your settings are kept."
+                                               Style="{StaticResource RowHelpStyle}" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Command="{x:Bind ViewModel.DeleteLibraryCommand}"
+                                        Content="Delete library…"
                                         Style="{StaticResource DestructiveActionStyle}"
-                                        AutomationProperties.AutomationId="ClearDictationHistoryButton" />
-                                <Button Command="{x:Bind ViewModel.ClearMeetingsCommand}"
-                                        Content="Clear meeting history"
-                                        Style="{StaticResource DestructiveActionStyle}"
-                                        AutomationProperties.AutomationId="ClearMeetingHistoryButton" />
-                            </StackPanel>
+                                        AutomationProperties.HelpText="Asks for confirmation, then permanently deletes your library and restarts Muesli."
+                                        AutomationProperties.AutomationId="DeleteLibraryButton" />
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>

@@ -5,11 +5,14 @@ namespace Muesli.Windows.Cli;
 /// <summary>
 /// Which library a command reads. The order is the macOS muesli-cli's: an explicit database path,
 /// an explicit support directory, the two environment variables, then the default profile.
-/// On Windows the support directory is the profile root and the database is data\muesli.db
+/// On Windows the support directory is the library folder and the database is data\muesli.db
 /// inside it.
 /// </summary>
 public sealed record CliLibraryLocation(string SupportDirectory, string DatabasePath)
 {
+    /// <summary>True when nothing named a library, so this is the one the app itself uses.</summary>
+    public bool IsDefault { get; init; }
+
     public const string DatabasePathVariable = "MUESLI_DB_PATH";
     public const string SupportDirectoryVariable = "MUESLI_SUPPORT_DIR";
 
@@ -64,7 +67,9 @@ public sealed record CliLibraryLocation(string SupportDirectory, string Database
             return FromDatabase(databaseVariable, supportVariable);
         }
 
-        return FromSupportDirectory(supportVariable ?? host.DefaultProfileRoot());
+        return supportVariable is not null
+            ? FromSupportDirectory(supportVariable)
+            : FromSupportDirectory(host.DefaultLibraryDirectory()) with { IsDefault = true };
     }
 
     private static CliLibraryLocation FromSupportDirectory(string supportDirectory)

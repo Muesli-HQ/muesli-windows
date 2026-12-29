@@ -47,8 +47,12 @@ $forbiddenTraceKeys = @(
     "utterance", "reference", "expected", "observed"
 )
 if ([string]::IsNullOrWhiteSpace($LogPath)) {
-    $logDirectory = Join-Path $env:APPDATA "muesli\logs"
-    $LogPath = Get-ChildItem -LiteralPath $logDirectory -Filter "muesli-*.log" -File |
+    # Windows keeps a packaged app's new AppData files in the package's own folder, so look in both.
+    $logDirectories = @(
+        (Join-Path $env:APPDATA "muesli\logs")
+        Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "Packages\Muesli*\LocalCache\Roaming\muesli\logs") -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName
+    ) | Where-Object { Test-Path -LiteralPath $_ }
+    $LogPath = $logDirectories | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter "muesli-*.log" -File } |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1 -ExpandProperty FullName
 }

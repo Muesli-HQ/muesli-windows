@@ -96,7 +96,7 @@ dotnet build .\windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj -
 powershell -ExecutionPolicy Bypass -File .\scripts\run-windows.ps1 -SkipBuild
 ```
 
-The launch script opens the production `%APPDATA%\muesli` library. **Do not launch the WinUI executable directly**: package identity is required for activation and Windows integrations. Use `scripts/run-winui-preview.ps1` only when you intentionally want an isolated test profile.
+The launch script opens the production `%USERPROFILE%\Muesli` library. **Do not launch the WinUI executable directly**: package identity is required for activation and Windows integrations. Use `scripts/run-winui-preview.ps1` only when you intentionally want an isolated test profile.
 
 No Python, virtual environment, or external transcription worker is required. Model preparation is an explicit action in Models; selecting a role never downloads a model or silently changes engines.
 
@@ -153,7 +153,8 @@ Dictation owns one warm recognizer. Recorded meetings and audio imports share an
 
 | Data | Location |
 |---|---|
-| Settings, history, logs, and captures | `%APPDATA%\muesli` |
+| Library: history, recordings, and recovery files | `%USERPROFILE%\Muesli`, or `%USERPROFILE%\Muesli Library` when that name is taken (kept on uninstall) |
+| Settings, logs, and caches | `%APPDATA%\muesli`, or the package's own folder when Windows redirects it |
 | Parakeet models | `%USERPROFILE%\.cache\muesli\native-parakeet` |
 | Other offline ASR models | `%USERPROFILE%\.cache\muesli\native-asr` |
 | Diarization models | `%USERPROFILE%\.cache\muesli\native-diarization` |
@@ -192,7 +193,7 @@ dotnet build .\windows-native\Muesli.Windows.WinUI\Muesli.Windows.WinUI.csproj -
 powershell -ExecutionPolicy Bypass -File .\scripts\run-windows.ps1 -SkipBuild
 ```
 
-Check the latest `%APPDATA%\muesli\logs\muesli-*.log` for fresh `ERROR`, `Unhandled UI exception`, or `XamlParseException` entries. Build success alone does not verify the UI.
+Check the latest log (**About > Open logs**; `%APPDATA%\muesli\logs` or `%LOCALAPPDATA%\Packages\<package>\LocalCache\Roaming\muesli\logs`) for fresh `ERROR`, `Unhandled UI exception`, or `XamlParseException` entries. Build success alone does not verify the UI.
 
 ### Tests and qualification
 
@@ -229,7 +230,7 @@ Muesli is built around local-only processing. Concretely:
 - **System audio loopback is opt-in per meeting.** Loopback (the "other side" of a Zoom / Teams / Meet call) only starts after you explicitly click **Join & Record** on the meeting-detection toast. No silent background capture.
 - **The global keyboard hook only inspects key codes.** Muesli installs a `WH_KEYBOARD_LL` hook so the dictation hotkey works in any app. The hook checks whether the pressed key matches your configured shortcut and nothing else — no keystroke content is logged, transmitted, or stored anywhere.
 - **Anonymous usage analytics are on by default in released builds.** TelemetryDeck receives a small fixed set of feature usage events (app launched, setup finished, and the outcome of a dictation, meeting recording or media import), never audio, text, titles or file paths. Builds made from source send none. You can turn them off in **Settings → General → Share usage analytics**. [Windows privacy details](docs/WINDOWS_PRIVACY.md)
-- **Local storage paths.** Settings and history live in `%APPDATA%\muesli\`. Model weights cache to `%USERPROFILE%\.cache\muesli\`. Captured audio files live in `%APPDATA%\muesli\captures\`. Nothing leaves these locations unless you ask it to.
+- **Local storage paths.** Your history and recordings live in `%USERPROFILE%\Muesli\` and stay there when you uninstall. Settings and logs live in the app's AppData folder. Model weights cache to `%USERPROFILE%\.cache\muesli\`. Nothing leaves these locations unless you ask it to.
 - **Cloud meeting summaries require your own keys.** OpenAI / OpenRouter summary providers are only used when you enter your own API key in Settings. The default summary provider runs locally.
 
 ---
