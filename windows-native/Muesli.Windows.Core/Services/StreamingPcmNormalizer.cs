@@ -9,6 +9,7 @@ public sealed class StreamingPcmNormalizer
     private WaveFormat? _format;
     private bool _float32;
     private float[] _interleaved = [];
+    private SpeechAudio.ArrayMixer? _mixer;
     private long _inputFrames;
     private long _outputSamples;
     private double _nextSourceFrame;
@@ -59,6 +60,7 @@ public sealed class StreamingPcmNormalizer
         var preserveOutputOffset = _format is not null;
         _float32 = SpeechAudio.StandardFormat(format).Encoding == WaveFormatEncoding.IeeeFloat;
         _format = format;
+        _mixer = format.Channels > 2 ? new SpeechAudio.ArrayMixer(format.Channels, format.SampleRate) : null;
         _inputFrames = 0;
         if (!preserveOutputOffset) _outputSamples = 0;
         _nextSourceFrame = 0;
@@ -106,8 +108,7 @@ public sealed class StreamingPcmNormalizer
                 }
                 if (channels <= 2) mono[start + frame] = (float)Math.Clamp(total / channels, -1, 1);
             }
-            if (channels > 2)
-                SpeechAudio.MixArray(_interleaved.AsSpan(0, count * channels), channels, mono.AsSpan(start, count));
+            _mixer?.Mix(_interleaved.AsSpan(0, count * channels), mono.AsSpan(start, count));
         }
         return mono;
     }

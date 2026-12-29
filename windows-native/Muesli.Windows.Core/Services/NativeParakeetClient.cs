@@ -343,7 +343,7 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         var sampleReadStarted = Stopwatch.StartNew();
         audioStream.Position = 0;
         using var reader = new WaveFileReader(audioStream);
-        var samples = SpeechAudio.ReadWav(reader, out var audioDurationMs, progress, cancellationToken);
+        var samples = SpeechAudio.ReadWav(reader, out var audioDurationMs, progress, cancellationToken, audioStream.Length);
         sampleReadStarted.Stop();
         var preprocessingMs = priorPreprocessingMs + sampleReadStarted.ElapsedMilliseconds;
 

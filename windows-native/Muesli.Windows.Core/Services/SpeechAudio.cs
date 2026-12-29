@@ -7,6 +7,8 @@ namespace Muesli.Windows.Services;
 internal static class SpeechAudio
 {
     internal const int Rate = 16000;
+    private static readonly Guid PcmSubFormat = new("00000001-0000-0010-8000-00aa00389b71");
+    private static readonly Guid FloatSubFormat = new("00000003-0000-0010-8000-00aa00389b71");
 
     internal static string Describe(WaveFormat format)
     {
@@ -27,9 +29,36 @@ internal static class SpeechAudio
             format.BlockAlign != format.Channels * format.BitsPerSample / 8 ||
             !(standard.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample is 8 or 16 or 24 or 32 ||
               standard.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32))
-            throw new InvalidDataException($"Unsupported audio ({Describe(format)}, block alignment {format.BlockAlign}). " +
-                "Use PCM or 32-bit IEEE float audio with complete interleaved frames.");
+            throw Unsupported(format);
         return standard;
+    }
+
+    private static InvalidDataException Unsupported(WaveFormat format) =>
+        new($"Unsupported audio ({Describe(format)}, block alignment {format.BlockAlign}). " +
+            "Use PCM or IEEE float audio with complete interleaved frames.");
+
+    /// <summary>
+    /// The format to decode a WAV file as. Files come from other tools, so this accepts more than
+    /// live capture does: 64-bit float, and a wrong byte rate, which decoding does not need.
+    /// </summary>
+    private static WaveFormat WavFileFormat(WaveFormat header)
+    {
+        var encoding = header.Encoding;
+        // NAudio reads an extensible header as raw extra bytes, not as WaveFormatExtensible. They
+        // hold the valid bits (2), the channel mask (4) and the sub-format GUID (16).
+        if (encoding == WaveFormatEncoding.Extensible && header is WaveFormatExtraData { ExtraSize: >= 22 } extra)
+        {
+            var subFormat = new Guid(extra.ExtraData.AsSpan(6, 16));
+            if (subFormat == PcmSubFormat) encoding = WaveFormatEncoding.Pcm;
+            else if (subFormat == FloatSubFormat) encoding = WaveFormatEncoding.IeeeFloat;
+        }
+        var bits = header.BitsPerSample;
+        if (header.Channels is < 1 or > 64 || header.SampleRate <= 0 || header.BlockAlign != header.Channels * bits / 8 ||
+            !(encoding == WaveFormatEncoding.Pcm && bits is 8 or 16 or 24 or 32 ||
+              encoding == WaveFormatEncoding.IeeeFloat && bits is 32 or 64))
+            throw Unsupported(header);
+        return WaveFormat.CreateCustomFormat(encoding, header.SampleRate, header.Channels,
+            header.SampleRate * header.BlockAlign, header.BlockAlign, bits);
     }
 
     internal static int ReadInt24(byte[] buffer, int offset)
@@ -62,7 +91,7 @@ internal static class SpeechAudio
             if (wav.WaveFormat.Encoding is WaveFormatEncoding.Pcm or WaveFormatEncoding.IeeeFloat or WaveFormatEncoding.Extensible)
             {
                 formatDescription = Describe(wav.WaveFormat);
-                return ReadWav(wav, out durationMs, progress, cancellationToken);
+                return ReadWav(wav, out durationMs, progress, cancellationToken, new FileInfo(path).Length);
             }
         }
 
@@ -72,32 +101,43 @@ internal static class SpeechAudio
         return Resample(reader, reader.TotalTime, out durationMs, progress, cancellationToken);
     }
 
+    /// <summary>
+    /// Read every complete frame. A recording that was cut off, streamed or padded still holds
+    /// usable speech, so the header's size is only a limit and never a reason to reject the file.
+    /// </summary>
+    /// <param name="sourceBytes">
+    /// Size of the underlying file or stream. A streamed WAV can declare 4 GB, and the buffers
+    /// must not be allocated from that.
+    /// </param>
     internal static float[] ReadWav(WaveFileReader reader, out int durationMs,
-        IProgress<TranscriptionProgress>? progress = null, CancellationToken cancellationToken = default)
+        IProgress<TranscriptionProgress>? progress = null, CancellationToken cancellationToken = default,
+        long sourceBytes = long.MaxValue)
     {
-        var format = StandardFormat(reader.WaveFormat);
-        if (reader.Length == 0 || reader.Length % format.BlockAlign != 0)
-            throw new InvalidDataException($"Empty or incomplete WAV frames ({Describe(format)}). Check the recording or re-export the file.");
+        var format = WavFileFormat(reader.WaveFormat);
+        var frames = Math.Min(reader.Length, sourceBytes) / format.BlockAlign;
+        if (frames == 0) throw EmptyWav(format);
 
-        IWaveProvider source = reader.WaveFormat is WaveFormatExtensible
-            ? new StandardWaveProvider(reader, format) : reader;
-        var provider = source.ToSampleProvider();
+        var provider = new WholeFrameProvider(reader, format).ToSampleProvider();
         if (format.Channels != 1 || format.SampleRate != Rate)
-            return Resample(provider, reader.TotalTime, out durationMs, progress, cancellationToken);
+            return Resample(provider, TimeSpan.FromSeconds(frames / (double)format.SampleRate), out durationMs, progress, cancellationToken);
 
         // Already normalized rolling packets and saved meeting tracks need no resampling.
-        var samples = new float[checked((int)(reader.Length / format.BlockAlign))];
+        var samples = new float[checked((int)frames)];
         var total = 0;
         while (total < samples.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var read = provider.Read(samples, total, Math.Min(Rate, samples.Length - total));
-            if (read <= 0) throw new InvalidDataException($"Truncated WAV ({Describe(format)}).");
+            if (read <= 0) break;
             total += read;
         }
+        if (total == 0) throw EmptyWav(format);
         durationMs = (int)Math.Round(total * 1000.0 / Rate);
-        return samples;
+        return total == samples.Length ? samples : samples[..total];
     }
+
+    private static InvalidDataException EmptyWav(WaveFormat format) =>
+        new($"The WAV has no complete audio frames ({Describe(format)}). Check the recording or re-export the file.");
 
     private static float[] Resample(ISampleProvider input, TimeSpan duration, out int durationMs,
         IProgress<TranscriptionProgress>? progress, CancellationToken cancellationToken)
@@ -130,68 +170,102 @@ internal static class SpeechAudio
         return total == samples.Length ? samples : samples[..total];
     }
 
-    private sealed class StandardWaveProvider(IWaveProvider source, WaveFormat format) : IWaveProvider
+    /// <summary>Drops the incomplete frame that can end a WAV; it would misalign the channels.</summary>
+    private sealed class WholeFrameProvider(IWaveProvider source, WaveFormat format) : IWaveProvider
     {
         public WaveFormat WaveFormat => format;
-        public int Read(byte[] buffer, int offset, int count) => source.Read(buffer, offset, count);
+
+        public int Read(byte[] buffer, int offset, int count)
+        {
+            var read = source.Read(buffer, offset, count);
+            return read - read % format.BlockAlign;
+        }
     }
 
-    // Work in short windows. A quiet or disconnected capsule must not attenuate a working
-    // one. Keep simultaneous sources, but use the strongest channel when opposing phases
-    // would cancel speech. Normalized weights never amplify the loudest input sample.
-    internal static void MixArray(ReadOnlySpan<float> input, int channels, Span<float> mono)
+    /// <summary>
+    /// Mixes three or more channels to mono in short windows. A quiet or disconnected capsule must
+    /// not attenuate a working one. Simultaneous sources are kept, but one channel is used alone
+    /// when opposing phases would cancel speech. Normalized weights never amplify the loudest
+    /// input sample. Use one instance per audio stream: it remembers which channel it relies on.
+    /// </summary>
+    internal sealed class ArrayMixer(int channels, int sampleRate)
     {
-        Span<double> energy = stackalloc double[channels];
-        energy.Clear();
-        for (var i = 0; i < input.Length; i++)
+        // Capsules at nearly the same level trade places as the loudest from window to window.
+        // Following each change would flip the polarity of the speech when they are in opposite
+        // phase, so the current channel is kept until another has twice its energy (3 dB).
+        private const double SwitchRatio = 2;
+        // A packet can end in a window of a few frames, too short to compare levels. Collect
+        // energy until there are 5 ms of it.
+        private readonly int _framesToJudge = Math.Max(1, sampleRate / 200);
+        private readonly double[] _collected = new double[channels];
+        private int _collectedFrames;
+        private int _fallback = -1;
+
+        internal void Mix(ReadOnlySpan<float> input, Span<float> mono)
         {
-            var sample = input[i];
-            if (float.IsFinite(sample)) energy[i % channels] += (double)sample * sample;
-        }
-        var strongest = 0;
-        double sum = 0;
-        for (var ch = 0; ch < channels; ch++)
-        {
-            if (energy[ch] > energy[strongest]) strongest = ch;
-            sum += energy[ch];
-        }
-        if (sum == 0)
-        {
-            mono.Clear();
-            return;
+            Span<double> energy = stackalloc double[channels];
+            energy.Clear();
+            for (var i = 0; i < input.Length; i++)
+            {
+                var sample = input[i];
+                if (float.IsFinite(sample)) energy[i % channels] += (double)sample * sample;
+            }
+            double sum = 0;
+            foreach (var power in energy) sum += power;
+            if (sum == 0)
+            {
+                mono.Clear();
+                return;
+            }
+            ChooseFallback(energy, mono.Length);
+
+            double mixedEnergy = 0;
+            for (var frame = 0; frame < mono.Length; frame++)
+            {
+                double mixed = 0;
+                for (var ch = 0; ch < channels; ch++)
+                {
+                    var sample = input[frame * channels + ch];
+                    if (float.IsFinite(sample)) mixed += sample * energy[ch];
+                }
+                mono[frame] = (float)Math.Clamp(mixed / sum, -1, 1);
+                mixedEnergy += mono[frame] * mono[frame];
+            }
+            // Compare with the power expected from independent channels. A large number
+            // of unrelated surround channels should not itself trigger the phase fallback.
+            double independentEnergy = 0;
+            foreach (var power in energy)
+            {
+                var weight = power / sum;
+                independentEnergy += power * weight * weight;
+            }
+            if (mixedEnergy >= independentEnergy * 0.25) return;
+            for (var frame = 0; frame < mono.Length; frame++)
+            {
+                var sample = input[frame * channels + _fallback];
+                mono[frame] = float.IsFinite(sample) ? Math.Clamp(sample, -1, 1) : 0;
+            }
         }
 
-        double mixedEnergy = 0;
-        for (var frame = 0; frame < mono.Length; frame++)
+        private void ChooseFallback(ReadOnlySpan<double> energy, int frames)
         {
-            double mixed = 0;
-            for (var ch = 0; ch < channels; ch++)
-            {
-                var sample = input[frame * channels + ch];
-                if (float.IsFinite(sample)) mixed += sample * energy[ch];
-            }
-            mono[frame] = (float)Math.Clamp(mixed / sum, -1, 1);
-            mixedEnergy += mono[frame] * mono[frame];
-        }
-        // Compare with the power expected from independent channels. A large number
-        // of unrelated surround channels should not itself trigger the phase fallback.
-        double independentEnergy = 0;
-        foreach (var power in energy)
-        {
-            var weight = power / sum;
-            independentEnergy += power * weight * weight;
-        }
-        if (mixedEnergy >= independentEnergy * 0.25) return;
-        for (var frame = 0; frame < mono.Length; frame++)
-        {
-            var sample = input[frame * channels + strongest];
-            mono[frame] = float.IsFinite(sample) ? Math.Clamp(sample, -1, 1) : 0;
+            for (var ch = 0; ch < channels; ch++) _collected[ch] += energy[ch];
+            _collectedFrames += frames;
+            if (_fallback >= 0 && _collectedFrames < _framesToJudge) return;
+
+            var strongest = 0;
+            for (var ch = 1; ch < channels; ch++)
+                if (_collected[ch] > _collected[strongest]) strongest = ch;
+            if (_fallback < 0 || _collected[strongest] > SwitchRatio * _collected[_fallback]) _fallback = strongest;
+            Array.Clear(_collected);
+            _collectedFrames = 0;
         }
     }
 
     private sealed class ArrayMonoProvider(ISampleProvider source) : ISampleProvider
     {
         private readonly int _channels = source.WaveFormat.Channels;
+        private readonly ArrayMixer _mixer = new(source.WaveFormat.Channels, source.WaveFormat.SampleRate);
         private readonly float[] _input = new float[Math.Max(1, source.WaveFormat.SampleRate / 100) * source.WaveFormat.Channels];
         public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(source.WaveFormat.SampleRate, 1);
 
@@ -206,7 +280,7 @@ internal static class SpeechAudio
                 if (read % _channels != 0)
                     throw new InvalidDataException($"Incomplete frame ({Describe(source.WaveFormat)}).");
                 var length = read / _channels;
-                MixArray(_input.AsSpan(0, read), _channels, buffer.AsSpan(offset + frames, length));
+                _mixer.Mix(_input.AsSpan(0, read), buffer.AsSpan(offset + frames, length));
                 frames += length;
             }
             return frames;

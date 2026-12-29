@@ -166,7 +166,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         {
             await using var stream = new MemoryStream(audioBytes);
             using var reader = new WaveFileReader(stream);
-            var samples = SpeechAudio.ReadWav(reader, out var durationMs);
+            var samples = SpeechAudio.ReadWav(reader, out var durationMs, sourceBytes: audioBytes.Length);
             return await TranscribeSamplesAsync("Dictation", samples, durationMs, "memory WAV", timeWords);
         });
     }
