@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Data.Sqlite;
 using Muesli.Windows.Core.Profiles;
 using Muesli.Windows.Services.Persistence;
@@ -230,6 +232,90 @@ public sealed class ManagedLibraryTests
         var refused = RefusedWithoutAWrite(directory, profile, LibraryStartupOutcome.LocationAmbiguous);
         Assert.Contains(Preferred(profile), refused.Message);
         Assert.Contains(Fallback(profile), refused.Message);
+    }
+
+    public static TheoryData<string, bool> UnclearFolders()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var problem in new[] { "damaged marker", "missing marker", "locked marker", "access denied", "broken link" })
+        {
+            data.Add(problem, true);
+            data.Add(problem, false);
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// The unclear folder may be the library with the newer history, so opening the other one would look like
+    /// lost history and would put new history in the wrong place.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnclearFolders))]
+    public void ALibraryIsNotOpenedWhileTheOtherFolderMayBeOneToo(string problem, bool preferredIsUnclear)
+    {
+        using var directory = new TestDirectory();
+        var profile = Profile(directory);
+        var (unclear, valid) = preferredIsUnclear ? (Preferred(profile), Fallback(profile)) : (Fallback(profile), Preferred(profile));
+        void Library(string at, string text)
+        {
+            var other = MuesliProfilePaths.Managed(directory.File("other-state"), directory.File("being-made"));
+            Assert.True(ManagedLibrary.Prepare(other).IsReady);
+            Dictate(other, text);
+            Directory.CreateDirectory(Path.GetDirectoryName(at)!);
+            Directory.Move(directory.File("being-made"), at);
+        }
+
+        Library(valid, "in the recognized library");
+        Library(unclear, "in the other library");
+        var marker = LibraryMarker.PathIn(unclear);
+        if (problem == "damaged marker") File.WriteAllText(marker, "{}");
+        if (problem == "missing marker") File.Delete(marker);
+        if (problem == "broken link")
+        {
+            Directory.Move(unclear, directory.File("not-connected"));
+            JunctionToNowhere(unclear, directory.File("unplugged-drive"));
+        }
+
+        string Everything() => Snapshot(valid) + (problem == "broken link" ? Snapshot(directory.File("not-connected")) : Snapshot(unclear));
+        var before = Everything();
+        var denied = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ReadData,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Deny);
+        void Deny(bool deny)
+        {
+            var folder = new DirectoryInfo(unclear);
+            var security = folder.GetAccessControl();
+            if (deny) security.AddAccessRule(denied); else security.RemoveAccessRule(denied);
+            folder.SetAccessControl(security);
+        }
+
+        LibraryStartupResult refused;
+        string? toldByTheCommandLine;
+        using (problem == "locked marker" ? new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+        {
+            if (problem == "access denied") Deny(true);
+            try
+            {
+                refused = ManagedLibrary.Prepare(profile);
+                toldByTheCommandLine = ManagedLibrary.ReasonNotReadable(profile);
+            }
+            finally
+            {
+                if (problem == "access denied") Deny(false);
+            }
+        }
+
+        Assert.Equal((LibraryStartupOutcome.LocationAmbiguous, unclear), (refused.Outcome, refused.LibraryDirectory));
+        Assert.Contains(unclear, refused.Message);
+        Assert.Equal(refused.Message, toldByTheCommandLine);
+        if (problem.EndsWith(" marker") && problem != "locked marker") Assert.Contains($"to use the library in {valid}", refused.Message);
+        Assert.Equal(before, Everything());
+
+        // Once the user moves the unclear folder away, the recognized library is found as always.
+        if (problem == "broken link") Directory.Delete(unclear); else Directory.Move(unclear, directory.File("moved-away"));
+        var opened = ManagedLibrary.Prepare(profile);
+        Assert.Equal((LibraryStartupOutcome.Ready, valid, false), (opened.Outcome, opened.LibraryDirectory, opened.CreatedDatabase));
+        Assert.Equal(["in the recognized library"], Dictated(profile));
     }
 
     // ---- A folder that proves nothing -----------------------------------------------------------
@@ -530,6 +616,56 @@ public sealed class ManagedLibraryTests
         Assert.Contains(library, erased.Message);
     }
 
+    /// <summary>
+    /// When a file and its backup are both unreadable, both are set aside, and they can hold transcript text.
+    /// The names come from the code that sets them aside, not from this test.
+    /// </summary>
+    [Fact]
+    public void UnreadableFilesThatWereSetAsideAreDeletedWithTheLibrary()
+    {
+        using var directory = new TestDirectory();
+        var profile = Profile(directory);
+        Assert.True(ManagedLibrary.Prepare(profile).IsReady);
+        var session = Path.Combine(profile.CaptureDirectory, "in-progress", MeetingId);
+        var retranscription = Path.Combine(profile.DataDirectory, "retranscription");
+        foreach (var file in new[]
+                 {
+                     Path.Combine(session, "session.json"),
+                     Path.Combine(retranscription, $"{MeetingId}-candidate.json"),
+                     Path.Combine(retranscription, $"{MeetingId}-notes-stale.json")
+                 })
+        {
+            Put("{ \"transcript\": \"private", file);
+            Put("{ \"transcript\": \"private", file + ".bak");
+            new AtomicJsonFile().Load(file, new object());
+            var aside = Directory.GetFiles(Path.GetDirectoryName(file)!, Path.GetFileName(file) + "*").Select(path => Path.GetFileName(path)!).ToList();
+            Assert.Equal(2, aside.Count);
+            Assert.Single(aside, name => name.StartsWith(Path.GetFileName(file) + ".bak.corrupt-", StringComparison.Ordinal));
+        }
+
+        const string when = "20261229-123456789";
+        string[] others = new[] { (session, "session.json"), (retranscription, $"{MeetingId}-candidate.json"), (retranscription, "my-candidate.json") }
+            .SelectMany(item => new[]
+            {
+                Put("user", item.Item1, $"{item.Item2}.bak.corrupt-{when}-{Unique}.json.bak"),
+                Put("user", item.Item1, $"{item.Item2}.bak.corrupt-{when}-{Unique[1..]}.json"),
+                Put("user", item.Item1, $"{item.Item2}.bak.corrupt-20261229-{Unique}.json"),
+                Put("user", item.Item1, $"{item.Item2}.bak.bak.corrupt-{when}-{Unique}.json"),
+                Put("user", item.Item1, $"{item.Item2}.bak.corrupt-mine.json"),
+                Put("user", item.Item1, $"my {item.Item2}.bak.corrupt-{when}-{Unique}.json")
+            })
+            .Append(Put("user", retranscription, $"my-candidate.json.bak.corrupt-{when}-{Unique}.json"))
+            .ToArray();
+
+        LibraryEraser.Begin(profile);
+        var erased = LibraryEraser.Finish(profile);
+
+        Assert.True(erased.Completed, erased.Message);
+        Assert.Equal(others.Append(LibraryMarker.PathIn(Preferred(profile))).Order(StringComparer.Ordinal),
+            Directory.GetFiles(Preferred(profile), "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal));
+        Assert.All(others, path => Assert.Equal("user", File.ReadAllText(path)));
+    }
+
     [Fact]
     public void ADeletedLibraryLeavesOnlyItsMarkerAndTheNextLaunchStartsEmpty()
     {
@@ -824,7 +960,8 @@ public sealed class ManagedLibraryTests
         string[] session =
         [
             "session.json", "session.json.bak", $".session.json.{Unique}.tmp", $"session.json.{Unique}.recovery.tmp",
-            $"session.json.corrupt-20260101-120000123-{Unique}.json", "microphone-part-0001.wav", "system-final.wav",
+            $"session.json.corrupt-20260101-120000123-{Unique}.json", $"session.json.bak.corrupt-20260101-120000123-{Unique}.json",
+            "microphone-part-0001.wav", "system-final.wav",
             $"system-part-0002.wav.{Unique}.tmp", $"meeting-mic-merged-{Unique}.wav", $"meeting-mic-live-1767000000123-{Unique}.wav"
         ];
         Assert.All(captures, name => Assert.True(LibraryFiles.IsCaptureFileName(name), name));
@@ -847,6 +984,13 @@ public sealed class ManagedLibraryTests
         Junction(Path.Combine(library, "captures", "linked"), outside);
 
         Assert.Equal(1000, LibraryFiles.MeasureBytes(library));
+    }
+
+    private static void JunctionToNowhere(string link, string target)
+    {
+        Directory.CreateDirectory(target);
+        Junction(link, target);
+        Directory.Delete(target);
     }
 
     /// <summary>A junction, which unlike a symbolic link needs no special rights.</summary>

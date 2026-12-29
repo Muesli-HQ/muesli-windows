@@ -30,7 +30,8 @@ If something that is not Muesli's already has the library folder's name, the lib
 folder beside it, `%USERPROFILE%\Muesli Library` (`MuesliDev<Slot> Library` for a slot).
 `LibraryLocation.Find` looks at both folders, without writing, every time: a library in either one is
 opened, and one is created only when neither folder has one and neither looks as if it might. Two
-libraries, a damaged marker, or a database without a marker are reported and nothing is written.
+libraries, a damaged marker, a database without a marker, or a folder that cannot be read are reported
+and nothing is written, also when the other folder holds a good library.
 
 What makes a folder a library is its marker, `muesli-library.json`. `kind`, `format`, `libraryId` and
 `state` must all be there and valid. The states are `Empty` (no history yet; the database is created),

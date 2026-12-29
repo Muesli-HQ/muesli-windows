@@ -78,9 +78,12 @@ public static class LibraryFiles
 
     private static Regex Whole(string pattern) => new($@"\A(?:{pattern})\z", RegexOptions.CultureInvariant);
 
-    /// <summary>A file kept by <see cref="AtomicJsonFile"/>, with the backup, temporary and quarantined names it uses.</summary>
+    /// <summary>
+    /// A file kept by <see cref="AtomicJsonFile"/>, with the backup, temporary and quarantined names it uses.
+    /// An unreadable backup is quarantined too, under its own name.
+    /// </summary>
     private static string Json(string name) =>
-        $@"(?:{name}(?:\.bak|\.{Unique}\.recovery\.tmp|\.corrupt-[0-9]{{8}}-[0-9]{{9}}-{Unique}\.json)?|\.{name}\.{Unique}\.tmp)";
+        $@"(?:{name}(?:\.bak|\.{Unique}\.recovery\.tmp|(?:\.bak)?\.corrupt-[0-9]{{8}}-[0-9]{{9}}-{Unique}\.json)?|\.{name}\.{Unique}\.tmp)";
 
     // ---- Questions about files --------------------------------------------------------------------
 

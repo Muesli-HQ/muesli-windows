@@ -7,8 +7,9 @@ namespace Muesli.Windows.Services.Persistence;
 /// same order: the preferred one, and one beside it for a PC where something else already has that name.
 /// <para>
 /// A library that is already there is always chosen over creating one, in either folder, so it is found
-/// again after a reinstall whatever has happened to the other folder since. When the folders do not give
-/// one clear answer there is none: the reason is reported and nothing is created. Looking changes nothing.
+/// again after a reinstall, also when something that is clearly not Muesli's has the other name. When the
+/// folders do not give one clear answer there is none, and that includes a library beside a folder that may
+/// be one too: the reason is reported and nothing is opened or created. Looking changes nothing.
 /// </para>
 /// </summary>
 /// <param name="Directory">The library's folder, or where it will be created. With a problem, the folder the problem is about.</param>
@@ -31,7 +32,8 @@ public sealed record LibraryLocation(string Directory, LibraryMarker? Marker, Li
         Unclear
     }
 
-    private sealed record Seen(string Directory, Content Content, LibraryMarker? Marker = null, string Problem = "");
+    /// <param name="Repairable">Whether the problem is a marker the user can restore, rather than a folder that cannot be read.</param>
+    private sealed record Seen(string Directory, Content Content, LibraryMarker? Marker = null, string Problem = "", bool Repairable = false);
 
     public static string FallbackFor(string preferredDirectory) => preferredDirectory + " Library";
 
@@ -46,6 +48,15 @@ public sealed record LibraryLocation(string Directory, LibraryMarker? Marker, Li
                 "Nothing was changed. Move one of the folders somewhere else, then start Muesli again.");
         }
 
+        // Before a library in the other folder is opened: this one may hold the newer history.
+        if (seen.FirstOrDefault(item => item.Content == Content.Unclear) is { } unclear)
+        {
+            var otherwise = libraries is [var other] ? $"use the library in {other.Directory}" : "start with an empty library";
+            return new(unclear.Directory, null, LibraryStartupOutcome.LocationAmbiguous, unclear.Repairable
+                ? $"{unclear.Problem} Nothing was changed. Restore that file from a backup, or move the folder somewhere else to {otherwise}."
+                : $"{unclear.Problem} Nothing was changed. Check that the folder can be opened, then start Muesli again.");
+        }
+
         if (libraries is [var library])
         {
             return library.Marker is null
@@ -53,9 +64,6 @@ public sealed record LibraryLocation(string Directory, LibraryMarker? Marker, Li
                     $"The library in {library.Directory} was written by a newer version of Muesli. It was not changed. Update Muesli to open it.")
                 : new(library.Directory, library.Marker);
         }
-
-        if (seen.FirstOrDefault(item => item.Content == Content.Unclear) is { } unclear)
-            return new(unclear.Directory, null, LibraryStartupOutcome.LocationAmbiguous, unclear.Problem);
 
         if (seen.FirstOrDefault(item => item.Content == Content.Free) is { } free) return new(free.Directory, null);
 
@@ -76,9 +84,8 @@ public sealed record LibraryLocation(string Directory, LibraryMarker? Marker, Li
                 return new(directory, Content.Library, reading.Marker);
             if (reading.Status == LibraryMarkerStatus.Invalid)
             {
-                return new(directory, Content.Unclear, Problem:
-                    $"{directory} may be your Muesli library, but {LibraryMarker.FileName} in it is damaged, so Muesli cannot be sure. " +
-                    "Nothing was changed. Restore that file from a backup, or move the folder somewhere else to start with an empty library.");
+                return new(directory, Content.Unclear, Repairable: true, Problem:
+                    $"{directory} may be your Muesli library, but {LibraryMarker.FileName} in it is damaged, so Muesli cannot be sure.");
             }
 
             // A database without a marker is most likely a library that lost it. It is not taken over,
@@ -87,9 +94,8 @@ public sealed record LibraryLocation(string Directory, LibraryMarker? Marker, Li
             if (LibraryFiles.DatabaseCompanionNames.Prepend(PersistencePaths.DatabaseFileName)
                 .Any(name => LibraryFiles.AttributesOf(Path.Combine(data, name)) is not null))
             {
-                return new(directory, Content.Unclear, Problem:
-                    $"{directory} holds a Muesli database, but the file that marks it as your library, {LibraryMarker.FileName}, is missing. " +
-                    "Nothing was changed. Restore that file from a backup, or move the folder somewhere else to start with an empty library.");
+                return new(directory, Content.Unclear, Repairable: true, Problem:
+                    $"{directory} holds a Muesli database, but the file that marks it as your library, {LibraryMarker.FileName}, is missing.");
             }
 
             // For a link this also proves that its target can be reached: a library may be behind it.
@@ -99,8 +105,7 @@ public sealed record LibraryLocation(string Directory, LibraryMarker? Marker, Li
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return new(directory, Content.Unclear, Problem:
-                $"Muesli cannot look inside {directory}, which may be your library. {exception.Message} " +
-                "Nothing was changed. Check that the folder can be opened, then start Muesli again.");
+                $"Muesli cannot look inside {directory}, which may be your library. {exception.Message}");
         }
     }
 }
