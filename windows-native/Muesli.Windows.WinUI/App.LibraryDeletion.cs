@@ -1,6 +1,7 @@
 using Microsoft.Windows.AppLifecycle;
 using Muesli.Windows.Core.Profiles;
 using Muesli.Windows.Services.Persistence;
+using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.WinUI.ViewModels;
 
 namespace Muesli.Windows.WinUI;
@@ -34,13 +35,21 @@ public partial class App
             app._exiting = true;
             try
             {
-                if (Dictation.IsRecording || Dictation.IsBusy) await Dictation.CancelAsync();
-                MeetingChat?.Stop();
-                await Meetings.PreserveForShutdownAsync();
-                Library.ConfirmDeletion();
-                app._deleteLibraryOnClose = true;
-                app._log.Info("The user confirmed deleting the library.");
-                ((MainWindow)Window).CloseForExit();
+                await LibraryDeletionSteps.RunAsync(
+                    confirm: () =>
+                    {
+                        Library.ConfirmDeletion();
+                        app._deleteLibraryOnClose = true;
+                        app._log.Info("The user confirmed deleting the library.");
+                    },
+                    stopWork:
+                    [
+                        () => Dictation.IsRecording || Dictation.IsBusy ? Dictation.CancelAsync() : Task.CompletedTask,
+                        () => { MeetingChat?.Stop(); return Task.CompletedTask; },
+                        Meetings.PreserveForShutdownAsync
+                    ],
+                    report: exception => app._log.Error("Something could not be stopped before deleting the library; closing anyway.", exception),
+                    close: ((MainWindow)Window).CloseForExit);
                 return null;
             }
             finally

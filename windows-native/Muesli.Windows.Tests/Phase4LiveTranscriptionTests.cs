@@ -449,6 +449,7 @@ public sealed class Phase4LiveTranscriptionTests(Xunit.Abstractions.ITestOutputH
                     "recovered words", null, 900,
                     [new TranscriptSegment("seg1", "You", 0, 900, "recovered words")]));
             },
+            directory.File("clips"),
             CancellationToken.None);
 
         Assert.Single(requested);
@@ -483,6 +484,7 @@ public sealed class Phase4LiveTranscriptionTests(Xunit.Abstractions.ITestOutputH
             (_, _) => Task.FromResult(new TranscriptionResult(
                 "shared   sentence", null, 2000,
                 [new TranscriptSegment("seg1", "You", 0, 2000, "shared   sentence")])),
+            directory.File("clips"),
             CancellationToken.None);
 
         Assert.Single(mic.Segments!);
@@ -510,6 +512,7 @@ public sealed class Phase4LiveTranscriptionTests(Xunit.Abstractions.ITestOutputH
                 new MeetingAudioPaths(microphone, null),
                 "offline-final",
                 (_, _) => Task.FromException<TranscriptionResult>(new InvalidOperationException("must not run")),
+                directory.File("clips"),
                 cancelled.Token));
     }
 

@@ -42,7 +42,9 @@ isolated profile.
 
 `LibraryEraser` deletes a whole library: only files whose whole name is one Muesli generates
 (`LibraryFiles`), in the library's own folders, one at a time, never through a link (`HeldFolder`), the database
-last. **A new kind of file in the library must be added to `LibraryFiles`.**
+last. **A new kind of file in the library must be added to `LibraryFiles`.** Temporary audio does not go in
+the library: the clips for meeting gaps are in `cache\meeting-gaps` of the settings folder
+(`MeetingGapAudio`), and clips left by a crash are deleted at the next start.
 
 Development builds before the first Store release kept their library in `%APPDATA%\muesli`. This build does
 not look for it, move it or delete it.

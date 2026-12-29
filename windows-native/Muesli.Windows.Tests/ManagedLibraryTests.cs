@@ -831,7 +831,7 @@ public sealed class ManagedLibraryTests
         var data = new TheoryData<string, bool>();
         foreach (var folder in new[]
                  {
-                     "appdata", @"appdata\muesli", @"appdata\muesli\cache", @"appdata\muesli\cache\waveforms",
+                     "appdata", @"appdata\muesli", @"appdata\muesli\cache", @"appdata\muesli\cache\waveforms", @"appdata\muesli\cache\meeting-gaps",
                      "home", @"home\Muesli", @"home\Muesli\data", @"home\Muesli\data\retranscription",
                      @"home\Muesli\captures", @"home\Muesli\captures\recordings", @"home\Muesli\captures\in-progress"
                  })
@@ -853,6 +853,7 @@ public sealed class ManagedLibraryTests
         Assert.True(ManagedLibrary.Prepare(profile).IsReady);
         Fill(profile, MeetingId);
         Put("ours", profile.RootDirectory, $"muesli-activity-preview-{Unique}.png");
+        Put("ours", MeetingGapAudio.DirectoryIn(profile), $"muesli-gap-{Unique}.wav");
         var link = directory.File(folder);
         var elsewhere = directory.File("elsewhere");
         string[] Files() => Directory.GetFiles(elsewhere, "*", SearchOption.AllDirectories);

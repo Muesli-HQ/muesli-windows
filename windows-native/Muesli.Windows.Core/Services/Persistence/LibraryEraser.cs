@@ -39,7 +39,7 @@ public static class LibraryEraser
             return $"{root} is not marked as a Muesli library, so Muesli will not delete anything in it.";
         if (openedLibraryId is not null && marker.LibraryId != openedLibraryId)
             return $"The library in {root} is not the one Muesli opened, so Muesli will not delete it. Restart Muesli first.";
-        if (LibraryFiles.KnownFolders.Select(folder => Path.Combine(root, folder)).Append(WaveformFolder(paths))
+        if (LibraryFiles.KnownFolders.Select(folder => Path.Combine(root, folder)).Append(WaveformFolder(paths)).Append(MeetingGapAudio.DirectoryIn(paths))
             .Select(LibraryFiles.FindLink).FirstOrDefault(link => link is not null) is { } linked)
         {
             return $"{linked} is a link to another location, and the files behind it may not be Muesli's, so Muesli will not delete your library. " +
@@ -124,9 +124,10 @@ public static class LibraryEraser
         run.DeleteFolder(captures, LibraryFiles.IsCaptureFileName);
         run.DeleteFolder(Path.Combine(data, LibraryFiles.RetranscriptionFolder), LibraryFiles.IsRetranscriptionFileName);
 
-        // Drawn from the library and kept with the app's own files: recording waveforms and the last
-        // Insights share card. Whatever else is there is not the library's.
+        // Made from the library and kept with the app's own files: recording waveforms, meeting clips left
+        // by a crash and the last Insights share card. Whatever else is there is not the library's.
         run.DeleteFolder(WaveformFolder(paths), LibraryFiles.IsWaveformFileName);
+        run.DeleteFolder(MeetingGapAudio.DirectoryIn(paths), LibraryFiles.IsGapClipFileName);
         run.DeleteFiles(paths.RootDirectory, LibraryFiles.IsSharePreviewFileName);
 
         // The files SQLite keeps beside the database belong to it only while it is there.

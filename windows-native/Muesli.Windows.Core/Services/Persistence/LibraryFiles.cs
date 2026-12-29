@@ -44,12 +44,16 @@ public static class LibraryFiles
         $"(?:(?:{Regex.Escape(MeetingSessionJournalStore.MicrophoneCapturePrefix)}|{Regex.Escape(MeetingSessionJournalStore.SystemCapturePrefix)}){Milliseconds}-" +
         $@"|meeting-mic-merged-|meeting-system-normalized-){Unique}\.wav";
 
+    /// <summary>A clip that earlier builds cut beside a recording. They are now in <see cref="MeetingGapAudio"/>.</summary>
+    private const string ClipBesideRecording = @"\.muesli-gap-" + Unique + @"\.wav";
+
     private static readonly Regex MeetingFolder = Whole(Meeting);
 
-    private static readonly Regex RecordingFile = Whole($@"(?:microphone|system)(?:-resume-{Meeting}(?:-combined)?)?\.wav{BeingWritten}");
+    private static readonly Regex RecordingFile = Whole(
+        $@"(?:microphone|system)(?:-resume-{Meeting}(?:-combined)?)?\.wav{BeingWritten}|{ClipBesideRecording}");
 
     private static readonly Regex SessionFile = Whole(
-        $@"{Json(@"session\.json")}|(?:microphone|system)-(?:part-[0-9]{{4,}}|final)\.wav{BeingWritten}|{LiveCapture}");
+        $@"{Json(@"session\.json")}|(?:microphone|system)-(?:part-[0-9]{{4,}}|final)\.wav{BeingWritten}|{LiveCapture}|{ClipBesideRecording}");
 
     private static readonly Regex CaptureFile = Whole(
         $@"last-dictation\.wav{BeingWritten}|{Regex.Escape(DictationTemporaryAudioPolicy.SegmentPrefix)}{Milliseconds}-{Unique}\.wav" +
@@ -58,6 +62,8 @@ public static class LibraryFiles
     private static readonly Regex RetranscriptionFile = Whole(Json($@"{Meeting}-(?:candidate|notes-stale)\.json"));
 
     private static readonly Regex WaveformFile = Whole($@"[0-9a-f]{{64}}\.json{BeingWritten}");
+
+    private static readonly Regex GapClipFile = Whole($@"muesli-gap-{Unique}\.wav");
 
     private static readonly Regex SharePreviewFile = Whole($@"muesli-activity-preview-{Unique}\.png");
 
@@ -73,6 +79,8 @@ public static class LibraryFiles
     internal static bool IsRetranscriptionFileName(string name) => RetranscriptionFile.IsMatch(name);
 
     internal static bool IsWaveformFileName(string name) => WaveformFile.IsMatch(name);
+
+    internal static bool IsGapClipFileName(string name) => GapClipFile.IsMatch(name);
 
     internal static bool IsSharePreviewFileName(string name) => SharePreviewFile.IsMatch(name);
 

@@ -33,6 +33,9 @@ public sealed class WinUiLibraryContext : IDisposable
                 $"The WinUI profile is already in use: {paths.RootDirectory}");
         try
         {
+            // Before the library is looked at, so a meeting clip left by a crash goes even when it cannot be opened.
+            MeetingGapAudio.DeleteAbandoned(MeetingGapAudio.DirectoryIn(paths));
+
             // SQLite is the only history store. The check finds or creates the library and otherwise
             // refuses with a reason the shell shows the user; it never reads or converts JSON history
             // from earlier development builds.
