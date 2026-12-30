@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
   # Called by the release workflow (windows-release.yml) to build the package it submits.
   workflow_call:
+    secrets:
+      MUESLI_SHARED_REPO_TOKEN:
+        required: false
 
 permissions:
   contents: read

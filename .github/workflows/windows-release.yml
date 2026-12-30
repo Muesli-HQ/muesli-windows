@@ -24,13 +24,16 @@ on:
         type: boolean
         default: true
       store_submission:
-        description: "Microsoft Store: none, draft (upload, do not submit) or submit for certification."
+        description: "Store: auto follows WINDOWS_STORE_MODE. Check reads Partner Center only."
         type: choice
-        options: [none, draft, submit]
-        default: none
+        options: [auto, none, check, draft, submit]
+        default: auto
   pull_request:
     paths:
       - .github/workflows/windows-release.yml
+      - scripts/store_submission.py
+      - scripts/tests/test_store_submission.py
+      - .github/workflows/windows-store.yml
       - scripts/release-windows.ps1
       - scripts/stage-release-assets.ps1
       - scripts/install-developer-build.ps1
@@ -46,13 +49,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  store-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/tests/test_store_submission.py
+
   build:
+    if: inputs.store_submission != 'check'
+    needs: store-tests
     name: build and verify
     runs-on: windows-latest
     timeout-minutes: 90
     outputs:
       version: ${{ steps.plan.outputs.version }}
       publish: ${{ steps.plan.outputs.publish }}
+      store: ${{ steps.plan.outputs.store }}
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -69,6 +83,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          STORE_CHOICE: ${{ inputs.store_submission }}
+          STORE_DEFAULT: ${{ vars.WINDOWS_STORE_MODE || 'none' }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -83,12 +99,16 @@ jobs:
             throw "Requested version $version does not match MuesliVersion $($release.Version). Run scripts/release-windows.ps1 -SetVersion and merge that change first."
           }
           Assert-MuesliReleaseNotes -Path (Get-MuesliReleaseNotesPath -Root $PWD.Path -Version $version)
+          $mode = 'none'
           if ($publish) {
+            $mode = if ($env:STORE_CHOICE -eq 'auto') { $env:STORE_DEFAULT } else { $env:STORE_CHOICE }
+            if ($mode -cnotin 'none','draft','submit') { throw 'Invalid Store mode.' }
             if ($env:GITHUB_REF -ne 'refs/heads/main') { throw "Releases are cut from main, not $env:GITHUB_REF. Use a dry run on other branches." }
             $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/v$version" | ConvertFrom-Json)
             if ($LASTEXITCODE -ne 0) { throw 'Could not look up existing tags.' }
             if (@($tags | Where-Object { $_.ref -eq "refs/tags/v$version" }).Count -gt 0) { throw "Tag v$version already exists. Choose the next version." }
           }
+          "store=$mode" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
           "publish=$($publish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           Write-Host "Release $version (publish=$publish) from $env:GITHUB_SHA"
@@ -181,60 +201,48 @@ jobs:
             SHA256SUMS.txt
           echo "Draft release ${tag} created for ${GITHUB_SHA}." >> "${GITHUB_STEP_SUMMARY}"
 
-  # ---- Microsoft Store (optional, off by default) ----
-  # Reuses the Store package workflow, then hands the verified package to Partner Center with the
-  # Microsoft Store Developer CLI. Needs the repository secrets PARTNER_CENTER_TENANT_ID,
-  # PARTNER_CENTER_SELLER_ID, PARTNER_CENTER_CLIENT_ID and PARTNER_CENTER_CLIENT_SECRET, and a
-  # product already published once through Partner Center: the CLI cannot make the first publication.
   store-package:
     name: store package
     needs: build
-    if: needs.build.outputs.publish == 'true' && inputs.store_submission != 'none'
+    if: needs.build.outputs.publish == 'true' && needs.build.outputs.store != 'none'
     uses: ./.github/workflows/windows-store.yml
-    secrets: inherit
+    secrets:
+      MUESLI_SHARED_REPO_TOKEN: ${{ secrets.MUESLI_SHARED_REPO_TOKEN }}
 
   store-submit:
-    name: submit to Microsoft Store
-    needs: [build, release, store-package]
-    runs-on: windows-latest
-    timeout-minutes: 30
+    name: Partner Center
+    needs: [store-tests, build, release, store-package]
+    if: >-
+      always() && !cancelled() && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.repository == 'Muesli-HQ/muesli-windows' &&
+      needs.store-tests.result == 'success' &&
+      (inputs.store_submission == 'check' ||
+      (needs.build.result == 'success' && needs.build.outputs.publish == 'true' &&
+      needs.release.result == 'success' && needs.store-package.result == 'success'))
+    runs-on: ubuntu-latest
+    environment: microsoft-store
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          sparse-checkout: windows-native/store-identity.json
+          sparse-checkout: |
+            windows-native/store-identity.json
+            scripts/store_submission.py
           sparse-checkout-cone-mode: false
-
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.store_submission != 'check'
         with:
           name: windows-store-package-${{ github.sha }}
           path: store-package
-
-      - uses: microsoft/setup-msstore-cli@3b2ec9136230357ce9abc02b9d056626fb248d3f # v1
-
-      - name: Hand the package to Partner Center
-        shell: pwsh
+      - name: Verify Partner Center access or deliver the Store package
         env:
-          STORE_SUBMISSION: ${{ inputs.store_submission }}
-          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
-          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
-          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
-          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($name in 'PARTNER_CENTER_TENANT_ID', 'PARTNER_CENTER_SELLER_ID', 'PARTNER_CENTER_CLIENT_ID', 'PARTNER_CENTER_CLIENT_SECRET') {
-            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
-              throw "Repository secret $name is not set. See docs/WINDOWS_RELEASE.md."
-            }
-          }
-          $identity = Get-Content windows-native/store-identity.json -Raw | ConvertFrom-Json
-          $packages = @(Get-ChildItem store-package -Recurse -File -Filter '*.msix')
-          if ($packages.Count -ne 1) { throw "Expected one Store package, found $($packages.Count)." }
-          msstore reconfigure --tenantId $env:PARTNER_CENTER_TENANT_ID --sellerId $env:PARTNER_CENTER_SELLER_ID --clientId $env:PARTNER_CENTER_CLIENT_ID --clientSecret $env:PARTNER_CENTER_CLIENT_SECRET
-          if ($LASTEXITCODE -ne 0) { throw 'Could not sign in to Partner Center.' }
-          # --inputFile takes the package file itself, not its folder.
-          $arguments = @('publish', '--inputFile', $packages[0].FullName, '--appId', $identity.storeId)
-          if ($env:STORE_SUBMISSION -eq 'draft') { $arguments += '--noCommit' }
-          msstore @arguments
-          if ($LASTEXITCODE -ne 0) { throw 'The Store submission failed.' }
-          "Store package $($packages[0].Name) handed to Partner Center ($env:STORE_SUBMISSION) for $($identity.storeId)." >> $env:GITHUB_STEP_SUMMARY
+          STORE_SUBMISSION: ${{ inputs.store_submission == 'check' && 'check' || needs.build.outputs.store }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PARTNER_CENTER_TENANT_ID: ${{ vars.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ vars.PARTNER_CENTER_CLIENT_ID }}
+        run: python3 -I scripts/store_submission.py | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

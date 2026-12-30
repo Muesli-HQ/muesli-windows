@@ -92,27 +92,49 @@ the Store display name, and the Store packager rejects one that does not.
 
 ## Microsoft Store
 
+The published product is [9NL9X2427H2F](https://apps.microsoft.com/detail/9NL9X2427H2F).
+Use **Windows release** on main, including for the usual GitHub developer prerelease.
+A push, a PR, a GitHub release created by hand and a dry run cannot submit packages.
+
+### Connect once
+
+1. Associate the publisher's Entra tenant in Partner Center. Register a single-tenant application
+   for this repository, then add it as a Manager in Partner Center user management.
+   [Microsoft prerequisites](https://learn.microsoft.com/windows/uwp/monetize/create-and-manage-submissions-using-windows-store-services)
+2. Restrict the GitHub environment `microsoft-store` to the main branch only.
+   Add a [federated credential](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure)
+   with issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`
+   and subject `repo:Muesli-HQ/muesli-windows:environment:microsoft-store`.
+   Check the repository's actual OIDC subject format before granting access.
+   Set environment variables `PARTNER_CENTER_TENANT_ID` and `PARTNER_CENTER_CLIENT_ID` to the two GUIDs.
+   No client secret is used. Limit changes to main workflows since other jobs targeting the
+   same environment can also request a token.
+3. Run Windows release on main with the current version, dry run checked and
+   `store_submission=check`. This only reads the app and its published submission.
+   Expect the product ID and pending status in the job summary. Resolve any existing draft first.
+4. For the first real update, qualify the package and use an explicit `-StoreSubmission submit`.
+   After confirming the result, set **repository** variable `WINDOWS_STORE_MODE` to `submit`
+   for the normal one-command cadence. Unset it or set it to `none` to disable automatic delivery.
+
+### Release an update
+
 ```powershell
-.\scripts\release-windows.ps1 -Version 0.1.0 -StoreSubmission draft
+.\scripts\release-windows.ps1 -Version 0.2.3
 ```
 
-`draft` uploads the Store package to a draft submission in Partner Center for you to submit by
-hand; `submit` also submits it for certification. The workflow builds the Store package with the
-existing Store workflow and hands it over with the Microsoft Store Developer CLI.
+The default `auto` follows the repository variable. Override with `-StoreSubmission none` for
+a developer-only release. The Store job checks the same-run evidence, SHA-256 and MSIX identity,
+copies the live listing, replaces its single x64 package, uploads a ZIP and verifies manual
+publication before requesting certification. The GitHub asset has a different identity.
+A successful request starts processing. Check certification in Partner Center and choose
+**Publish now** when ready. This does not automate WACK, interactive QA or listing edits.
 
-This path needs, once:
-
-- The app already **published** in the Store once, by hand through Partner Center: the listing,
-  screenshots, age rating, pricing and the justification for `runFullTrust`, submitted, certified and live. Microsoft's CLI cannot make the first
-  publication; it only publishes updates to an app that is already in the Store. Until then every
-  `-StoreSubmission` run fails at the Store step.
-- A Microsoft Entra app registration linked to the Partner Center account, with these repository
-  secrets: `PARTNER_CENTER_TENANT_ID`, `PARTNER_CENTER_SELLER_ID`, `PARTNER_CENTER_CLIENT_ID`,
-  `PARTNER_CENTER_CLIENT_SECRET`.
-
-The Store jobs have not been run yet: the app is reserved but not published, and no secrets
-existed when they were written. Use `draft` for the first update after the app is live.
-Certification takes hours to days and is followed in Partner Center, not by this script. See [the Store package guide](WINDOWS_STORE_RELEASE.md).
+`draft` creates a real uncommitted API submission. Use this only for a supervised API rehearsal.
+Save the ID from the run. To continue, read back that exact submission, check the package and
+Manual mode and [commit it via the API](https://learn.microsoft.com/windows/uwp/monetize/manage-app-submissions).
+Do not edit an API draft in the web UI. After a timeout or partial failure, inspect the ID and
+status before retrying. The workflow never removes a pending submission or retries a write.
+Multiple architectures or packages require a separate package replacement plan.
 
 ## Recovering from a failed release
 
@@ -122,7 +144,7 @@ Certification takes hours to days and is followed in Partner Center, not by this
 | Workflow failed | No draft, no tag | Open the run it links, fix and merge, run again |
 | Draft created, verification failed | Draft exists, not public | Delete the draft on the Releases page, then run again |
 | Draft created, script interrupted | Draft exists, not public | Run the same command again: it finds the draft for this commit, verifies and publishes it |
-| Draft created, Store step failed | Draft exists, not public | Fix the cause, run `gh run rerun <run id> --failed`, wait for it, then run the same command again. The script refuses to publish while that run is failed |
+| Draft created, Store step failed | Draft exists, not public | Check Partner Center for a partial submission first. Once safe, fix the cause, run `gh run rerun <run id> --failed`, wait for it, then run the same command again. The script refuses to publish while that run is failed |
 | Published | Public release and tag | Do not move the tag. Fix forward with the next version |
 
 A draft for the version that the release did not create (different commit or different assets)

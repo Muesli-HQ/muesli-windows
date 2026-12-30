@@ -39,8 +39,8 @@
     through a pull request; main is protected, so this script never pushes to it.
 
 .PARAMETER StoreSubmission
-    none (default), draft (upload the Store package to a Partner Center draft submission) or
-    submit (upload and submit for certification). Needs the Partner Center secrets.
+    auto (default) follows WINDOWS_STORE_MODE, unset means none. Override with none, draft
+    (upload only) or submit (certification with manual publication).
 
 .PARAMETER Yes
     Do not ask for confirmation before starting the workflow or publishing.
@@ -50,7 +50,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Version,
     [switch]$DryRun,
     [switch]$SetVersion,
-    [ValidateSet('none', 'draft', 'submit')][string]$StoreSubmission = 'none',
+    [ValidateSet('auto', 'none', 'draft', 'submit')][string]$StoreSubmission = 'auto',
     [switch]$Yes
 )
 
@@ -230,7 +230,8 @@ if ($null -eq $resumeDraft) {
         Write-Host "Dry run: the workflow builds and verifies the package and creates no tag or release."
     } else {
         Write-Host "The workflow will create a DRAFT pre-release $tag on $repo with the unsigned developer build."
-        if ($StoreSubmission -ne 'none') { Write-Host "Microsoft Store: '$StoreSubmission' the Store package to Partner Center." }
+        if ($StoreSubmission -eq 'auto') { Write-Host "Store follows WINDOWS_STORE_MODE and may submit for certification. Publication remains manual." }
+        elseif ($StoreSubmission -ne 'none') { Write-Host "Microsoft Store: '$StoreSubmission' the Store package to Partner Center." }
         Confirm-Step -Question "Start the release build for $tag from $($head.Substring(0, 9))?"
     }
 
@@ -260,9 +261,16 @@ if ($null -eq $resumeDraft) {
     Write-Step "Check the workflow run that created the draft"
     $runs = @(Invoke-GhJson -Arguments @('run', 'list', '--workflow', $workflowFile, '--event', 'workflow_dispatch', '--limit', '50',
             '--json', 'databaseId,headSha,url,status,conclusion,createdAt') -Failure "Could not list workflow runs")
-    $run = @($runs | Where-Object { $_.headSha -eq $head } | Sort-Object { $_.createdAt } -Descending | Select-Object -First 1)
+    # Read-only Store checks and rehearsals can share the release SHA. Only a successful
+    # draft creation job can identify the original run.
+    $run = @(foreach ($candidate in $runs | Where-Object { $_.headSha -eq $head }) {
+        $details = Invoke-GhJson -Arguments @('run', 'view', "$($candidate.databaseId)", '--json', 'jobs') -Failure "Could not inspect release jobs"
+        if (@($details.jobs | Where-Object { $_.name -eq 'draft GitHub release' -and $_.conclusion -eq 'success' }).Count -eq 1) {
+            $candidate
+        }
+    })
     if ($run.Count -ne 1) {
-        throw "No release workflow run was found for $($head.Substring(0, 9)), so the draft for $tag cannot be traced to a build. Delete the draft on https://github.com/$repo/releases and run this again."
+        throw "Could not identify a unique draft creation run for $($head.Substring(0, 9)), so the draft for $tag cannot be traced to a build. Inspect the draft and workflow history before retrying."
     }
     $runId = $run[0].databaseId
     $runUrl = [string]$run[0].url
@@ -325,6 +333,8 @@ foreach ($file in $verified) { Write-Host ("  {0}  {1}  ({2:N1} MB)" -f $file.Sh
 if ($runUrl) { Write-Host "Workflow: $runUrl" }
 if ($null -ne $resumeDraft) {
     Write-Host "Microsoft Store: this run resumed an existing draft and started no Store step. Whatever the original run was asked to do is in the workflow run above."
+} elseif ($StoreSubmission -eq 'auto') {
+    Write-Host "See the workflow summary for the Store result. No automatic Store publication."
 } elseif ($StoreSubmission -ne 'none') {
     Write-Host "Microsoft Store: the workflow handled the '$StoreSubmission' step; follow certification in Partner Center."
 }
