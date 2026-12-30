@@ -2,13 +2,45 @@
   "locales": {
     "en-US": {
       "description": "en-US/description.txt",
-      "shortDescription": "Free, local-first dictation and meeting transcription for Windows.",
+      "shortDescription": "Dictate into Windows apps, transcribe meetings offline and ask Chat about your notes. Free and open source.",
       "features": [
-        "Dictate with a global shortcut and paste into the active Windows app.",
-        "Transcribe speech on your PC with downloadable offline models.",
-        "Record meeting audio, import recordings, and search and export your local transcripts and notes."
+        "Hold a shortcut to dictate directly into the app you’re using.",
+        "Transcribe speech offline after downloading a model.",
+        "Teach Muesli the names and terms you use every day.",
+        "Record meetings without a bot or import audio and video files.",
+        "Search transcripts and export notes as Markdown.",
+        "Ask Chat to find decisions and draft follow-ups from saved meetings."
       ],
-      "useReleaseNotes": true
+      "keywords": [
+        "voice typing",
+        "speech to text",
+        "dictation",
+        "meeting notes",
+        "offline transcription",
+        "audio to text",
+        "voice notes"
+      ],
+      "useReleaseNotes": true,
+      "images": {
+        "Screenshot": [
+          {
+            "file": "en-US/screenshots/dictation.png",
+            "caption": "Review past dictations and reuse a message from your history."
+          },
+          {
+            "file": "en-US/screenshots/meetings.png",
+            "caption": "Review workshop notes and next steps alongside the meeting transcript."
+          },
+          {
+            "file": "en-US/screenshots/chat.png",
+            "caption": "Ask Chat what the team agreed to bring to a workshop."
+          },
+          {
+            "file": "en-US/screenshots/offline.png",
+            "caption": "Transcribe offline with a downloaded model. Privacy keeps new dictations out of history. Meetings and their recordings are still saved."
+          }
+        ]
+      }
     }
   }
 }
