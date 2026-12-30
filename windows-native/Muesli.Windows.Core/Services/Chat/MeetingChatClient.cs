@@ -324,6 +324,7 @@ public static partial class MeetingChatClient
         var attachments = run.Attachments;
         var control = run.Control;
         var transcript = new List<SortedDictionary<string, string>>();
+        var settingsCalls = new Dictionary<SortedDictionary<string, string>, ChatSettingsCall>();
         var images = attachments.Images.ToList();
         var skills = new ChatSkillToolSession(run.Skill, run.SkillCatalog);
         var hasToolContext = false;
@@ -424,6 +425,22 @@ public static partial class MeetingChatClient
                     + $"Current source packet contains {string.Join(", ", evidence.Passages.Select(p => p.SourceKey))}. {evidence.Coverage.EvidenceMeetingCount} meetings represented. Empty searches preserve earlier evidence. Older passages may be evicted for the context budget.");
                 entry["tool"] = call.Title;
                 entry["arguments"] = call.Detail;
+                if (call is MeetingChatToolCall.Settings asked) settingsCalls[entry] = asked.Call;
+
+                // Differs from macOS: a small model has room for about two settings results, and finding, reading and changing one takes three.
+                List<SortedDictionary<string, string>> WithoutReplacedSettings()
+                {
+                    List<SortedDictionary<string, string>> all = [.. transcript, entry];
+                    return [.. all.Select((item, index) =>
+                    {
+                        if (!settingsCalls.TryGetValue(item, out var earlier)) return item;
+                        var shorter = ChatSettingsHistory.Shorten(earlier, item["result"], all.Skip(index + 1).Where(settingsCalls.ContainsKey).Select(later => later["result"]));
+                        if (shorter == item["result"]) return item;
+                        var replaced = new SortedDictionary<string, string>(item, StringComparer.Ordinal) { ["result"] = shorter };
+                        settingsCalls[replaced] = earlier;
+                        return replaced;
+                    })];
+                }
 
                 bool TryAccept(List<SortedDictionary<string, string>> candidate)
                 {
@@ -437,7 +454,7 @@ public static partial class MeetingChatClient
                     return true;
                 }
                 if (result.DocumentOutput is null) transcript.Add(entry);
-                else if (!TryAccept([.. transcript, entry])
+                else if (!TryAccept([.. transcript, entry]) && !TryAccept(WithoutReplacedSettings())
                          && !(control is not null && transcript.Count > 0
                               && await control.CheckpointAsync(log, run.Question, budget, run.Generator, run.ValidateContext, cancellationToken) is { } note
                               && TryAccept([Entry("checkpoint", note), entry])))
@@ -445,6 +462,13 @@ public static partial class MeetingChatClient
                     budgetExhausted = true;
                     var withheld = Entry("result", "budget_exhausted: This result was withheld because the selected model context is full. Answer from previously supplied content and disclose unread ranges.");
                     withheld["tool"] = call.Title;
+                    // The setting may already be saved, so the model is always told what happened to it.
+                    if (call is MeetingChatToolCall.Settings { Call.Action: ChatSettingsAction.Set }
+                        && MeetingNativeToolTransport.Str(MeetingNativeToolTransport.ParseObject(result.DocumentOutput)?["outcome"]) is { } outcome)
+                    {
+                        withheld["outcome"] = outcome;
+                        hasToolContext = true;
+                    }
                     transcript.Add(withheld);
                 }
                 return (false, default);

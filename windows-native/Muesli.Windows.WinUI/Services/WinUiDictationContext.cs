@@ -16,7 +16,7 @@ public sealed class WinUiDictationContext : IDisposable
     private readonly NativeTextCleanupService _cleanup;
     private readonly ActiveAppPasteService _paste;
     private readonly GlobalHotkeyService _hotkey = new();
-    private readonly DictationHotkeyStateMachine _hotkeyState = new();
+    private readonly DictationHotkeyStateMachine _hotkeyState;
     private readonly DictationAudioQuieting _quieting;
     private readonly Func<bool> _meetingActive;
     private readonly SelectedModelPreparer _modelPreparer;
@@ -65,15 +65,17 @@ public sealed class WinUiDictationContext : IDisposable
     {
     }
 
-    /// <summary>Takes the recorder and recognizer, so tests can run without a microphone or a model.</summary>
+    /// <summary>Takes the recorder, recognizer and gesture state, so tests can run without a microphone, a model or a real key.</summary>
     internal WinUiDictationContext(
         WinUiLibraryContext library,
         WinUiSettingsContext settings,
         IUiDispatcher dispatcher,
         DictationCoordinator coordinator,
         IMediaPlaybackControl media,
-        Func<bool>? meetingActive = null)
+        Func<bool>? meetingActive = null,
+        DictationHotkeyStateMachine? hotkeyState = null)
     {
+        _hotkeyState = hotkeyState ?? new();
         _library = library;
         _settings = settings;
         _dispatcher = dispatcher;

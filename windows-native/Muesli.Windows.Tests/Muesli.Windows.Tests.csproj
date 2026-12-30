@@ -49,6 +49,7 @@
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiLibraryContext.cs" Link="WinUi\WinUiLibraryContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\MeetingFolderActions.cs" Link="WinUi\MeetingFolderActions.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiSettingsContext.cs" Link="WinUi\WinUiSettingsContext.cs" />
+    <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiChatSettings.cs" Link="WinUi\WinUiChatSettings.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiModelsContext.cs" Link="WinUi\WinUiModelsContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiMeetingContext.cs" Link="WinUi\WinUiMeetingContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\LibraryDeletionSteps.cs" Link="WinUi\LibraryDeletionSteps.cs" />
