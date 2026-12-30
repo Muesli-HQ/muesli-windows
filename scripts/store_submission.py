@@ -112,12 +112,19 @@ def previous(submission, version):
 
 def submit(api, identity, mode, package=None, version=None):
     app = api("")
-    require(app["id"] == identity["storeId"] == PRODUCT and
-            app["packageFamilyName"] == identity["packageFamilyName"] and
-            app["packageIdentityName"] == identity["packageName"], "Wrong Store product")
+    require(app["id"] == identity["storeId"] == PRODUCT, "Wrong Store product")
+    # A successful GET may omit package metadata. Diagnose missing fields on
+    # read-only checks, but never allow incomplete identity on a write.
+    for key, expected in (("packageFamilyName", identity["packageFamilyName"]),
+                          ("packageIdentityName", identity["packageName"])):
+        if key not in app and mode == "check":
+            print(f"Read-only access only: missing {key}. Delivery requires full identity.")
+            continue
+        require(app.get(key) == expected, f"Missing or incorrect {key}")
     live = app["lastPublishedApplicationSubmission"]["id"]
     require(re.fullmatch(r"[A-Za-z0-9-]+", live), "Missing published submission")
     current = api("/submissions/" + live)
+    require(current.get("id") == live, "Unexpected published submission")
     print(f"Connected to {PRODUCT}. Pending submission: {bool(app.get('pendingApplicationSubmission'))}")
     if mode == "check":
         return
