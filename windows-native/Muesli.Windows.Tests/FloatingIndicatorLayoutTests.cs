@@ -271,20 +271,34 @@ public sealed class FloatingIndicatorLayoutTests
     [InlineData(1.0)]
     [InlineData(1.25)]
     [InlineData(1.5)]
+    [InlineData(1.75)]
     [InlineData(2.0)]
-    public void BrandMarkGeometry_snaps_every_bar_and_gap_to_whole_pixels(double scale)
+    [InlineData(2.5)]
+    [InlineData(3.0)]
+    [InlineData(4.0)]
+    public void Floating_mark_keeps_its_proportions_and_clear_gaps_at_rest_and_on_hover(double scale)
     {
-        // Fractional 13-bar gaps antialias away at pill size and the logo smears into a blob.
-        var (bar, gap, heights) = FloatingIndicatorLayout.BrandMarkGeometry(FloatingIndicatorLayout.IdleBrandMarkSize, scale);
+        Check(FloatingIndicatorLayout.IdleBrandMarkSize, FloatingIndicatorLayout.CompactIdleHeight);
+        Check(FloatingIndicatorLayout.HoverBrandMarkSize, FloatingIndicatorLayout.ExpandedIdleHeight);
+
         static bool Whole(double pixels) => Math.Abs(pixels - Math.Round(pixels)) < 1e-9;
-        Assert.True(Whole(bar * scale) && bar * scale >= 1);
-        Assert.True(Whole(gap * scale) && gap * scale >= 1);
-        Assert.Equal(13, heights.Length);
-        var tallest = Math.Round(FloatingIndicatorLayout.IdleBrandMarkSize * scale);
-        Assert.All(heights, h => Assert.True(Whole(h * scale) && (tallest - h * scale) % 2 == 0));
-        Assert.Equal(heights, heights.Reverse());
-        Assert.Equal(tallest / scale, heights.Max(), 6);
-        Assert.True(heights[3] > heights[0] && heights[3] > heights[6]);
+
+        void Check(double targetHeight, double pillHeight)
+        {
+            var (bar, gap, heights) = FloatingIndicatorLayout.BrandMarkGeometry(targetHeight, scale);
+            Assert.True(Whole(bar * scale) && bar * scale >= 1);
+            Assert.True(Whole(gap * scale) && gap * scale >= 1);
+            Assert.Equal(13, heights.Length);
+            Assert.Equal(heights, heights.Reverse());
+            var tallest = heights.Max();
+            Assert.All(heights, h => Assert.True(Whole(h * scale) && Whole((tallest - h) * scale / 2)));
+            Assert.True(heights[3] > heights[0] && heights[3] > heights[6]);
+
+            // Allow one physical pixel of rounding against the canonical 635 × 513 mark.
+            var width = 13 * bar + 12 * gap;
+            Assert.InRange(Math.Abs(tallest - width * 513 / 635) * scale, 0, 1);
+            Assert.True(tallest <= pillHeight - 6);
+        }
     }
 
     [Fact]

@@ -151,30 +151,20 @@ public static class FloatingIndicatorLayout
         [0.302, 0.579, 0.852, 1.000, 0.899, 0.602, 0.302, 0.602, 0.899, 1.000, 0.852, 0.579, 0.302];
 
     /// <summary>
-    /// Brand-mark heights in the idle pill, per macOS: the mark is drawn 14pt tall inside an 18pt
-    /// image, shown in a 14pt view at rest (≈11pt mark) and an 18pt view on hover (14pt mark).
+    /// Target heights from macOS: a 14pt mark in an 18pt image, shown in a 14pt view at rest
+    /// (≈11pt mark) and an 18pt view on hover.
     /// </summary>
     public const double IdleBrandMarkSize = 11;
     public const double HoverBrandMarkSize = 14;
 
     /// <summary>
-    /// Pixel-snapped brand-mark geometry, in DIPs, for a mark <paramref name="size"/> DIPs tall at
-    /// display <paramref name="scale"/>. Like <c>scripts/generate-winui-assets.ps1</c>'s small icon
-    /// frames, every bar and gap is a whole number of physical pixels (at least one), because at
-    /// pill size fractional 13-bar gaps antialias away and the mark smears into a blob. Bar heights
-    /// share the tallest bar's pixel parity so centring never puts a bar half a pixel off. Bar and
-    /// gap widths keep the icon's own 32:18 px ratio against its 513 px tallest bar.
+    /// The 13 bars and 12 gaps need at least 25 physical pixels. Scale the height with that
+    /// width, as in the sidebar, so the floating mark stays in proportion on low-DPI displays.
     /// </summary>
     public static (double BarWidth, double Gap, double[] Heights) BrandMarkGeometry(double size, double scale)
     {
-        scale = scale > 0 ? scale : 1;
-        var bar = Math.Max(1, Math.Round(size * 32 / 513 * scale));
-        var gap = Math.Max(1, Math.Round(size * 18 / 513 * scale));
-        var tallest = Math.Round(size * scale);
-        var heights = BrandMarkBars
-            .Select(m => Math.Max(bar, tallest - 2 * Math.Round((tallest - m * size * scale) / 2)) / scale)
-            .ToArray();
-        return (bar / scale, gap / scale, heights);
+        var mark = ProportionalBrandMark(size, scale);
+        return (mark.BarWidth, mark.Gap, mark.Heights);
     }
 
     /// <summary>The sidebar mark's height on macOS: drawn 14 tall in an 18-pt image shown in a 22-pt frame.</summary>
