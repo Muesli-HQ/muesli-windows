@@ -126,6 +126,12 @@ The default `auto` follows the repository variable. Override with `-StoreSubmiss
 a developer-only release. The Store job checks the same-run evidence, SHA-256 and MSIX identity,
 copies the live listing, replaces its single x64 package, uploads a ZIP and verifies manual
 publication before requesting certification. The GitHub asset has a different identity.
+
+Draft and submit require the expected Store product ID and package identity name.
+The workflow verifies the MSIX name and publisher against `windows-native/store-identity.json`.
+Partner Center can omit `packageFamilyName` or `publisherName`. When returned, each must
+match exactly. A blank, null or conflicting value stops the run before it creates a draft.
+
 A successful request starts processing. Check certification in Partner Center and choose
 **Publish now** when ready. This does not automate WACK, interactive QA or listing edits.
 
