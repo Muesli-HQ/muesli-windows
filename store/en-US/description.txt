@@ -1,0 +1,15 @@
+Turn speech into text and keep your meeting notes close to you. Muesli is a free, open-source Windows app for local-first dictation, meeting recording, and on-device transcription.
+
+DICTATE WHILE YOU WORK
+Use a global shortcut to speak and paste the transcript into the active app. Choose an offline speech model, add personal dictionary entries, and optionally prepare a local model for transcript cleanup.
+
+RECORD AND REVISIT MEETINGS
+Capture your microphone and meeting audio, transcribe recordings locally, review speaker labels, and keep a searchable library of meetings and dictations. Import audio or video, organize records with folders, and export notes in Markdown.
+
+LOCAL BY DEFAULT
+Core speech transcription runs on your PC after you download a model. Meeting notes can be generated locally. Optional OpenAI, OpenRouter, and configured HTTP providers require your explicit setup and may send transcripts to the provider you select. Cloud providers can require your own API key and may charge separately.
+
+GETTING STARTED
+Muesli needs microphone permission for recording. Download a speech model from Models before transcribing; model downloads require internet access and additional storage. Local transcription can then work offline. Live meeting transcription and local transcript cleanup are optional and require separate model preparation.
+
+Muesli is designed for Windows desktop PCs with an x64 processor. Record only meetings and audio you are permitted to capture.

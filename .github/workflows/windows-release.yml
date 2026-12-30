@@ -31,6 +31,11 @@ on:
   pull_request:
     paths:
       - .github/workflows/windows-release.yml
+      - .github/workflows/windows-store-listing.yml
+      - store/**
+      - docs/release-notes/**
+      - scripts/store_listing.py
+      - scripts/tests/test_store_listing.py
       - scripts/store_submission.py
       - scripts/tests/test_store_submission.py
       - .github/workflows/windows-store.yml
@@ -55,7 +60,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: python3 -I scripts/tests/test_store_submission.py
+      - name: Ensure ffprobe for trailer validation
+        if: hashFiles('store/**/*.mp4', 'store/**/*.mov') != ''
+        run: command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: python3 -I scripts/store_listing.py --release
+      - run: python3 -I -m unittest discover -s scripts/tests -p 'test_store_*.py'
 
   build:
     if: inputs.store_submission != 'check'
@@ -232,7 +241,13 @@ jobs:
           sparse-checkout: |
             windows-native/store-identity.json
             scripts/store_submission.py
+            /scripts/store_listing.py
+            /store/
+            /docs/release-notes/
           sparse-checkout-cone-mode: false
+      - name: Ensure ffprobe for trailer validation
+        if: hashFiles('store/**/*.mp4', 'store/**/*.mov') != ''
+        run: command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: inputs.store_submission != 'check'
         with:
