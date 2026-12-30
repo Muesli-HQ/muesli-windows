@@ -23,6 +23,15 @@ internal sealed class MuesliNativeTask<TCall, TOutput>
     public required Func<string, string, TCall> Parse { get; init; }
     public required Func<TCall, Task<MuesliTaskToolOutput>> Execute { get; init; }
 
+    /// <summary>A call in the words of the app's own working notes.</summary>
+    public Func<string, string, string> Describe { get; init; } = (name, arguments) => name + " " + arguments;
+
+    /// <summary>
+    /// What the next requests repeat of a provider's output; the calls themselves run as they came. Null when the
+    /// output must not be repeated: its results are then quoted instead of being paired with their calls.
+    /// </summary>
+    public Func<List<JsonObject>, List<JsonObject>?> Replay { get; init; } = items => items;
+
     /// <summary>Told whether the result just produced actually reached the model.</summary>
     public Action<TCall, bool> Accept { get; init; } = (_, _) => { };
     public Action Exhausted { get; init; } = () => { };
@@ -99,6 +108,8 @@ internal static class MuesliTaskRunner
         var initial = new List<JsonObject> { UserMessage(task.User) };
         var input = initial.ToList();
         var checkpoint = "";
+        // Results without a call to pair them with, and what a working note says of them.
+        var quoted = new Dictionary<JsonObject, string>(ReferenceEqualityComparer.Instance);
         var calls = 0;
         var seenCallIds = new HashSet<string>();
         var corrected = false;
@@ -134,9 +145,9 @@ internal static class MuesliTaskRunner
             if (control is null) return null;
             var results = prefix.Select(item => MeetingNativeToolTransport.Str(item["type"]) switch
             {
-                "function_call" => MeetingNativeToolTransport.Str(item["name"]) + " " + MeetingNativeToolTransport.Str(item["arguments"]),
+                "function_call" => task.Describe(MeetingNativeToolTransport.Str(item["name"]) ?? "", MeetingNativeToolTransport.Str(item["arguments"]) ?? ""),
                 "function_call_output" => MeetingNativeToolTransport.Str(item["output"]),
-                _ => null
+                _ => quoted.GetValueOrDefault(item)
             }).OfType<string>().ToList();
             if (results.Count == 0) return null;
             progress?.Invoke("Compacting this turn");
@@ -178,10 +189,19 @@ internal static class MuesliTaskRunner
                 control?.ClearPreview();
                 if (!allowTools || response.Calls.Count > MaximumToolCalls - calls) throw new MeetingChatHarnessException(MeetingChatHarnessIssue.ToolProtocol);
                 // Includes the encrypted reasoning the next stateless request needs. It is never shown or saved.
-                var output = response.OutputItems.OfType<JsonObject>().ToList();
+                var replay = task.Replay(response.OutputItems.OfType<JsonObject>().ToList());
+                var output = replay ?? [];
+                JsonObject Close(MeetingNativeToolCall call, string text)
+                {
+                    if (replay is not null) return Output(call.Id, text);
+                    var note = task.Describe(call.Name, call.Arguments) + "\n" + text;
+                    var message = UserMessage("Quoted result of your earlier tool call: " + note);
+                    quoted[message] = note;
+                    return message;
+                }
                 // Room is kept to close every requested call with a small result: a call without an output
                 // makes the next request invalid.
-                var fallbacks = response.Calls.Select(call => Output(call.Id, ExhaustedOutput)).ToList();
+                var fallbacks = response.Calls.Select(call => Close(call, ExhaustedOutput)).ToList();
                 if (!Fits([.. input, .. output, .. fallbacks], reserve: 512) && await CompactAsync(input) is { } smaller) input = smaller;
                 if (submittedUpdates != (control?.UpdateCount ?? 0)) continue;
                 if (!Fits([.. input, .. output, .. fallbacks], reserve: 512))
@@ -200,7 +220,7 @@ internal static class MuesliTaskRunner
                     // Close the batch without running calls that new guidance has superseded.
                     if (submittedUpdates != (control?.UpdateCount ?? 0))
                     {
-                        input.Add(Output(requested.Id, """{"skipped":"The user supplied new guidance before this call started."}"""));
+                        input.Add(Close(requested, """{"skipped":"The user supplied new guidance before this call started."}"""));
                         continue;
                     }
                     calls++;
@@ -213,7 +233,7 @@ internal static class MuesliTaskRunner
                     }
                     catch (Exception error) when (error is MeetingChatHarnessException or MeetingChatException)
                     {
-                        input.Add(Output(requested.Id, """{"error":"Invalid function or arguments. Use a registered tool and currently supplied source IDs."}"""));
+                        input.Add(Close(requested, """{"error":"Invalid function or arguments. Use a registered tool and currently supplied source IDs."}"""));
                         continue;
                     }
                     activity?.Invoke(tool, false);
@@ -222,7 +242,7 @@ internal static class MuesliTaskRunner
                     activity?.Invoke(tool, true);
                     List<JsonObject> tail =
                     [
-                        Output(requested.Id, result.Text),
+                        Close(requested, result.Text),
                         .. result.Images.Select(image => new JsonObject
                         {
                             ["role"] = "user",

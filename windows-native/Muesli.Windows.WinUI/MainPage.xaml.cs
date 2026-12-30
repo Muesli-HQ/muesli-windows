@@ -468,6 +468,22 @@ public sealed partial class MainPage : Page
         ContentFrame.Navigate(typeof(Pages.SettingsPage), section);
     }
 
+    /// <summary>Shows one control for chat, without operating it. False when it is not on screen.</summary>
+    public async Task<bool> ShowSettingAsync(ChatSettingRoute route, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (route.Section == ChatSettingRoute.Timeline)
+        {
+            if (ContentFrame.Content is not Pages.TimelinePage) NavigateTo(route.Section);
+            return ContentFrame.Content is Pages.TimelinePage timeline && await Services.ControlPointer.ShowAsync(timeline, route.Control, cancellationToken);
+        }
+
+        OpenSettings(route.Section);
+        if (ContentFrame.Content is not Pages.SettingsPage settings) return false;
+        settings.ViewModel.RevealProvider(route.Provider);
+        return await Services.ControlPointer.ShowAsync(settings, route.Control, cancellationToken);
+    }
+
     /// <summary>Moves the rail highlight without navigating, for a page reached by Back.</summary>
     public void MarkSelected(string tag)
     {

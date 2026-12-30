@@ -82,8 +82,10 @@ public sealed class WinUiDialogService(Func<FrameworkElement?> xamlRootOwner) : 
         dialog.PrimaryButtonText = string.IsNullOrWhiteSpace(primaryLabel) ? "OK" : primaryLabel;
         dialog.CloseButtonText = string.IsNullOrWhiteSpace(cancelLabel) ? "Cancel" : cancelLabel;
         dialog.DefaultButton = ContentDialogButton.Close;
+        // A question nobody waits for any more is taken off the screen, and its answer is no.
+        using var stopped = cancellationToken.Register(() => dialog.DispatcherQueue.TryEnqueue(dialog.Hide));
         var result = await dialog.ShowAsync();
-        return result == ContentDialogResult.Primary
+        return result == ContentDialogResult.Primary && !cancellationToken.IsCancellationRequested
             ? AppDialogChoice.Primary
             : AppDialogChoice.Cancel;
     }
@@ -166,7 +168,12 @@ public sealed class WinUiDialogService(Func<FrameworkElement?> xamlRootOwner) : 
         {
             XamlRoot = owner.XamlRoot,
             Title = title,
-            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }
+            // A long explanation stays readable to its end in a small window.
+            Content = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }
+            }
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dialog, title);
         return dialog;

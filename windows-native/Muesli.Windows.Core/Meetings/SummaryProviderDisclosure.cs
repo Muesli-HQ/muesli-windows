@@ -33,16 +33,17 @@ public static class SummaryProviderDisclosure
         RequiresApiKey: false,
         "Runs entirely on this machine. Nothing is uploaded.");
 
+    // Neither name says "local": Ollama also has cloud models, and both servers can be on another machine.
     private static readonly SummaryProviderInfo OllamaInfo = new(
         Ollama,
-        "Ollama (local model)",
+        "Ollama",
         SendsTranscriptOffMachine: false,
         RequiresApiKey: false,
-        "Sends the transcript to Ollama on this machine. Nothing leaves your computer while the endpoint stays on localhost.");
+        "Sends the transcript to Ollama on this machine. Nothing leaves your computer while the endpoint stays on localhost and the model is not an Ollama cloud model.");
 
     private static readonly SummaryProviderInfo LmStudioInfo = new(
         LmStudio,
-        "LM Studio (local server)",
+        "LM Studio",
         SendsTranscriptOffMachine: false,
         RequiresApiKey: false,
         "Sends the transcript to an OpenAI-compatible LM Studio server on this machine. Nothing leaves your computer while the endpoint stays on localhost.");
@@ -52,7 +53,7 @@ public static class SummaryProviderDisclosure
         "Custom HTTP (OpenAI-compatible)",
         SendsTranscriptOffMachine: false,
         RequiresApiKey: false,
-        "Sends the transcript to the OpenAI-compatible HTTP endpoint you configured. Keep it on localhost to keep the transcript on this machine.");
+        "Sends the transcript to the OpenAI-compatible HTTP endpoint you configured. It stays on this machine only if that endpoint is on localhost and does not pass it on.");
 
     private static readonly SummaryProviderInfo OpenAIInfo = new(
         OpenAI,
@@ -104,33 +105,54 @@ public static class SummaryProviderDisclosure
     /// <summary>
     /// True when this provider, as configured, will transmit the transcript to another machine.
     /// Ollama, LM Studio, and the custom HTTP endpoint are local by default but can be pointed at
-    /// a remote host, which changes the answer.
+    /// a remote host, which changes the answer. So does a model that Ollama runs in its cloud.
     /// </summary>
     public static bool LeavesMachine(
         string? providerId,
         string? ollamaEndpoint = null,
         string? lmStudioEndpoint = null,
-        string? customEndpoint = null)
+        string? customEndpoint = null,
+        string? ollamaModel = null)
     {
         var info = For(providerId);
         return info.Id switch
         {
-            Ollama => !IsLoopbackEndpoint(ollamaEndpoint),
+            Ollama => !IsLoopbackEndpoint(ollamaEndpoint) || IsOllamaCloudModel(ollamaModel),
             LmStudio => !IsLoopbackEndpoint(lmStudioEndpoint),
             CustomLlm => !IsLoopbackEndpoint(customEndpoint),
             _ => info.SendsTranscriptOffMachine
         };
     }
 
+    /// <summary>
+    /// Ollama names the models it runs on its own servers with a "cloud" tag, such as gpt-oss:120b-cloud. The Ollama
+    /// on this PC then only passes the request on.
+    /// </summary>
+    public static bool IsOllamaCloudModel(string? model)
+    {
+        var name = model?.Trim() ?? "";
+        var colon = name.LastIndexOf(':');
+        if (colon <= name.LastIndexOf('/')) return false;
+        var tag = name[(colon + 1)..];
+        return tag.Equals("cloud", StringComparison.OrdinalIgnoreCase) || tag.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <param name="ollamaCloud">Ollama said that the model is a cloud model, whatever its name is.</param>
     public static string DisclosureFor(
         string? providerId,
         string? ollamaEndpoint = null,
         string? lmStudioEndpoint = null,
-        string? customEndpoint = null)
+        string? customEndpoint = null,
+        string? ollamaModel = null,
+        bool ollamaCloud = false)
     {
         var info = For(providerId);
+        ollamaCloud |= IsOllamaCloudModel(ollamaModel);
         switch (info.Id)
         {
+            case Ollama when ollamaCloud:
+                return (IsLoopbackEndpoint(ollamaEndpoint) ? "Sends the full meeting transcript to Ollama on this machine" : "Sends the full meeting transcript to a remote Ollama server you configured")
+                    + ", which passes it on to Ollama's cloud servers because this is a cloud model. It leaves this machine.";
             case Ollama when !IsLoopbackEndpoint(ollamaEndpoint):
                 return "Sends the full meeting transcript to a remote Ollama server you configured. It leaves this machine.";
             case LmStudio when !IsLoopbackEndpoint(lmStudioEndpoint):
@@ -140,7 +162,7 @@ public static class SummaryProviderDisclosure
             case CustomLlm when !IsLoopbackEndpoint(customEndpoint):
                 return "Sends the full meeting transcript to the OpenAI-compatible endpoint you configured. It leaves this machine.";
             case CustomLlm:
-                return "Sends the transcript to the OpenAI-compatible endpoint on this machine. Nothing leaves your computer while the endpoint stays on localhost.";
+                return "Sends the transcript to the OpenAI-compatible endpoint on this machine. It leaves your computer only if that server passes it on.";
             default:
                 return info.Disclosure;
         }

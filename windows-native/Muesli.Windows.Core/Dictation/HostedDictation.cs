@@ -50,6 +50,10 @@ public static class DictationProviders
         _ => "Dictation is transcribed on this PC. No audio leaves your computer."
     };
 
+    /// <summary>Hosted text is delivered as it came, so the cleanup settings do not touch it.</summary>
+    public static string HostedTextNote(string? value) =>
+        $"Text from {Label(value)} is pasted as it comes: filler removal, cleanup and your dictionary are not applied.";
+
     public static string FallbackNote(string providerLabel, bool fallbackModelInstalled) => fallbackModelInstalled
         ? $"If {providerLabel} fails, the recording is transcribed on this PC with the fallback model."
         : $"The fallback model is not downloaded, so if {providerLabel} fails that dictation is lost. Download it in Models.";
@@ -207,6 +211,9 @@ public sealed class OpenRouterTranscriptionClient(HttpClient? httpClient = null)
     // The 65 s limit is applied per request so cancellation and a timeout stay distinguishable.
     private static readonly HttpClient SharedHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly HttpClient _http = httpClient ?? SharedHttp;
+
+    /// <summary>The speech-to-text models this build knows. Any other id can be typed in Settings, where nothing vouches for it.</summary>
+    public static IReadOnlyList<string> KnownModels { get; } = ["openai/whisper-1"];
 
     public static string NormalizeModel(string? model) => model?.Trim() ?? "";
 

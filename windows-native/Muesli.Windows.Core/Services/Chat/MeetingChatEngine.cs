@@ -327,6 +327,8 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
         var nextSourceKey = evidence.Passages.Select(p => int.TryParse(p.SourceKey.AsSpan(1), out var key) ? key : 0).DefaultIfEmpty(0).Max() + 1;
         string? lastHistoryCursor = null;
         var historyPages = 0;
+        // Settings the user said no to during this answer. The model cannot make Muesli ask about them again.
+        var declined = new HashSet<string>();
 
         async Task<MeetingChatToolResult> RunToolAsync(MeetingChatToolCall call, MeetingChatEvidence current, CancellationToken token)
         {
@@ -334,8 +336,13 @@ public sealed class MeetingChatEngine(MeetingChatStore store, MeetingChatService
             switch (call)
             {
                 case MeetingChatToolCall.Settings settings when _services.Settings is { } run:
+                {
                     await ValidateAsync(token);
-                    return new MeetingChatToolResult(current) { DocumentOutput = await run(settings.Call, token), HasSettingsContext = true };
+                    var id = ChatSettingsCatalog.Id(settings.Call.Key);
+                    var output = await run(settings.Call with { MayAsk = id is null || !declined.Contains(id) }, token);
+                    if (id is not null && MeetingNativeToolTransport.Str(MeetingNativeToolTransport.ParseObject(output)?["outcome"]) == "denied") declined.Add(id);
+                    return new MeetingChatToolResult(current) { DocumentOutput = output, HasSettingsContext = true };
+                }
                 case MeetingChatToolCall.Library read when library is not null:
                 {
                     var result = await Task.Run(() => library.Execute(read.Call, current, token), token);

@@ -47,7 +47,7 @@ public abstract record MeetingChatToolCall
 
     public string Detail => this switch
     {
-        Settings settings => settings.Call.Key,
+        Settings settings => settings.Call.Detail,
         Library library => library.Call.Detail,
         FindMeetings find => find.Query.Detail,
         Search search => search.Filter is { } filter ? $"{search.Query} · {filter.Detail}" : search.Query,

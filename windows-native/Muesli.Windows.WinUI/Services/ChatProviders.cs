@@ -10,18 +10,7 @@ public sealed record ChatProviderChoice(string Id, string Name, string Disclosur
 public static class ChatProviders
 {
     /// <summary>macOS canUseSummaryProvider: whether the provider is set up, without contacting it.</summary>
-    public static bool CanUse(MuesliSettings settings, string provider) => provider switch
-    {
-        SummaryProviderDisclosure.ChatGpt => ChatGptAuthManager.Shared?.IsSignedIn == true,
-        SummaryProviderDisclosure.OpenAI => HasKey("OPENAI_API_KEY", settings.ResolvedOpenAIApiKey),
-        SummaryProviderDisclosure.OpenRouter => HasKey("OPENROUTER_API_KEY", settings.ResolvedOpenRouterApiKey),
-        SummaryProviderDisclosure.Anthropic => HasKey("ANTHROPIC_API_KEY", settings.ResolvedAnthropicApiKey),
-        SummaryProviderDisclosure.ClaudeCode => ClaudeCodeSummarizer.LocateExecutable(settings.ClaudeCodeExecutablePath) is not null,
-        SummaryProviderDisclosure.Ollama => true,
-        SummaryProviderDisclosure.LmStudio => settings.LmStudioModel.Trim().Length > 0,
-        SummaryProviderDisclosure.CustomLlm => settings.CustomLlmModel.Trim().Length > 0 && settings.CustomLlmEndpoint.Trim().Length > 0,
-        _ => false
-    };
+    public static bool CanUse(MuesliSettings settings, string provider) => SummaryProviderReadiness.CanUse(settings, provider);
 
     /// <summary>Every provider that is a language model; the built-in local notes are not one.</summary>
     public static IReadOnlyList<ChatProviderChoice> Choices(MuesliSettings settings)
@@ -41,7 +30,7 @@ public static class ChatProviders
             // A saved model this build does not list is still shown as selected.
             if (models.Count > 0 && models.All(item => !string.Equals(item.Id, model, StringComparison.OrdinalIgnoreCase))) models.Add((model, model));
             return new ChatProviderChoice(provider.Id, provider.DisplayName,
-                SummaryProviderDisclosure.DisclosureFor(provider.Id, settings.OllamaEndpoint, settings.LmStudioEndpoint, settings.CustomLlmEndpoint),
+                SummaryProviderDisclosure.DisclosureFor(provider.Id, settings.OllamaEndpoint, settings.LmStudioEndpoint, settings.CustomLlmEndpoint, settings.OllamaModel),
                 provider.Id == current, CanUse(settings, provider.Id), model, models);
         }).ToList();
     }
@@ -53,7 +42,4 @@ public static class ChatProviders
         SummaryProviderDisclosure.Anthropic => settings with { AnthropicModel = model },
         _ => settings
     };
-
-    private static bool HasKey(string environmentName, string saved) =>
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(environmentName)) || !string.IsNullOrWhiteSpace(saved);
 }

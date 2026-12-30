@@ -1,3 +1,5 @@
+using Muesli.Windows.Core.Contracts;
+
 namespace Muesli.Windows.Services.Chat;
 
 /// <summary>What the GPU setting can offer on this PC, without paths or driver diagnostics.</summary>
@@ -56,6 +58,30 @@ public sealed record ChatSettingsHost
     public Func<bool> ApplyMeetingShortcut { get; init; } = () => true;
     public Func<bool> IsDictationShortcutListening { get; init; } = () => true;
     public Func<bool> IsMeetingShortcutListening { get; init; } = () => true;
+
+    /// <summary>
+    /// Asks the user at this PC to approve exactly one change. True only for a deliberate yes. Without it nothing
+    /// that needs approval can be changed.
+    /// </summary>
+    public Func<ChatSettingReview, CancellationToken, Task<bool>>? Confirm { get; init; }
+
+    /// <summary>Shows a control to the user without operating it. False when it is not on screen.</summary>
+    public Func<ChatSettingRoute, CancellationToken, Task<bool>>? Open { get; init; }
+
+    /// <summary>The Windows startup task. Null where there is none.</summary>
+    public IStartupRegistrationService? Startup { get; init; }
+
+    /// <summary>Whether a notes and chat provider is set up with these settings, without contacting it.</summary>
+    public Func<MuesliSettings, string, bool> IsProviderReady { get; init; } = SummaryProviderReadiness.CanUse;
+
+    /// <summary>
+    /// Looks up the model a provider would use on its server on this PC. Without it no such model is known to be
+    /// there, so none can be chosen. Asked before the user is, and again before the change is saved.
+    /// </summary>
+    public Func<MuesliSettings, string, CancellationToken, Task<ChatModelCheck>>? InspectModel { get; init; }
+
+    /// <summary>Whether this PC's environment has a key under this name. Never the key.</summary>
+    public Func<string, bool> HasEnvironmentKey { get; init; } = SummaryProviderReadiness.HasEnvironmentKey;
 
     // The app's own way to save these also tells the Models page and the engines. Null saves the settings only.
     public Action<string, bool>? SelectTranscriptionModel { get; init; }

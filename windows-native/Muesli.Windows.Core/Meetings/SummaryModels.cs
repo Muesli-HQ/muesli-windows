@@ -10,17 +10,21 @@ public static class ReasoningEffortPolicy
     private static readonly string[] Wide = ["none", "low", "medium", "high", "xhigh", "max"];
     private static readonly string[] Sol = ["low", "medium", "high", "xhigh", "max"];
 
-    private static (string[] Efforts, string Default)? Capabilities(string model) => model.Trim() switch
+    private static readonly Dictionary<string, (string[] Efforts, string Default)> Known = new(StringComparer.Ordinal)
     {
-        "gpt-5.4-mini" or "gpt-5.4" or "gpt-5.4-nano" or "gpt-5.2" => (Standard, "none"),
-        "gpt-5.4-pro" => (["medium", "high", "xhigh"], "medium"),
-        "gpt-6-astra" => (Sol, "high"),
-        "gpt-6.1-sol" => (Sol, "medium"),
-        "gpt-6-sol" or "gpt-6-luna" => (Wide, "medium"),
-        "gpt-5.6-sol" or "gpt-5.6-terra" or "gpt-5.6-luna" => (Wide, "high"),
-        "gpt-5-mini" => (["minimal", "low", "medium", "high"], "medium"),
-        _ => null
+        ["gpt-5.4-mini"] = (Standard, "none"), ["gpt-5.4"] = (Standard, "none"), ["gpt-5.4-nano"] = (Standard, "none"), ["gpt-5.2"] = (Standard, "none"),
+        ["gpt-5.4-pro"] = (["medium", "high", "xhigh"], "medium"),
+        ["gpt-6-astra"] = (Sol, "high"),
+        ["gpt-6.1-sol"] = (Sol, "medium"),
+        ["gpt-6-sol"] = (Wide, "medium"), ["gpt-6-luna"] = (Wide, "medium"),
+        ["gpt-5.6-sol"] = (Wide, "high"), ["gpt-5.6-terra"] = (Wide, "high"), ["gpt-5.6-luna"] = (Wide, "high"),
+        ["gpt-5-mini"] = (["minimal", "low", "medium", "high"], "medium")
     };
+
+    /// <summary>The OpenAI text models this build knows, so it can offer them without asking OpenAI.</summary>
+    public static IReadOnlyList<string> KnownModels { get; } = [.. Known.Keys];
+
+    private static (string[] Efforts, string Default)? Capabilities(string model) => Known.TryGetValue(model.Trim(), out var known) ? known : null;
 
     public static IReadOnlyList<string> SelectableEfforts(string model) => Capabilities(model)?.Efforts ?? [];
 
@@ -49,6 +53,20 @@ public static class MeetingSummaryModels
 {
     public const string DefaultOpenAIModel = "gpt-5.4-mini";
     public const string DefaultOpenRouterModel = "stepfun/step-3.5-flash:free";
+
+    /// <summary>
+    /// The models this build knows for a provider, or null for a server that has models of its own. A saved id that
+    /// is not here can still be right: only the user, in Settings, can decide to use it.
+    /// </summary>
+    public static IReadOnlyList<string>? KnownModels(string provider) => provider switch
+    {
+        SummaryProviderDisclosure.ChatGpt => [.. ChatGptResponsesClient.Models.Select(model => model.Id)],
+        SummaryProviderDisclosure.Anthropic => [.. AnthropicMessagesClient.Models.Select(model => model.Id)],
+        SummaryProviderDisclosure.ClaudeCode => ["CLI default", .. ClaudeCodeSummarizer.Models.Select(model => model.Id).Where(id => id.Length > 0)],
+        SummaryProviderDisclosure.OpenAI => ReasoningEffortPolicy.KnownModels,
+        SummaryProviderDisclosure.OpenRouter => [DefaultOpenRouterModel, .. ReasoningEffortPolicy.KnownModels.Select(model => "openai/" + model)],
+        _ => null
+    };
 
     public static string Provider(MuesliSettings settings) => settings.MeetingSummaryProvider.Trim().ToLowerInvariant();
 
