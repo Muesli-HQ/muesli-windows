@@ -65,6 +65,10 @@ public sealed class WinUiMeetingDetailContext : IDisposable
         string templateName,
         CancellationToken cancellationToken = default)
     {
+#if MUESLI_STORE
+        using var activity = StoreUpdates.Policy.TryEnterWork();
+        if (activity is null) throw new InvalidOperationException("Microsoft Store update in progress.");
+#endif
         var normalized = MeetingSummaryService.NormalizeTemplateName(templateName);
         var settings = _settings.Load() with { MeetingSummaryTemplate = normalized };
         var custom = _library.History.LoadMeetingTemplates().FirstOrDefault(template =>

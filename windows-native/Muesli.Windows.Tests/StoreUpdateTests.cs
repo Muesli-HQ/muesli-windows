@@ -7,6 +7,31 @@ public sealed class StoreUpdateTests
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch;
 
     [Fact]
+    public void ManualSummaryGuardsGenerationThroughPersistence()
+    {
+        var context = File.ReadAllText(TestRepositoryLayout.Combine(
+            "windows-native", "Muesli.Windows.WinUI", "Services", "WinUiMeetingDetailContext.cs"));
+        var method = context[context.IndexOf(" GenerateSummaryAsync(", StringComparison.Ordinal)..];
+        method = method[..method.IndexOf("public async Task<RetranscriptionResult>", StringComparison.Ordinal)];
+        var generation = method.IndexOf("await MeetingSummaryService.CreateSummaryResultAsync", StringComparison.Ordinal);
+        Assert.Contains("using var activity = StoreUpdates.Policy.TryEnterWork();", method[..generation]);
+        Assert.Contains("if (activity is null) throw", method[..generation]);
+        Assert.Contains("_library.UpdateMeeting(updated)", method[generation..]);
+    }
+
+    [Fact]
+    public async Task FinishingCaptureDoesNotReleaseAnotherNotesOperation()
+    {
+        var policy = new StoreUpdatePolicy(() => false,
+            () => Task.FromResult<Func<Task<bool>>?>(() => Task.FromResult(true)));
+        using var notes = policy.TryEnterWork();
+        using (var capture = policy.TryEnterWork()) Assert.NotNull(capture);
+        Assert.Equal(StoreUpdateResult.Deferred, await policy.CheckAsync(Now, true, true));
+        notes!.Dispose();
+        Assert.Equal(StoreUpdateResult.Completed, await policy.CheckAsync(Now, true, true));
+    }
+
+    [Fact]
     public async Task BackgroundChecksNeverInstallAndRespectCooldownAndReminder()
     {
         int installs = 0;
