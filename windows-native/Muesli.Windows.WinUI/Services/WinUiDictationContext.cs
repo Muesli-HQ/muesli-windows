@@ -297,6 +297,10 @@ public sealed class WinUiDictationContext : IDisposable
 
     private async Task StartAuxiliaryAsync(object owner, string? microphoneName, Action<string?> interrupted)
     {
+#if MUESLI_STORE
+        using var activity = StoreUpdates.Policy.TryEnterWork();
+        if (activity is null) { Status = "Microsoft Store update in progress"; RaiseChanged(); return; }
+#endif
         ThrowIfDisposed();
         if (IsRecording || IsBusy) return;
         _auxiliary.Begin(owner, interrupted);
@@ -317,6 +321,10 @@ public sealed class WinUiDictationContext : IDisposable
     private async Task<string> StopWithoutPersistingAsync(object owner, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
+#if MUESLI_STORE
+        using var activity = StoreUpdates.Policy.TryEnterWork();
+        if (activity is null) return "";
+#endif
         if (!_auxiliary.TryEnd(owner) || !_coordinator.IsRecording) return "";
         Status = "Transcribing locally…";
         RaiseChanged();
@@ -751,6 +759,10 @@ public sealed class WinUiDictationContext : IDisposable
     // starts with little memory free (DictationMemoryPolicy).
     private async Task StartAsync(bool shouldPasteToActiveApp, bool decodeDuringCapture = false)
     {
+#if MUESLI_STORE
+        using var activity = StoreUpdates.Policy.TryEnterWork();
+        if (activity is null) { Status = "Microsoft Store update in progress"; RaiseChanged(); return; }
+#endif
         if (IsRecording || IsBusy)
         {
             _log.Info($"Dictation start ignored. recording={IsRecording}; busy={IsBusy}; transcribing={IsTranscribing}");
@@ -861,6 +873,10 @@ public sealed class WinUiDictationContext : IDisposable
 
     private async Task StopAsync()
     {
+#if MUESLI_STORE
+        using var activity = StoreUpdates.Policy.TryEnterWork();
+        if (activity is null) { Status = "Microsoft Store update in progress"; RaiseChanged(); return; }
+#endif
         _log.Info($"Dictation stop requested. trace={_captureTraceId ?? "not-started"}; recording={IsRecording}; busy={IsBusy}");
         // The user's audio comes back once the microphone has closed (CaptureEnded), so the end of
         // the recording never picks up resumed music, and before transcription. A capture that

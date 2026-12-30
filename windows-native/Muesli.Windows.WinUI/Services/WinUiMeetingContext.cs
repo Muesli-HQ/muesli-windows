@@ -974,6 +974,10 @@ public sealed class WinUiMeetingContext : IDisposable
 
     private async Task<T> RunOperationAsync<T>(Func<Task<T>> operation, bool starting = false)
     {
+#if MUESLI_STORE
+        using var activity = StoreUpdates.Policy.TryEnterWork();
+        if (activity is null) throw new InvalidOperationException("Microsoft Store update in progress.");
+#endif
         ThrowIfDisposed();
         if (Interlocked.CompareExchange(ref _operationBusy, 1, 0) != 0)
             throw new InvalidOperationException("A meeting operation is already in progress.");

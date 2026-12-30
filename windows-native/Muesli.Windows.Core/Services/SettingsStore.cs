@@ -287,9 +287,11 @@ public sealed class SettingsStore
             LmStudioModel = settings.LmStudioModel?.Trim() ?? "",
             CustomLlmEndpoint = NormalizeAbsoluteHttpEndpoint(settings.CustomLlmEndpoint, "http://localhost:8080/v1/chat/completions"),
             CustomLlmModel = settings.CustomLlmModel?.Trim() ?? "",
+#if !MUESLI_STORE
             UpdateManifestUrl = NormalizeOptionalHttpUrl(settings.UpdateManifestUrl),
             UpdateSignatureUrl = NormalizeOptionalHttpUrl(settings.UpdateSignatureUrl),
             UpdatePublisherPublicKeySha256 = NormalizeOptionalSha256(settings.UpdatePublisherPublicKeySha256),
+#endif
             Theme = DefaultIfBlank(settings.Theme, "dark").Trim(),
             ResolvedOpenAIApiKey = settings.ResolvedOpenAIApiKey ?? "",
             ResolvedOpenRouterApiKey = settings.ResolvedOpenRouterApiKey ?? "",
@@ -769,7 +771,9 @@ public sealed record MuesliSettings
     /// disable the check entirely; a configured channel still fails closed unless the manifest
     /// verifies against this pinned RSA public-key SHA-256.
     /// </summary>
+#if !MUESLI_STORE
     public string UpdateManifestUrl { get; init; } = "";
     public string UpdateSignatureUrl { get; init; } = "";
     public string UpdatePublisherPublicKeySha256 { get; init; } = "";
+#endif
 }

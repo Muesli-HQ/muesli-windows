@@ -4,6 +4,7 @@
       This is the single release identity source. Packaging scripts read these
       properties directly so assembly metadata and release artifacts cannot drift.
     -->
+    <DefineConstants Condition="'$(MuesliStoreManifest)' != '' Or '$(MuesliStoreUpdates)' == 'true'">$(DefineConstants);MUESLI_STORE</DefineConstants>
     <MuesliVersion>0.2.2</MuesliVersion>
     <MuesliReleaseChannel>v1</MuesliReleaseChannel>
     <!--

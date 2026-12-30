@@ -1,3 +1,4 @@
+#if !MUESLI_STORE
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -385,3 +386,4 @@ public sealed class UpdateWorkflowTests
         }
     }
 }
+#endif

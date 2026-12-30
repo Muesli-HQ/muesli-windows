@@ -133,7 +133,21 @@ try {
     & (Join-Path $scripts 'generate-native-runtime-inventory.ps1') -PackageDirectory $nativeDir -CatalogPath $catalogPath -OutputPath $nativeReportPath
     $nativeReport = Get-Content -LiteralPath $nativeReportPath -Raw | ConvertFrom-Json
     Assert-True ($nativeReport.passed -and $nativeReport.nativeFileCount -eq 2) 'Exact and pattern catalog entries must both work under strict mode.'
-    Write-Host 'Store packaging behavioral tests passed (26 scenarios).'
+    $shell = Join-Path $scratch 'Muesli.Windows.WinUI.dll'
+    $platform = Join-Path $scratch 'Muesli.Windows.Platform.dll'
+    $core = Join-Path $scratch 'Muesli.Windows.Core.dll'
+    [IO.File]::WriteAllText($shell, 'RequestDownloadAndInstallStorePackageUpdatesAsync')
+    [IO.File]::WriteAllText($platform, 'Platform')
+    [IO.File]::WriteAllText($core, 'Core')
+    Assert-MuesliStoreUpdater -Root $scratch
+    foreach ($entry in @(@($core, 'SignedUpdateService'), @($platform, 'WindowsUpdateInstaller'))) {
+        [IO.File]::WriteAllText($entry[0], $entry[1])
+        Assert-Rejected { Assert-MuesliStoreUpdater -Root $scratch } 'Custom updater'
+        [IO.File]::WriteAllText($entry[0], 'Clean')
+    }
+    [IO.File]::WriteAllText($shell, 'No updater')
+    Assert-Rejected { Assert-MuesliStoreUpdater -Root $scratch } 'Missing native Store updater'
+    Write-Host 'Store packaging behavioral tests passed (30 scenarios).'
 } finally {
     Remove-Item -LiteralPath $scratch -Recurse -Force
 }

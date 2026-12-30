@@ -55,6 +55,9 @@ public sealed partial class MainPage : Page
     public MainPage()
     {
         InitializeComponent();
+#if MUESLI_STORE
+        Services.StoreUpdates.Attach(ContentHost, ContentFrame, DockedChat);
+#endif
         AutomationProperties.SetLiveSetting(TourTitle, AutomationLiveSetting.Polite);
         RefreshGreeting();
         RebuildMeetingFolders();

@@ -32,4 +32,7 @@
          need the Windows Forms framework (about 40 MB installed) to get System.Drawing. -->
     <PackageReference Include="System.Drawing.Common" Version="10.0.11" />
   </ItemGroup>
+  <ItemGroup Condition="'$(MuesliStoreManifest)' != '' Or '$(MuesliStoreUpdates)' == 'true'">
+    <Compile Remove="Services/WindowsUpdateInstaller.cs" />
+  </ItemGroup>
 </Project>
