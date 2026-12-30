@@ -17,6 +17,12 @@
 </p>
 
 <p align="center">
+  <a href="https://get.microsoft.com/installer/download/9nl9x2427h2f?referrer=appbadge" target="_self">
+    <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft" />
+  </a>
+</p>
+
+<p align="center">
   <a href="#features">Features</a> ·
   <a href="#install">Install</a> ·
   <a href="#development">Development</a> ·
@@ -33,7 +39,7 @@ Muesli for Windows brings the same local-first philosophy as [Muesli for macOS](
 
 Transcription runs on device through native sherpa-onnx models. Meeting summaries run locally by default; OpenAI and OpenRouter are optional when you provide your own API keys.
 
-The shipping shell is **WinUI 3**, packaged with **MSIX**. Public distribution is being prepared through the Microsoft Store as **Muesli: Voice & Meeting Notes**. The listing is reserved; certification and Windows qualification remain release gates.
+The app uses **WinUI 3** and ships as an **MSIX** package.
 
 ### Dictation
 
@@ -67,9 +73,9 @@ Live meeting transcription is **off by default**. Nemotron 3.5 is an explicit op
 
 ## Install
 
-### Beta status
+Install [Muesli: Voice & Meeting Notes](https://apps.microsoft.com/detail/9nl9x2427h2f) from the Microsoft Store on an x64 PC. Open **Models** and download a speech model to start dictating.
 
-There is no signed public installation path yet. Local development uses the packaged WinApp launch below; package creation alone does not prove installation or release readiness. See [Repository Status](#repository-status) for the remaining gates.
+[Windows setup](https://muesli.works/windows#faq) · [Privacy](https://muesli.works/windows/privacy) · [Terms](https://muesli.works/windows/terms)
 
 ### Build from source
 
@@ -165,12 +171,12 @@ Dictation owns one warm recognizer. Recorded meetings and audio imports share an
 
 ## Repository Status
 
-Muesli for Windows is **0.2.2 beta**. Local development and unsigned packaging are available; signed public distribution and physical-device qualification remain active release work.
+Muesli for Windows is **0.2.2 beta**. Physical-device testing continues alongside Store releases.
 
-- Updates are manual: Muesli does not check for, download, or install updates automatically.
+- Microsoft Store manages updates for Store installations.
 - Muesli leaves other media alone while recording a meeting. While you dictate, it pauses media or mutes system audio only if you turn that on in Settings.
 - Meetings export as Markdown or PDF. PDF is rendered in-app with DirectWrite and system fonts; no PDF library is bundled.
-- The Store publisher identity is reserved and recorded in `windows-native/store-identity.json`; public support/privacy URLs and certification are still outstanding. See the [Store release guide](docs/WINDOWS_STORE_RELEASE.md).
+- The Store publisher identity is recorded in `windows-native/store-identity.json`. See the [Store release guide](docs/WINDOWS_STORE_RELEASE.md).
 
 ### Current limitations
 
