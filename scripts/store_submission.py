@@ -1,4 +1,5 @@
-"""Submit only the verified Windows Store MSIX, leaving publication manual."""
+"""Update the Store listing with or without a verified MSIX. Publication stays manual."""
+import copy
 import hashlib
 import json
 import os
@@ -12,6 +13,10 @@ import uuid
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
+
+# The workflow uses Python isolated mode, which excludes the script directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import store_listing
 
 RESOURCE = "https://manage.devcenter.microsoft.com"
 PRODUCT = "9NL9X2427H2F"
@@ -85,14 +90,15 @@ def verified_package(root, identity, sha, version):
     return package
 
 
-def upload(url, package):
+def upload(url, files):
     parsed = urllib.parse.urlsplit(url)
     require(parsed.scheme == "https" and parsed.hostname and
             parsed.hostname.endswith(".blob.core.windows.net") and parsed.query,
             "Expected Azure Blob upload URL")
     with tempfile.TemporaryFile() as stream:
         with zipfile.ZipFile(stream, "w") as archive:
-            archive.write(package, package.name)
+            for name, source in files.items():
+                archive.write(source, name)
         headers = {"Content-Length": str(stream.tell()), "x-ms-blob-type": "BlockBlob",
                    "x-ms-version": "2021-12-02", "Content-Type": "application/zip"}
         stream.seek(0)
@@ -110,11 +116,23 @@ def previous(submission, version):
     return packages[0]
 
 
-def submit(api, identity, mode, package=None, version=None):
+def package_set(submission):
+    packages = submission["applicationPackages"]
+    require(packages and all(p["fileStatus"] == "Uploaded" for p in packages),
+            "Expected published packages only")
+    return sorted((p["fileName"], p["version"], p["architecture"]) for p in packages)
+
+
+def submit(api, identity, mode, package=None, version=None, listing=None):
+    listing_only = mode in ("listing-preview", "listing-draft", "listing-submit")
+    require(mode in ("check", "draft", "submit") or listing_only, "Unexpected Store mode")
+    if listing_only:
+        require(listing is not None and package is None and version is None, "Invalid listing-only request")
+    elif mode != "check":
+        require(package and version, "Missing Store package")
     app = api("")
     require(app["id"] == identity["storeId"] == PRODUCT, "Wrong Store product")
-    # Partner Center can omit packageFamilyName. The write path has already
-    # verified the MSIX name and publisher against the pinned Store identity.
+    # Package updates also check the MSIX publisher. Listing-only runs preserve the live packages.
     if "packageIdentityName" not in app and mode == "check":
         print("Missing packageIdentityName. Uploads require this field.")
     else:
@@ -133,34 +151,56 @@ def submit(api, identity, mode, package=None, version=None):
     print(f"Connected to {PRODUCT}. Pending submission: {bool(app.get('pendingApplicationSubmission'))}")
     if mode == "check":
         return
-    require(mode in ("draft", "submit") and package, "Invalid submission request")
+    if listing and listing.trailers:
+        require(app.get("hasAdvancedListingPermission") is True, "Trailer permission required")
+    preview = store_listing.apply(copy.deepcopy(current), listing) if listing else store_listing.Plan()
+    print("Listing changes:", ", ".join(preview.changes) or "none", flush=True)
+    print(f"New media files: {len(preview.files)}")
+    if listing_only:
+        published = package_set(current)
+        if mode == "listing-preview" or not preview.changes:
+            return
+    else:
+        old = previous(current, version)
     require(not app.get("pendingApplicationSubmission"), "Existing submission left untouched")
-    old = previous(current, version)
     draft = api("/submissions", "POST")
     sid = draft["id"]
     require(re.fullmatch(r"[A-Za-z0-9-]+", sid) and sid != live, "Invalid draft ID")
     print(f"Created submission {sid}. Preserve this ID for recovery.", flush=True)
     path = "/submissions/" + sid
-    require(draft["status"] == "PendingCommit" and previous(draft, version)["version"] == old["version"],
-            "Unexpected draft state")
-    prior = draft["applicationPackages"][0]
-    prior["fileStatus"] = "PendingDelete"
-    draft["applicationPackages"].append({
-        "fileName": package.name, "fileStatus": "PendingUpload",
-        "minimumDirectXVersion": prior["minimumDirectXVersion"],
-        "minimumSystemRam": prior["minimumSystemRam"],
-    })
+    require(draft["status"] == "PendingCommit", "Unexpected draft state")
+    plan = store_listing.apply(draft, listing) if listing else store_listing.Plan()
+    require(plan == preview, "Listing changed while creating the draft")
+    files = plan.files.copy()
+    if listing_only:
+        require(package_set(draft) == published, "Draft package set changed")
+    else:
+        prior = previous(draft, version)
+        require(prior["version"] == old["version"], "Draft package version changed")
+        prior["fileStatus"] = "PendingDelete"
+        draft["applicationPackages"].append({
+            "fileName": package.name, "fileStatus": "PendingUpload",
+            "minimumDirectXVersion": prior["minimumDirectXVersion"],
+            "minimumSystemRam": prior["minimumSystemRam"],
+        })
+        files[package.name] = package
     draft["targetPublishMode"] = "Manual"
     updated = api(path, "PUT", draft)
     require(updated["id"] == sid and updated["targetPublishMode"] == "Manual", "Unsafe update")
-    upload(draft["fileUploadUrl"], package)
+    if files:
+        upload(draft["fileUploadUrl"], files)
     saved = api(path)
-    active = [p for p in saved["applicationPackages"] if p["fileStatus"] != "PendingDelete"]
     require(saved["id"] == sid and saved["status"] == "PendingCommit" and
-            saved["targetPublishMode"] == "Manual" and len(active) == 1 and
-            active[0]["fileName"] == package.name and active[0]["fileStatus"] in ("PendingUpload", "Uploaded"),
-            "Check saved draft before certification")
-    if mode == "submit":
+            saved["targetPublishMode"] == "Manual", "Check saved draft before certification")
+    if listing_only:
+        require(package_set(saved) == published, "Saved package set changed")
+    else:
+        active = [p for p in saved["applicationPackages"] if p["fileStatus"] != "PendingDelete"]
+        require(len(active) == 1 and active[0]["fileName"] == package.name and
+                active[0]["fileStatus"] in ("PendingUpload", "Uploaded"), "Unexpected saved package")
+    if listing:
+        require(not store_listing.apply(copy.deepcopy(saved), listing).changes, "Listing readback mismatch")
+    if mode in ("submit", "listing-submit"):
         api(path + "/commit", "POST")
     print(f"Store {mode} succeeded for {sid}. Publication remains manual.")
 
@@ -171,10 +211,15 @@ def main():
             and env["GITHUB_REPOSITORY"].lower() == "muesli-hq/muesli-windows", "Expected main release")
     identity = json.loads(Path("windows-native/store-identity.json").read_text())
     mode = env["STORE_SUBMISSION"]
-    version = env.get("VERSION")
-    package = None
-    if mode != "check":
+    package = version = listing = None
+    if mode in ("draft", "submit"):
+        version = env["VERSION"]
+        listing = store_listing.load(version=version)
         package = verified_package(Path("store-package"), identity, env["GITHUB_SHA"], version)
+    elif mode in ("listing-preview", "listing-draft", "listing-submit"):
+        listing = store_listing.load()
+    else:
+        require(mode == "check", "Unexpected Store mode")
     token = access_token()
 
     def api(path, method="GET", body=None):
@@ -182,7 +227,7 @@ def main():
         return request(f"{RESOURCE}/v1.0/my/applications/{PRODUCT}{path}", method, data,
                        {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
 
-    submit(api, identity, mode, package, version)
+    submit(api, identity, mode, package, version, listing)
 
 
 if __name__ == "__main__":

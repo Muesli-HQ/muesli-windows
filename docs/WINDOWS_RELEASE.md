@@ -92,6 +92,10 @@ the Store display name, and the Store packager rejects one that does not.
 
 ## Microsoft Store
 
+Store drafts and submissions now include [repository-managed listing content](../store/README.md)
+and versioned release notes. For a metadata or artwork change without a new package, use the
+separate **Windows Store listing** workflow on main. Start with **preview**.
+
 The published product is [9NL9X2427H2F](https://apps.microsoft.com/detail/9NL9X2427H2F).
 Use **Windows release** on main, including for the usual GitHub developer prerelease.
 A push, a PR, a GitHub release created by hand and a dry run cannot submit packages.

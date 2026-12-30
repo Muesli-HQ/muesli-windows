@@ -59,7 +59,7 @@ class SubmissionTests(unittest.TestCase):
                 self.calls.clear()
                 self.upload.reset_mock()
                 self.deliver(mode)
-                self.upload.assert_called_once_with("upload", Path("release.msix"))
+                self.upload.assert_called_once_with("upload", {"release.msix": Path("release.msix")})
                 self.assertEqual(self.saved["targetPublishMode"], "Manual")
                 expected = [("GET", ""), ("GET", "/submissions/1"), ("POST", "/submissions"),
                             ("PUT", "/submissions/2"), ("GET", "/submissions/2")]
@@ -143,7 +143,7 @@ class SubmissionTests(unittest.TestCase):
 
     def test_draft(self):
         self.deliver("draft")
-        self.upload.assert_called_once_with("upload", Path("release.msix"))
+        self.upload.assert_called_once_with("upload", {"release.msix": Path("release.msix")})
         self.assertEqual(self.saved["targetPublishMode"], "Manual")
         self.assertEqual(self.saved["listings"], self.live["listings"])
         self.assertEqual([p["fileStatus"] for p in self.saved["applicationPackages"]],

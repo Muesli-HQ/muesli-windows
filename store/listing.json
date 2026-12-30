@@ -1,0 +1,14 @@
+{
+  "locales": {
+    "en-US": {
+      "description": "en-US/description.txt",
+      "shortDescription": "Free, local-first dictation and meeting transcription for Windows.",
+      "features": [
+        "Dictate with a global shortcut and paste into the active Windows app.",
+        "Transcribe speech on your PC with downloadable offline models.",
+        "Record meeting audio, import recordings, and search and export your local transcripts and notes."
+      ],
+      "useReleaseNotes": true
+    }
+  }
+}

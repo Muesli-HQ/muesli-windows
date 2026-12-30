@@ -1,0 +1,49 @@
+name: Windows Store listing
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Listing only. Preview reads the live listing. Draft and submit keep publication manual."
+        type: choice
+        options: [preview, draft, submit]
+        required: true
+        default: preview
+
+# Serialize with the release workflow so two writers cannot start competing drafts.
+concurrency:
+  group: ${{ inputs.action == 'preview' && 'windows-listing-preview' || 'windows-release-publish' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  listing:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Muesli-HQ/muesli-windows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: microsoft-store
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /windows-native/store-identity.json
+            /scripts/store_submission.py
+            /scripts/store_listing.py
+            /store/
+          sparse-checkout-cone-mode: false
+      - name: Ensure ffprobe for trailer validation
+        if: hashFiles('store/**/*.mp4', 'store/**/*.mov') != ''
+        run: command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Compare or update the listing without rebuilding
+        env:
+          STORE_SUBMISSION: listing-${{ inputs.action }}
+          PARTNER_CENTER_TENANT_ID: ${{ vars.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ vars.PARTNER_CENTER_CLIENT_ID }}
+        shell: bash
+        run: python3 -I scripts/store_submission.py | tee -a "$GITHUB_STEP_SUMMARY"
