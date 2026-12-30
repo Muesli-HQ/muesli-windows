@@ -166,7 +166,8 @@ public partial class MeetingTemplatesViewModel(
         Load();
         SelectedTemplate = Templates.First(template => template.Id == saved.Id);
         ClearFieldErrors();
-        ShowStatus("Template saved.");
+        // The editor closes onto the updated list, which is confirmation enough.
+        IsStatusOpen = false;
     }
 
     [RelayCommand(CanExecute = nameof(CanDelete))]
@@ -184,7 +185,6 @@ public partial class MeetingTemplatesViewModel(
         library.SaveMeetingTemplates(templates);
         NewTemplate();
         Load();
-        ShowStatus("Template deleted.");
     }
 
     private bool CanDelete() => SelectedTemplate is not null;

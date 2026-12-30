@@ -72,6 +72,14 @@
                 <TextBlock Text="Choose your preferred shortcuts for dictation and meeting recording."
                            FontSize="14" Foreground="{ThemeResource MuesliTextSecondaryBrush}" TextWrapping="Wrap" Margin="0,-12,0,0" />
 
+                <!-- Refusals and shortcuts that are not listening. An edit that worked shows in its control. -->
+                <InfoBar x:Name="StatusBar"
+                         IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
+                         Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                         IsClosable="True"
+                         AutomationProperties.LiveSetting="Polite"
+                         AutomationProperties.AutomationId="ShortcutsStatus" />
+
                 <!-- Dictation: the configurable push-to-talk shortcut and its activation delay. -->
                 <Border Style="{StaticResource ShortcutSectionStyle}" AutomationProperties.Name="Dictation shortcut">
                     <StackPanel Spacing="16">
@@ -94,12 +102,13 @@
                         <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="8">
                             <!-- Theme brushes in markup; the accent wash shows while listening for a key. -->
                             <Grid x:Name="PushKeycapWell" VerticalAlignment="Center"
-                                  AutomationProperties.Name="Current push-to-talk shortcut"
-                                  AutomationProperties.LiveSetting="Polite">
+                                  AutomationProperties.Name="Current push-to-talk shortcut">
                                 <Border Style="{StaticResource ShortcutBadgeStyle}" Padding="0" VerticalAlignment="Stretch" />
                                 <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="6"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingPush), Mode=OneWay}" />
-                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.HotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
+                                <!-- Live on the text itself: the new shortcut is announced, since no message repeats it. -->
+                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.HotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}"
+                                           AutomationProperties.LiveSetting="Polite" />
                             </Grid>
                             <Button x:Name="ChangePushToTalkButton" Grid.Column="1"
                                     Click="ChangeShortcut_Click"
@@ -116,7 +125,7 @@
                                 <NumberBox Width="76" Minimum="50" Maximum="2000" SmallChange="25" LargeChange="50"
                                            SpinButtonPlacementMode="Hidden"
                                            FontFamily="Consolas" FontSize="13" FontWeight="SemiBold"
-                                           Value="{x:Bind ViewModel.HoldThresholdMs, Mode=TwoWay}"
+                                           Value="{x:Bind ViewModel.HoldThresholdMs, Mode=OneWay}"
                                            IsEnabled="{x:Bind ViewModel.CanEditHoldThreshold, Mode=OneWay}"
                                            ValueChanged="HoldThreshold_ValueChanged"
                                            AutomationProperties.Name="Activation delay in milliseconds"
@@ -201,12 +210,12 @@
                         <Rectangle Style="{StaticResource ShortcutDividerStyle}" />
                         <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="8">
                             <Grid VerticalAlignment="Center"
-                                  AutomationProperties.Name="Current meeting recording shortcut"
-                                  AutomationProperties.LiveSetting="Polite">
+                                  AutomationProperties.Name="Current meeting recording shortcut">
                                 <Border Style="{StaticResource ShortcutBadgeStyle}" Padding="0" VerticalAlignment="Stretch" />
                                 <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="6"
                                         Visibility="{x:Bind local:ShortcutsPage.BoolToVisibility(ViewModel.IsCapturingMeeting), Mode=OneWay}" />
-                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.MeetingHotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}" />
+                                <TextBlock Margin="12,4" Text="{x:Bind local:ShortcutsPage.Keys(ViewModel.MeetingHotkeyParts), Mode=OneWay}" Style="{StaticResource ShortcutBadgeTextStyle}"
+                                           AutomationProperties.LiveSetting="Polite" />
                             </Grid>
                             <Button x:Name="ChangeMeetingShortcutButton" Grid.Column="1"
                                     Click="ChangeMeetingShortcut_Click"
@@ -251,12 +260,6 @@
                         Margin="-8,-8,0,0"
                         AutomationProperties.Name="Reset shortcuts to defaults"
                         AutomationProperties.AutomationId="ResetShortcutsButton" />
-                <InfoBar x:Name="StatusBar"
-                         IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}"
-                         Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                         IsClosable="True"
-                         AutomationProperties.LiveSetting="Polite"
-                         AutomationProperties.AutomationId="ShortcutsStatus" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

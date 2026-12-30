@@ -406,16 +406,7 @@ internal sealed class FloatingIndicatorWindow : Window
     {
         if (MinimalResting)
         {
-            // Minimal: a quiet grey horizontal grip until hovered.
-            _content.Children.Add(new Border
-            {
-                Width = FloatingIndicatorLayout.MinimalGripLength,
-                Height = FloatingIndicatorLayout.MinimalGripThickness,
-                CornerRadius = new CornerRadius(FloatingIndicatorLayout.MinimalGripThickness / 2),
-                Background = Solid(0xD1, 0x69, 0x69, 0x69),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            });
+            _content.Children.Add(MinimalGrip());
             return;
         }
 
@@ -442,20 +433,34 @@ internal sealed class FloatingIndicatorWindow : Window
         _content.Children.Add(stack);
     }
 
+    /// <summary>Minimal: a quiet grey horizontal grip until hovered.</summary>
+    internal static Border MinimalGrip() => new()
+    {
+        Width = FloatingIndicatorLayout.MinimalGripLength,
+        Height = FloatingIndicatorLayout.MinimalGripThickness,
+        CornerRadius = new CornerRadius(FloatingIndicatorLayout.MinimalGripThickness / 2),
+        Background = Solid(0xD1, 0x69, 0x69, 0x69),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
     private WaveformBars BuildWaveform(SolidColorBrush brush) => _waveBars = new WaveformBars(brush.Color, Scale());
 
-    private void BuildRecording(SolidColorBrush brush)
+    private void BuildRecording(SolidColorBrush brush) =>
+        _content.Children.Add(RecordingContent(brush, BuildWaveform(brush), _owner == IndicatorOwnerKind.Meeting, _highContrast));
+
+    /// <summary>What the recording pill holds. Settings previews the indicator with it too.</summary>
+    internal static Grid RecordingContent(SolidColorBrush brush, WaveformBars bars, bool isMeeting, bool highContrast)
     {
         // macOS layout: cancel glyph in a 10-point box at x=7, bars centred on the pill, stop square
         // 8 points from the right edge.
-        var isMeeting = _owner == IndicatorOwnerKind.Meeting;
         var grid = new Grid();
         grid.Children.Add(new TextBlock
         {
             Text = FloatingIndicatorLayout.RecordingCancelGlyph,
             FontSize = isMeeting ? FloatingIndicatorLayout.MeetingControlFontSize : FloatingIndicatorLayout.RecordingCancelFontSize,
             FontWeight = FontWeights.SemiBold,
-            Foreground = _highContrast
+            Foreground = highContrast
                 ? brush
                 : Solid(isMeeting ? FloatingIndicatorLayout.MeetingControlAlpha : FloatingIndicatorLayout.RecordingCancelAlpha, 0xFF, 0xFF, 0xFF),
             Width = 10,
@@ -464,7 +469,7 @@ internal sealed class FloatingIndicatorWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center
         });
-        grid.Children.Add(BuildWaveform(brush));
+        grid.Children.Add(bars);
         grid.Children.Add(new Border
         {
             Width = FloatingIndicatorLayout.StopSquareSize,
@@ -475,7 +480,7 @@ internal sealed class FloatingIndicatorWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, FloatingIndicatorLayout.StopSquareRightMargin, 0)
         });
-        _content.Children.Add(grid);
+        return grid;
     }
 
     private void BuildTranscribing(Brush brush)
@@ -561,12 +566,14 @@ internal sealed class FloatingIndicatorWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
-    private StackPanel BrandMark(double size)
+    private StackPanel BrandMark(double size) => BrandMark(size, Scale(), _highContrast ? ContentBrush() : null);
+
+    /// <summary>The app icon's 13-bar "M" mark, pixel-snapped so the bars stay separate.</summary>
+    internal static StackPanel BrandMark(double size, double scale, Brush? fill)
     {
-        // The app icon's 13-bar "M" mark, pixel-snapped so the bars stay separate.
-        var (barWidth, gap, heights) = FloatingIndicatorLayout.BrandMarkGeometry(size, Scale());
+        var (barWidth, gap, heights) = FloatingIndicatorLayout.BrandMarkGeometry(size, scale);
         var stack = CenteredRow();
-        var fill = _highContrast ? ContentBrush() : Solid(0xE6, 0xFF, 0xFF, 0xFF);
+        fill ??= Solid(0xE6, 0xFF, 0xFF, 0xFF);
         for (var index = 0; index < heights.Length; index++)
         {
             stack.Children.Add(new Border
@@ -616,15 +623,19 @@ internal sealed class FloatingIndicatorWindow : Window
 
     // ─── Colours ─────────────────────────────────────────────────────────────────────────────
 
-    private SolidColorBrush ContentBrush() =>
-        _highContrast
+    private SolidColorBrush ContentBrush() => ContentBrush(_highContrast);
+
+    internal static SolidColorBrush ContentBrush(bool highContrast) =>
+        highContrast
             ? new SolidColorBrush(new UISettings().UIElementColor(UIElementType.WindowText))
             : Solid(0xD9, 0xFF, 0xFF, 0xFF);
 
-    private Brush BorderBrushFor(FloatingIndicatorState state, bool hovered)
+    private Brush BorderBrushFor(FloatingIndicatorState state, bool hovered) =>
+        MinimalResting ? Solid(0, 0, 0, 0) : PillBorder(state, hovered, _highContrast);
+
+    internal static Brush PillBorder(FloatingIndicatorState state, bool hovered, bool highContrast)
     {
-        if (MinimalResting) return Solid(0, 0, 0, 0);
-        if (_highContrast) return ContentBrush();
+        if (highContrast) return ContentBrush(true);
         var opacity = state switch
         {
             FloatingIndicatorState.Idle => hovered ? 0.14 : 0.22,
@@ -634,16 +645,18 @@ internal sealed class FloatingIndicatorWindow : Window
         return Solid((byte)(255 * opacity), 0xFF, 0xFF, 0xFF);
     }
 
-    private Brush GlassBrush(FloatingIndicatorState state, bool hovered)
+    // Alpha 1, not 0, so the margin around the minimal grip still catches the pointer.
+    private Brush GlassBrush(FloatingIndicatorState state, bool hovered) =>
+        MinimalResting && !_highContrast ? Solid(1, 0, 0, 0) : PillFill(state, hovered, _highContrast, _recordingAccentHex);
+
+    internal static Brush PillFill(FloatingIndicatorState state, bool hovered, bool highContrast, string? accentHex)
     {
-        if (_highContrast) return new SolidColorBrush(new UISettings().UIElementColor(UIElementType.Window));
-        // Alpha 1, not 0, so the margin around the minimal grip still catches the pointer.
-        if (MinimalResting) return Solid(1, 0, 0, 0);
+        if (highContrast) return new SolidColorBrush(new UISettings().UIElementColor(UIElementType.Window));
 
         switch (state)
         {
             case FloatingIndicatorState.Recording:
-                var (r, g, b) = ParseAccent(_recordingAccentHex);
+                var (r, g, b) = ParseAccent(accentHex);
                 return Solid((byte)(255 * 0.85), r, g, b);
             case FloatingIndicatorState.Success:
                 return Solid((byte)(255 * 0.92), 0x34, 0xC7, 0x59);

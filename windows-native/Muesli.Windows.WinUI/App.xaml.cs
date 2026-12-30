@@ -450,7 +450,11 @@ public partial class App : Application
         Dictation.RegisterHotkey();
         MeetingHotkey = new WinUiMeetingHotkey(Settings, UiDispatcher, ToggleMeetingRecordingAsync);
         MeetingHotkey.Register();
-        ApplyMeetingDetection(Settings.Load().AutoMeetingDetectionEnabled);
+        // Settings, Chat and setup all save through the same context, so one observer covers them.
+        var meetingDetection = new MeetingDetectionSwitch(MeetingDetection.Start, MeetingDetection.Stop);
+        void ApplyMeetingDetection() => meetingDetection.Apply(Settings.Load().AutoMeetingDetectionEnabled);
+        ApplyMeetingDetection();
+        Settings.Changed += (_, _) => DispatcherQueue.TryEnqueue(ApplyMeetingDetection);
         StartFirstRunFlows();
         if (Settings.Load().OnboardingCompleted &&
             (currentInstance.GetActivatedEventArgs().Kind == ExtendedActivationKind.StartupTask ||
@@ -811,12 +815,6 @@ public partial class App : Application
             : isDark ? Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x66, 0x00, 0x00, 0x00);
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveForegroundColor = titleBar.InactiveForegroundColor;
-    }
-
-    public static void ApplyMeetingDetection(bool enabled)
-    {
-        if (enabled) MeetingDetection.Start();
-        else MeetingDetection.Stop();
     }
 
     public static void ShowOnboarding(bool explicitResume = false)

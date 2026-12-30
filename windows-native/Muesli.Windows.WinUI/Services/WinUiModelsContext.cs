@@ -55,8 +55,7 @@ public sealed class WinUiModelsContext : IDisposable
     public void SetActive(string modelId, bool forMeetings)
     {
         var normalized = TranscriptionModelCatalog.GetRequired(modelId).Id;
-        var settings = _settingsStore.Load();
-        _settingsStore.Save(forMeetings
+        _settingsStore.Update(settings => forMeetings
             ? settings with { FinalMeetingModelId = normalized }
             : settings with { DictationModelId = normalized });
         ModelChanged?.Invoke(this, normalized);
@@ -90,8 +89,7 @@ public sealed class WinUiModelsContext : IDisposable
     public void SetCleanupModel(string modelId)
     {
         var normalized = CleanupModelCatalog.Normalize(modelId);
-        var settings = _settingsStore.Load();
-        _settingsStore.Save(settings with { CleanupModelId = normalized });
+        _settingsStore.Update(settings => settings with { CleanupModelId = normalized });
         NativeTextCleanupService.Configure(normalized);
         ModelChanged?.Invoke(this, normalized);
     }
@@ -102,8 +100,7 @@ public sealed class WinUiModelsContext : IDisposable
 
     public void SetExecutionProvider(ExecutionProviderPreference preference)
     {
-        var settings = _settingsStore.Load();
-        _settingsStore.Save(settings with
+        _settingsStore.Update(settings => settings with
         {
             ExecutionProvider = ExecutionProviderService.ToSettingValue(preference)
         });

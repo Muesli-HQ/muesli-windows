@@ -45,6 +45,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         _dispatcher = dispatcher;
         _dialogs = dialogs;
         _models.ModelChanged += OnModelChanged;
+        _settings.Changed += OnSettingsChanged;
         Reload();
     }
 
@@ -56,14 +57,15 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     {
         if (item is null || !TranscriptionModelCatalog.TryGet(item.Id, out var model)) return;
         var normalized = ModelLanguageSupport.Normalize(model, code);
-        var settings = _settings.Load();
-        var map = new Dictionary<string, string>(settings.ModelLanguages, StringComparer.OrdinalIgnoreCase)
+        _settings.Update(settings => settings with
         {
-            [model.Id] = normalized
-        };
-        _settings.Save(settings with { ModelLanguages = map });
+            ModelLanguages = new Dictionary<string, string>(settings.ModelLanguages, StringComparer.OrdinalIgnoreCase)
+            {
+                [model.Id] = normalized
+            }
+        });
         item.ApplyLanguage(normalized);
-        ShowStatus($"{model.DisplayName} language set to {ModelLanguageSupport.LabelFor(model, normalized)}.");
+        CloseStatus();
     }
 
     [ObservableProperty] public partial IReadOnlyList<ModelFamilyCardItem> Items { get; private set; } = [];
@@ -84,8 +86,6 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     public string RoleDescription => RoleIndex == 0
         ? "Choose the model used for push-to-talk dictation."
         : "Choose the final model used for recordings and imported meetings.";
-
-    private string RoleLabel => RoleIndex == 1 ? "meetings" : "dictation";
 
     partial void OnRoleIndexChanged(int value)
     {
@@ -122,7 +122,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         if (item is null || !item.IsReady) return;
         _models.SetActive(item.Id, forMeetings: RoleIndex == 1);
         Reload();
-        ShowStatus($"{item.DisplayName} is now active for {RoleLabel}.");
+        CloseStatus();
     }
 
     /// <summary>
@@ -249,6 +249,15 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
             TaskScheduler.Default);
     }
 
+    /// <summary>
+    /// A choice that worked shows on its own card, so it only closes an earlier outcome. Progress of
+    /// a running operation stays.
+    /// </summary>
+    private void CloseStatus()
+    {
+        if (!IsProviderBusy && !CleanupItems.Any(item => item.IsBusy)) IsStatusOpen = false;
+    }
+
     private void ShowStatus(string message, ModelStatusTone tone = ModelStatusTone.Success)
     {
         if (_disposed) return;
@@ -260,6 +269,9 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     // Lifecycle events arrive once per download/verification progress tick. Keep at most one
     // reload queued; it reads the latest state when it runs, so coalescing loses no update.
     private void OnModelChanged(object? sender, string modelId) => QueueReload();
+
+    // The active model or a language can also change in Settings or Chat while this page is open.
+    private void OnSettingsChanged(object? sender, MuesliSettings settings) => QueueReload();
 
     private void QueueReload()
     {
@@ -282,6 +294,7 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         _models.ModelChanged -= OnModelChanged;
+        _settings.Changed -= OnSettingsChanged;
     }
 }
 
@@ -723,6 +736,7 @@ public sealed partial class ModelVariantItem : ObservableObject
         CanDelete = snapshot.CanDelete && !(isSelectedForDictation || isSelectedForMeetings);
         IsReady = snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
         CanSetActive = !isActive && IsReady;
+        ApplyLanguage(TranscriptionLanguageSelection.Resolve(_model));
         OnPropertyChanged(string.Empty);
 
         return IsLingering

@@ -139,7 +139,7 @@ public partial class DictionaryPageViewModel(
         if (dictionary is not null) library.SaveDictionary(dictionary);
         settings.Save(updated);
         Reload();
-        ShowStatus("Suggested correction added to the dictionary.");
+        CloseStatus();
     }
 
     [RelayCommand]
@@ -149,7 +149,7 @@ public partial class DictionaryPageViewModel(
         // Dismissing here is the card's Ignore: the correction is not offered again.
         settings.Save(DictionarySuggestionLedger.Ignore(settings.Load(), suggestion));
         Reload();
-        ShowStatus("Suggestion dismissed.");
+        CloseStatus();
     }
 
     [RelayCommand]
@@ -186,7 +186,7 @@ public partial class DictionaryPageViewModel(
         EditingId = record.Id;
         Reload();
         Select(DictionaryListItem.From(record));
-        ShowStatus("Dictionary entry saved.");
+        CloseStatus();
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteEntry))]
@@ -204,7 +204,7 @@ public partial class DictionaryPageViewModel(
         library.SaveDictionary(entries);
         NewEntry();
         Reload();
-        ShowStatus("Dictionary entry deleted.");
+        CloseStatus();
     }
 
     [RelayCommand]
@@ -317,7 +317,7 @@ public partial class DictionaryPageViewModel(
         if (current.EnableDictionaryCorrectionPrompts == value) return;
         try
         {
-            settings.Save(current with { EnableDictionaryCorrectionPrompts = value });
+            settings.Update(latest => latest with { EnableDictionaryCorrectionPrompts = value });
         }
         catch (Exception exception)
         {
@@ -366,6 +366,9 @@ public partial class DictionaryPageViewModel(
         ValidationMessage = message;
         ShowStatus(message, isError: true);
     }
+
+    /// <summary>The list shows an edit worked; only a message left from an earlier attempt has to go.</summary>
+    private void CloseStatus() => IsStatusOpen = false;
 
     private void ShowStatus(string message, bool isError = false)
     {
