@@ -138,9 +138,12 @@ public sealed class ChatHarnessToolTests : IDisposable
         Assert.Contains("\"saved\":true", catalog.Execute(new(ChatSettingsAction.Set, "theme", "Light")));
         Assert.Equal("light", settings.Theme);
         Assert.Contains("Not changed", catalog.Execute(new(ChatSettingsAction.Set, "theme", "purple")));
-        foreach (var hidden in new[] { "meetingSummaryProvider", "openAIApiKey", "share_usage_analytics", "start_at_login" })
+        var before = settings;
+        // Unknown ones, and with nobody to ask, the protected ones too.
+        foreach (var hidden in new[] { "meetingSummaryProvider", "openAIApiKey", "start_at_login", "openai_api_key", "private_mode" })
             Assert.Contains("error", catalog.Execute(new(ChatSettingsAction.Set, hidden, "true")));
-        Assert.Equal("light", settings.Theme);
+        Assert.Contains("\"unavailable\"", catalog.Execute(new(ChatSettingsAction.Set, "share_usage_analytics", "false")));
+        Assert.Same(before, settings);
     }
 
     // ── Skills ──────────────────────────────────────────────────────────────────────────────────

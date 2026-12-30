@@ -103,6 +103,9 @@ public interface IStartupRegistrationService
 {
     Task<bool> IsEnabledAsync(CancellationToken cancellationToken = default);
     Task SetEnabledAsync(bool enabled, CancellationToken cancellationToken = default);
+
+    /// <summary>Why Windows will not let Muesli change this now, in words for the user, or null when it will.</summary>
+    Task<string?> GetRestrictionAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
 }
 
 public interface ITrayService : IDisposable

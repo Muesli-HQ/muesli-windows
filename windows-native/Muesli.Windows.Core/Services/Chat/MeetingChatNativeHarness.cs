@@ -57,10 +57,12 @@ internal static class MeetingChatNativeHarness
         var hasExternalEvidence = false;
         bool OtherContext() => run.General || hasToolContext || !attachments.IsEmpty;
 
+        var user = Prompt(evidence).User;
+        var settings = new ChatSettingsReplay(instructions + user + tools.ToJsonString(MeetingNativeToolTransport.Wire));
         return MuesliTaskRunner.RunNativeAsync(new MuesliNativeTask<MeetingChatToolCall, (MeetingChatAnswer Answer, MeetingChatEvidence Evidence)>
         {
             Instructions = instructions,
-            User = Prompt(evidence).User,
+            User = user,
             Tools = tools,
             Images = attachments.Images,
             AllowedAnswerStatuses = () =>
@@ -76,6 +78,8 @@ internal static class MeetingChatNativeHarness
                 MeetingChatClient.Authorize(run, skills, call, evidence);
                 return call;
             },
+            Describe = (name, arguments) => name + " " + (name == ChatSettingsCall.Name ? ChatSettingsCall.Describe(arguments) : arguments),
+            Replay = settings.Redact,
             Execute = async call =>
             {
                 // A passage that was shortened to fit is new again once more of it has been read.

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Core.Services;
+using static Muesli.Windows.Services.Chat.ChatSettingEntry;
 
 namespace Muesli.Windows.Services.Chat;
 
@@ -9,10 +10,12 @@ namespace Muesli.Windows.Services.Chat;
 internal sealed record ChatSettingChoice(string Value, string? Label = null, string? Problem = null);
 
 /// <summary>The settings with the change made, or why it was refused. An equal record means nothing changed.</summary>
-internal readonly record struct ChatSettingChange(MuesliSettings? Settings, string? Problem)
+/// <param name="Unavailable">The value is a real one, but something it needs is missing on this PC.</param>
+internal readonly record struct ChatSettingChange(MuesliSettings? Settings, string? Problem, bool Unavailable = false)
 {
     public static implicit operator ChatSettingChange(MuesliSettings settings) => new(settings, null);
     public static ChatSettingChange Refuse(string problem) => new(null, problem);
+    public static ChatSettingChange Missing(string problem) => new(null, problem, true);
 }
 
 internal sealed record ChatSettingEntry(string Id, string Label, string Page)
@@ -53,19 +56,55 @@ internal sealed record ChatSettingEntry(string Id, string Label, string Page)
 
     /// <summary>The settings as they are now, with this setting as it was before.</summary>
     public Func<MuesliSettings, MuesliSettings, MuesliSettings>? Restore { get; init; }
+
+    // ── Settings chat may not change by itself (ChatProtectedSettingEntries) ────────────────────
+
+    public ChatSettingAccess Access { get; init; }
+
+    /// <summary>What the user is shown before a <see cref="ChatSettingAccess.Confirm"/> change: the settings now, and with the change.</summary>
+    public Func<MuesliSettings, MuesliSettings, ChatSettingsHost, ChatModelCheck, ChatSettingReview>? Review { get; init; }
+
+    /// <summary>Looks up the model the changed settings would use, where that takes a server on this PC.</summary>
+    public Func<MuesliSettings, ChatSettingsHost, CancellationToken, Task<ChatModelCheck>>? Verify { get; init; }
+
+    /// <summary>What the user can do in Settings when the choices here are not enough.</summary>
+    public string? Elsewhere { get; init; }
+
+    /// <summary>Everything else the approval relies on. When it differs afterwards, the approval is void. Compared in memory only.</summary>
+    public Func<MuesliSettings, object>? DependsOn { get; init; }
+
+    /// <summary>For a setting Windows owns: the settings with what Windows really does, and why it cannot be changed now.</summary>
+    public Func<MuesliSettings, ChatSettingsHost, CancellationToken, Task<(MuesliSettings Settings, string? Problem)>>? Actual { get; init; }
+
+    /// <summary>Changes Windows, before the settings file is saved.</summary>
+    public Func<MuesliSettings, ChatSettingsHost, Task>? ApplyFirst { get; init; }
+
+    /// <summary>The control only the user operates.</summary>
+    public ChatSettingRoute? Route { get; init; }
+
+    // ── Shapes ──────────────────────────────────────────────────────────────────────────────────
+
+    internal static ChatSettingEntry Menu(string id, string label, string page, IReadOnlyList<string> options,
+        Func<MuesliSettings, string> read, Func<MuesliSettings, string, MuesliSettings> write) => new(id, label, page)
+    {
+        Fixed = [.. options.Select(option => new ChatSettingChoice(option))], Read = (s, _) => read(s), Write = (s, v, _) => write(s, v)
+    };
+
+    internal static ChatSettingEntry Toggle(string id, string label, string page, Func<MuesliSettings, bool> read, Func<MuesliSettings, bool, MuesliSettings> write) =>
+        Menu(id, label, page, ["true", "false"], s => read(s) ? "true" : "false", (s, v) => write(s, v == "true"));
 }
 
 /// <summary>
-/// The 37 preferences chat may read and change. It is a list of what is allowed, so everything else stays in
-/// Settings: keys and endpoints, which AI provider receives data, recording retention, analytics, privacy mode,
-/// export and script switches, sign-in startup and Computer Use.
+/// The 67 preferences chat knows: 37 it changes when the user asks, and those in
+/// <see cref="ChatProtectedSettingEntries"/>, which need the user at this PC. It is a list of what is allowed, so
+/// anything else, such as Computer Use, is unknown to chat.
 /// </summary>
 internal static class ChatSettingEntries
 {
-    private const string General = "Settings > General";
+    internal const string General = "Settings > General";
     private const string Appearance = "Settings > Appearance";
-    private const string Dictation = "Settings > Dictation";
-    private const string Meetings = "Settings > Meetings";
+    internal const string Dictation = "Settings > Dictation";
+    internal const string Meetings = "Settings > Meetings";
     private const string Shortcuts = "Shortcuts";
     private const string Models = "Models";
 
@@ -82,7 +121,7 @@ internal static class ChatSettingEntries
         ("10b981", "green"), ("8b5cf6", "purple"), ("ec4899", "pink")
     ];
 
-    public static IReadOnlyList<ChatSettingEntry> All { get; } =
+    private static readonly IReadOnlyList<ChatSettingEntry> Direct =
     [
         Menu("theme", "App theme", Appearance, ["system", "light", "dark"], s => s.Theme, (s, v) => s with { Theme = v }) with
         {
@@ -346,16 +385,10 @@ internal static class ChatSettingEntries
         }
     ];
 
+    /// <summary>The 37 that chat changes itself come first, so an ordinary search still finds them first.</summary>
+    public static IReadOnlyList<ChatSettingEntry> All { get; } = [.. Direct, .. ChatProtectedSettingEntries.All];
+
     // ── Shapes ──────────────────────────────────────────────────────────────────────────────────
-
-    private static ChatSettingEntry Menu(string id, string label, string page, IReadOnlyList<string> options,
-        Func<MuesliSettings, string> read, Func<MuesliSettings, string, MuesliSettings> write) => new(id, label, page)
-    {
-        Fixed = [.. options.Select(option => new ChatSettingChoice(option))], Read = (s, _) => read(s), Write = (s, v, _) => write(s, v)
-    };
-
-    private static ChatSettingEntry Toggle(string id, string label, string page, Func<MuesliSettings, bool> read, Func<MuesliSettings, bool, MuesliSettings> write) =>
-        Menu(id, label, page, ["true", "false"], s => read(s) ? "true" : "false", (s, v) => write(s, v == "true"));
 
     private static ChatSettingEntry Number(string id, string label, string page, (int Min, int Max, string Unit) range,
         Func<MuesliSettings, int> read, Func<MuesliSettings, int, MuesliSettings> write) => new(id, label, page)
@@ -419,7 +452,7 @@ internal static class ChatSettingEntries
 
     private static string Hex(MuesliSettings settings) => settings.RecordingColorHex.Trim().TrimStart('#').ToLowerInvariant();
 
-    private static string? ModelProblem(string id, ChatSettingsHost host) =>
+    internal static string? ModelProblem(string id, ChatSettingsHost host) =>
         TranscriptionModelCatalog.TryGet(id, out var model) ? ModelProblem(model, host) : NotDownloaded;
 
     /// <summary>

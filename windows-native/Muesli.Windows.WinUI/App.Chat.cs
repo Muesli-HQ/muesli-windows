@@ -29,8 +29,10 @@ public partial class App
     private static void StartMeetingChat()
     {
         if (Library.History is not SqliteLibraryHistoryAdapter history) return;
-        // The meeting shortcut is created later in startup than chat, so it is looked up when it is needed.
-        var settings = WinUiChatSettings.Create(Settings, Models, Dictation, Library, () => MeetingHotkey?.Register() is null, () => MeetingHotkey?.IsRegistered == true);
+        // The meeting shortcut and the dialogs are created later in startup than chat, so they are looked up when they are needed.
+        var settings = WinUiChatSettings.Create(Settings, Models, Dictation, Library, () => MeetingHotkey?.Register() is null, () => MeetingHotkey?.IsRegistered == true,
+            dialogs: () => Dialogs, startup: Startup,
+            open: async (route, cancellationToken) => (Window as MainWindow)?.ShellPage is { } shell && await shell.ShowSettingAsync(route, cancellationToken));
         IReadOnlyList<ChatSkill>? skills = null;
         long skillsRevision = -1;
         MeetingChat = new MeetingChatCoordinator(
@@ -42,12 +44,12 @@ public partial class App
                 Media = ChatMedia,
                 Mcp = McpConnections,
                 Log = LogChat,
-                // Saving a setting tells open pages about it, so it happens on their thread.
+                // Saving a setting tells open pages about it, so it happens on their thread, also after the user was asked.
                 Settings = async (call, cancellationToken) =>
                 {
-                    var result = "";
-                    await UiDispatcher.EnqueueAsync(() => result = settings.Execute(call, cancellationToken), cancellationToken);
-                    return result;
+                    Task<string>? running = null;
+                    await UiDispatcher.EnqueueAsync(() => running = settings.ExecuteAsync(call, cancellationToken), cancellationToken);
+                    return await running!;
                 },
                 Skills = () =>
                 {

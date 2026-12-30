@@ -1008,7 +1008,7 @@
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.ShowOllamaSettings), Mode=OneWay}">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Ollama server" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="A localhost address keeps the transcript on this machine." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="A localhost address keeps the transcript on this machine, unless the model is an Ollama cloud model." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <TextBox Grid.Column="1"
                                          Style="{StaticResource ValueBoxStyle}"
@@ -1056,7 +1056,7 @@
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16" Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.ShowCustomHttpSettings), Mode=OneWay}">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Custom endpoint" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="An OpenAI-compatible /v1/chat/completions URL. A localhost address keeps the transcript on this machine." Style="{StaticResource RowHelpStyle}" />
+                                    <TextBlock Text="An OpenAI-compatible /v1/chat/completions URL. A localhost address keeps the transcript on this machine, unless that server passes it on." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <TextBox Grid.Column="1"
                                          Style="{StaticResource ValueBoxStyle}"

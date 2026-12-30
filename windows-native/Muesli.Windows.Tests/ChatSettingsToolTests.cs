@@ -30,8 +30,23 @@ public sealed class ChatSettingsToolTests : IDisposable
         "cleanup_on_device_model", "model_language", "transcription_acceleration", "summary_thinking"
     ];
 
+    private static readonly string[] Approved =
+    [
+        "launch_at_sign_in", "share_usage_analytics", "dictation_provider", "openai_dictation_model", "openrouter_dictation_model", "summary_provider", "summary_anthropic_model",
+        "summary_chatgpt_model", "summary_claude_code_model", "summary_custom_model", "summary_lmstudio_model", "summary_ollama_model", "summary_openai_model", "summary_openrouter_model",
+        "export_content", "recording_policy"
+    ];
+
+    private static readonly string[] UserOnly =
+    [
+        "user_name", "auto_export_meetings", "claude_code_program", "custom_llm_server", "export_folder", "lmstudio_server", "ollama_server", "meeting_hook_program", "meeting_hook", "private_mode"
+    ];
+
+    private static readonly string[] Keys = ["openai_api_key", "openrouter_api_key", "anthropic_api_key", "custom_llm_api_key"];
+
     private static MuesliSettings Fresh() => new()
     {
+        ResolvedOpenAIApiKey = "test-key", ResolvedOpenRouterApiKey = "test-key",
         Hotkey = "Ctrl+Shift+D", MeetingSummaryProvider = "openai", OpenAIModel = "gpt-5.4-mini", ExecutionProvider = "auto", MeetingMicrophoneName = "", LiveMeetingModelId = null,
         DictationModelId = "parakeet-v3", FinalMeetingModelId = "parakeet-v3", Theme = "light"
     };
@@ -48,9 +63,16 @@ public sealed class ChatSettingsToolTests : IDisposable
     private List<PersistedMeetingTemplate> _templates = [new() { Id = "template_abc", Name = "Board review", Prompt = TemplateBody }, new() { Id = "template_empty", Name = "Draft" }];
     private Func<bool> _applyDictation = () => true;
     private Func<bool> _applyMeeting = () => true;
+    private readonly FakeStartup _startup = new();
 
+    // The user approves whatever is asked here. ChatProtectedSettingsTests covers the asking.
     private ChatSettingsHost Host => new()
     {
+        Confirm = (_, _) => Task.FromResult(true),
+        Startup = _startup,
+        IsProviderReady = (_, _) => true,
+        InspectModel = (_, _, _) => Task.FromResult(new ChatModelCheck()),
+        HasEnvironmentKey = _ => false,
         Microphones = () => _microphones,
         IsModelReady = model => _readyModels.Contains(model.Id),
         IsLiveModelReady = _ => _liveReady,
@@ -81,7 +103,7 @@ public sealed class ChatSettingsToolTests : IDisposable
     private static string Str(JsonNode? node) => node!.GetValue<string>();
     private static List<string> Strings(JsonNode? node) => [.. ((JsonArray)node!).Select(Str)];
     private List<string> Found(string search) => Listed(Run(ChatSettingsAction.List, search));
-    private static List<string> Listed(JsonNode list) => list["ids"] is { } ids ? Strings(ids) : [.. ((JsonArray)list["settings"]!).Select(item => Str(item!["id"]))];
+    private static List<string> Listed(JsonNode list) => list["ids"] is { } ids ? [.. Str(ids).Split(' ')] : [.. ((JsonArray)list["settings"]!).Select(item => Str(item!["id"]))];
 
     /// <summary>A PC with every model downloaded, several microphones and a handful of the user's own templates: the longest lists of choices.</summary>
     private void FillThePc()
@@ -114,14 +136,19 @@ public sealed class ChatSettingsToolTests : IDisposable
     // ── The list ────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public void ChatHasExactlyTheOriginalSixteenAndTheTwentyOneAddedSettings()
+    public void ChatHasExactlyTheThirtySevenDirectAndTheThirtyProtectedSettings()
     {
-        Assert.Equal((16, 21), (Original.Length, Added.Length));
+        Assert.Equal((16, 21, 16, 10, 4), (Original.Length, Added.Length, Approved.Length, UserOnly.Length, Keys.Length));
         Assert.Equal(Original, ChatSettingsCatalog.Ids.Take(16));
-        Assert.Equal(Added.Order(), ChatSettingsCatalog.Ids.Skip(16).Order());
-        Assert.Equal(37, ChatSettingsCatalog.Ids.Distinct().Count());
+        Assert.Equal(Added.Order(), ChatSettingsCatalog.Ids.Skip(16).Take(21).Order());
+        Assert.Equal(67, ChatSettingsCatalog.Ids.Distinct().Count());
         Assert.Equal(ChatSettingsCatalog.Ids, Found("all"));
-        Assert.Equal(ChatSettingsCatalog.Ids.Order(), Changes.Select(change => (string)change[0]).Order());
+        Assert.Equal([.. Original.Concat(Added).Concat(Approved).Order()], Changes.Select(change => (string)change[0]).Order());
+        foreach (var (access, ids) in new[]
+                 {
+                     (ChatSettingAccess.Direct, Original.Concat(Added)), (ChatSettingAccess.Confirm, Approved), (ChatSettingAccess.Native, UserOnly), (ChatSettingAccess.Status, Keys)
+                 })
+            Assert.Equal(ids.Order(), ChatSettingEntries.All.Where(entry => entry.Access == access).Select(entry => entry.Id).Order());
     }
 
     /// <summary>Every setting: a value chat may set, and the only saved fields that may change.</summary>
@@ -163,7 +190,23 @@ public sealed class ChatSettingsToolTests : IDisposable
         { "cleanup_on_device_model", "S1-mini by Superwhisper", CleanupModelCatalog.S1MiniId, "CleanupModelId" },
         { "model_language", Whisper + "=French", Whisper + "=fr", "ModelLanguages" },
         { "transcription_acceleration", "CUDA", "cuda", "ExecutionProvider" },
-        { "summary_thinking", "high", "high", "MeetingSummaryReasoningEffort" }
+        { "summary_thinking", "high", "high", "MeetingSummaryReasoningEffort" },
+        { "launch_at_sign_in", "true", "true", "StartAtLogin" },
+        { "share_usage_analytics", "false", "false", "ShareUsageAnalytics" },
+        { "dictation_provider", "OpenAI", "openai", "DictationProvider" },
+        { "openai_dictation_model", OpenAIRealtimeProtocol.ModelPresets[1], OpenAIRealtimeProtocol.ModelPresets[1], "OpenAIDictationModel" },
+        { "openrouter_dictation_model", "openai/whisper-1", "openai/whisper-1", "OpenRouterDictationModel" },
+        { "summary_provider", "Claude Code", "claude_code", "MeetingSummaryProvider" },
+        { "summary_anthropic_model", AnthropicMessagesClient.Models[1].Label, AnthropicMessagesClient.Models[1].Id, "AnthropicModel" },
+        { "summary_chatgpt_model", ChatGptResponsesClient.Models[1].Label, ChatGptResponsesClient.Models[1].Id, "ChatGptModel" },
+        { "summary_claude_code_model", "opus", "opus", "ClaudeCodeModel" },
+        { "summary_custom_model", "mistral-small", "mistral-small", "CustomLlmModel" },
+        { "summary_lmstudio_model", "qwen/qwen3-4b", "qwen/qwen3-4b", "LmStudioModel" },
+        { "summary_ollama_model", "qwen3:8b", "qwen3:8b", "OllamaModel" },
+        { "summary_openai_model", "gpt-6-sol", "gpt-6-sol", "OpenAIModel" },
+        { "summary_openrouter_model", "openai/gpt-6-sol", "openai/gpt-6-sol", "OpenRouterModel" },
+        { "export_content", "Notes and transcript", "full-meeting", "AutoExportMarkdownContent" },
+        { "recording_policy", "Ask every time", "prompt", "MeetingRecordingSavePolicy,SaveMeetingRecordings" }
     };
 
     [Theory]
@@ -201,6 +244,7 @@ public sealed class ChatSettingsToolTests : IDisposable
     private MuesliSettings StartFromAnotherValue(string id, string value, string fields)
     {
         _settings = Set(id, value)["outcome"] is { } probe && Str(probe) == "unchanged" ? JsonSerializer.Deserialize<MuesliSettings>(Flip(_settings, fields))! : Fresh();
+        _startup.Enabled = _settings.StartAtLogin;
         _saves = 0;
         return _settings;
     }
@@ -231,6 +275,15 @@ public sealed class ChatSettingsToolTests : IDisposable
     [InlineData("accent colour", "accent_color")]
     [InlineData("cleanup model", "cleanup_on_device_model")]
     [InlineData("vocabulary", "dictionary_suggestions")]
+    [InlineData("start Muesli at login", "launch_at_sign_in")]
+    [InlineData("telemetry", "share_usage_analytics")]
+    [InlineData("AI provider", "summary_provider")]
+    [InlineData("switch to Anthropic", "summary_provider")]
+    [InlineData("ollama model", "summary_ollama_model")]
+    [InlineData("keep recordings", "recording_policy")]
+    [InlineData("export folder", "export_folder")]
+    [InlineData("privacy mode", "private_mode")]
+    [InlineData("OpenRouter key", "openrouter_api_key")]
     public void OrdinaryWordsFindTheSetting(string search, string id) => Assert.Contains(id, Found(search).Take(4));
 
     [Fact]
@@ -252,6 +305,9 @@ public sealed class ChatSettingsToolTests : IDisposable
     [InlineData("dictation_activation", "recording_mode")]
     [InlineData("Mute_Audio", "mute_audio_while_dictating")]
     [InlineData("mute_meeting_detection_slack", "muted_meeting_apps")]
+    [InlineData("launch_at_login", "launch_at_sign_in")]
+    [InlineData("summary_source", "summary_provider")]
+    [InlineData("custom_llm_url", "custom_llm_server")]
     public void MacNamesReachTheWindowsSetting(string alias, string id) => Assert.Equal(id, Str(Get(alias)["id"]));
 
     [Fact]
@@ -267,27 +323,18 @@ public sealed class ChatSettingsToolTests : IDisposable
     [Theory]
     [InlineData("meetingSummaryProvider")]
     [InlineData("meeting_summary_provider")]
-    [InlineData("summary_source")]
-    [InlineData("dictation_provider")]
     [InlineData("chatgpt_model")]
     [InlineData("openAIApiKey")]
-    [InlineData("openai_api_key")]
-    [InlineData("custom_llm_url")]
     [InlineData("ollama_endpoint")]
-    [InlineData("start_at_login")]
-    [InlineData("share_usage_analytics")]
-    [InlineData("private_mode")]
-    [InlineData("recording_policy")]
     [InlineData("audio_retention")]
-    [InlineData("auto_export_meetings")]
-    [InlineData("export_folder")]
-    [InlineData("export_content")]
-    [InlineData("meeting_hook")]
-    [InlineData("meeting_hook_program")]
-    [InlineData("user_name")]
+    // The Mac's switch means the opposite, so it is not taken for the Windows one.
+    [InlineData("disable_anonymous_analytics")]
     [InlineData("computer_use")]
+    [InlineData("ComputerUseEnabled")]
+    [InlineData("CrashReportingEnabled")]
+    [InlineData("MeetingSummaryPromptOverride")]
     [InlineData("MicrophoneName")]
-    public void ProtectedSettingsCanBeNeitherReadNorChanged(string id)
+    public void ASettingChatDoesNotKnowCanBeNeitherReadNorChanged(string id)
     {
         var before = _settings;
         foreach (var action in new[] { ChatSettingsAction.Get, ChatSettingsAction.Set })

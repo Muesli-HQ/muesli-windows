@@ -86,6 +86,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         var latest = _settingsContext.Load();
         if (ReferenceEquals(before, latest)) return;
         _shown = latest;
+        // Windows has the last word on this one, so it is asked instead of the file.
+        if (before.StartAtLogin != latest.StartAtLogin && _saving != nameof(StartAtLogin)) _ = RefreshStartAtLoginAsync();
         Untracked(() =>
         {
             ApplyChoices(latest);
@@ -249,6 +251,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial SummaryProviderInfo? SelectedSummaryProvider { get; set; } = SummaryProviderDisclosure.For("local");
     [NotifyPropertyChangedFor(nameof(SummaryDisclosure))]
     [ObservableProperty] public partial string OllamaEndpoint { get; set; } = "http://localhost:11434";
+    [NotifyPropertyChangedFor(nameof(SummaryDisclosure))]
     [ObservableProperty] public partial string OllamaModel { get; set; } = "llama3.1:8b";
     [NotifyPropertyChangedFor(nameof(SummaryDisclosure))]
     [ObservableProperty] public partial string LmStudioEndpoint { get; set; } = "http://localhost:1234";
@@ -267,17 +270,37 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<SummaryProviderInfo> SummaryProviders { get; } = SummaryProviderDisclosure.Available;
 
-    public bool ShowOllamaSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.Ollama;
-    public bool ShowOpenAISettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.OpenAI;
-    public bool ShowOpenRouterSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.OpenRouter;
-    public bool ShowLmStudioSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.LmStudio;
-    public bool ShowCustomHttpSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.CustomLlm;
+    /// <summary>A provider whose rows are shown although it is not the chosen one, because chat was asked for one of them.</summary>
+    private string? _revealedProvider;
+
+    private bool Shows(string provider) => SelectedSummaryProvider?.Id == provider || _revealedProvider == provider;
+
+    /// <summary>Shows a provider's rows without choosing, saving, contacting or running anything.</summary>
+    public void RevealProvider(string? provider)
+    {
+        _revealedProvider = provider;
+        if (provider == SummaryProviderDisclosure.ClaudeCode && SelectedSummaryProvider?.Id != provider)
+            ClaudeCodeAccountStatus = "Not checked. Choose Check again to look for Claude Code.";
+        foreach (var name in new[]
+                 {
+                     nameof(ShowOllamaSettings), nameof(ShowOpenAISettings), nameof(ShowOpenRouterSettings), nameof(ShowLmStudioSettings),
+                     nameof(ShowCustomHttpSettings), nameof(ShowChatGptSettings), nameof(ShowClaudeCodeSettings), nameof(ShowAnthropicSettings)
+                 })
+            OnPropertyChanged(name);
+    }
+
+    public bool ShowOllamaSettings => Shows(SummaryProviderDisclosure.Ollama);
+    public bool ShowOpenAISettings => Shows(SummaryProviderDisclosure.OpenAI);
+    public bool ShowOpenRouterSettings => Shows(SummaryProviderDisclosure.OpenRouter);
+    public bool ShowLmStudioSettings => Shows(SummaryProviderDisclosure.LmStudio);
+    public bool ShowCustomHttpSettings => Shows(SummaryProviderDisclosure.CustomLlm);
     public string SummaryDisclosure =>
         SummaryProviderDisclosure.DisclosureFor(
             SelectedSummaryProvider?.Id,
             OllamaEndpoint,
             LmStudioEndpoint,
-            CustomLlmEndpoint);
+            CustomLlmEndpoint,
+            OllamaModel);
     // P5-04: the "Sync" tab held nothing but an unavailable-on-Windows notice. Its single honest
     // statement now sits in the General tab's DATA section, next to the permission row that already
     // reports "Calendar / iPhone sync - Not available"
@@ -1193,8 +1216,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
 
     // ─── Account-backed notes providers (ChatGPT sign-in, Claude Code) ───────────────────────
 
-    public bool ShowChatGptSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.ChatGpt;
-    public bool ShowClaudeCodeSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.ClaudeCode;
+    public bool ShowChatGptSettings => Shows(SummaryProviderDisclosure.ChatGpt);
+    public bool ShowClaudeCodeSettings => Shows(SummaryProviderDisclosure.ClaudeCode);
 
     public IReadOnlyList<SettingsChoice> ChatGptModels { get; } =
         ChatGptResponsesClient.Models.Select(model => new SettingsChoice(model.Id, model.Label)).ToList();
@@ -1280,6 +1303,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedSummaryProviderChanged(SummaryProviderInfo? value)
     {
+        // Somebody who chooses a provider here wants its rows and no others.
+        if (_tracking && value is not null && _revealedProvider is not null) RevealProvider(null);
         OnPropertyChanged(nameof(ShowChatGptSettings));
         OnPropertyChanged(nameof(ShowClaudeCodeSettings));
         OnPropertyChanged(nameof(ShowAnthropicSettings));
@@ -1288,7 +1313,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     }
     // ─── Anthropic API notes provider ────────────────────────────────────────────────────────
 
-    public bool ShowAnthropicSettings => SelectedSummaryProvider?.Id == SummaryProviderDisclosure.Anthropic;
+    public bool ShowAnthropicSettings => Shows(SummaryProviderDisclosure.Anthropic);
 
     public IReadOnlyList<SettingsChoice> AnthropicModels { get; } =
         AnthropicMessagesClient.Models.Select(model => new SettingsChoice(model.Id, model.Label)).ToList();
@@ -1327,9 +1352,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     // below do not touch it; the row says so rather than letting them look broken.
     public string DictationDisclosure =>
         DictationProviders.Disclosure(SelectedDictationProvider?.Id, IsFallbackModelInstalled) +
-        (IsDictationHosted
-            ? $" Text from {DictationProviders.Label(SelectedDictationProvider?.Id)} is pasted as it comes: filler removal, cleanup and your dictionary are not applied."
-            : "");
+        (IsDictationHosted ? " " + DictationProviders.HostedTextNote(SelectedDictationProvider?.Id) : "");
     public string DictationModelRowTitle => IsDictationHosted ? "Fallback model" : "Dictation model";
     public string DictationModelHelp => IsFallbackModelInstalled
         ? $"Used on this PC if {DictationProviders.Label(SelectedDictationProvider?.Id)} transcription fails."

@@ -224,7 +224,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     public int StepCount => OnboardingUseCases.Steps(UseCase).Count;
     public int ProgressMaximum => OnboardingProgress.LastStep;
     public double ProgressValue => Step;
-    public string SummaryDisclosure => SummaryProviderDisclosure.DisclosureFor(SelectedSummaryProvider?.Id, _draft.Current.OllamaEndpoint);
+    public string SummaryDisclosure => SummaryProviderDisclosure.DisclosureFor(SelectedSummaryProvider?.Id, _draft.Current.OllamaEndpoint, _draft.Current.LmStudioEndpoint,
+        _draft.Current.CustomLlmEndpoint, _draft.Current.OllamaModel);
     public bool ShowStartupNotice => !IsStartupAvailable && !string.IsNullOrWhiteSpace(StartupAvailabilityNotice);
     public bool ShowStatus => !string.IsNullOrWhiteSpace(Status);
     public bool ShowStatusError => ShowStatus && StatusIsError;

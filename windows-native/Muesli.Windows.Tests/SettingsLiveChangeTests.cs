@@ -98,7 +98,11 @@ public sealed class SettingsLiveChangeTests : IDisposable
         { "remove_filler_words", "" },
         { "pause_media_while_dictating", "" },
         { "mute_audio_while_dictating", "" },
-        { "meeting_detection", "" }
+        { "meeting_detection", "" },
+        { "share_usage_analytics", "" },
+        { "recording_policy", MeetingRecordingSavePolicies.Always },
+        { "export_content", "transcript" },
+        { "summary_ollama_model", "qwen3:8b" }
     };
 
     /// <summary>
@@ -110,7 +114,10 @@ public sealed class SettingsLiveChangeTests : IDisposable
     public void A_setting_changed_through_chat_is_observed_once_and_persists(string id, string value)
     {
         _settings.Update(settings => settings with { Hotkey = "Ctrl+Shift+F9", UserName = "Ada" });
-        var chat = new ChatSettingsCatalog(_settings.Load, _settings.Save);
+        var chat = new ChatSettingsCatalog(_settings.Load, _settings.Save, new ChatSettingsHost
+        {
+            Confirm = (_, _) => Task.FromResult(true), InspectModel = (_, _, _) => Task.FromResult(new ChatModelCheck())
+        });
         string Read(ChatSettingsCatalog catalog) =>
             JsonNode.Parse(catalog.Execute(new ChatSettingsCall(ChatSettingsAction.Get, id)))!["value"]!.GetValue<string>();
         var before = Read(chat);
