@@ -113,14 +113,19 @@ def previous(submission, version):
 def submit(api, identity, mode, package=None, version=None):
     app = api("")
     require(app["id"] == identity["storeId"] == PRODUCT, "Wrong Store product")
-    # A successful GET may omit package metadata. Diagnose missing fields on
-    # read-only checks, but never allow incomplete identity on a write.
+    # Partner Center can omit packageFamilyName. The write path has already
+    # verified the MSIX name and publisher against the pinned Store identity.
+    if "packageIdentityName" not in app and mode == "check":
+        print("Missing packageIdentityName. Uploads require this field.")
+    else:
+        require(app.get("packageIdentityName") == identity["packageName"],
+                "Missing or incorrect packageIdentityName")
     for key, expected in (("packageFamilyName", identity["packageFamilyName"]),
-                          ("packageIdentityName", identity["packageName"])):
-        if key not in app and mode == "check":
-            print(f"Read-only access only: missing {key}. Delivery requires full identity.")
-            continue
-        require(app.get(key) == expected, f"Missing or incorrect {key}")
+                          ("publisherName", identity["publisher"])):
+        if key in app:
+            require(app[key] == expected, f"Incorrect {key}")
+        else:
+            print(f"Partner Center omitted {key}.")
     live = app["lastPublishedApplicationSubmission"]["id"]
     require(re.fullmatch(r"[A-Za-z0-9-]+", live), "Missing published submission")
     current = api("/submissions/" + live)
