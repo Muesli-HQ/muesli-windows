@@ -87,6 +87,24 @@ public sealed class AudioCaptureService : IDisposable
         return [SystemDefaultMicrophone, .. devices];
     }
 
+    /// <summary>
+    /// The connected microphones by name, with two of the same name listed twice. A saved choice is
+    /// only a name, so a caller choosing for the user has to know when it would be a guess.
+    /// </summary>
+    public static IReadOnlyList<string> ActiveMicrophoneNames()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        var names = new List<string>();
+        foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+        {
+            using (device)
+            {
+                if (!string.IsNullOrWhiteSpace(device.FriendlyName)) names.Add(device.FriendlyName);
+            }
+        }
+        return names;
+    }
+
     public string PickPreferredDeviceName() => SystemDefaultMicrophone;
 
     /// <summary>Per-step timing of the most recent <see cref="StartAsync"/>, for latency logs.</summary>

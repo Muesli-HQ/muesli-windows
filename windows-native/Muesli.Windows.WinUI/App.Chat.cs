@@ -29,7 +29,8 @@ public partial class App
     private static void StartMeetingChat()
     {
         if (Library.History is not SqliteLibraryHistoryAdapter history) return;
-        var settings = new ChatSettingsCatalog(Settings.Load, Settings.Save);
+        // The meeting shortcut is created later in startup than chat, so it is looked up when it is needed.
+        var settings = WinUiChatSettings.Create(Settings, Models, Dictation, Library, () => MeetingHotkey?.Register() is null, () => MeetingHotkey?.IsRegistered == true);
         IReadOnlyList<ChatSkill>? skills = null;
         long skillsRevision = -1;
         MeetingChat = new MeetingChatCoordinator(
@@ -45,7 +46,7 @@ public partial class App
                 Settings = async (call, cancellationToken) =>
                 {
                     var result = "";
-                    await UiDispatcher.EnqueueAsync(() => result = settings.Execute(call), cancellationToken);
+                    await UiDispatcher.EnqueueAsync(() => result = settings.Execute(call, cancellationToken), cancellationToken);
                     return result;
                 },
                 Skills = () =>
