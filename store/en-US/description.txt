@@ -1,15 +1,17 @@
-Turn speech into text and keep your meeting notes close to you. Muesli is a free, open-source Windows app for local-first dictation, meeting recording, and on-device transcription.
+Hold your shortcut, say what you want to write, then release. Muesli pastes your words into the Windows app you’re using. Draft a reply, capture an idea or write the first paragraph of a document without switching windows.
 
-DICTATE WHILE YOU WORK
-Use a global shortcut to speak and paste the transcript into the active app. Choose an offline speech model, add personal dictionary entries, and optionally prepare a local model for transcript cleanup.
+Muesli is free and open source. Once you download a speech model, you can dictate and transcribe recordings offline on your PC.
 
-RECORD AND REVISIT MEETINGS
-Capture your microphone and meeting audio, transcribe recordings locally, review speaker labels, and keep a searchable library of meetings and dictations. Import audio or video, organize records with folders, and export notes in Markdown.
+Give names the right spelling
+Add names, project terms and unusual spellings to your personal dictionary. Search past dictations when you want to reuse a phrase, or turn on private mode to keep a dictation out of your history.
 
-LOCAL BY DEFAULT
-Core speech transcription runs on your PC after you download a model. Meeting notes can be generated locally. Optional OpenAI, OpenRouter, and configured HTTP providers require your explicit setup and may send transcripts to the provider you select. Cloud providers can require your own API key and may charge separately.
+Stay in the conversation
+Record your microphone and meeting audio without inviting a bot. You can also import an audio or video file. Review the transcript, add your own notes and export a Markdown copy to share with your team.
 
-GETTING STARTED
-Muesli needs microphone permission for recording. Download a speech model from Models before transcribing; model downloads require internet access and additional storage. Local transcription can then work offline. Live meeting transcription and local transcript cleanup are optional and require separate model preparation.
+Ask about a decision
+Try “What did we agree to bring on Saturday?” Chat can look through saved meetings and dictations, pull together next steps and help draft a follow-up. Chat uses the provider you choose for meeting notes.
 
-Muesli is designed for Windows desktop PCs with an x64 processor. Record only meetings and audio you are permitted to capture.
+Before you start
+Muesli runs on x64 Windows PCs. Recording needs microphone access. The first model download needs internet access and disk space. Record only with permission.
+
+Your library stays on your PC after uninstall. Optional cloud features may send content to the provider you configure and may require an API key or incur charges.
