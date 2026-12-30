@@ -16,7 +16,7 @@ class SubmissionTests(unittest.TestCase):
         self.app = dict(id=store.PRODUCT, packageIdentityName=self.identity["packageName"],
                         packageFamilyName=self.identity["packageFamilyName"],
                         lastPublishedApplicationSubmission={"id": "1"})
-        self.live = dict(applicationPackages=[dict(fileStatus="Uploaded", version="0.2.2.0",
+        self.live = dict(id="1", applicationPackages=[dict(fileStatus="Uploaded", version="0.2.2.0",
                                                   architecture="X64", minimumSystemRam="None",
                                                   minimumDirectXVersion="None")],
                          listings={"en-us": {"description": "unchanged"}})
@@ -47,6 +47,27 @@ class SubmissionTests(unittest.TestCase):
         self.deliver("check")
         self.assertEqual(self.calls, [("GET", ""), ("GET", "/submissions/1")])
         self.upload.assert_not_called()
+
+    def test_partial_identity_only_allows_check(self):
+        del self.app["packageFamilyName"]
+        self.deliver("check")
+        self.assertEqual(self.calls, [("GET", ""), ("GET", "/submissions/1")])
+        for mode in ("draft", "submit"):
+            with self.assertRaises(ValueError):
+                self.deliver(mode)
+        self.assertTrue(all(method == "GET" for method, _ in self.calls))
+        self.upload.assert_not_called()
+
+    def test_check_rejects_wrong_identity(self):
+        self.app["packageFamilyName"] = "different"
+        with self.assertRaises(ValueError):
+            self.deliver("check")
+        self.assertEqual(self.calls, [("GET", "")])
+
+    def test_check_rejects_wrong_submission(self):
+        self.live["id"] = "other"
+        with self.assertRaises(ValueError):
+            self.deliver("check")
 
     def test_pending_draft_preserved(self):
         self.app["pendingApplicationSubmission"] = {"id": "2"}
