@@ -133,6 +133,7 @@ public partial class ModelsPageViewModel
 
         _models.SetExecutionProvider(preference);
         RefreshAcceleration();
+        // Kept: the choice applies from the next launch, and nothing else on the page says so yet.
         ShowStatus(
             ExecutionProviderService.RestartRequired(preference)
                 ? $"Execution provider set to {ExecutionProviderService.LabelFor(preference)}. Restart Muesli to apply it."
@@ -343,7 +344,7 @@ public partial class ModelsPageViewModel
         if (item is null || !item.CanSelect) return;
         _models.SetCleanupModel(item.Id);
         ReloadCleanup();
-        ShowStatus($"{item.DisplayName} is now used for local cleanup.");
+        CloseStatus();
     }
 
     [RelayCommand]

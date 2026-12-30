@@ -17,6 +17,15 @@ public static class HotkeyTriggerTiming
     public static int ClampMilliseconds(int value) =>
         Math.Clamp(value, MinThresholdMilliseconds, MaxThresholdMilliseconds);
 
+    /// <summary>
+    /// The delay a number field holds, rounded and brought into range, or null when it holds no
+    /// number (a cleared field reports NaN) and the saved delay should stay.
+    /// </summary>
+    public static int? FromInput(double entered) =>
+        double.IsFinite(entered)
+            ? (int)Math.Round(Math.Clamp(entered, MinThresholdMilliseconds, MaxThresholdMilliseconds), MidpointRounding.AwayFromZero)
+            : null;
+
     public static TimeSpan StartDelay(int thresholdMilliseconds, bool doubleTapEnabled)
     {
         var startSeconds = ClampMilliseconds(thresholdMilliseconds) / 1000.0;

@@ -69,7 +69,6 @@ public sealed partial class SettingsPage : Page
         App.Dialogs,
         App.ComputerUse,
         App.Dictation,
-        App.ApplyMeetingDetection,
         App.LibraryDeletion);
 
     public SettingsPage()
@@ -102,8 +101,6 @@ public sealed partial class SettingsPage : Page
             _linkedSection = null;
             UpdateClaudeCodeCheckButton();
             await ViewModel.LoadAsync();
-            ViewModel.ReapplyPickerSelections();
-            ViewModel.BeginTracking();
             // Rebuild once the whole template is up, in case a SizeChanged fired against a
             // partially realised tree before Loaded and cached an incomplete list.
             _valueControls = null;
@@ -174,6 +171,16 @@ public sealed partial class SettingsPage : Page
         {
             ViewModel.ReapplyPickerSelections();
         }
+    }
+
+    /// <summary>
+    /// The field's own new value is saved, then the box shows the delay in effect: rounded, brought
+    /// into range, or the saved one again after the field was cleared.
+    /// </summary>
+    private void HotkeyThreshold_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        ViewModel.SetActivationDelay(args.NewValue);
+        sender.Value = ViewModel.HotkeyTriggerThresholdMs;
     }
 
     private void UpdateSections()

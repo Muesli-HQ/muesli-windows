@@ -27,6 +27,10 @@ public sealed class WinUiSettingsContext
         _store = new SettingsStore(library.Profile.SettingsPath, _secrets);
     }
 
+    /// <summary>
+    /// Raised after every save, on the saving thread. This is where a setting's live effects belong:
+    /// an observer runs for every surface that can change a setting, including Chat.
+    /// </summary>
     public event EventHandler<MuesliSettings>? Changed;
 
     /// <summary>The current settings snapshot. No I/O after the first call.</summary>
@@ -38,21 +42,52 @@ public sealed class WinUiSettingsContext
         MuesliSettings snapshot;
         lock (_gate)
         {
-            var current = CurrentForWrite();
-            // Save is only suppressed together with LastWarning, which was rejected above.
-            var persisted = _store.Save(settings) ?? settings;
-            // Secrets never round-trip through the JSON file, so the snapshot keeps the resolved keys.
-            snapshot = persisted with
-            {
-                ResolvedOpenAIApiKey = current.ResolvedOpenAIApiKey,
-                ResolvedOpenRouterApiKey = current.ResolvedOpenRouterApiKey,
-                ResolvedCustomLlmApiKey = current.ResolvedCustomLlmApiKey,
-                ResolvedAnthropicApiKey = current.ResolvedAnthropicApiKey
-            };
-            Publish(snapshot);
+            snapshot = Write(settings, CurrentForWrite());
         }
 
         Changed?.Invoke(this, snapshot);
+    }
+
+    /// <summary>
+    /// Changes individual settings: <paramref name="change"/> gets the latest snapshot, so a setting
+    /// saved elsewhere in the meantime is never put back to an older value. A change that leaves
+    /// everything as it was writes nothing and raises nothing. Returns the settings now in effect.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="change"/> runs under the write lock and may run twice, so it must only
+    /// describe the edit (<c>settings => settings with { … }</c>).
+    /// </remarks>
+    public MuesliSettings Update(Func<MuesliSettings, MuesliSettings> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        MuesliSettings snapshot;
+        lock (_gate)
+        {
+            var seen = Load();
+            if (change(seen) == seen) return seen;
+            var current = CurrentForWrite();
+            snapshot = Write(change(current), current);
+        }
+
+        Changed?.Invoke(this, snapshot);
+        return snapshot;
+    }
+
+    /// <summary>Persists and publishes <paramref name="settings"/>. Called under the lock.</summary>
+    private MuesliSettings Write(MuesliSettings settings, MuesliSettings current)
+    {
+        // Save is only suppressed together with LastWarning, which CurrentForWrite rejected.
+        var persisted = _store.Save(settings) ?? settings;
+        // Secrets never round-trip through the JSON file, so the snapshot keeps the resolved keys.
+        var snapshot = persisted with
+        {
+            ResolvedOpenAIApiKey = current.ResolvedOpenAIApiKey,
+            ResolvedOpenRouterApiKey = current.ResolvedOpenRouterApiKey,
+            ResolvedCustomLlmApiKey = current.ResolvedCustomLlmApiKey,
+            ResolvedAnthropicApiKey = current.ResolvedAnthropicApiKey
+        };
+        Publish(snapshot);
+        return snapshot;
     }
 
     public void SaveProviderKeys(string openAI, string openRouter, string? customLlm = null)

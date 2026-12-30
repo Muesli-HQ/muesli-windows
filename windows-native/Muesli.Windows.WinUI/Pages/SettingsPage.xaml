@@ -69,6 +69,108 @@
             <Setter Property="HorizontalAlignment" Value="Right" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <!-- A radio button drawn as a card. The outline and the check mark both show the selection, so it
+             does not rest on colour. -->
+        <Style x:Key="VisualChoiceStyle" TargetType="RadioButton">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <!-- Places the check mark: the content always starts at the top. -->
+            <Setter Property="VerticalContentAlignment" Value="Bottom" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-3" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid Background="Transparent">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Outline.BorderBrush" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Outline.BorderBrush" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled" />
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CheckStates">
+                                    <VisualState x:Name="Unchecked" />
+                                    <VisualState x:Name="Indeterminate" />
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="Selection.Opacity" Value="1" />
+                                            <Setter Target="CheckMark.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="Outline"
+                                    BorderBrush="{ThemeResource MuesliBorderSoftBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{TemplateBinding CornerRadius}" />
+                            <Border x:Name="Selection"
+                                    Opacity="0"
+                                    BorderBrush="{ThemeResource MuesliAccentTextBrush}"
+                                    BorderThickness="2"
+                                    CornerRadius="{TemplateBinding CornerRadius}" />
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Top" />
+                            <FontIcon x:Name="CheckMark"
+                                      Opacity="0"
+                                      Glyph="&#xE73E;"
+                                      FontSize="12"
+                                      Margin="6"
+                                      Foreground="{ThemeResource MuesliAccentTextBrush}"
+                                      HorizontalAlignment="Right"
+                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      AutomationProperties.AccessibilityView="Raw" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A swatch's label fills the bottom, so its check mark goes beside the circle. -->
+        <Style x:Key="SwatchChoiceStyle" TargetType="RadioButton" BasedOn="{StaticResource VisualChoiceStyle}">
+            <Setter Property="Padding" Value="6,10" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+        </Style>
+        <Style x:Key="VisualChoiceTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
+        </Style>
+        <Style x:Key="VisualChoiceHelpStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
+        </Style>
+        <Style x:Key="SwatchStyle" TargetType="Ellipse">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Stroke" Value="{ThemeResource MuesliBorderSoftBrush}" />
+            <Setter Property="StrokeThickness" Value="1" />
+        </Style>
+        <Style x:Key="SwatchLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{ThemeResource MuesliTextPrimaryBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
+        </Style>
         <!-- macOS permission Grant: an 11pt accent label on a subtle accent pill. -->
         <Style x:Key="GrantButtonStyle" TargetType="Button" BasedOn="{StaticResource MuesliGhostButtonStyle}">
             <Setter Property="Padding" Value="10,3" />
@@ -598,7 +700,8 @@
                                                    FontSize="12"
                                                    AutomationProperties.Name="Current push-to-talk shortcut" />
                                     </Border>
-                                    <NumberBox Value="{x:Bind ViewModel.HotkeyTriggerThresholdMs, Mode=TwoWay}"
+                                    <NumberBox Value="{x:Bind ViewModel.HotkeyTriggerThresholdMs, Mode=OneWay}"
+                                               ValueChanged="HotkeyThreshold_ValueChanged"
                                                Minimum="50"
                                                Maximum="2000"
                                                Visibility="{x:Bind local:SettingsPage.BoolToVisibility(ViewModel.IsHoldToTalk), Mode=OneWay}"
@@ -1368,6 +1471,38 @@
                     <TextBlock Text="RECORDING INDICATOR" Style="{StaticResource SettingsSectionLabelStyle}" />
                     <Border Style="{StaticResource SettingsCardStyle}">
                         <StackPanel>
+                            <!-- macOS indicator style cards, for the two styles Windows has. The previews use the
+                                 floating indicator's own drawing, at its real size. -->
+                            <controls:VisualChoiceGroup SelectedIndex="{x:Bind ViewModel.IndicatorStyleIndex, Mode=TwoWay}"
+                                                        MinItemWidth="180"
+                                                        MaxItemWidth="260"
+                                                        Spacing="12"
+                                                        Margin="16,16,16,10"
+                                                        HorizontalAlignment="Center"
+                                                        AutomationProperties.Name="Indicator style"
+                                                        AutomationProperties.AutomationId="IndicatorStylePicker">
+                                <RadioButton Style="{StaticResource VisualChoiceStyle}"
+                                             AutomationProperties.Name="Classic"
+                                             AutomationProperties.HelpText="A compact floating pill."
+                                             AutomationProperties.AutomationId="IndicatorStyleClassic">
+                                    <StackPanel Spacing="8">
+                                        <controls:IndicatorPreview Height="136" CornerRadius="6" AccentHex="{x:Bind ViewModel.RecordingColorHex, Mode=OneWay}" />
+                                        <TextBlock Text="Classic" Style="{StaticResource VisualChoiceTitleStyle}" />
+                                        <TextBlock Text="A compact floating pill." Style="{StaticResource VisualChoiceHelpStyle}" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton Style="{StaticResource VisualChoiceStyle}"
+                                             AutomationProperties.Name="Minimal"
+                                             AutomationProperties.HelpText="A quiet bar until you hover it."
+                                             AutomationProperties.AutomationId="IndicatorStyleMinimal">
+                                    <StackPanel Spacing="8">
+                                        <controls:IndicatorPreview IsMinimal="True" Height="136" CornerRadius="6" AccentHex="{x:Bind ViewModel.RecordingColorHex, Mode=OneWay}" />
+                                        <TextBlock Text="Minimal" Style="{StaticResource VisualChoiceTitleStyle}" />
+                                        <TextBlock Text="A quiet bar until you hover it." Style="{StaticResource VisualChoiceHelpStyle}" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </controls:VisualChoiceGroup>
+                            <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10">
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Floating dictation indicator" Style="{StaticResource RowTitleStyle}" />
@@ -1404,21 +1539,6 @@
                                           AutomationProperties.Name="Indicator position"
                                           AutomationProperties.AutomationId="IndicatorPositionPicker" />
                             </Grid>
-                            <Border Style="{StaticResource DividerStyle}" />
-                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
-                                <StackPanel MinWidth="0">
-                                    <TextBlock Text="Indicator style" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Classic is a compact pill. Minimal is a quiet bar until you hover it." Style="{StaticResource RowHelpStyle}" />
-                                </StackPanel>
-                                <ComboBox Grid.Column="1"
-                                          Style="{StaticResource PickerStyle}"
-                                          SelectedIndex="{x:Bind ViewModel.IndicatorStyleIndex, Mode=TwoWay}"
-                                          AutomationProperties.Name="Indicator style"
-                                          AutomationProperties.AutomationId="IndicatorStylePicker">
-                                    <ComboBoxItem Content="Classic" />
-                                    <ComboBoxItem Content="Minimal" />
-                                </ComboBox>
-                            </Grid>
                         </StackPanel>
                     </Border>
 
@@ -1441,60 +1561,69 @@
                                 </ComboBox>
                             </Grid>
                             <Border Style="{StaticResource DividerStyle}" />
-                            <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
-                                <StackPanel MinWidth="0">
+                            <StackPanel Padding="16,10" Spacing="10">
+                                <StackPanel>
                                     <TextBlock Text="Accent color" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock Text="Colors Muesli's highlights and the floating indicator while you dictate." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
-                                <ComboBox Grid.Column="1"
-                                          Style="{StaticResource PickerStyle}"
-                                          SelectedIndex="{x:Bind ViewModel.RecordingColorIndex, Mode=TwoWay}"
-                                          AutomationProperties.Name="Accent color"
-                                          AutomationProperties.AutomationId="AccentColorPicker">
-                                    <ComboBoxItem AutomationProperties.Name="Default">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Ellipse Width="12" Height="12" Fill="{ThemeResource MuesliAccentBrush}" VerticalAlignment="Center" />
-                                            <TextBlock Text="Default" />
+                                <controls:VisualChoiceGroup SelectedIndex="{x:Bind ViewModel.RecordingColorIndex, Mode=TwoWay}"
+                                                            MinItemWidth="76"
+                                                            MaxItemWidth="104"
+                                                            HorizontalAlignment="Left"
+                                                            AutomationProperties.Name="Accent color"
+                                                            AutomationProperties.AutomationId="AccentColorPicker">
+                                    <RadioButton Style="{StaticResource SwatchChoiceStyle}" AutomationProperties.Name="Default" AutomationProperties.AutomationId="AccentColorDefault">
+                                        <StackPanel Spacing="6">
+                                            <!-- The light and dark theme blues. MuesliAccentBrush would show the chosen color instead. -->
+                                            <Ellipse Style="{StaticResource SwatchStyle}">
+                                                <Ellipse.Fill>
+                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                        <GradientStop Color="#2563EB" Offset="0.5" />
+                                                        <GradientStop Color="#6BA3F7" Offset="0.5" />
+                                                    </LinearGradientBrush>
+                                                </Ellipse.Fill>
+                                            </Ellipse>
+                                            <TextBlock Text="Default" Style="{StaticResource SwatchLabelStyle}" />
                                         </StackPanel>
-                                    </ComboBoxItem>
-                                    <ComboBoxItem AutomationProperties.Name="Blue">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Ellipse Width="12" Height="12" Fill="#2563EB" VerticalAlignment="Center" />
-                                            <TextBlock Text="Blue" />
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource SwatchChoiceStyle}" AutomationProperties.Name="Blue" AutomationProperties.AutomationId="AccentColorBlue">
+                                        <StackPanel Spacing="6">
+                                            <Ellipse Style="{StaticResource SwatchStyle}" Fill="#2563EB" />
+                                            <TextBlock Text="Blue" Style="{StaticResource SwatchLabelStyle}" />
                                         </StackPanel>
-                                    </ComboBoxItem>
-                                    <ComboBoxItem AutomationProperties.Name="Red">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Ellipse Width="12" Height="12" Fill="#EF4444" VerticalAlignment="Center" />
-                                            <TextBlock Text="Red" />
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource SwatchChoiceStyle}" AutomationProperties.Name="Red" AutomationProperties.AutomationId="AccentColorRed">
+                                        <StackPanel Spacing="6">
+                                            <Ellipse Style="{StaticResource SwatchStyle}" Fill="#EF4444" />
+                                            <TextBlock Text="Red" Style="{StaticResource SwatchLabelStyle}" />
                                         </StackPanel>
-                                    </ComboBoxItem>
-                                    <ComboBoxItem AutomationProperties.Name="Amber">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Ellipse Width="12" Height="12" Fill="#F59E0B" VerticalAlignment="Center" />
-                                            <TextBlock Text="Amber" />
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource SwatchChoiceStyle}" AutomationProperties.Name="Amber" AutomationProperties.AutomationId="AccentColorAmber">
+                                        <StackPanel Spacing="6">
+                                            <Ellipse Style="{StaticResource SwatchStyle}" Fill="#F59E0B" />
+                                            <TextBlock Text="Amber" Style="{StaticResource SwatchLabelStyle}" />
                                         </StackPanel>
-                                    </ComboBoxItem>
-                                    <ComboBoxItem AutomationProperties.Name="Green">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Ellipse Width="12" Height="12" Fill="#10B981" VerticalAlignment="Center" />
-                                            <TextBlock Text="Green" />
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource SwatchChoiceStyle}" AutomationProperties.Name="Green" AutomationProperties.AutomationId="AccentColorGreen">
+                                        <StackPanel Spacing="6">
+                                            <Ellipse Style="{StaticResource SwatchStyle}" Fill="#10B981" />
+                                            <TextBlock Text="Green" Style="{StaticResource SwatchLabelStyle}" />
                                         </StackPanel>
-                                    </ComboBoxItem>
-                                    <ComboBoxItem AutomationProperties.Name="Purple">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Ellipse Width="12" Height="12" Fill="#8B5CF6" VerticalAlignment="Center" />
-                                            <TextBlock Text="Purple" />
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource SwatchChoiceStyle}" AutomationProperties.Name="Purple" AutomationProperties.AutomationId="AccentColorPurple">
+                                        <StackPanel Spacing="6">
+                                            <Ellipse Style="{StaticResource SwatchStyle}" Fill="#8B5CF6" />
+                                            <TextBlock Text="Purple" Style="{StaticResource SwatchLabelStyle}" />
                                         </StackPanel>
-                                    </ComboBoxItem>
-                                    <ComboBoxItem AutomationProperties.Name="Pink">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Ellipse Width="12" Height="12" Fill="#EC4899" VerticalAlignment="Center" />
-                                            <TextBlock Text="Pink" />
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource SwatchChoiceStyle}" AutomationProperties.Name="Pink" AutomationProperties.AutomationId="AccentColorPink">
+                                        <StackPanel Spacing="6">
+                                            <Ellipse Style="{StaticResource SwatchStyle}" Fill="#EC4899" />
+                                            <TextBlock Text="Pink" Style="{StaticResource SwatchLabelStyle}" />
                                         </StackPanel>
-                                    </ComboBoxItem>
-                                </ComboBox>
-                            </Grid>
+                                    </RadioButton>
+                                </controls:VisualChoiceGroup>
+                            </StackPanel>
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10">
                                 <StackPanel MinWidth="0">

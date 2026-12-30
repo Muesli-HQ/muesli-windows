@@ -7,6 +7,8 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <!-- For the linked view model below; the version the app uses. -->
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
@@ -52,5 +54,6 @@
     <Compile Include="..\Muesli.Windows.WinUI\Services\LibraryDeletionSteps.cs" Link="WinUi\LibraryDeletionSteps.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiDictationContext.cs" Link="WinUi\WinUiDictationContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiComputerUseContext.cs" Link="WinUi\WinUiComputerUseContext.cs" />
+    <Compile Include="..\Muesli.Windows.WinUI\ViewModels\ShortcutsPageViewModel.cs" Link="WinUi\ShortcutsPageViewModel.cs" />
   </ItemGroup>
 </Project>

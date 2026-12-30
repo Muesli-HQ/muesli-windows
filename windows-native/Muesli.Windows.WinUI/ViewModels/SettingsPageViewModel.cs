@@ -41,7 +41,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private readonly IAppDialogService _dialogs;
     private readonly WinUiComputerUseContext _computerUse;
     private readonly WinUiDictationContext _dictation;
-    private readonly Action<bool> _applyDetection;
     private readonly ILibraryDeletion _libraryDeletion;
     private readonly WindowsMicrophoneAccessService _microphone = new();
 
@@ -52,7 +51,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         IAppDialogService dialogs,
         WinUiComputerUseContext computerUse,
         WinUiDictationContext dictation,
-        Action<bool> applyDetection,
         ILibraryDeletion libraryDeletion)
     {
         _libraryDeletion = libraryDeletion;
@@ -62,30 +60,58 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         _dialogs = dialogs;
         _computerUse = computerUse;
         _dictation = dictation;
-        _applyDetection = applyDetection;
-        _computerUse.Changed += OnComputerUseChanged;
-        _settingsContext.Changed += OnSettingsChanged;
     }
 
     private readonly Microsoft.UI.Dispatching.DispatcherQueue? _uiQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
 
+    /// <summary>The settings this page last showed: what a change elsewhere is compared with.</summary>
+    private MuesliSettings _shown = new();
+
+    /// <summary>The field this page is saving right now, whose control already shows its value.</summary>
+    private string? _saving;
+
     /// <summary>
-    /// Dragging the pill saves a Custom position while this page may be open; the picker follows it.
-    /// Showing the saved value writes nothing, because autosave skips a record that did not change.
+    /// Shows a setting changed elsewhere while this page is open: in Chat, on the Shortcuts or Models
+    /// page, from the rail's theme switch, or by dragging the pill. Showing a value never saves it.
     /// </summary>
     private void OnSettingsChanged(object? sender, MuesliSettings settings)
     {
-        void Follow()
-        {
-            var choices = FloatingIndicatorLayout.PositionChoices(settings);
-            if (!choices.SequenceEqual(IndicatorPositionChoices)) IndicatorPositionChoices = choices;
-            var choice = FloatingIndicatorLayout.PositionChoice(settings);
-            if (choice != IndicatorPosition) IndicatorPosition = choice;
-        }
-
-        if (_uiQueue is null || _uiQueue.HasThreadAccess) Follow();
-        else _uiQueue.TryEnqueue(Follow);
+        if (_uiQueue is null || _uiQueue.HasThreadAccess) FollowSavedSettings();
+        else _uiQueue.TryEnqueue(FollowSavedSettings);
     }
+
+    private void FollowSavedSettings()
+    {
+        var before = _shown;
+        var latest = _settingsContext.Load();
+        if (ReferenceEquals(before, latest)) return;
+        _shown = latest;
+        Untracked(() =>
+        {
+            ApplyChoices(latest);
+            foreach (var (name, field) in TextFields)
+            {
+                // Text is replaced only when that very setting was changed somewhere else; whatever
+                // is being typed, or was refused and is still on screen to fix, stays.
+                var value = field.Read(latest);
+                if (name == _saving || _pendingText.Contains(name) || value == field.Read(before) ||
+                    value == (field.Get(this) ?? "").Trim()) continue;
+                field.Set(this, value);
+            }
+
+            // Assigning a picker's list clears its selection, so the lists are only rebuilt for a
+            // selection made elsewhere.
+            if (_saving is null && PickerSelections(before) != PickerSelections(latest))
+            {
+                ApplyPickers(latest);
+                ReapplyPickerSelections();
+            }
+        });
+    }
+
+    private static (string?, string?, string?, string?, string?, string?) PickerSelections(MuesliSettings settings) =>
+        (settings.MicrophoneName, settings.MeetingMicrophoneName, settings.DictationModelId,
+            settings.FinalMeetingModelId, settings.LiveMeetingModelId, settings.MeetingSummaryTemplate);
 
     private void OnComputerUseChanged(object? sender, EventArgs args)
     {
@@ -163,10 +189,14 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool ShowFloatingIndicator { get; set; }
     [ObservableProperty] public partial bool SoundEnabled { get; set; }
     [ObservableProperty] public partial bool ShowLiveWaveformOnHover { get; set; }
-    [ObservableProperty] public partial int HotkeyTriggerThresholdMs { get; set; }
+    /// <summary>The saved activation delay. The page reports edits to <see cref="SetActivationDelay"/>.</summary>
+    [ObservableProperty] public partial int HotkeyTriggerThresholdMs { get; private set; } = HotkeyTriggerTiming.DefaultThresholdMilliseconds;
     [ObservableProperty] public partial string Hotkey { get; set; } = "F8";
     [ObservableProperty] public partial int ThemeIndex { get; set; }
     [ObservableProperty] public partial int RecordingColorIndex { get; set; }
+
+    /// <summary>The saved accent, which the indicator previews are drawn with; it may be none of the presets.</summary>
+    [ObservableProperty] public partial string RecordingColorHex { get; private set; } = RecordingColors[0].Hex;
     [ObservableProperty] public partial int IndicatorStyleIndex { get; set; }
     [ObservableProperty] public partial IReadOnlyList<string> IndicatorPositionChoices { get; private set; } = FloatingIndicatorLayout.PositionPresets;
     [ObservableProperty] public partial string IndicatorPosition { get; set; } = "Middle Right";
@@ -327,8 +357,14 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private bool _fillingAnalyticsChoice;
     private string? _errorField;
 
-    /// <summary>Starts saving edits. Called once the initial load has filled every field.</summary>
-    public void BeginTracking() => _tracking = true;
+    /// <summary>
+    /// Saves the activation delay the user entered: the number field's own new value, which may be
+    /// fractional or, when the field was cleared, no number at all. Then the saved delay stays.
+    /// </summary>
+    public void SetActivationDelay(double entered)
+    {
+        if (_tracking && HotkeyTriggerTiming.FromInput(entered) is { } delay) HotkeyTriggerThresholdMs = delay;
+    }
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -508,18 +544,13 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
 
         try
         {
-            var current = _settingsContext.Load();
-            if (field.SecretKey is { } secretKey)
+            if (field.SecretKey is { } secretKey &&
+                !string.Equals(field.Read(_settingsContext.Load()), value, StringComparison.Ordinal))
             {
-                if (!string.Equals(field.Read(current), value, StringComparison.Ordinal))
-                {
-                    _settingsContext.SaveProviderKey(secretKey, value);
-                }
-
-                current = _settingsContext.Load();
+                _settingsContext.SaveProviderKey(secretKey, value);
             }
 
-            Persist(name, current, field.Write(current, value));
+            Persist(name, latest => field.Write(latest, value));
         }
         catch (Exception exception)
         {
@@ -539,11 +570,8 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     {
         try
         {
-            var current = _settingsContext.Load();
-            if (ApplyChoice(name, current) is { } draft)
-            {
-                Persist(name, current, draft);
-            }
+            if (ApplyChoice(name, _settingsContext.Load()) is null) return;
+            Persist(name, latest => ApplyChoice(name, latest) ?? latest);
         }
         catch (Exception exception)
         {
@@ -655,37 +683,42 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         TranscriptionModelCatalog.Models.FirstOrDefault(model => model.DisplayName == displayName)?.Id;
 
     /// <summary>
-    /// Writes <paramref name="draft"/> when it differs from <paramref name="current"/> and applies
-    /// what depends on the setting that changed. Unchanged values write nothing, so a setting's
-    /// side effects run once, when that setting changes.
+    /// Writes one change to the latest saved settings; an unchanged value writes nothing. What a
+    /// setting does beyond the file (the meeting detector, the theme, the indicator) is applied by
+    /// the settings context's observers, so it works the same wherever the setting is changed.
     /// </summary>
-    private void Persist(string name, MuesliSettings current, MuesliSettings draft)
+    private void Persist(string name, Func<MuesliSettings, MuesliSettings> change)
     {
         string? computerUseProblem = null;
-        if (name.StartsWith("ComputerUse", StringComparison.Ordinal) || name == nameof(OpenAIApiKey))
+        _saving = name;
+        try
         {
-            // The observation switches are not offered yet, so they stay off whatever the file says.
-            draft = draft with
+            _settingsContext.Update(latest =>
             {
-                ComputerUseIncludeWindowText = false,
-                ComputerUseIncludeBrowserPageText = false,
-                ComputerUseIncludeScreenshots = false
-            };
-            if (draft.ComputerUseEnabled &&
-                !ComputerUseConfiguration.TryValidate(draft, draft.ResolvedOpenAIApiKey, out var error))
-            {
-                draft = draft with { ComputerUseEnabled = false };
-                computerUseProblem = $"Computer Use was turned off: {error}";
-            }
-        }
+                var draft = change(latest);
+                computerUseProblem = null;
+                if (!name.StartsWith("ComputerUse", StringComparison.Ordinal) && name != nameof(OpenAIApiKey)) return draft;
 
-        if (draft != current)
+                // The observation switches are not offered yet, so they stay off whatever the file says.
+                draft = draft with
+                {
+                    ComputerUseIncludeWindowText = false,
+                    ComputerUseIncludeBrowserPageText = false,
+                    ComputerUseIncludeScreenshots = false
+                };
+                if (draft.ComputerUseEnabled &&
+                    !ComputerUseConfiguration.TryValidate(draft, draft.ResolvedOpenAIApiKey, out var error))
+                {
+                    draft = draft with { ComputerUseEnabled = false };
+                    computerUseProblem = $"Computer Use was turned off: {error}";
+                }
+
+                return draft;
+            });
+        }
+        finally
         {
-            _settingsContext.Save(draft);
-            if (draft.AutoMeetingDetectionEnabled != current.AutoMeetingDetectionEnabled)
-            {
-                _applyDetection(draft.AutoMeetingDetectionEnabled);
-            }
+            _saving = null;
         }
 
         if (computerUseProblem is null)
@@ -705,6 +738,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     private async Task ApplyStartAtLoginAsync(bool enabled)
     {
         if (!IsStartupAvailable) return;
+        _startAtLoginEdits++;
         try
         {
             await _startup.SetEnabledAsync(enabled);
@@ -719,12 +753,14 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         CommitChoice(nameof(StartAtLogin));
     }
 
+    /// <summary>Puts toggles, pickers and numbers back to what is saved. Text being typed is not touched.</summary>
     private void RestoreSavedValues()
     {
-        _pendingText.Clear();
+        var saved = _settingsContext.Load();
         Untracked(() =>
         {
-            ApplySnapshot(_settingsContext.Load());
+            ApplyChoices(saved);
+            ApplyPickers(saved);
             ReapplyPickerSelections();
         });
     }
@@ -760,12 +796,33 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
     public async Task LoadAsync()
     {
         _tracking = false;
+        // Removed first, so a page that is loaded again does not follow twice.
+        _computerUse.Changed -= OnComputerUseChanged;
+        _computerUse.Changed += OnComputerUseChanged;
+        _settingsContext.Changed -= OnSettingsChanged;
+        _settingsContext.Changed += OnSettingsChanged;
         _ = RefreshLibraryStorageAsync();
-        var settings = _settingsContext.Load();
-        ApplySnapshot(settings);
+        _shown = _settingsContext.Load();
+        ApplySnapshot(_shown);
+        ReapplyPickerSelections();
+        NotifySections();
+        // Every field shows its saved value, so edits count from here. The startup task and the
+        // microphone are slow to answer; waiting for them lost the first edit made meanwhile.
+        _tracking = true;
+        await RefreshStartAtLoginAsync();
+        await RefreshMicrophonePermissionAsync();
+    }
+
+    /// <summary>Changes to Launch at login made here, so a slower first check does not undo one.</summary>
+    private int _startAtLoginEdits;
+
+    private async Task RefreshStartAtLoginAsync()
+    {
+        var edits = _startAtLoginEdits;
         try
         {
-            StartAtLogin = await _startup.IsEnabledAsync();
+            var enabled = await _startup.IsEnabledAsync();
+            if (edits == _startAtLoginEdits) Untracked(() => StartAtLogin = enabled);
             IsStartupAvailable = true;
             StartupAvailabilityNotice = "";
         }
@@ -773,19 +830,33 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         {
             // The Windows startup task lives in the MSIX manifest, so it is only reachable
             // when the shell runs with package identity. Say so instead of leaving a dead toggle.
-            StartAtLogin = false;
+            Untracked(() => StartAtLogin = false);
             IsStartupAvailable = false;
             StartupAvailabilityNotice = "Launch at login isn't available in this build.";
         }
-
-        await RefreshMicrophonePermissionAsync();
-        NotifySections();
     }
 
     /// <summary>Fills every field from saved settings. Launch at login comes from Windows, not from here.</summary>
     private void ApplySnapshot(MuesliSettings settings)
     {
-        UserName = settings.UserName;
+        // Text first: showing Claude Code as the notes provider checks the path in its field.
+        foreach (var field in TextFields.Values) field.Set(this, field.Read(settings));
+        ApplyChoices(settings);
+        ApplyPickers(settings);
+        ComputerUseStatus = _computerUse.Status;
+        ComputerUseVoiceLabel = _computerUse.VoiceButtonText;
+        ComputerUseStopEnabled = _computerUse.StopEnabled;
+        _computerUse.RefreshDiagnostics();
+        ComputerUseDiagnostics = _computerUse.Diagnostics;
+        RefreshChatGptAccount();
+    }
+
+    /// <summary>
+    /// The toggles, numbers and fixed-list pickers. Assigning a value that is already shown does
+    /// nothing, so this can run after every save.
+    /// </summary>
+    private void ApplyChoices(MuesliSettings settings)
+    {
         OpenDashboardOnLaunch = settings.OpenDashboardOnLaunch;
         AutoMeetingDetectionEnabled = settings.AutoMeetingDetectionEnabled;
         var muted = new HashSet<string>(settings.MutedMeetingDetectionApps ?? [], StringComparer.OrdinalIgnoreCase);
@@ -793,16 +864,12 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         var recordingPolicy = MeetingRecordingSavePolicies.Resolve(settings);
         SelectedMeetingRecordingSavePolicy = MeetingRecordingSavePolicyChoices.First(choice => choice.Id == recordingPolicy);
         AutoExportMarkdownEnabled = settings.AutoExportMarkdownEnabled;
-        AutoExportMarkdownDirectory = settings.AutoExportMarkdownDirectory;
         SelectedAutoExportContent = AutoExportContentChoices.FirstOrDefault(choice => choice.Id == settings.AutoExportMarkdownContent)
             ?? AutoExportContentChoices[0];
         var autoExportFormat = AutoExportFileFormats.Resolve(settings);
         SelectedAutoExportFileFormat = AutoExportFileFormatChoices.First(choice => choice.Id == autoExportFormat);
         PostMeetingHookEnabled = settings.PostMeetingHookEnabled;
-        PostMeetingHookExecutablePath = settings.PostMeetingHookExecutablePath;
         PostMeetingHookTimeoutSeconds = settings.PostMeetingHookTimeoutSeconds;
-        MeetingTemplates = MeetingSummaryService.BuiltInTemplateNames.Concat(_library.LoadMeetingTemplates().Select(item => item.Name)).Distinct().ToList();
-        MeetingSummaryTemplate = MeetingSummaryService.NormalizeTemplateName(settings.MeetingSummaryTemplate);
         RemoveFillerWords = settings.RemoveFillerWords;
         EnableDictionaryCorrectionPrompts = settings.EnableDictionaryCorrectionPrompts;
         EnableLocalCleanup = settings.EnableLocalCleanup;
@@ -823,9 +890,30 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         Hotkey = settings.Hotkey;
         ThemeIndex = settings.Theme.Trim().ToLowerInvariant() switch { "light" => 1, "dark" => 2, _ => 0 };
         IndicatorStyleIndex = settings.IndicatorStyle == "minimal" ? 1 : 0;
-        IndicatorPositionChoices = FloatingIndicatorLayout.PositionChoices(settings);
+        // Dragging the pill saves a Custom position, which joins the list while this page is open.
+        var positions = FloatingIndicatorLayout.PositionChoices(settings);
+        if (!positions.SequenceEqual(IndicatorPositionChoices)) IndicatorPositionChoices = positions;
         IndicatorPosition = FloatingIndicatorLayout.PositionChoice(settings);
         RecordingColorIndex = Array.FindIndex(RecordingColors, color => color.Hex == settings.RecordingColorHex);
+        RecordingColorHex = settings.RecordingColorHex;
+        ComputerUseProviderIndex = ComputerUseConfiguration.ProviderLabel(settings.ComputerUsePlannerProvider) == "OpenAI" ? 1 : 0;
+        ComputerUsePlannerTimeoutSeconds = settings.ComputerUsePlannerTimeoutSeconds;
+        ComputerUsePerActionTimeoutSeconds = settings.ComputerUsePerActionTimeoutSeconds;
+        ComputerUseMaximumActionCount = settings.ComputerUseMaximumActionCount;
+        ComputerUseBrowserInterfaceIndex = ComputerUseConfiguration.BrowserInterfaceLabel(settings.ComputerUseBrowserInterface) == "Loopback DevTools" ? 1 : 0;
+        SelectedSummaryProvider = SummaryProviderDisclosure.For(settings.MeetingSummaryProvider);
+        SelectedChatGptModel = ChatGptModels.FirstOrDefault(choice => choice.Id.Equals(ChatGptResponsesClient.NormalizeModel(settings.ChatGptModel), StringComparison.OrdinalIgnoreCase)) ?? ChatGptModels[0];
+        SelectedClaudeCodeModel = ClaudeCodeModels.FirstOrDefault(choice => choice.Id.Equals(settings.ClaudeCodeModel, StringComparison.OrdinalIgnoreCase)) ?? ClaudeCodeModels[0];
+        SelectedAnthropicModel = AnthropicModels.FirstOrDefault(choice => choice.Id.Equals(AnthropicMessagesClient.NormalizeModel(settings.AnthropicModel), StringComparison.OrdinalIgnoreCase)) ?? AnthropicModels[0];
+        SelectedDictationProvider = DictationProviderChoices.First(choice => choice.Id == DictationProviders.Normalize(settings.DictationProvider));
+        SelectedOpenAIDictationModel = OpenAIDictationModels.FirstOrDefault(choice => choice.Id.Equals(OpenAIRealtimeProtocol.NormalizeModel(settings.OpenAIDictationModel), StringComparison.OrdinalIgnoreCase)) ?? OpenAIDictationModels[0];
+    }
+
+    /// <summary>The pickers whose lists depend on this PC: microphones, installed models and templates.</summary>
+    private void ApplyPickers(MuesliSettings settings)
+    {
+        MeetingTemplates = MeetingSummaryService.BuiltInTemplateNames.Concat(_library.LoadMeetingTemplates().Select(item => item.Name)).Distinct().ToList();
+        MeetingSummaryTemplate = MeetingSummaryService.NormalizeTemplateName(settings.MeetingSummaryTemplate);
         Microphones = MicrophoneChoices.PickerRows(_dictation.ListMicrophones());
         SelectedMicrophone = MicrophoneChoices.PickerRow(settings.MicrophoneName);
         SelectedMeetingMicrophone = MicrophoneChoices.PickerRow(settings.MeetingMicrophoneName);
@@ -842,41 +930,6 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
         SelectedLiveModel = string.IsNullOrWhiteSpace(settings.LiveMeetingModelId)
             ? "Off"
             : StreamingModelCatalog.Get(settings.LiveMeetingModelId)?.DisplayName ?? "Off";
-        ComputerUseProviderIndex = ComputerUseConfiguration.ProviderLabel(settings.ComputerUsePlannerProvider) == "OpenAI" ? 1 : 0;
-        ComputerUsePlannerModel = settings.ComputerUsePlannerModel;
-        ComputerUsePlannerTimeoutSeconds = settings.ComputerUsePlannerTimeoutSeconds;
-        ComputerUsePerActionTimeoutSeconds = settings.ComputerUsePerActionTimeoutSeconds;
-        ComputerUseMaximumActionCount = settings.ComputerUseMaximumActionCount;
-        ComputerUseAllowedApplications = settings.ComputerUseAllowedApplications;
-        ComputerUseAllowedBrowserDomains = settings.ComputerUseAllowedBrowserDomains;
-        ComputerUseBrowserInterfaceIndex = ComputerUseConfiguration.BrowserInterfaceLabel(settings.ComputerUseBrowserInterface) == "Loopback DevTools" ? 1 : 0;
-        ComputerUseBrowserEndpoint = settings.ComputerUseBrowserEndpoint;
-        ComputerUseStatus = _computerUse.Status;
-        ComputerUseVoiceLabel = _computerUse.VoiceButtonText;
-        ComputerUseStopEnabled = _computerUse.StopEnabled;
-        _computerUse.RefreshDiagnostics();
-        ComputerUseDiagnostics = _computerUse.Diagnostics;
-        SelectedSummaryProvider = SummaryProviderDisclosure.For(settings.MeetingSummaryProvider);
-        OllamaEndpoint = settings.OllamaEndpoint;
-        OllamaModel = settings.OllamaModel;
-        LmStudioEndpoint = settings.LmStudioEndpoint;
-        LmStudioModel = settings.LmStudioModel;
-        CustomLlmEndpoint = settings.CustomLlmEndpoint;
-        CustomLlmModel = settings.CustomLlmModel;
-        CustomLlmApiKey = settings.ResolvedCustomLlmApiKey;
-        OpenAIModel = settings.OpenAIModel;
-        SelectedChatGptModel = ChatGptModels.FirstOrDefault(choice => choice.Id.Equals(ChatGptResponsesClient.NormalizeModel(settings.ChatGptModel), StringComparison.OrdinalIgnoreCase)) ?? ChatGptModels[0];
-        SelectedClaudeCodeModel = ClaudeCodeModels.FirstOrDefault(choice => choice.Id.Equals(settings.ClaudeCodeModel, StringComparison.OrdinalIgnoreCase)) ?? ClaudeCodeModels[0];
-        ClaudeCodeExecutablePath = settings.ClaudeCodeExecutablePath;
-        SelectedAnthropicModel = AnthropicModels.FirstOrDefault(choice => choice.Id.Equals(AnthropicMessagesClient.NormalizeModel(settings.AnthropicModel), StringComparison.OrdinalIgnoreCase)) ?? AnthropicModels[0];
-        AnthropicApiKey = settings.ResolvedAnthropicApiKey;
-        SelectedDictationProvider = DictationProviderChoices.First(choice => choice.Id == DictationProviders.Normalize(settings.DictationProvider));
-        SelectedOpenAIDictationModel = OpenAIDictationModels.FirstOrDefault(choice => choice.Id.Equals(OpenAIRealtimeProtocol.NormalizeModel(settings.OpenAIDictationModel), StringComparison.OrdinalIgnoreCase)) ?? OpenAIDictationModels[0];
-        OpenRouterDictationModel = settings.OpenRouterDictationModel;
-        RefreshChatGptAccount();
-        OpenRouterModel = settings.OpenRouterModel;
-        OpenAIApiKey = settings.ResolvedOpenAIApiKey;
-        OpenRouterApiKey = settings.ResolvedOpenRouterApiKey;
     }
 
     partial void OnSectionIndexChanged(int value) => NotifySections();

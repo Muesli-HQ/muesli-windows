@@ -114,7 +114,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private readonly StreamingModelLifecycleService _liveLifecycle;
     private readonly ObservableCollection<OnboardingModelRoleItem> _modelRoles = [];
     private OnboardingProgress _progress;
-    private MuesliSettings _draft;
+    private readonly OnboardingDraft _draft;
     private bool _isRendering;
     private bool _disposed;
     private (string Id, bool Live)? _activeModelOperation;
@@ -135,15 +135,15 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         _dictation = dictation;
         _models = models;
         _progressStore = progressStore;
-        _draft = settings.Load();
+        _draft = new OnboardingDraft(settings.Load());
         // Setup asks for one microphone. Meetings follow it unless Settings had already given them
         // their own; decided once here, because every step saves the draft as it goes.
         _meetingsFollowDictation = string.Equals(
-            MicrophoneChoices.Normalize(_draft.MeetingMicrophoneName) ?? "",
-            MicrophoneChoices.Normalize(_draft.MicrophoneName) ?? "",
+            MicrophoneChoices.Normalize(_draft.Current.MeetingMicrophoneName) ?? "",
+            MicrophoneChoices.Normalize(_draft.Current.MicrophoneName) ?? "",
             StringComparison.OrdinalIgnoreCase);
-        _followedMeetingMicrophone = _draft.MeetingMicrophoneName ?? "";
-        UseCase = OnboardingUseCases.Resolve(_draft.OnboardingUseCase);
+        _followedMeetingMicrophone = _draft.Current.MeetingMicrophoneName ?? "";
+        UseCase = OnboardingUseCases.Resolve(_draft.Current.OnboardingUseCase);
         _progress = progressStore.Load();
         _liveLifecycle = new StreamingModelLifecycleService(
             () => SelectedLiveModel?.Id,
@@ -173,7 +173,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         var startupSnapshots = OfflineSnapshotsById();
         _progress = OnboardingProgressReconciler.Reconcile(
             _progress,
-            ToSelection(_draft),
+            OnboardingDraft.SelectionOf(_draft.Current),
             id => OfflineReady(id, startupSnapshots),
             id => LiveReady(id));
         _ = RefreshStartupAvailabilityAsync();
@@ -224,7 +224,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     public int StepCount => OnboardingUseCases.Steps(UseCase).Count;
     public int ProgressMaximum => OnboardingProgress.LastStep;
     public double ProgressValue => Step;
-    public string SummaryDisclosure => SummaryProviderDisclosure.DisclosureFor(SelectedSummaryProvider?.Id, _draft.OllamaEndpoint);
+    public string SummaryDisclosure => SummaryProviderDisclosure.DisclosureFor(SelectedSummaryProvider?.Id, _draft.Current.OllamaEndpoint);
     public bool ShowStartupNotice => !IsStartupAvailable && !string.IsNullOrWhiteSpace(StartupAvailabilityNotice);
     public bool ShowStatus => !string.IsNullOrWhiteSpace(Status);
     public bool ShowStatusError => ShowStatus && StatusIsError;
@@ -312,7 +312,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void RefreshModelChoiceSelection()
     {
-        var selectedId = SelectedDictationModel?.Id ?? _draft.DictationModelId;
+        var selectedId = SelectedDictationModel?.Id ?? _draft.Current.DictationModelId;
         foreach (var choice in OtherModelChoices.Prepend(RecommendedModelChoice))
         {
             choice.IsSelected = choice.Model.Id.Equals(selectedId, StringComparison.OrdinalIgnoreCase);
@@ -362,7 +362,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             : OnboardingUseCases.Toggle(UseCase, workflow ?? "");
         if (next == UseCase) return;
         UseCase = next;
-        _draft = _draft with { OnboardingUseCase = next };
+        _draft.Current = _draft.Current with { OnboardingUseCase = next };
         SaveDraft();
         Render();
     }
@@ -387,7 +387,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private void GoToStep(string? step)
     {
         if (!int.TryParse(step, out var target) || target < 0 || target > OnboardingProgress.LastStep) return;
-        PersistDraft();
+        SaveDraft();
         CancelActiveOperations();
         _returnToReady = _progress.Step == OnboardingSteps.Ready && target != OnboardingSteps.Ready;
         _progress = _progress with { Step = target, LastStatus = "" };
@@ -408,13 +408,13 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     /// <inheritdoc cref="PipelineMicrophoneLabel" />
     public string PipelineModelLabel =>
         SelectedDictationModel?.DisplayName
-        ?? (string.IsNullOrWhiteSpace(_draft.DictationModelId) ? "not selected" : _draft.DictationModelId);
+        ?? (string.IsNullOrWhiteSpace(_draft.Current.DictationModelId) ? "not selected" : _draft.Current.DictationModelId);
 
     [RelayCommand]
     private void Back()
     {
         if (_progress.Step <= 0) return;
-        PersistDraft();
+        SaveDraft();
         CancelActiveOperations();
         _returnToReady = false;
         var steps = OnboardingUseCases.Steps(UseCase).ToList();
@@ -427,7 +427,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private void Next()
     {
         if (_progress.Step >= OnboardingProgress.LastStep) return;
-        PersistDraft();
+        SaveDraft();
         if (_progress.Step == OnboardingSteps.Model && _activeModelOperation is null &&
             _modelRoles.FirstOrDefault(role => !role.IsLive && role.CanPrepare && !role.IsReady) is { } pending)
         {
@@ -448,7 +448,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Skip()
     {
-        PersistDraft();
+        SaveDraft();
         CancelActiveOperations();
         _progress = _progress with { Deferred = true, LastStatus = "Setup paused. Resume anytime from About or the tray." };
         PersistProgress();
@@ -458,7 +458,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task FinishAsync()
     {
-        PersistDraft();
+        // First, so a microphone, model or shortcut changed in Settings is checked before setup ends.
+        SaveDraft();
         var dictation = OnboardingUseCases.IncludesDictation(UseCase);
         if (!(MicrophoneOk && _progress.ModelsVerified && (!dictation || (_progress.HotkeyVerified && _progress.PipelineVerified))))
         {
@@ -469,27 +470,12 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         CancelActiveOperations();
         _progress = _progress with { Completed = true, Deferred = false, LastStatus = "Setup finished." };
         PersistProgress();
-        var withMicrophone = WithMicrophone(_settings.Load(), _draft.MicrophoneName);
-        var current = withMicrophone with
-        {
-            OnboardingCompleted = true,
-            LastCompletedFeatureTourVersion = 0,
-            UserName = _draft.UserName,
-            OnboardingUseCase = UseCase,
-            DictationModelId = _draft.DictationModelId,
-            FinalMeetingModelId = _draft.FinalMeetingModelId,
-            LiveMeetingModelId = _draft.LiveMeetingModelId,
-            Hotkey = _draft.Hotkey,
-            StartAtLogin = StartAtLogin,
-            ShowFloatingIndicator = ShowIndicator,
-            IndicatorAnchor = _draft.IndicatorAnchor,
-            MeetingSummaryProvider = SelectedSummaryProvider?.Id ?? _draft.MeetingSummaryProvider
-        };
-        _settings.Save(current);
+        // SaveDraft above saved every choice made in setup.
+        var finished = _settings.Update(latest => latest with { OnboardingCompleted = true, LastCompletedFeatureTourVersion = 0 });
         _dictation.PrepareMicrophone();
         if (IsStartupAvailable)
         {
-            try { await _startup.SetEnabledAsync(StartAtLogin); }
+            try { await _draft.ApplyStartAtLoginAsync(_startup, finished); }
             catch (Exception exception) { ApplyStatus(exception.Message, isError: true); }
         }
         _ = App.Telemetry?.OnboardingCompleted();
@@ -662,8 +648,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var previous = _settings.Load();
-            _settings.Save(previous with { Hotkey = parsed.DisplayName });
+            var previous = _settings.Load().Hotkey;
+            _settings.Update(latest => latest with { Hotkey = parsed.DisplayName });
             var usable = false;
             try
             {
@@ -674,7 +660,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             {
                 if (!usable)
                 {
-                    _settings.Save(previous);
+                    _settings.Update(latest => latest with { Hotkey = previous });
                     _dictation.RegisterHotkey();
                 }
             }
@@ -814,7 +800,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenSummaryProviderSettings()
     {
-        PersistDraft();
+        SaveDraft();
         if (App.Window is MainWindow mainWindow)
         {
             mainWindow.ShowDashboard("settings");
@@ -853,39 +839,40 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedMicrophoneChanged(string? value)
     {
-        if (_isRendering) return;
-        ApplySelectionChange(WithMicrophone(_draft, value));
+        // The default microphone has its own row; null only means the list was replaced.
+        if (_isRendering || value is null) return;
+        ApplySelectionChange(WithMicrophone(_draft.Current, value));
         if (_meter is not null) StartMicrophoneMeter();
     }
 
     partial void OnSelectedDictationModelChanged(TranscriptionModelDefinition? value)
     {
         if (_isRendering || value is null) return;
-        ApplySelectionChange(_draft with { DictationModelId = value.Id });
+        ApplySelectionChange(_draft.Current with { DictationModelId = value.Id });
     }
 
     partial void OnSelectedMeetingModelChanged(TranscriptionModelDefinition? value)
     {
         if (_isRendering || value is null) return;
-        ApplySelectionChange(_draft with { FinalMeetingModelId = value.Id });
+        ApplySelectionChange(_draft.Current with { FinalMeetingModelId = value.Id });
     }
 
     partial void OnSelectedLiveModelChanged(OnboardingLiveChoice value)
     {
         if (_isRendering) return;
-        ApplySelectionChange(_draft with { LiveMeetingModelId = value.Id });
+        ApplySelectionChange(_draft.Current with { LiveMeetingModelId = value.Id });
     }
 
     partial void OnSelectedHotkeyChanged(string value)
     {
         if (_isRendering || string.IsNullOrWhiteSpace(value)) return;
-        ApplySelectionChange(_draft with { Hotkey = value });
+        ApplySelectionChange(_draft.Current with { Hotkey = value });
     }
 
     partial void OnSelectedSummaryProviderChanged(SummaryProviderInfo? value)
     {
         if (_isRendering || value is null) return;
-        _draft = _draft with { MeetingSummaryProvider = value.Id };
+        _draft.Current = _draft.Current with { MeetingSummaryProvider = value.Id };
         SaveDraft();
         OnPropertyChanged(nameof(SummaryDisclosure));
         RefreshCloudKeyStatus();
@@ -894,21 +881,21 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     partial void OnStartAtLoginChanged(bool value)
     {
         if (_isRendering) return;
-        _draft = _draft with { StartAtLogin = value };
+        _draft.ChooseStartAtLogin(value);
         SaveDraft();
     }
 
     partial void OnShowIndicatorChanged(bool value)
     {
         if (_isRendering) return;
-        _draft = _draft with { ShowFloatingIndicator = value };
+        _draft.Current = _draft.Current with { ShowFloatingIndicator = value };
         SaveDraft();
     }
 
     partial void OnUserNameChanged(string value)
     {
         if (_isRendering) return;
-        _draft = _draft with { UserName = value.Trim() };
+        _draft.Current = _draft.Current with { UserName = value.Trim() };
         SaveDraft();
     }
 
@@ -917,53 +904,52 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         _isRendering = true;
         try
         {
-            UserName = _draft.UserName;
-            SelectedMicrophone = string.IsNullOrWhiteSpace(_draft.MicrophoneName)
+            // The draft holds the trimmed name; a space just typed stays.
+            if (UserName.Trim() != _draft.Current.UserName) UserName = _draft.Current.UserName;
+            var microphone = string.IsNullOrWhiteSpace(_draft.Current.MicrophoneName)
                 ? AudioCaptureService.SystemDefaultMicrophone
-                : _draft.MicrophoneName;
-            if (!Microphones.Contains(SelectedMicrophone, StringComparer.OrdinalIgnoreCase))
+                : _draft.Current.MicrophoneName;
+            // The list first: replacing it clears the picker's selection.
+            if (!Microphones.Contains(microphone, StringComparer.OrdinalIgnoreCase))
             {
-                Microphones = Microphones.Append(SelectedMicrophone).ToList();
+                Microphones = Microphones.Append(microphone).ToList();
             }
-            SelectedDictationModel = TranscriptionModelCatalog.Get(_draft.DictationModelId);
-            SelectedMeetingModel = TranscriptionModelCatalog.Get(_draft.FinalMeetingModelId);
-            SelectedLiveModel = LiveModels.FirstOrDefault(choice => string.Equals(choice.Id, _draft.LiveMeetingModelId, StringComparison.OrdinalIgnoreCase))
+            SelectedMicrophone = microphone;
+            SelectedDictationModel = TranscriptionModelCatalog.Get(_draft.Current.DictationModelId);
+            SelectedMeetingModel = TranscriptionModelCatalog.Get(_draft.Current.FinalMeetingModelId);
+            SelectedLiveModel = LiveModels.FirstOrDefault(choice => string.Equals(choice.Id, _draft.Current.LiveMeetingModelId, StringComparison.OrdinalIgnoreCase))
                 ?? OnboardingLiveChoice.Off;
-            SelectedHotkey = string.IsNullOrWhiteSpace(_draft.Hotkey) ? "F8" : _draft.Hotkey;
-            SelectedSummaryProvider = SummaryProviderDisclosure.For(_draft.MeetingSummaryProvider);
-            StartAtLogin = _draft.StartAtLogin;
-            ShowIndicator = _draft.ShowFloatingIndicator;
+            SelectedHotkey = string.IsNullOrWhiteSpace(_draft.Current.Hotkey) ? "F8" : _draft.Current.Hotkey;
+            SelectedSummaryProvider = SummaryProviderDisclosure.For(_draft.Current.MeetingSummaryProvider);
+            StartAtLogin = _draft.Current.StartAtLogin;
+            ShowIndicator = _draft.Current.ShowFloatingIndicator;
             RefreshCloudKeyStatus();
         }
         finally { _isRendering = false; }
     }
 
-    private void PersistDraft()
-    {
-        _draft = WithMicrophone(_draft, SelectedMicrophone) with
-        {
-            UserName = UserName.Trim(),
-            OnboardingUseCase = UseCase,
-            DictationModelId = SelectedDictationModel?.Id ?? _draft.DictationModelId,
-            FinalMeetingModelId = SelectedMeetingModel?.Id ?? _draft.FinalMeetingModelId,
-            LiveMeetingModelId = SelectedLiveModel.Id,
-            Hotkey = SelectedHotkey,
-            StartAtLogin = StartAtLogin,
-            ShowFloatingIndicator = ShowIndicator,
-            IndicatorAnchor = _draft.IndicatorAnchor,
-            MeetingSummaryProvider = SelectedSummaryProvider?.Id ?? _draft.MeetingSummaryProvider
-        };
-        SaveDraft();
-    }
-
     /// <summary>
-    /// Saves the setup draft. The draft was copied when setup opened, so the analytics choice is
-    /// re-read first: an opt-out made in Settings while setup is open must never be undone here.
+    /// Saves what was edited in setup and shows what was changed elsewhere meanwhile: Settings stays
+    /// usable beside this window. Every field updates the draft as it is edited, so this also runs
+    /// before leaving a step or finishing, when there may be nothing of its own to save.
     /// </summary>
     private void SaveDraft()
     {
-        _draft = _draft with { ShareUsageAnalytics = _settings.Load().ShareUsageAnalytics };
-        _settings.Save(_draft);
+        var microphone = _draft.Current.MicrophoneName;
+        _progress = _draft.Save(_settings.Update, _progress, out var changedElsewhere);
+        if (!changedElsewhere) return;
+
+        var microphoneChanged = !string.Equals(microphone ?? "", _draft.Current.MicrophoneName ?? "", StringComparison.OrdinalIgnoreCase);
+        // Settings gave dictation its own microphone, so meetings no longer follow a choice made here.
+        if (microphoneChanged && !string.Equals(_draft.Current.MicrophoneName ?? "", _draft.Current.MeetingMicrophoneName ?? "", StringComparison.OrdinalIgnoreCase))
+            _meetingsFollowDictation = false;
+        ApplyDraftToFields();
+        PersistProgress();
+        RefreshModelChoiceSelection();
+        RefreshPermissionsFromProgress();
+        // Also checks whether the models now selected are ready, and refreshes the checklist.
+        RefreshModelRoles();
+        if (microphoneChanged && _meter is not null) StartMicrophoneMeter();
     }
 
     private void PersistProgress() => _progressStore.Save(_progress);
@@ -1035,10 +1021,10 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void ApplySelectionChange(MuesliSettings draft)
     {
-        var before = ToSelection(_draft);
-        var after = ToSelection(draft);
+        var before = OnboardingDraft.SelectionOf(_draft.Current);
+        var after = OnboardingDraft.SelectionOf(draft);
         if (before == after) return;
-        _draft = draft;
+        _draft.Current = draft;
         SaveDraft();
         _progress = OnboardingProgressReconciler.InvalidateForSelectionChange(_progress, before, after);
         PersistProgress();
@@ -1046,9 +1032,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         ApplyStatus(_progress.LastStatus);
         NotifyReadyBindings();
     }
-
-    private static OnboardingSelection ToSelection(MuesliSettings draft) =>
-        new(draft.MicrophoneName, draft.DictationModelId, draft.FinalMeetingModelId, draft.LiveMeetingModelId, draft.Hotkey);
 
     private void RefreshModelRoles()
     {
@@ -1080,7 +1063,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         }
 
         RefreshCurrentModelGate(announce: false, offline);
-        var dictationId = SelectedDictationModel?.Id ?? _draft.DictationModelId;
+        var dictationId = SelectedDictationModel?.Id ?? _draft.Current.DictationModelId;
         _testModelReady = offline.TryGetValue(dictationId, out var dictation) &&
             dictation.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected;
         OnPropertyChanged(nameof(TestModelReady));
@@ -1094,8 +1077,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private IEnumerable<(string Id, bool Live, string Role)> SelectedModelRoles()
     {
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var dictationId = SelectedDictationModel?.Id ?? _draft.DictationModelId;
-        var meetingId = SelectedMeetingModel?.Id ?? _draft.FinalMeetingModelId;
+        var dictationId = SelectedDictationModel?.Id ?? _draft.Current.DictationModelId;
+        var meetingId = SelectedMeetingModel?.Id ?? _draft.Current.FinalMeetingModelId;
         var liveId = SelectedLiveModel?.Id;
         if (ids.Add(dictationId)) yield return (dictationId, false, "Dictation");
         if (ids.Add(meetingId)) yield return (meetingId, false, "Final meeting/import");
@@ -1181,7 +1164,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             return;
         }
 
-        PersistDraft();
+        SaveDraft();
         _activeModelOperation = (item.Id, item.IsLive);
         IsBusy = true;
         item.IsBusy = true;
@@ -1286,22 +1269,37 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private async Task RefreshStartupAvailabilityAsync()
     {
+        var saved = _settings.Load().StartAtLogin;
         try
         {
-            StartAtLogin = await _startup.IsEnabledAsync();
+            ShowStartAtLogin(await _startup.IsEnabledAsync(), saved);
             IsStartupAvailable = true;
             StartupAvailabilityNotice = "";
         }
         catch (Exception exception)
         {
             IsStartupAvailable = false;
-            StartAtLogin = false;
+            ShowStartAtLogin(false, saved);
             StartupAvailabilityNotice =
                 "Launch at sign-in is unavailable: this build is running without package identity, " +
                 $"so the Windows startup task cannot be read ({exception.GetType().Name}). " +
                 "Install the packaged build to manage it here.";
         }
         OnPropertyChanged(nameof(ShowStartupNotice));
+    }
+
+    /// <summary>
+    /// Shows and saves the state Windows reported, which is not a choice made in setup. A change made
+    /// here or in Settings while Windows was answering is newer and stays.
+    /// </summary>
+    private void ShowStartAtLogin(bool enabled, bool savedWhenAsked)
+    {
+        if (_disposed || _draft.StartAtLoginChosen || _settings.Load().StartAtLogin != savedWhenAsked) return;
+        _draft.Current = _draft.Current with { StartAtLogin = enabled };
+        _isRendering = true;
+        try { StartAtLogin = enabled; }
+        finally { _isRendering = false; }
+        SaveDraft();
     }
 
     private void ApplyStatus(string message, bool isError = false)

@@ -247,7 +247,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     private void Refresh()
     {
         Reload();
-        ShowStatus("Dictation history refreshed.");
+        IsStatusOpen = false;
     }
 
     [RelayCommand(CanExecute = nameof(CanToggleDictation))]
@@ -311,7 +311,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
             if (_library.DeleteDictation(item.Id))
             {
                 Reload();
-                ShowStatus("Dictation deleted.");
+                IsStatusOpen = false;
             }
             else
             {

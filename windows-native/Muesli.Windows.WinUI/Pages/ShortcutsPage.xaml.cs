@@ -30,9 +30,11 @@ public sealed partial class ShortcutsPage : Page
         InitializeComponent();
         ViewModel.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(ViewModel.IsStatusError) or nameof(ViewModel.IsStatusOpen))
+            if (args.PropertyName is nameof(ViewModel.IsStatusError) or nameof(ViewModel.IsStatusOpen) or nameof(ViewModel.StatusMessage))
             {
-                StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
+                StatusBar.Severity = ViewModel.IsStatusError ? InfoBarSeverity.Error : InfoBarSeverity.Informational;
+                // The bar sits above the cards; bring it back when the page is scrolled past it.
+                if (ViewModel.IsStatusOpen) DispatcherQueue.TryEnqueue(() => StatusBar.StartBringIntoView());
             }
 
             if (args.PropertyName is nameof(ViewModel.IsCapturing) or null)
@@ -45,6 +47,7 @@ public sealed partial class ShortcutsPage : Page
         // Leaving the page mid-capture must give the shortcut back.
         Unloaded += (_, _) =>
         {
+            App.Settings.Changed -= OnSettingsChanged;
             if (ViewModel.IsCapturing) ViewModel.CancelCapture();
         };
         Loaded += (_, _) =>
@@ -52,8 +55,17 @@ public sealed partial class ShortcutsPage : Page
             ViewModel.Load();
             ApplyResponsiveLayout(ActualWidth);
             _ready = true;
+            App.Settings.Changed -= OnSettingsChanged;
+            App.Settings.Changed += OnSettingsChanged;
         };
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
+    }
+
+    /// <summary>Shows a setting changed elsewhere, such as in Chat, while this page is open.</summary>
+    private void OnSettingsChanged(object? sender, Muesli.Windows.Services.MuesliSettings settings)
+    {
+        if (DispatcherQueue.HasThreadAccess) ViewModel.Refresh();
+        else DispatcherQueue.TryEnqueue(ViewModel.Refresh);
     }
 
     public static Visibility BoolToVisibility(bool value) =>
@@ -77,11 +89,15 @@ public sealed partial class ShortcutsPage : Page
         Focus(FocusState.Programmatic);
     }
 
+    // Each handler ends by showing the value in effect, so a control never keeps one that was refused
+    // or could not be saved. Showing it raises the event again with nothing left to change.
+
     /// <summary>Persists double-tap (hands-free) enablement from this page once the user toggles it.</summary>
     private void HandsFree_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
         ViewModel.SetHandsFreeEnabled(HandsFreeToggle.IsOn);
+        HandsFreeToggle.IsOn = ViewModel.HandsFreeEnabled;
     }
 
     /// <summary>Turns the dictation shortcut on or off.</summary>
@@ -89,6 +105,7 @@ public sealed partial class ShortcutsPage : Page
     {
         if (!_ready) return;
         ViewModel.SetPushToTalkEnabled(PushToTalkToggle.IsOn);
+        PushToTalkToggle.IsOn = ViewModel.PushToTalkEnabled;
     }
 
     /// <summary>Puts the dictation shortcut, its mode and its delay back to the defaults.</summary>
@@ -111,6 +128,7 @@ public sealed partial class ShortcutsPage : Page
     {
         if (!_ready) return;
         ViewModel.SetComputerUseEnabled(ComputerUseToggle.IsOn);
+        ComputerUseToggle.IsOn = ViewModel.ComputerUseEnabled;
     }
 
     /// <summary>Routes to the Settings Computer Use section when the feature is not yet configured.</summary>
@@ -178,7 +196,8 @@ public sealed partial class ShortcutsPage : Page
 
     private void HoldThreshold_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (IsLoaded) ViewModel.ApplyHoldThreshold();
+        ViewModel.SetHoldThreshold(args.NewValue);
+        sender.Value = ViewModel.HoldThresholdMs;
     }
 
     private void ApplyResponsiveLayout(double width) =>
