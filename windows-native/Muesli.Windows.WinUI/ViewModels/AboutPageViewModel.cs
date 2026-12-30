@@ -17,13 +17,15 @@ public partial class AboutPageViewModel(
     Action resumeSetup,
     Action replayTour) : ObservableObject
 {
+#if !MUESLI_STORE
     private static readonly HttpClient UpdateHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
-
+#endif
     private readonly RuntimeDiagnosticsService _diagnostics = new();
     private readonly AppLogService _log = new();
     private readonly SupportBundleService _supportBundle = new();
+#if !MUESLI_STORE
     private readonly SignedUpdateService _updates = new(UpdateHttp);
-
+#endif
     [ObservableProperty] public partial string Version { get; private set; } = "";
     [ObservableProperty] public partial string AssemblyVersion { get; private set; } = "";
     [ObservableProperty] public partial string RuntimeVersion { get; private set; } = "";
@@ -39,8 +41,11 @@ public partial class AboutPageViewModel(
     [ObservableProperty] public partial bool IsStatusError { get; private set; }
     [ObservableProperty] public partial bool IsBusy { get; private set; }
     [ObservableProperty] public partial string UpdateStatus { get; private set; } =
+#if MUESLI_STORE
+        "Updates are managed by Microsoft Store.";
+#else
         "Updates are manual. Release notes are the update channel.";
-
+#endif
     public async Task LoadAsync()
     {
         var assembly = typeof(App).Assembly;
@@ -67,12 +72,13 @@ public partial class AboutPageViewModel(
         SettingsFilePath = PhysicalPath.Of(library.Profile.SettingsPath);
         ModelCachePath = _diagnostics.ModelCacheDirectory;
 
+#if !MUESLI_STORE
         var update = settings.Load();
         UpdateStatus = string.IsNullOrWhiteSpace(update.UpdateManifestUrl) ||
                        string.IsNullOrWhiteSpace(update.UpdatePublisherPublicKeySha256)
             ? "Updates are manual. Release notes are the update channel."
             : "An automatic update channel is configured. Use Check for updates.";
-
+#endif
         await RefreshAsync();
     }
 
@@ -144,6 +150,10 @@ public partial class AboutPageViewModel(
         try
         {
             IsBusy = true;
+#if MUESLI_STORE
+            UpdateStatus = "Checking Microsoft Store…";
+            UpdateStatus = await StoreUpdates.CheckAsync();
+#else
             var current = settings.Load();
             var result = await _updates.CheckAsync(
                 AssemblyVersion,
@@ -152,6 +162,7 @@ public partial class AboutPageViewModel(
                 current.UpdatePublisherPublicKeySha256,
                 cancellationToken);
             UpdateStatus = result.Message ?? result.Availability.ToString();
+#endif
         }
         catch (OperationCanceledException)
         {

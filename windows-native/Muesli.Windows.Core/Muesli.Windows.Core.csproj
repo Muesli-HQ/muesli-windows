@@ -7,6 +7,9 @@
     <AssemblyName>Muesli.Windows.Core</AssemblyName>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup Condition="'$(MuesliStoreManifest)' != '' Or '$(MuesliStoreUpdates)' == 'true'">
+    <Compile Remove="Services/Updates/**/*.cs" />
+  </ItemGroup>
   <ItemGroup>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>Muesli</_Parameter1>

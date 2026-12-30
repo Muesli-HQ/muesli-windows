@@ -112,3 +112,20 @@ function Assert-MuesliPriResourceMap {
         throw "PRI resource-map identity mismatch: expected '$ExpectedName', found '$($names -join ', ')'."
     }
 }
+
+function Assert-MuesliStoreUpdater([string]$Root) {
+    # CLI and shell may stage separate copies. Check CLR metadata names in every copy.
+    foreach ($component in 'Core','Platform','WinUI') {
+        $files = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter "Muesli.Windows.$component.dll")
+        if (!$files.Count) { throw "Missing Store assembly: $component" }
+        foreach ($file in $files) {
+            $metadata = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($file.FullName))
+            if ($metadata -match 'SignedUpdateService|SignedUpdateVerifier|UpdateManifestUrl|WindowsUpdateInstaller') {
+                throw "Custom updater found in $($file.Name)"
+            }
+            if ($component -eq 'WinUI' -and !$metadata.Contains('RequestDownloadAndInstallStorePackageUpdatesAsync')) {
+                throw 'Missing native Store updater'
+            }
+        }
+    }
+}

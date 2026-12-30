@@ -441,6 +441,10 @@ public partial class App : Application
                 RestartIfRequested();
         };
         Window.Activate();
+#if MUESLI_STORE
+        StoreUpdates.Start();
+        Window.Closed += (_, _) => StoreUpdates.Stop();
+#endif
         _ = telemetry.SessionStarted();
         _log.Info($"Muesli WinUI starting. AppVersion={typeof(App).Assembly.GetName().Version}. Profile={Library.Profile.RootDirectory}. Library={Library.Profile.LibraryDirectory}.");
         Dictation.RegisterHotkey();

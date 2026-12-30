@@ -61,9 +61,7 @@ function Escape-MsBuildPropertyPath([string]$Value) {
 $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'
 if (-not (Test-Path $dotnet)) { $dotnet = 'dotnet' }
 
-# The shell locks its own output assemblies while running.
-Get-Process -Name 'Muesli.Windows.WinUI' -ErrorAction SilentlyContinue | Stop-Process -Force
-
+# Let a locked output fail the build. Never terminate active recordings or unrelated slots.
 # The same deterministic publish properties the portable release used, so the MSIX payload is
 # ReadyToRun, deterministic, CI-built, and carries no debug symbols.
 $arguments = @(
@@ -232,6 +230,7 @@ function Rebuild-MsixPayload {
         Assert-MuesliManifestCapabilities -Manifest ([xml](Get-Content -LiteralPath (Join-Path $scratch 'AppxManifest.xml') -Raw))
         if ($Store) {
             [xml]$builtManifest = Get-Content -LiteralPath (Join-Path $scratch 'AppxManifest.xml') -Raw
+            Assert-MuesliStoreUpdater -Root $scratch
             Assert-MuesliStoreManifestIdentity -Manifest $builtManifest -StoreIdentity $storeIdentity -ExpectedVersion "$($release.Version).0"
         } elseif ($Publisher) {
             Set-ManifestPublisher -ManifestPath (Join-Path $scratch 'AppxManifest.xml') -Publisher $Publisher
