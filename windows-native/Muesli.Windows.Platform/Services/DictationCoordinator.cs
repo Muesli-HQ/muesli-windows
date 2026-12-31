@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using Muesli.Windows.Core.Services;
 
 namespace Muesli.Windows.Services;
@@ -11,9 +12,6 @@ public sealed class DictationCoordinator : IDisposable
     // start (sub-6 s Parakeet dictations measured a 3.5 s median; first chunks after a release took
     // 4-9 s). Under memory pressure Windows pages the idle weights out instead, and the hotkey-down
     // refresh in NativeParakeetClient pulls them back while the user is still speaking.
-
-    // Long enough that loading the model does not compete with sign-in and app start-up.
-    private static readonly TimeSpan PreloadDelay = TimeSpan.FromSeconds(20);
     private readonly NativeTranscriptionClient _transcriptionClient;
     private readonly AppLogService _log = new();
     private readonly AudioCaptureService _audioCaptureService;
@@ -28,7 +26,6 @@ public sealed class DictationCoordinator : IDisposable
     private IHostedDictationSession? _hostedSession;
     private string? _microphoneName;
     private volatile bool _prepareEnabled;
-    private int _preloadScheduled;
     private IDisposable? _performanceBoost;
     // Available physical memory read when the current dictation started; null when the read failed.
     private ulong? _startAvailableMemory;
@@ -45,6 +42,15 @@ public sealed class DictationCoordinator : IDisposable
     /// <summary>Replaced in tests, which must not depend on how much memory this PC has free.</summary>
     internal Func<ulong?> ReadAvailableMemory { get; init; } = AvailablePhysicalMemory;
 
+    /// <summary>Opens the pause detector's verified file if it is on this PC; never downloads. Replaced in tests.</summary>
+    internal Func<CancellationToken, Task<FileStream?>> OpenInstalledPauseDetector { get; init; } = StreamingModelInstaller.OpenInstalledMeetingVadAsync;
+
+    /// <summary>The pause detector's file for a dictation that needs it, downloaded if missing. Replaced in tests.</summary>
+    internal Func<CancellationToken, Task<string>> FetchPauseDetector { get; init; } = StreamingModelInstaller.PrepareMeetingVadAsync;
+
+    /// <summary>Replaced in tests, which must not load the native detector.</summary>
+    internal Func<string, ILiveVad> LoadPauseDetector { get; init; } = path => new NativeSileroVad(path);
+
     public bool IsRecording { get; private set; }
     public bool IsBusy { get; private set; }
     public bool IsTranscribing { get; private set; }
@@ -52,10 +58,9 @@ public sealed class DictationCoordinator : IDisposable
     public string ModelId => _transcriptionClient.ModelId;
     public string ModelDisplayName => _transcriptionClient.ModelDisplayName;
     public bool IsModelReady => _transcriptionClient.IsSelectedModelReady;
+    public bool IsModelInstalled(string modelId) => _transcriptionClient.IsModelInstalled(modelId);
     public CaptureCleanupResult StartupCaptureCleanup => _audioCaptureService.StartupCleanupResult;
 
-    /// <summary>Removes the kept latest-dictation audio (privacy mode turned on after it was kept).</summary>
-    public void DeleteLatestDictationAudio() => _audioCaptureService.DeleteLatestDictationAlias();
     public SoundFeedbackService SoundFeedback { get; }
 
     public DictationCoordinator(
@@ -102,42 +107,15 @@ public sealed class DictationCoordinator : IDisposable
 
     /// <summary>
     /// Readies the microphone client for the next dictation without starting capture, and keeps
-    /// re-preparing it after each dictation. Callers must only opt in once the user has finished
-    /// onboarding; until then the microphone is opened strictly on demand.
+    /// re-preparing it after each dictation. Callers must only opt in once setup has explained
+    /// capture and heard the user; until then the microphone is opened strictly on demand. A
+    /// dictation the user started that recorded sound opts in by itself (<see cref="StopAsync(string, CancellationToken, DictationAudioHold?)"/>).
+    /// This never loads the model: <see cref="PrepareModelAsync"/> does, and needs no microphone.
     /// </summary>
     public void PrepareMicrophone(string? microphoneName)
     {
         _prepareEnabled = true;
         PrepareInBackground(microphoneName);
-        PreloadModelOnce();
-    }
-
-    /// <summary>
-    /// Loads the dictation model shortly after launch so the first dictation is not a cold start.
-    /// Runs once, from the same post-onboarding opt-in that readies the microphone.
-    /// </summary>
-    private void PreloadModelOnce()
-    {
-        if (Interlocked.Exchange(ref _preloadScheduled, 1) != 0) return;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(PreloadDelay).ConfigureAwait(false);
-                if (Volatile.Read(ref _disposed) != 0 || !IsModelReady || IsRecording || IsBusy) return;
-                BeginModelWarmup();
-                await _modelWarmupTask!.ConfigureAwait(false);
-                _log.Info($"Dictation model preloaded. model={ModelId}");
-                // So the first low-memory or hands-free dictation already cuts at pauses.
-                ReadyPauseDetector();
-            }
-            catch (Exception exception) when (Volatile.Read(ref _disposed) == 0)
-            {
-                // The next dictation loads the model on demand and owns user-visible errors.
-                _log.Error("Dictation model preload failed; it will load on first use.", exception);
-            }
-            catch { }
-        });
     }
 
     /// <summary>
@@ -309,7 +287,7 @@ public sealed class DictationCoordinator : IDisposable
     /// </summary>
     private ILiveVad? ReadyPauseDetector()
     {
-        // The preload and the first dictation can both arrive here; only one load may start.
+        // The model warm-up and the first dictation can both arrive here; only one load may start.
         lock (_pauseDetectorGate)
         {
             return ReadyPauseDetectorLocked();
@@ -322,21 +300,28 @@ public sealed class DictationCoordinator : IDisposable
         if (pending is { IsCompletedSuccessfully: true }) return pending.Result;
         if (pending is null || pending.IsCompleted)
         {
-            _pauseDetectorTask = Task.Run(async () =>
+            BeginPauseDetectorLoadLocked(async () =>
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                var path = await StreamingModelInstaller.PrepareMeetingVadAsync(timeout.Token).ConfigureAwait(false);
-                ILiveVad detector = new NativeSileroVad(path);
-                _log.Info("Dictation pause detector ready.");
-                return detector;
+                return LoadPauseDetector(await FetchPauseDetector(timeout.Token).ConfigureAwait(false));
             });
-            _ = _pauseDetectorTask.ContinueWith(
-                failed => _log.Info($"Dictation pause detector unavailable; chunks are cut at the length limit only. category={failed.Exception?.GetBaseException().GetType().Name}"),
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
         }
         return null;
+    }
+
+    private void BeginPauseDetectorLoadLocked(Func<Task<ILiveVad>> load)
+    {
+        _pauseDetectorTask = Task.Run(async () =>
+        {
+            var detector = await load().ConfigureAwait(false);
+            _log.Info("Dictation pause detector ready.");
+            return detector;
+        });
+        _ = _pauseDetectorTask.ContinueWith(
+            failed => _log.Info($"Dictation pause detector unavailable; chunks are cut at the length limit only. category={failed.Exception?.GetBaseException().GetType().Name}"),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private void EndPerformanceBoost()
@@ -361,30 +346,22 @@ public sealed class DictationCoordinator : IDisposable
     /// <summary>Non-retaining setup path: transcribes a temporary capture without updating the benchmark alias.</summary>
     public async Task<TranscriptionResult> StopForOnboardingTestAsync(CancellationToken cancellationToken)
     {
-        var stopResult = await StopAsync($"setup-{Guid.NewGuid().ToString("N")[..8]}", cancellationToken, keepLatestDictationAlias: false);
+        var stopResult = await StopAsync($"setup-{Guid.NewGuid().ToString("N")[..8]}", cancellationToken);
         return stopResult.Transcription with { Text = TranscriptionEngineArtifactsFilter.Apply(stopResult.Transcription.Text) };
     }
 
-    public async Task<DictationStopResult> StopAsync(string traceId)
-    {
-        return await StopAsync(traceId, CancellationToken.None);
-    }
-
-    public async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken)
-    {
-        return await StopAsync(traceId, cancellationToken, keepLatestDictationAlias: true);
-    }
-
     /// <summary>
-    /// Stops a dictation. With <paramref name="keepLatestDictationAlias"/> false (privacy mode, setup
-    /// tests) the bounded latest-dictation benchmark copy of the audio is not kept.
+    /// Stops a dictation. Its recording is deleted when this returns or throws, unless the caller
+    /// passes <paramref name="hold"/>: then it stays until the caller disposes that, also after a
+    /// failure or a cancellation, and the caller decides whether to keep it for the benchmark tool.
     /// </summary>
-    public async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken, bool keepLatestDictationAlias)
+    public async Task<DictationStopResult> StopAsync(
+        string traceId, CancellationToken cancellationToken = default, DictationAudioHold? hold = null)
     {
+        using var ownHold = hold is null ? new DictationAudioHold() : null;
+        var audio = hold ?? ownHold!;
         await _gate.WaitAsync();
-        CapturedAudio? capturedAudio = null;
         Task<TranscriptionResult>? transcriptionTask = null;
-        var disposeCapturedAudio = true;
         try
         {
             if (!IsRecording)
@@ -409,7 +386,8 @@ public sealed class DictationCoordinator : IDisposable
             SoundFeedback.PlayDictationInsert(_sessionKind);
             var coordinatorStarted = Stopwatch.StartNew();
             var stopStarted = Stopwatch.StartNew();
-            capturedAudio = await _audioCaptureService.StopAsync(keepLatestDictationAlias);
+            var capturedAudio = await _audioCaptureService.StopAsync();
+            audio.Take(capturedAudio);
             CaptureEnded?.Invoke();
             var rolling = DetachRollingTranscriber();
             stopStarted.Stop();
@@ -457,6 +435,11 @@ public sealed class DictationCoordinator : IDisposable
                             coordinatorStarted.ElapsedMilliseconds));
                 }
 
+                // The user asked for this recording and the microphone heard something, so it may be
+                // kept ready for their next one, also when setup was skipped. A setup test or
+                // Computer Use capture is not a dictation and does not count.
+                if (_sessionKind == DictationSessionKind.Interactive) _prepareEnabled = true;
+
                 var transcriptionStarted = Stopwatch.StartNew();
                 IsTranscribing = true;
                 var warmupPending = _modelWarmupTask is { IsCompleted: false };
@@ -471,6 +454,7 @@ public sealed class DictationCoordinator : IDisposable
                     ? _transcriptionClient.TranscribeFileAsync("Dictation", capturedAudio.TranscriptionPath, timeWords: false)
                     : rolling.FinishAsync(capturedAudio.TranscriptionPath);
                 _activeTranscriptionTask = transcriptionTask;
+                audio.ReadBy(transcriptionTask);
                 TranscriptionResult result;
                 using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken,
@@ -482,20 +466,6 @@ public sealed class DictationCoordinator : IDisposable
                 catch (OperationCanceledException) when (linkedCancellation.IsCancellationRequested)
                 {
                     if (held is not null) _ = held.DiscardAsync();
-                    if (!transcriptionTask.IsCompleted)
-                    {
-                        disposeCapturedAudio = false;
-                        var audioToDispose = capturedAudio;
-                        _ = transcriptionTask.ContinueWith(
-                            completed =>
-                            {
-                                _ = completed.Exception;
-                                audioToDispose.Dispose();
-                            },
-                            CancellationToken.None,
-                            TaskContinuationOptions.ExecuteSynchronously,
-                            TaskScheduler.Default);
-                    }
                     throw;
                 }
                 transcriptionStarted.Stop();
@@ -535,15 +505,10 @@ public sealed class DictationCoordinator : IDisposable
             }
             finally
             {
-                // Normal dictation may retain the bounded benchmark alias; setup tests always dispose temporary audio.
                 IsTranscribing = false;
                 if (transcriptionTask?.IsCompleted == true && ReferenceEquals(_activeTranscriptionTask, transcriptionTask))
                 {
                     _activeTranscriptionTask = null;
-                }
-                if (disposeCapturedAudio)
-                {
-                    capturedAudio.Dispose();
                 }
             }
         }
@@ -592,8 +557,14 @@ public sealed class DictationCoordinator : IDisposable
     public Task SwitchModelAsync(string modelId, CancellationToken cancellationToken = default) =>
         _transcriptionClient.SwitchModelAsync(modelId, cancellationToken);
 
-    /// <summary>Switches to a model the user just selected, then loads and warms it.</summary>
-    public async Task PrepareModelAsync(string modelId)
+    /// <summary>
+    /// Switches to the selected model, then loads and warms it. Never opens the microphone and never
+    /// downloads: a model that is not installed fails.
+    /// </summary>
+    /// <param name="boost">
+    /// Off for the warm-up at launch, which must not take the processor from sign-in and the window.
+    /// </param>
+    public async Task PrepareModelAsync(string modelId, bool boost = true)
     {
         await _transcriptionClient.SwitchModelAsync(modelId).ConfigureAwait(false);
         // Dictation would use Parakeet instead, so loading this model now only takes memory it lacks.
@@ -604,9 +575,49 @@ public sealed class DictationCoordinator : IDisposable
 
         var timer = Stopwatch.StartNew();
         // Windows may slow a window that lost focus, and the user is likely switching away to dictate.
-        using var boost = TranscriptionPerformance.Boost();
-        await _transcriptionClient.InitializeAsync().ConfigureAwait(false);
-        _log.Info($"Selected dictation model is warm. model={modelId}; elapsedMs={timer.ElapsedMilliseconds}");
+        using (boost ? TranscriptionPerformance.Boost() : null)
+        {
+            await _transcriptionClient.InitializeAsync().ConfigureAwait(false);
+        }
+        _log.Info($"Selected dictation model is warm. model={modelId}; boosted={boost}; elapsedMs={timer.ElapsedMilliseconds}");
+        await ReadyInstalledPauseDetectorAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Loads the pause detector ahead of time, so the first low-memory or hands-free dictation
+    /// already cuts at pauses. Uses only the file already verified on this PC and never the network:
+    /// a missing file, or a load that fails, is left to a dictation that needs it.
+    /// </summary>
+    private async Task ReadyInstalledPauseDetectorAsync()
+    {
+        FileStream? installed = null;
+        try
+        {
+            installed = await OpenInstalledPauseDetector(CancellationToken.None).ConfigureAwait(false);
+            if (installed is null) return;
+            lock (_pauseDetectorGate)
+            {
+                // Closing, or a dictation got here first.
+                if (Volatile.Read(ref _disposed) != 0 ||
+                    _pauseDetectorTask is { IsCompleted: false } or { IsCompletedSuccessfully: true }) return;
+                FileStream file = installed;
+                BeginPauseDetectorLoadLocked(() =>
+                {
+                    // Open until the detector has read it, so what was verified is what is loaded.
+                    using (file) return Task.FromResult(LoadPauseDetector(file.Name));
+                });
+                installed = null;
+            }
+        }
+        catch (Exception exception)
+        {
+            // The model itself is ready; without a detector chunks are cut at the length limit.
+            _log.Info($"The dictation pause detector could not be read. category={exception.GetType().Name}");
+        }
+        finally
+        {
+            installed?.Dispose();
+        }
     }
 
     public async Task<ModelOperationResult> InitializeModelAsync()
@@ -774,7 +785,15 @@ public sealed class DictationCoordinator : IDisposable
             // Shutdown still disposes the native recognizer after an in-flight failure.
         }
         _transcriptionClient.Dispose();
-        if (_pauseDetectorTask is { IsCompletedSuccessfully: true } detector) detector.Result.Dispose();
+        Task<ILiveVad>? detector;
+        lock (_pauseDetectorGate) detector = _pauseDetectorTask;
+        if (detector is { IsCompletedSuccessfully: true }) detector.Result.Dispose();
+        // Closing does not wait for a detector that is still loading; it is unloaded once it has.
+        else _ = detector?.ContinueWith(
+            loaded => loaded.Result.Dispose(),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion,
+            TaskScheduler.Default);
         _gate.Dispose();
     }
 

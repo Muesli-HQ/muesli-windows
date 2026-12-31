@@ -995,7 +995,7 @@ public sealed class ManagedLibraryTests
     }
 
     /// <summary>A junction, which unlike a symbolic link needs no special rights.</summary>
-    private static void Junction(string link, string target)
+    internal static void Junction(string link, string target)
     {
         using var process = Process.Start(new ProcessStartInfo("cmd.exe", ["/d", "/c", "mklink", "/J", link, target])
         {

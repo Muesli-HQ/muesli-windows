@@ -150,8 +150,12 @@ public sealed class Phase2DictationTests
         using var directory = new TestDirectory();
         var segment = directory.File($"{DictationTemporaryAudioPolicy.SegmentPrefix}one.wav");
         var merged = directory.File($"{DictationTemporaryAudioPolicy.MergedPrefix}two.wav");
+        var beingKept = directory.File($"last-dictation.wav.{Guid.NewGuid():N}.tmp");
         var retained = directory.File("last-dictation.wav");
         var legacy = directory.File("native-legacy.wav");
+        var other = directory.File("last-dictation.wav.notes.tmp");
+        File.WriteAllBytes(beingKept, [1, 2, 3]);
+        File.WriteAllBytes(other, [1, 2, 3]);
         File.WriteAllBytes(segment, [1, 2, 3]);
         File.WriteAllBytes(merged, [1, 2, 3]);
         File.WriteAllBytes(retained, [1, 2, 3]);
@@ -159,8 +163,10 @@ public sealed class Phase2DictationTests
 
         var result = DictationTemporaryAudioPolicy.CleanupInterruptedFiles(directory.Path);
 
-        Assert.Equal(2, result.DeletedCount);
+        Assert.Equal(3, result.DeletedCount);
         Assert.Empty(result.FailedPaths);
+        Assert.False(File.Exists(beingKept));
+        Assert.True(File.Exists(other));
         Assert.False(File.Exists(segment));
         Assert.False(File.Exists(merged));
         Assert.True(File.Exists(retained));

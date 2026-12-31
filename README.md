@@ -13,7 +13,7 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <a href="https://github.com/Muesli-HQ/muesli-windows/actions/workflows/windows-ci.yml"><img src="https://github.com/Muesli-HQ/muesli-windows/actions/workflows/windows-ci.yml/badge.svg" alt="Windows CI" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/status-0.2.2%20beta-orange" alt="0.2.2 beta" />
+  <img src="https://img.shields.io/badge/status-0.2.3%20beta-orange" alt="0.2.3 beta" />
 </p>
 
 <p align="center">
@@ -171,7 +171,7 @@ Dictation owns one warm recognizer. Recorded meetings and audio imports share an
 
 ## Repository Status
 
-Muesli for Windows is **0.2.2 beta**. Physical-device testing continues alongside Store releases.
+Muesli for Windows is **0.2.3 beta**. Physical-device testing continues alongside Store releases.
 
 - Microsoft Store manages updates for Store installations.
 - Muesli leaves other media alone while recording a meeting. While you dictate, it pauses media or mutes system audio only if you turn that on in Settings.

@@ -253,15 +253,39 @@ public sealed class StreamingModelInstaller
             new JsonSerializerOptions { WriteIndented = true }), cancellationToken).ConfigureAwait(false);
     }
 
+    private static string MeetingVadPath => Path.Combine(StreamingModelCatalog.ModelCacheDirectory, "silero_vad.onnx");
+
+    /// <summary>
+    /// The speech detector's file if it is already on this PC and intact, or null. Never downloads.
+    /// While the caller keeps it open, the file at its path cannot be changed, replaced or deleted.
+    /// </summary>
+    public static async Task<FileStream?> OpenInstalledMeetingVadAsync(CancellationToken token)
+    {
+        var path = MeetingVadPath;
+        if (!File.Exists(path)) return null;
+        var file = File.OpenRead(path);
+        var intact = false;
+        try
+        {
+            intact = Convert.ToHexString(await SHA256.HashDataAsync(file, token))
+                .Equals(StreamingModelCatalog.Models[0].VadSha256, StringComparison.OrdinalIgnoreCase);
+            return intact ? file : null;
+        }
+        finally
+        {
+            if (!intact) await file.DisposeAsync();
+        }
+    }
+
     public static async Task<string> PrepareMeetingVadAsync(CancellationToken token)
     {
         var model = StreamingModelCatalog.Models[0];
-        var path = Path.Combine(StreamingModelCatalog.ModelCacheDirectory, "silero_vad.onnx");
+        var path = MeetingVadPath;
         Directory.CreateDirectory(StreamingModelCatalog.ModelCacheDirectory);
-        if (File.Exists(path))
+        // Closed again before a damaged file is replaced below.
+        await using (var installed = await OpenInstalledMeetingVadAsync(token))
         {
-            await using var existing = File.OpenRead(path);
-            if (Convert.ToHexString(await SHA256.HashDataAsync(existing, token)).Equals(model.VadSha256, StringComparison.OrdinalIgnoreCase)) return path;
+            if (installed is not null) return path;
         }
         var temporary = path + $".{Guid.NewGuid():N}.download";
         try

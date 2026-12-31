@@ -204,6 +204,8 @@ public sealed class NativeTranscriptionClient : IDisposable
     public string ModelDisplayName => _model.DisplayName;
     public TranscriptionModelDefinition SelectedModel => _model;
     public bool IsSelectedModelReady => _isReady(_model);
+    /// <summary>Whether a model, selected or not, is downloaded and verified.</summary>
+    public bool IsModelInstalled(string modelId) => _isReady(TranscriptionModelCatalog.Get(modelId));
 
     public async Task SwitchModelAsync(string modelId, CancellationToken cancellationToken = default)
     {

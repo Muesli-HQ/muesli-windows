@@ -30,14 +30,28 @@ public sealed class LaunchBlockerRegressionTests
     }
 
     [Fact]
-    public void The_microphone_is_not_prepared_before_onboarding_completes()
+    public void The_microphone_is_prepared_only_through_the_setup_rule()
     {
+        // DictationWarmUpTests covers the rule itself; this keeps every caller behind it.
         var dictation = Read("Muesli.Windows.WinUI", "Services", "WinUiDictationContext.cs");
         var coordinator = Read("Muesli.Windows.Platform", "Services", "DictationCoordinator.cs");
 
-        Assert.Contains("if (settings.OnboardingCompleted) _coordinator.PrepareMicrophone(", dictation, StringComparison.Ordinal);
         Assert.Single(dictation.Split("_coordinator.PrepareMicrophone(").Skip(1));
-        // After a dictation the coordinator only re-prepares if the shell opted in.
+        // After a dictation the coordinator only re-prepares once it was opted in.
+        Assert.Contains("if (_prepareEnabled) PrepareInBackground(_microphoneName);", coordinator, StringComparison.Ordinal);
         Assert.DoesNotContain("PrepareMicrophone(_microphoneName)", coordinator, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Launch_warms_the_model_whether_or_not_setup_was_finished()
+    {
+        var app = Read("Muesli.Windows.WinUI", "App.xaml.cs");
+        var launch = app[app.IndexOf("Dictation.RegisterHotkey();", StringComparison.Ordinal)..];
+
+        // Queue behind UI work unconditionally, including when the dashboard stays hidden.
+        Assert.Matches(@"^Dictation\.RegisterHotkey\(\);\s+(//[^\n]*\s+)*DispatcherQueue\.TryEnqueue\(Microsoft\.UI\.Dispatching\.DispatcherQueuePriority\.Low,\s*\(\) => _ = Dictation\.WarmUpSelectedModel\(\)\);", launch);
+        Assert.Single(app.Split("WarmUpSelectedModel(").Skip(1));
+        Assert.True(launch.IndexOf("WarmUpSelectedModel(", StringComparison.Ordinal) <
+            launch.IndexOf("StartFirstRunFlows();", StringComparison.Ordinal));
     }
 }

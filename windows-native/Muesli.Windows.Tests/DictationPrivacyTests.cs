@@ -6,14 +6,6 @@ namespace Muesli.Windows.Tests;
 /// <summary>macOS "Privacy mode" for dictation: pasted, not saved, no audio, no suggestions.</summary>
 public sealed class DictationPrivacyTests
 {
-    [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(true, false, true)]   // turned off mid-dictation: still private
-    [InlineData(false, true, true)]   // turned on mid-dictation: revoked at once
-    [InlineData(true, true, true)]
-    public void A_dictation_is_private_if_the_mode_was_on_at_the_start_or_is_on_now(bool atStart, bool now, bool expected) =>
-        Assert.Equal(expected, DictationPrivacy.IsPrivate(atStart, now));
-
     [Fact]
     public void Off_by_default()
     {
@@ -40,18 +32,20 @@ public sealed class DictationPrivacyTests
     }
 
     [Fact]
-    public void The_dictation_pipeline_skips_history_audio_and_suggestions_when_private()
+    public void Turning_the_mode_on_stops_watching_the_last_dictation()
     {
-        var context = File.ReadAllText(TestRepositoryLayout.Combine("windows-native", "Muesli.Windows.WinUI", "Services", "WinUiDictationContext.cs"));
         var prompts = File.ReadAllText(TestRepositoryLayout.Combine("windows-native", "Muesli.Windows.WinUI", "Services", "DictionarySuggestionPrompts.cs"));
 
-        Assert.Contains("keepLatestDictationAlias: !isPrivate", context, StringComparison.Ordinal);
-        // Turned on after the audio was kept or after cleanup started: the live setting decides,
-        // and the kept copy is removed.
-        Assert.Contains("_coordinator.DeleteLatestDictationAudio();", context, StringComparison.Ordinal);
-        Assert.Contains("isPrivate = isPrivate || DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);", context, StringComparison.Ordinal);
-        Assert.Contains("if (!isPrivate)\r\n            {\r\n                _library.History.AppendDictation(", context.Replace("\r\n", "\n").Replace("\n", "\r\n"), StringComparison.Ordinal);
-        Assert.Contains("if (!isPrivate) DictationPasted?.Invoke(", context, StringComparison.Ordinal);
         Assert.Contains("if (settings.PrivateMode) _monitor.Cancel();", prompts, StringComparison.Ordinal);
+    }
+
+    // Parakeet reads the kept copy for as long as it transcribes, also after Escape. Without delete
+    // sharing a cancelled private dictation could not remove its audio.
+    [Fact]
+    public void Parakeet_does_not_block_removing_the_audio_it_is_reading()
+    {
+        var client = File.ReadAllText(TestRepositoryLayout.Combine("windows-native", "Muesli.Windows.Core", "Services", "NativeParakeetClient.cs"));
+
+        Assert.Contains("new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)", client, StringComparison.Ordinal);
     }
 }

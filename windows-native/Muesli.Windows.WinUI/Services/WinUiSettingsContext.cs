@@ -20,6 +20,7 @@ public sealed class WinUiSettingsContext
     private readonly ISecretStore _secrets;
     private readonly object _gate = new();
     private MuesliSettings? _snapshot;
+    private int _privacyChanges;
 
     public WinUiSettingsContext(WinUiLibraryContext library, ISecretStore? secrets = null)
     {
@@ -35,6 +36,37 @@ public sealed class WinUiSettingsContext
 
     /// <summary>The current settings snapshot. No I/O after the first call.</summary>
     public MuesliSettings Load() => Volatile.Read(ref _snapshot) ?? LoadFromDisk();
+
+    /// <summary>A point in time to pass to <see cref="WasPrivateSince"/>. Take it before reading the settings.</summary>
+    public int PrivacyMark
+    {
+        // Start between complete settings writes, never between the counter and snapshot in Publish.
+        get { lock (_gate) return _privacyChanges; }
+    }
+
+    /// <summary>
+    /// Whether privacy mode is on, or was on at any moment since <paramref name="mark"/>, however
+    /// briefly. Every published change counts, in either direction, so this depends neither on when
+    /// it is asked nor on when <see cref="Changed"/> is delivered. No I/O after the first load, and no lock.
+    /// </summary>
+    // The snapshot is read first: Publish counts a change before it makes the change visible.
+    public bool WasPrivateSince(int mark) => Load().PrivateMode || Volatile.Read(ref _privacyChanges) != mark;
+
+    /// <summary>
+    /// Runs <paramref name="save"/> unless privacy mode was on since <paramref name="mark"/>, and
+    /// returns whether it ran. This holds the write lock, so privacy mode cannot come on between the
+    /// check and the end of the save. <paramref name="save"/> must be brief and not change settings.
+    /// </summary>
+    public bool SaveUnlessPrivateSince(int mark, Action save)
+    {
+        ArgumentNullException.ThrowIfNull(save);
+        lock (_gate)
+        {
+            if (WasPrivateSince(mark)) return false;
+            save();
+            return true;
+        }
+    }
 
     public void Save(MuesliSettings settings)
     {
@@ -208,8 +240,11 @@ public sealed class WinUiSettingsContext
         }
     }
 
+    /// <summary>The only place the snapshot changes. Called under the lock.</summary>
     private void Publish(MuesliSettings snapshot)
     {
+        if (_snapshot is { } previous && previous.PrivateMode != snapshot.PrivateMode)
+            Interlocked.Increment(ref _privacyChanges);
         // Keep the native recognizer language selection in step with the saved choices.
         TranscriptionLanguageSelection.Apply(snapshot.ModelLanguages);
         Volatile.Write(ref _snapshot, snapshot);

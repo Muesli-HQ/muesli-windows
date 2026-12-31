@@ -274,7 +274,7 @@ internal sealed class MeetingCaptureSession : IDisposable
             audio = channel == MeetingAudioChannel.Microphone
                 ? _micCapture is null
                     ? null
-                    : await _micCapture.StopAsync(keepLatestDictationAlias: false).ConfigureAwait(false)
+                    : await _micCapture.StopAsync().ConfigureAwait(false)
                 : _systemCapture is null
                     ? null
                     : await _systemCapture.StopAsync().ConfigureAwait(false);

@@ -398,6 +398,24 @@ public sealed class SpeechAudioTests
         Assert.Throws<OperationCanceledException>(() =>
             SpeechAudio.ReadFile("unused.wav", out _, out _, cancellationToken: new CancellationToken(true)));
 
+    // Every recognizer but Parakeet reads a dictation this way, as does Parakeet when it must resample.
+    [Fact]
+    public void ARecordingCanBeDeletedWhileItIsRead()
+    {
+        using var dir = new TestDirectory();
+        var path = Fixture(dir, WaveFormat.CreateIeeeFloatWaveFormat(48000, 2), [.5f, .5f]);
+
+        var samples = SpeechAudio.ReadFile(path, out _, out _, new DeleteOnProgress(path));
+
+        Assert.False(File.Exists(path));
+        Assert.InRange(samples.Length, 15990, 16010);
+    }
+
+    private sealed class DeleteOnProgress(string path) : IProgress<TranscriptionProgress>
+    {
+        public void Report(TranscriptionProgress value) => File.Delete(path);
+    }
+
     [Fact]
     public async Task ShortRollingCaptureDecodesTheActualFourChannelFallbackFile()
     {

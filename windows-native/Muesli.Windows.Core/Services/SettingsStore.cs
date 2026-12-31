@@ -571,7 +571,7 @@ public sealed record MuesliSettings
     /// <summary>
     /// macOS "Privacy mode" (<c>private_mode</c>): new dictations are still pasted but are not saved
     /// to history, no audio is kept and no dictionary suggestions are made from them. A dictation is
-    /// private if the mode was on when it started or is on when it finishes. Off by default.
+    /// private if the mode was on at any moment from its start until it is saved. Off by default.
     /// </summary>
     public bool PrivateMode { get; init; }
 

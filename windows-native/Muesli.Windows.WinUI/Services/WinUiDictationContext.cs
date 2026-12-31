@@ -22,6 +22,13 @@ public sealed class WinUiDictationContext : IDisposable
     private readonly SelectedModelPreparer _modelPreparer;
     // The local model and language the last settings asked for; null while a hosted provider dictates.
     private string? _wantedModel;
+    // How long after launch the model starts loading. The one value to change when comparing delays.
+    internal static readonly TimeSpan DefaultLaunchWarmUpDelay = TimeSpan.Zero;
+    // Held while the current selection is read and requested, so an older one never replaces a newer one.
+    private readonly object _selectionGate = new();
+    private int _launchWarmUpScheduled;
+    // The next preparation is the one from launch, which runs without the priority boost.
+    private int _launchWarmUpRequested;
     private CancellationTokenSource? _timerCancellation;
     private CancellationTokenSource? _operationCancellation;
     // The Computer Use session whose recording is being transcribed. Its owner creates and disposes
@@ -29,7 +36,8 @@ public sealed class WinUiDictationContext : IDisposable
     // dictation replaces and disposes.
     private CancellationTokenSource? _plannerSession;
     private IntPtr _pasteTarget;
-    private bool _privateAtStart;
+    // Taken when a dictation starts. Privacy mode on at any moment since then keeps it unsaved.
+    private int _privacyMark;
     private bool _voiceNote;
     private string? _captureTraceId;
     private readonly AuxiliaryCaptureOwnership _auxiliary = new();
@@ -65,7 +73,7 @@ public sealed class WinUiDictationContext : IDisposable
     {
     }
 
-    /// <summary>Takes the recorder, recognizer and gesture state, so tests can run without a microphone, a model or a real key.</summary>
+    /// <summary>Takes the recorder, recognizer, gesture state and paste service, so tests can run without a microphone, a model, a real key or the clipboard.</summary>
     internal WinUiDictationContext(
         WinUiLibraryContext library,
         WinUiSettingsContext settings,
@@ -73,7 +81,8 @@ public sealed class WinUiDictationContext : IDisposable
         DictationCoordinator coordinator,
         IMediaPlaybackControl media,
         Func<bool>? meetingActive = null,
-        DictationHotkeyStateMachine? hotkeyState = null)
+        DictationHotkeyStateMachine? hotkeyState = null,
+        ActiveAppPasteService? paste = null)
     {
         _hotkeyState = hotkeyState ?? new();
         _library = library;
@@ -93,20 +102,23 @@ public sealed class WinUiDictationContext : IDisposable
         _coordinator.LevelChanged += OnRecordingLevelChanged;
         _coordinator.MicrophoneStartupFailed += OnMicrophoneStartupFailed;
         _modelPreparer = new SelectedModelPreparer(
-            _coordinator.PrepareModelAsync,
+            modelId => _coordinator.PrepareModelAsync(modelId, boost: Interlocked.Exchange(ref _launchWarmUpRequested, 0) == 0),
             () => _delivering || _coordinator.IsRecording || _coordinator.IsBusy || _coordinator.IsTranscribing,
             (modelId, exception) => _log.Error($"The selected dictation model could not be prepared. model={modelId}", exception));
         _modelPreparer.Changed += preparation => ModelPreparationChanged?.Invoke(preparation);
-        // The model selected at launch is loaded by PrepareMicrophone, away from start-up.
+        // The model selected at launch is loaded by WarmUpSelectedModel.
         _wantedModel = WantedModel(current);
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
-        _paste = new ActiveAppPasteService(
+        _paste = paste ?? new ActiveAppPasteService(
             new Win32ClipboardAdapter(),
             new NativeWindowActivationAdapter(),
             new NativeKeyboardInputAdapter());
         Status = "Ready";
     }
+
+    /// <summary>Replaced in tests.</summary>
+    internal TimeSpan LaunchWarmUpDelay { get; init; } = DefaultLaunchWarmUpDelay;
 
     public event EventHandler? Changed;
 
@@ -254,13 +266,56 @@ public sealed class WinUiDictationContext : IDisposable
     }
 
     /// <summary>
-    /// Pre-initializes the microphone for low-latency starts, but only after onboarding has
-    /// explained capture. Before that the microphone opens strictly on demand.
+    /// Loads the selected local model in the background after launch, so the first dictation is not a
+    /// cold start. It needs no finished setup and no microphone, and never downloads: a model that is
+    /// not installed yet is warmed by <see cref="OnModelFilesChanged"/>. Only the first call counts.
+    /// The task ends once the load is requested; <see cref="ModelPreparationChanged"/> reports the load.
+    /// </summary>
+    public Task WarmUpSelectedModel()
+    {
+        if (Interlocked.Exchange(ref _launchWarmUpScheduled, 1) != 0) return Task.CompletedTask;
+        return Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(LaunchWarmUpDelay).ConfigureAwait(false);
+                PrepareSelectedModel(atLaunch: true);
+            }
+            catch (Exception exception)
+            {
+                // The first dictation loads the model on demand and owns user-visible errors.
+                _log.Error("The dictation model could not be warmed at launch.", exception);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Pre-initializes the microphone for low-latency starts, but only once setup has explained
+    /// capture and heard the user. Before that the microphone opens strictly on demand.
     /// </summary>
     public void PrepareMicrophone()
     {
         var settings = _settings.Load();
-        if (settings.OnboardingCompleted) _coordinator.PrepareMicrophone(settings.MicrophoneName);
+        if (settings.OnboardingCompleted || MicrophoneVerifiedInSetup())
+            _coordinator.PrepareMicrophone(settings.MicrophoneName);
+    }
+
+    /// <summary>
+    /// Whether setup explained capture and then heard the user, even if they skipped the later steps.
+    /// Having put setup off says nothing about the microphone, so that alone never counts.
+    /// </summary>
+    private bool MicrophoneVerifiedInSetup()
+    {
+        try
+        {
+            return new OnboardingProgressStore(_library.Profile.OnboardingProgressPath).Load()
+                is { MicrophoneVerified: true } or { PipelineVerified: true };
+        }
+        catch (Exception exception)
+        {
+            _log.Error("Setup progress could not be read; the microphone opens on demand.", exception);
+            return false;
+        }
     }
 
     public IReadOnlyList<string> ListMicrophones() => _coordinator.ListMicrophones();
@@ -414,30 +469,41 @@ public sealed class WinUiDictationContext : IDisposable
         var wanted = WantedModel(settings);
         if (Interlocked.Exchange(ref _wantedModel, wanted) != wanted && wanted is not null)
         {
-            PrepareSelectedModel(settings);
+            PrepareSelectedModel();
         }
     }
 
     /// <summary>The selected model may have finished downloading, for the first time or again; warm it then.</summary>
     public void OnModelFilesChanged(string modelId)
     {
-        var settings = _settings.Load();
-        if (Volatile.Read(ref _disposed) == 0 &&
-            modelId.Equals(settings.DictationModelId, StringComparison.OrdinalIgnoreCase) &&
-            WantedModel(settings) is not null)
+        lock (_selectionGate)
         {
-            _modelPreparer.FilesChanged(
-                settings.DictationModelId,
-                TranscriptionModelReadiness.IsVerified(TranscriptionModelCatalog.Get(settings.DictationModelId)));
+            var settings = _settings.Load();
+            if (Volatile.Read(ref _disposed) == 0 &&
+                modelId.Equals(settings.DictationModelId, StringComparison.OrdinalIgnoreCase) &&
+                WantedModel(settings) is not null)
+            {
+                _modelPreparer.FilesChanged(settings.DictationModelId, _coordinator.IsModelInstalled(settings.DictationModelId));
+            }
         }
     }
 
-    private void PrepareSelectedModel(MuesliSettings settings)
+    private void PrepareSelectedModel(bool atLaunch = false)
     {
-        // A model that is not downloaded yet is warmed by OnModelFilesChanged once it is.
-        if (Volatile.Read(ref _disposed) == 0 &&
-            TranscriptionModelReadiness.IsVerified(TranscriptionModelCatalog.Get(settings.DictationModelId)))
+        lock (_selectionGate)
         {
+            var settings = _settings.Load();
+            // A hosted provider needs no local model, and one that is not downloaded yet is warmed by
+            // OnModelFilesChanged once it is.
+            if (Volatile.Read(ref _disposed) != 0 || WantedModel(settings) is null ||
+                !_coordinator.IsModelInstalled(settings.DictationModelId)) return;
+            if (atLaunch)
+            {
+                // A selection or a finished download got here first.
+                if (_modelPreparer.Current is not null) return;
+                Volatile.Write(ref _launchWarmUpRequested, 1);
+            }
+
             _modelPreparer.Request(settings.DictationModelId);
         }
     }
@@ -785,7 +851,7 @@ public sealed class WinUiDictationContext : IDisposable
     // Hands-free, which has no bound on its length, decodes while capture is still running; so does
     // any dictation the coordinator starts with little memory free (DictationMemoryPolicy). The held
     // shortcut may start early on the pieces of the decode after release. The rest waits for the stop.
-    private async Task StartAsync(bool shouldPasteToActiveApp, bool decodeDuringCapture = false, bool decodeWhileHeld = false)
+    internal async Task StartAsync(bool shouldPasteToActiveApp, bool decodeDuringCapture = false, bool decodeWhileHeld = false)
     {
 #if MUESLI_STORE
         using var activity = StoreUpdates.Policy.TryEnterWork();
@@ -799,6 +865,9 @@ public sealed class WinUiDictationContext : IDisposable
         _captureTraceId = Guid.NewGuid().ToString("N")[..12];
         _log.Info($"Dictation start requested. trace={_captureTraceId}; source={(shouldPasteToActiveApp ? "shortcut" : "dashboard")}");
         DictationStarting?.Invoke();
+        // As on macOS, a dictation is private if privacy mode is on when it starts or comes on at any
+        // moment before it is saved. Turning the mode off again does not make it saveable.
+        _privacyMark = _settings.PrivacyMark;
         var current = _settings.Load();
         if (!string.Equals(_coordinator.ModelId, current.DictationModelId, StringComparison.OrdinalIgnoreCase))
         {
@@ -836,9 +905,6 @@ public sealed class WinUiDictationContext : IDisposable
         // As on macOS, a meeting's recording never picks up Muesli's own dictation sounds.
         var meetingActive = _meetingActive();
         _coordinator.SoundFeedback.Enabled = current.SoundEnabled && !meetingActive;
-        // macOS captures the privacy state when a dictation begins; turning privacy mode off
-        // mid-dictation does not make this one saveable.
-        _privateAtStart = current.PrivateMode;
         Status = "Listening";
         RaiseChanged();
         try
@@ -931,9 +997,9 @@ public sealed class WinUiDictationContext : IDisposable
         var deliveryInputMs = 0L;
         var deliveryClipboardMs = 0L;
         var persisted = false;
-        // The bounded latest-dictation audio copy was kept when this capture stopped. If privacy
-        // mode is on by the time this method leaves, by any path, the copy is deleted in finally.
-        var audioKept = false;
+        // This dictation's recording. It is deleted however this method leaves, unless finally keeps
+        // it as the bounded latest-dictation copy.
+        using var audio = new DictationAudioHold();
         // Anything that leaves this method without setting an outcome was an unexpected failure.
         var analyticsOutcome = AnalyticsOutcome.Failed;
         var analyticsDelivery = AnalyticsValue.None;
@@ -952,16 +1018,10 @@ public sealed class WinUiDictationContext : IDisposable
         RaiseChanged();
         try
         {
-            // Private if privacy mode was on at the start or is on now (macOS revokes saving the
-            // moment the mode is enabled). A private dictation keeps no audio.
-            var isPrivate = DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
-            // Set before the await: the copy is written before transcription, so an Escape or a
-            // failure during transcription must still let finally remove it.
-            audioKept = !isPrivate;
             var stop = await _coordinator.StopAsync(
                 _captureTraceId ?? Guid.NewGuid().ToString("N")[..12],
                 _operationCancellation.Token,
-                keepLatestDictationAlias: !isPrivate);
+                audio);
             latency = stop.Latency;
             var result = stop.Transcription;
             audioDurationMs = result.DurationMs;
@@ -1011,21 +1071,17 @@ public sealed class WinUiDictationContext : IDisposable
             }
 
             stageStarted.Restart();
-            // Checked again here, from the live setting rather than the snapshot taken before
-            // transcription and cleanup: privacy mode switched on at any point until now keeps this
-            // dictation out of history. Its kept audio copy is removed in finally.
-            isPrivate = isPrivate || DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
+            // Decided together with the save itself: privacy mode on at any moment until now, even
+            // if it is off again, keeps this dictation out of history. Its audio is decided in finally.
             var dictationId = $"dict_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}";
-            if (!isPrivate)
-            {
+            persisted = _settings.SaveUnlessPrivateSince(_privacyMark, () =>
                 _library.History.AppendDictation(new PersistedDictation(
                     dictationId,
                     DateTime.Now,
                     text,
                     result.DurationMs,
-                    hostedText ? HostedDictationTranscriber.ModelLabel(result) : _coordinator.ModelId));
-                persisted = true;
-            }
+                    hostedText ? HostedDictationTranscriber.ModelLabel(result) : _coordinator.ModelId)));
+            var isPrivate = !persisted;
             analyticsOutcome = AnalyticsOutcome.Success;
             persistenceMs = stageStarted.ElapsedMilliseconds;
 
@@ -1045,9 +1101,13 @@ public sealed class WinUiDictationContext : IDisposable
                     Status = isPrivate ? DictationPrivacy.InsertedStatus
                         : fellBack ? "Dictation inserted (transcribed on this PC)" : "Dictation inserted";
                     analyticsDelivery = AnalyticsValue.Success;
-                    if (!isPrivate) RecordReceivingApp(dictationId, _pasteTarget);
-                    // As on macOS, no dictionary suggestions are made from a private dictation.
-                    if (!isPrivate) DictationPasted?.Invoke(text, prepared.DictionaryInput, _pasteTarget);
+                    // As on macOS, no dictionary suggestions are made from a private dictation. Asked
+                    // again because privacy mode may have come on while the text was being pasted.
+                    if (!_settings.WasPrivateSince(_privacyMark))
+                    {
+                        RecordReceivingApp(dictationId, _pasteTarget);
+                        DictationPasted?.Invoke(text, prepared.DictionaryInput, _pasteTarget);
+                    }
                 }
                 catch (OperationCanceledException) when (_operationCancellation.IsCancellationRequested)
                 {
@@ -1083,7 +1143,6 @@ public sealed class WinUiDictationContext : IDisposable
         catch (MicrophoneNoAudioException exception)
         {
             // Stopped before the first-buffer timeout, or while the failure was queued.
-            audioKept = false;
             Status = exception.Message;
         }
         catch (HostedDictationException exception)
@@ -1098,12 +1157,16 @@ public sealed class WinUiDictationContext : IDisposable
             // A stop that never reached the microphone (cancelled or failed first) still gives the
             // audio back; after CaptureEnded this finds nothing left to restore.
             await _quieting.RestoreAsync();
-            // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed): if privacy
-            // mode is on now and this dictation's audio copy was kept, it goes.
-            if (audioKept && DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode))
+            // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed). Audio is kept
+            // only here, together with the check that privacy mode has been off since the start, so
+            // there is never a private copy to take back. Off the UI thread: it can be a large file.
+            try
             {
-                try { _coordinator.DeleteLatestDictationAudio(); }
-                catch (Exception exception) { _log.Error("Could not remove the kept dictation audio.", exception); }
+                await Task.Run(() => audio.KeepAsLatest(keep => _settings.SaveUnlessPrivateSince(_privacyMark, keep)));
+            }
+            catch (Exception exception)
+            {
+                _log.Error("Could not keep the dictation audio for the benchmark tool.", exception);
             }
 
             // Only a dictation that was delivered normally gets the explanation; a failure or a
