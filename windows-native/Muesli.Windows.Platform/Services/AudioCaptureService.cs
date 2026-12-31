@@ -64,6 +64,9 @@ public sealed class AudioCaptureService : IDisposable
     /// </summary>
     internal Func<IWaveIn>? SyntheticSource { get; init; }
 
+    /// <summary>Lets tests see requests to ready the microphone, which <see cref="SyntheticSource"/> keeps off the real one.</summary>
+    internal Action<string?>? PrepareRequested { get; init; }
+
     internal event Action? StartupFailed;
     internal bool StartupExpired => Volatile.Read(ref _startup)?.ExpiredWithoutAudio == true;
 
@@ -127,6 +130,7 @@ public sealed class AudioCaptureService : IDisposable
     /// </summary>
     public async Task PrepareAsync(string? preferredDeviceName)
     {
+        PrepareRequested?.Invoke(preferredDeviceName);
         if (InitializeCaptureDevice is null || SyntheticSource is not null) return;
         await _operationGate.WaitAsync().ConfigureAwait(false);
         try

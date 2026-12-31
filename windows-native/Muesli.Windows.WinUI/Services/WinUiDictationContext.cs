@@ -22,6 +22,13 @@ public sealed class WinUiDictationContext : IDisposable
     private readonly SelectedModelPreparer _modelPreparer;
     // The local model and language the last settings asked for; null while a hosted provider dictates.
     private string? _wantedModel;
+    // How long after launch the model starts loading. The one value to change when comparing delays.
+    internal static readonly TimeSpan DefaultLaunchWarmUpDelay = TimeSpan.Zero;
+    // Held while the current selection is read and requested, so an older one never replaces a newer one.
+    private readonly object _selectionGate = new();
+    private int _launchWarmUpScheduled;
+    // The next preparation is the one from launch, which runs without the priority boost.
+    private int _launchWarmUpRequested;
     private CancellationTokenSource? _timerCancellation;
     private CancellationTokenSource? _operationCancellation;
     // The Computer Use session whose recording is being transcribed. Its owner creates and disposes
@@ -95,11 +102,11 @@ public sealed class WinUiDictationContext : IDisposable
         _coordinator.LevelChanged += OnRecordingLevelChanged;
         _coordinator.MicrophoneStartupFailed += OnMicrophoneStartupFailed;
         _modelPreparer = new SelectedModelPreparer(
-            _coordinator.PrepareModelAsync,
+            modelId => _coordinator.PrepareModelAsync(modelId, boost: Interlocked.Exchange(ref _launchWarmUpRequested, 0) == 0),
             () => _delivering || _coordinator.IsRecording || _coordinator.IsBusy || _coordinator.IsTranscribing,
             (modelId, exception) => _log.Error($"The selected dictation model could not be prepared. model={modelId}", exception));
         _modelPreparer.Changed += preparation => ModelPreparationChanged?.Invoke(preparation);
-        // The model selected at launch is loaded by PrepareMicrophone, away from start-up.
+        // The model selected at launch is loaded by WarmUpSelectedModel.
         _wantedModel = WantedModel(current);
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
@@ -109,6 +116,9 @@ public sealed class WinUiDictationContext : IDisposable
             new NativeKeyboardInputAdapter());
         Status = "Ready";
     }
+
+    /// <summary>Replaced in tests.</summary>
+    internal TimeSpan LaunchWarmUpDelay { get; init; } = DefaultLaunchWarmUpDelay;
 
     public event EventHandler? Changed;
 
@@ -256,13 +266,56 @@ public sealed class WinUiDictationContext : IDisposable
     }
 
     /// <summary>
-    /// Pre-initializes the microphone for low-latency starts, but only after onboarding has
-    /// explained capture. Before that the microphone opens strictly on demand.
+    /// Loads the selected local model in the background after launch, so the first dictation is not a
+    /// cold start. It needs no finished setup and no microphone, and never downloads: a model that is
+    /// not installed yet is warmed by <see cref="OnModelFilesChanged"/>. Only the first call counts.
+    /// The task ends once the load is requested; <see cref="ModelPreparationChanged"/> reports the load.
+    /// </summary>
+    public Task WarmUpSelectedModel()
+    {
+        if (Interlocked.Exchange(ref _launchWarmUpScheduled, 1) != 0) return Task.CompletedTask;
+        return Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(LaunchWarmUpDelay).ConfigureAwait(false);
+                PrepareSelectedModel(atLaunch: true);
+            }
+            catch (Exception exception)
+            {
+                // The first dictation loads the model on demand and owns user-visible errors.
+                _log.Error("The dictation model could not be warmed at launch.", exception);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Pre-initializes the microphone for low-latency starts, but only once setup has explained
+    /// capture and heard the user. Before that the microphone opens strictly on demand.
     /// </summary>
     public void PrepareMicrophone()
     {
         var settings = _settings.Load();
-        if (settings.OnboardingCompleted) _coordinator.PrepareMicrophone(settings.MicrophoneName);
+        if (settings.OnboardingCompleted || MicrophoneVerifiedInSetup())
+            _coordinator.PrepareMicrophone(settings.MicrophoneName);
+    }
+
+    /// <summary>
+    /// Whether setup explained capture and then heard the user, even if they skipped the later steps.
+    /// Having put setup off says nothing about the microphone, so that alone never counts.
+    /// </summary>
+    private bool MicrophoneVerifiedInSetup()
+    {
+        try
+        {
+            return new OnboardingProgressStore(_library.Profile.OnboardingProgressPath).Load()
+                is { MicrophoneVerified: true } or { PipelineVerified: true };
+        }
+        catch (Exception exception)
+        {
+            _log.Error("Setup progress could not be read; the microphone opens on demand.", exception);
+            return false;
+        }
     }
 
     public IReadOnlyList<string> ListMicrophones() => _coordinator.ListMicrophones();
@@ -416,30 +469,41 @@ public sealed class WinUiDictationContext : IDisposable
         var wanted = WantedModel(settings);
         if (Interlocked.Exchange(ref _wantedModel, wanted) != wanted && wanted is not null)
         {
-            PrepareSelectedModel(settings);
+            PrepareSelectedModel();
         }
     }
 
     /// <summary>The selected model may have finished downloading, for the first time or again; warm it then.</summary>
     public void OnModelFilesChanged(string modelId)
     {
-        var settings = _settings.Load();
-        if (Volatile.Read(ref _disposed) == 0 &&
-            modelId.Equals(settings.DictationModelId, StringComparison.OrdinalIgnoreCase) &&
-            WantedModel(settings) is not null)
+        lock (_selectionGate)
         {
-            _modelPreparer.FilesChanged(
-                settings.DictationModelId,
-                TranscriptionModelReadiness.IsVerified(TranscriptionModelCatalog.Get(settings.DictationModelId)));
+            var settings = _settings.Load();
+            if (Volatile.Read(ref _disposed) == 0 &&
+                modelId.Equals(settings.DictationModelId, StringComparison.OrdinalIgnoreCase) &&
+                WantedModel(settings) is not null)
+            {
+                _modelPreparer.FilesChanged(settings.DictationModelId, _coordinator.IsModelInstalled(settings.DictationModelId));
+            }
         }
     }
 
-    private void PrepareSelectedModel(MuesliSettings settings)
+    private void PrepareSelectedModel(bool atLaunch = false)
     {
-        // A model that is not downloaded yet is warmed by OnModelFilesChanged once it is.
-        if (Volatile.Read(ref _disposed) == 0 &&
-            TranscriptionModelReadiness.IsVerified(TranscriptionModelCatalog.Get(settings.DictationModelId)))
+        lock (_selectionGate)
         {
+            var settings = _settings.Load();
+            // A hosted provider needs no local model, and one that is not downloaded yet is warmed by
+            // OnModelFilesChanged once it is.
+            if (Volatile.Read(ref _disposed) != 0 || WantedModel(settings) is null ||
+                !_coordinator.IsModelInstalled(settings.DictationModelId)) return;
+            if (atLaunch)
+            {
+                // A selection or a finished download got here first.
+                if (_modelPreparer.Current is not null) return;
+                Volatile.Write(ref _launchWarmUpRequested, 1);
+            }
+
             _modelPreparer.Request(settings.DictationModelId);
         }
     }

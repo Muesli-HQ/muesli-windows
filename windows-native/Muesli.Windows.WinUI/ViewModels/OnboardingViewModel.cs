@@ -482,6 +482,8 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         CancelActiveOperations();
         _progress = _progress with { Deferred = true, LastStatus = "Setup paused. Resume anytime from About or the tray." };
         PersistProgress();
+        // Only has an effect if the microphone or test step already heard the user.
+        _dictation.PrepareMicrophone();
         Completed?.Invoke(this, false);
     }
 

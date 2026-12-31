@@ -448,6 +448,10 @@ public partial class App : Application
         _ = telemetry.SessionStarted();
         _log.Info($"Muesli WinUI starting. AppVersion={typeof(App).Assembly.GetName().Version}. Profile={Library.Profile.RootDirectory}. Library={Library.Profile.LibraryDirectory}.");
         Dictation.RegisterHotkey();
+        // Let the first frame and input run before starting background work. This also runs
+        // on a hidden launch, independently of microphone setup.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+            () => _ = Dictation.WarmUpSelectedModel());
         MeetingHotkey = new WinUiMeetingHotkey(Settings, UiDispatcher, ToggleMeetingRecordingAsync);
         MeetingHotkey.Register();
         // Settings, Chat and setup all save through the same context, so one observer covers them.
