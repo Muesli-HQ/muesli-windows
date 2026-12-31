@@ -10,7 +10,8 @@ public enum NativeAsrModelKind
     SenseVoice,
     Qwen3Asr,
     CohereTranscribe,
-    CohereTranscribe2
+    CohereTranscribe2,
+    TinyAsr
 }
 
 /// <summary>
@@ -82,6 +83,15 @@ public static class TranscriptionModelCatalog
 
     /// <summary>The model offered first in setup and selected on a new install.</summary>
     public const string RecommendedModelId = "cohere-transcribe-2-nano-q4";
+
+    /// <summary>The TinyASR language offered until the user chooses another one.</summary>
+    public const string TinyAsrDefaultModelId = "tinyasr-en";
+
+    /// <summary>The one TinyASR model that holds more than one language.</summary>
+    public const string TinyAsrRussianUkrainianModelId = "tinyasr-en-ru-uk";
+
+    private const string TinyAsrSummary =
+        "Compact on-device transcription with timestamps. Choose the language you speak; it is not detected automatically.";
 
     public static string ModelCacheDirectory =>
         Environment.GetEnvironmentVariable("MUESLI_NATIVE_ASR_CACHE") ??
@@ -320,8 +330,165 @@ public static class TranscriptionModelCatalog
                 ["tokenizer.json"] = "E1D0E811976D86979B8D4320D26B52C626B45588B1D9BB39846613BDB054FEE5",
                 ["alignment_tokenizer/tokenizer.json"] = "408E25243B93FE1E1BF62EB77BC2DECE0E969F2A9175D95B0B0BA98AAEA40801"
             },
-            PinnedFileBaseUrl: "https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/resolve/772ddbc4c50b683b944afd58dc48e1bbc9040797")
+            PinnedFileBaseUrl: "https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/resolve/772ddbc4c50b683b944afd58dc48e1bbc9040797"),
+        TinyAsr("en", "English", "zipformer", "52 MB", "66 MB",
+            archive: "F14CAA607A675F2E90251B2416630333E4FA08B2B2CE46093DDC4CDBEE1CCDF1",
+            encoder: "B946B825B0F9D5DF78D87CE4FFB67707638C268F7AB1934C7F5D8A56D57E6025",
+            decoder: "38E6F0C5732A846C1063DD127B2357603693D92200F2FC1BC5A94097AE793EF4",
+            joiner: "A06E5673E0348647AFC8B6FDD3E892BDFA5522F6FC9E36F22DBB7C3B4EE56CE9",
+            tokens: "B3DCCAD9F3E6F492C76E189DD3D01086126E47AD5D41537BA2C12E6C73243630"),
+        TinyAsr("zh-hans", "Chinese (Simplified)", "zipformer", "63 MB", "88 MB",
+            archive: "1D191322991702E86088390862D7B6E6E83792D1ABF9A3407D864E08ACCCDA6C",
+            encoder: "0E4E6012A77BC08AD0D1E2C3A8C5E2BA34D2390DAAA0699651ED6C5F4C444800",
+            decoder: "728495C780EB6F772AA9C0426DFA194F46C11209F282035E4493DF9392D30DD4",
+            joiner: "67BC4C10E7F8066C061C4D2D2CD65E62565DE744B8CCB057B1A234894E2CF68D",
+            tokens: "8B02FEEB1E4F35B11E37CB4B050EAFA0A024866C9BCCC4DE164596FD3636EBA4",
+            recurrentDecoder: true),
+        TinyAsr("zh-hant", "Chinese (Traditional)", "zipformer", "63 MB", "88 MB",
+            archive: "8D4AF78B6329D905E143DA08BC81BB3DE020057B21D69A18642E1AA66622AB32",
+            encoder: "0A692192C9B67F81141B573587925F8542E23160942B372A120A4DF771A521B6",
+            decoder: "A701D70ECD3EBFF3ECD996DB13DBB1BD554A2F12A6F38986D489D4DDDA0AE289",
+            joiner: "C034A0F23E6060DB36EE665A09391F683E3037E4174FB44AF1731CB73A4EE8FF",
+            tokens: "8B02FEEB1E4F35B11E37CB4B050EAFA0A024866C9BCCC4DE164596FD3636EBA4",
+            recurrentDecoder: true),
+        TinyAsr("fr", "French", "zipformer", "54 MB", "76 MB",
+            archive: "074879D10EA227604086CDB28AAA1517AB9FE80E2E0B03D0B0E356910C11B786",
+            encoder: "E859AA829A7CBF8BD45265E93A793B6528AE6980050F5AED3C431A6DB7264AE2",
+            decoder: "0658E7637E2FF649219771BA575FC07F389506FB8D793CE40F145AAE1A1A67E9",
+            joiner: "8E4BD220D89968944B6BC916F4A7180AD0EE4164ED8A795C5F3F032B2C65C152",
+            tokens: "F9CF66A227BD4A2A6FE9BC6618DE28FC90DA1AF2513994DCC9A563DB2FF62C2E",
+            recurrentDecoder: true),
+        TinyAsr("de", "German", "zipformer", "54 MB", "76 MB",
+            archive: "F1250161A20D3C8CC84E9689F3D05AACF806820891668693601B2077251659E2",
+            encoder: "499D584A054B555B8B69B1B917C9BF6252BCCB35834923C2C7BBD09935957E08",
+            decoder: "0658E7637E2FF649219771BA575FC07F389506FB8D793CE40F145AAE1A1A67E9",
+            joiner: "485F603CE6ABD47C24D8D1460CD321DF940F8CD19CC9E6FEF7E3143970FF5E47",
+            tokens: "F9CF66A227BD4A2A6FE9BC6618DE28FC90DA1AF2513994DCC9A563DB2FF62C2E",
+            recurrentDecoder: true),
+        TinyAsr("it", "Italian", "zipformer", "52 MB", "66 MB",
+            archive: "699CCCA45C8B22E4501BD5612F1D86E8C35FA7F3A72F584AE6C43FC1E1AC3DD7",
+            encoder: "9C33AADFC0471B13D0B5F2481B613ED9A453CF05ED748B64040B46E12A6CEA3D",
+            decoder: "38E6F0C5732A846C1063DD127B2357603693D92200F2FC1BC5A94097AE793EF4",
+            joiner: "8A49CBE72047D770BFF555BA45A4575C86AAC0FB187C751D3D76275302BCD1C4",
+            tokens: "B3DCCAD9F3E6F492C76E189DD3D01086126E47AD5D41537BA2C12E6C73243630"),
+        TinyAsr("ja", "Japanese", "zapformer", "64 MB", "70 MB",
+            archive: "5DF58AE81BF0097756D4B56FE72F26E5F29C169EB6E1B4A4695CC574C4BCD460",
+            encoder: "A0AA4C523BE6E4F24EAB24304B464A4DDA1065B70856183B3176D61C2641FC2A",
+            decoder: "4FB631083B44972386FF3524FE62549C9C093F8AE245BB438028F24D7D98AB9A",
+            joiner: "3AD897E659CE8E1AAAB62F4DEF35746157DF86335F77EF4C0504AD316AD3DA9E",
+            tokens: "0AD3852F4ECF833DF0EEB9FB03DA40FCFFEE6C4C3455CC4D795551BE607A5405"),
+        TinyAsr("kk", "Kazakh", "zapformer", "63 MB", "69 MB",
+            archive: "0E27830E68E6D19A840C10B08F3C4CAD36898894B37BD3E12E78E7C585FFEA0C",
+            encoder: "CF64F424A3E40BA4D9DBDE3CC1EC5375DC5A77F84A8BB584E523D9DB1D824A34",
+            decoder: "2162B62295246BEFAF363C4D543012B997236B83123E3AF5C53CB095BB676E7E",
+            joiner: "9655C9BFDA73B4F365468877BCE13F60DDBF44D34666321E5DF69F6267922DC4",
+            tokens: "D09314D58067C1E27CFA73254BFD3A6418AC1A796D5715E3FE761619052D833C"),
+        TinyAsr("ko", "Korean", "zapformer", "64 MB", "69 MB",
+            archive: "2F686AFC9F6E7BF8D02B17F5CBD0AFFDCB084D8B9633D5E72167E92C7AB61AC3",
+            encoder: "F2023EB9254C9B7239D719CE5FF736A81B6203AE21AFA0266DB05C1F8F48F780",
+            decoder: "CEA84BFA6A7AF600FD966B5168C4520D0F54832CFDD24EA7C9C4AFDC80B406C9",
+            joiner: "9A2524F0AF3B23A81EF7DDEB985E65C4F51E43957C4F9C1713601E6893821FAA",
+            tokens: "7F8BAF30184DC58F2A28820D7A23ABE5CB3539EA7D0BE32AA6DA4427E7AD83B8"),
+        TinyAsr("ky", "Kyrgyz", "zapformer", "63 MB", "69 MB",
+            archive: "067B362176E6AA0FFA5289EB84511D77346517A9F80AEC612935E43BEFA7BFB2",
+            encoder: "5D30E01D09D27420EE7F59DCEA540B42927F97CCA2FD285C26AA607DF798FA8E",
+            decoder: "EAF977B9AB44E703E7431713A97852C5DA87634EA117CCAF2FBD9992CA8BDF94",
+            joiner: "647901ECDB82B2D032A051149105AC822657A3B076A0DC1D21448B757CDBBA94",
+            tokens: "D09314D58067C1E27CFA73254BFD3A6418AC1A796D5715E3FE761619052D833C"),
+        TinyAsr("lo", "Lao", "zapformer", "63 MB", "68 MB",
+            archive: "67095CDD83E5BE630B950F387F4F4D29F7FF02FF279857978F81599DB15252B5",
+            encoder: "3776BB29922E7369B284CB9D6F9CA688D0FD6A7ECC1BB6E68C15F3FF559876E5",
+            decoder: "9B845A0F8DB3A9C94B94F09DD0C295CAE67CBFF1B33F15638D2C0486C9E3ADA1",
+            joiner: "9EF2A80259E522FC463FE5B31EC74F3C0AEDF0C5454133B4093236234699AFE7",
+            tokens: "AF04DA19E2A882048AF80930E5496BBD4F852F010C63944FB5706DEA5907BA9A"),
+        TinyAsr("lv", "Latvian", "zapformer", "63 MB", "68 MB",
+            archive: "91A3D6C3359A149F53BCC349A8B75299DD4629575104E916AB2CFC41311D0548",
+            encoder: "C3C8A785E94FE8CCE89635A12AA2447A1AB5A2E7109778B6AA1BF0D21DC5A97C",
+            decoder: "A9EBDBA42850BBEF1A933BB57F953D989048B72ECF9F4CC29CC3CBB867388818",
+            joiner: "7073CCC5E69541270E7EB4E6DEAB5119DEF2289B9F26BE154851AC8C1F43B263",
+            tokens: "414AD9040676DB19C1C48A7661DB1967F89F143DE5F33C4BE16AA6F6F32322FD"),
+        TinyAsr("lt", "Lithuanian", "zapformer", "62 MB", "67 MB",
+            archive: "4C9B3AF2B201F1A1870D5938AF348FA155E72D5B909FBCED12324FBE08CE82E7",
+            encoder: "0763752C840196216F65C0C13EAA1436896283155FEDF7B4C65B1AA3D83C10F4",
+            decoder: "73922EFCD04F899C4E0EDF3C1F39884F635770806A4BE7709058159626105519",
+            joiner: "A43B0B89B5FBA9C273B617C563E1CB5FAD9D7DBC5CC17F6428190C5ABBC151D6",
+            tokens: "414AD9040676DB19C1C48A7661DB1967F89F143DE5F33C4BE16AA6F6F32322FD"),
+        TinyAsr("pt", "Portuguese", "zipformer", "53 MB", "66 MB",
+            archive: "F15C1BA5D9437A453C914BBC2D52921EEDE3738D6501B088E470298D3F4F45C5",
+            encoder: "A12CEE498937F4AB8DD21CE7B41171F46C60E4D78ED201B801D2DEBFA72F613E",
+            decoder: "38E6F0C5732A846C1063DD127B2357603693D92200F2FC1BC5A94097AE793EF4",
+            joiner: "2DD7AD126475641CC4CFEADD2CA49B80F3FEC6F25ABB5032B501180AB31370EA",
+            tokens: "B3DCCAD9F3E6F492C76E189DD3D01086126E47AD5D41537BA2C12E6C73243630"),
+        TinyAsr("es", "Spanish", "zipformer", "53 MB", "66 MB",
+            archive: "520E6527188048AEB1B4079827CD32EE471A5BF7065D9FDC8DF6808068A92648",
+            encoder: "C38D9FFF88EE22E494D4B228EF7BAD869D3838F8DED517F654DF4235D96E8A66",
+            decoder: "38E6F0C5732A846C1063DD127B2357603693D92200F2FC1BC5A94097AE793EF4",
+            joiner: "85DF9D23A5219FED6BD35452353FAAA6DD1428B2DA1A838AFFDB23CA20999F51",
+            tokens: "B3DCCAD9F3E6F492C76E189DD3D01086126E47AD5D41537BA2C12E6C73243630"),
+        TinyAsr("th", "Thai", "zapformer", "63 MB", "68 MB",
+            archive: "61AFAD2EA909DDE225F37114366BE754F2CC088A05DECB573C7391C11FCC2AC5",
+            encoder: "848FCF925E418D8C6C39CBBCA641D543A7B4827F71E83D4E9C0FD66BE7FBD34A",
+            decoder: "E74EB1606E1588E31D7EA919A312F25973E3E014CF347C7E2E2F1E63E8D7D2BB",
+            joiner: "3BBCD0B42C4B95B89404EAAF152C6402A6A2524DB36B4C72EACFD7857DD45C7D",
+            tokens: "AF04DA19E2A882048AF80930E5496BBD4F852F010C63944FB5706DEA5907BA9A"),
+        // sherpa-onnx has no export for these two languages. This community export holds both, and English,
+        // which is not offered here because English has a model of its own.
+        new(
+            TinyAsrRussianUkrainianModelId,
+            "TinyASR Russian and Ukrainian",
+            TinyAsrSummary,
+            "Russian, Ukrainian",
+            "74 MB download · ~74 MB installed",
+            NativeAsrModelKind.TinyAsr,
+            "tinyasr-en-ru-uk",
+            // Separate files, not an archive, so the largest one stands in as the cache identity.
+            "https://huggingface.co/istupakov/tinyasr-onnx/resolve/0581053930cfdbe9fa4b5ba105046b0f258f5e70/en-ru-uk/encoder.int8.onnx",
+            "C23500F495482B7F6804DD1F32B1965866CE48DC7674F9BF9A5D2C343B657686",
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["en-ru-uk/config.json"] = "B0867DAA581FF96AC12A2130D8E2FDEAFC68BE89049DDC286ECB5450F0289FAE",
+                ["en-ru-uk/tokens.json"] = "008F37348AE8075DF2BA0AD6A0772D5A924DFE54DA2C23948D9E34CC4032093D",
+                ["en-ru-uk/encoder.int8.onnx"] = "C23500F495482B7F6804DD1F32B1965866CE48DC7674F9BF9A5D2C343B657686",
+                ["en-ru-uk/decoder.int8.onnx"] = "DACA3C56F4C2D6807368D39B694FE90F44B900836D1A097E91CEB5DB7C8F0506",
+                ["en-ru-uk/joiner.int8.onnx"] = "8553E6E724AE635BB8EF9360FBEA320C79B69F75FBADB8F9830CF3EDB9155CA8"
+            },
+            Language: "ru",
+            PinnedFileBaseUrl: "https://huggingface.co/istupakov/tinyasr-onnx/resolve/0581053930cfdbe9fa4b5ba105046b0f258f5e70")
     ];
+
+    /// <summary>
+    /// One of sherpa-onnx's TinyASR exports. Each has a single language. The archive's folder is kept
+    /// whole, with the license that comes in it.
+    /// </summary>
+    /// <remarks>
+    /// The models declare GPL-3.0. Muesli neither ships nor mirrors these files: they are fetched from
+    /// their publisher only when the user downloads the language.
+    /// </remarks>
+    private static TranscriptionModelDefinition TinyAsr(
+        string code, string language, string architecture, string download, string installed,
+        string archive, string encoder, string decoder, string joiner, string tokens, bool recurrentDecoder = false)
+    {
+        var folder = $"sherpa-onnx-tiny-asr-{architecture}-{code}-int8";
+        return new(
+            $"tinyasr-{code}",
+            $"TinyASR {language}",
+            TinyAsrSummary,
+            language,
+            $"{download} download · ~{installed} installed",
+            NativeAsrModelKind.TinyAsr,
+            folder,
+            $"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{folder}.tar.bz2",
+            archive,
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["encoder.int8.onnx"] = encoder,
+                [recurrentDecoder ? "decoder.onnx" : "decoder.int8.onnx"] = decoder,
+                ["joiner.int8.onnx"] = joiner,
+                ["tokens.txt"] = tokens,
+                ["LICENSE"] = "3972DC9744F6499F0F9B2DBF76696F2AE7AD8AF9B23DDE66D6AF86C9DFB36986"
+            },
+            Language: code);
+    }
 
     public static TranscriptionModelDefinition Get(string? modelId)
     {

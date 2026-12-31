@@ -11,8 +11,9 @@ namespace Muesli.Windows.Services;
 
 /// <summary>
 /// Runs every model except Parakeet v3 in <see cref="TranscriptionModelCatalog"/> through
-/// the same native sherpa-onnx runtime used by the rest of the Windows app. Cohere Transcribe 2 uses
-/// only that runtime's ONNX Runtime library, see <see cref="CohereTranscribe2Recognizer"/>.
+/// the same native sherpa-onnx runtime used by the rest of the Windows app. Cohere Transcribe 2 and
+/// TinyASR use only that runtime's ONNX Runtime library, see <see cref="CohereTranscribe2Recognizer"/>
+/// and <see cref="TinyAsrRecognizer"/>.
 /// </summary>
 public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 {
@@ -23,11 +24,12 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     private readonly SemaphoreSlim _recognizerGate = new(1, 1);
     private OfflineRecognizer? _recognizer;
     private CohereTranscribe2Recognizer? _cohere2;
+    private TinyAsrRecognizer? _tinyAsr;
     private string _provider = "not initialized";
     private long _modelLoadMs;
     private long _warmupMs;
-    // When Cohere Transcribe 2 last ran; null until its first inference after loading.
-    private long? _lastCohere2Run;
+    // When a model that bypasses sherpa-onnx last ran; null until its first inference after loading.
+    private long? _lastDirectRun;
     private readonly ShortSpeechCheck _shortSpeech = new();
     private bool _disposed;
 
@@ -43,7 +45,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 
     public bool IsModelVerified => _model.IsCached && TryUseVerificationStamp(VerificationPath);
     private string VerificationPath => Path.Combine(_model.ModelPath, ".muesli-verified.json");
-    private bool IsLoaded => _recognizer is not null || _cohere2 is not null;
+    private bool IsLoaded => _recognizer is not null || _cohere2 is not null || _tinyAsr is not null;
 
     public async Task<ModelOperationResult> PrepareModelAsync(
         IProgress<ModelDownloadProgress>? progress = null,
@@ -141,7 +143,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 ThrowIfDisposed();
                 var reused = IsLoaded;
                 EnsureRecognizer();
-                WarmUpCohere2();
+                WarmUpDirectModel();
                 return new ModelOperationResult(
                     $"{_model.DisplayName} is ready on {_provider}.",
                     string.Join(
@@ -218,6 +220,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 ThrowIfDisposed();
                 var reused = IsLoaded;
                 EnsureRecognizer();
+                // Read once, so a change made meanwhile never splits one recording between languages.
+                var language = TranscriptionLanguageSelection.Resolve(_model);
                 var inference = Stopwatch.StartNew();
                 const int sampleRate = 16000;
                 const int chunkSamples = MaxChunkSamples;
@@ -233,7 +237,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     // end of the file. Partial work is discarded: the caller gets no transcript at all.
                     cancellationToken.ThrowIfCancellationRequested();
                     throttle.Report(TranscriptionStage.Transcribing, offset / (double)samples.Length);
-                    length = _cohere2 is null
+                    length = _recognizer is not null
                         ? Math.Min(chunkSamples, samples.Length - offset)
                         : QuietChunkLength(samples.AsSpan(offset), chunkSamples);
                     var chunk = samples.AsSpan(offset, length).ToArray();
@@ -245,7 +249,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     }
 
                     var result = stream?.Result;
-                    var transcript = result is null ? TranscribeCohere2(chunk, timeWords) : null;
+                    (string Text, IReadOnlyList<TimedWord>? Words)? transcript =
+                        result is null ? TranscribeDirectly(chunk, language, timeWords) : null;
                     var words = transcript?.Words;
                     var chunkText = TranscriptionEngineArtifactsFilter.StripControls(transcript?.Text ?? result?.Text, _model.Kind).Trim();
                     if (!string.IsNullOrWhiteSpace(chunkText))
@@ -283,13 +288,13 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     text,
                     string.Join(
                         Environment.NewLine,
-                        $"ASR engine: {(_cohere2 is null ? "native-sherpa-onnx" : "native-onnxruntime")}",
+                        $"ASR engine: {(_recognizer is not null ? "native-sherpa-onnx" : "native-onnxruntime")}",
                         $"Model: {_model.DisplayName}",
                         $"Model ID: {_model.Id}",
                         $"Model directory: {_model.ModelPath}",
                         $"Backend: {_provider}",
                         $"Threads: {ThreadCount(_provider)}",
-                        $"Language mode: {_model.Language}",
+                        $"Language mode: {language}",
                         $"Model instance reused: {reused}",
                         $"Audio preprocessing: {preprocessing}",
                         $"Audio duration ms: {durationMs}",
@@ -315,9 +320,9 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         }
 
         const ExecutionProviderRole role = ExecutionProviderRole.OfflineTranscription;
-        if (_model.Kind == NativeAsrModelKind.CohereTranscribe2)
+        if (_model.Kind is NativeAsrModelKind.CohereTranscribe2 or NativeAsrModelKind.TinyAsr)
         {
-            LoadCohere2(role);
+            LoadDirectModel(role);
             return;
         }
 
@@ -396,8 +401,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         throw new InvalidOperationException($"{_model.DisplayName} could not initialize on an available execution provider.", lastError);
     }
 
-    /// <summary>Cohere Transcribe 2 has only a CPU path, so a CUDA preference does not apply to it.</summary>
-    private void LoadCohere2(ExecutionProviderRole role)
+    /// <summary>These models have only a CPU path, so a CUDA preference does not apply to them.</summary>
+    private void LoadDirectModel(ExecutionProviderRole role)
     {
         const string provider = ExecutionProviderService.CpuProvider;
         string FilePath(string name) => Path.Combine(_model.ModelPath, name);
@@ -405,12 +410,20 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         var started = Stopwatch.StartNew();
         try
         {
-            _cohere2 = new CohereTranscribe2Recognizer(
-                FilePath("onnx/encoder_model_q4.onnx"),
-                FilePath("onnx/decoder_model_merged_q4.onnx"),
-                FilePath("tokenizer.json"),
-                FilePath("alignment_tokenizer/tokenizer.json"),
-                ThreadCount(provider));
+            if (_model.Kind == NativeAsrModelKind.TinyAsr)
+            {
+                // Every file of a pack is in one folder.
+                _tinyAsr = new TinyAsrRecognizer(_model.ModelPath, _model.RequiredFiles, ThreadCount(provider));
+            }
+            else
+            {
+                _cohere2 = new CohereTranscribe2Recognizer(
+                    FilePath("onnx/encoder_model_q4.onnx"),
+                    FilePath("onnx/decoder_model_merged_q4.onnx"),
+                    FilePath("tokenizer.json"),
+                    FilePath("alignment_tokenizer/tokenizer.json"),
+                    ThreadCount(provider));
+            }
         }
         catch (Exception exception)
         {
@@ -421,7 +434,11 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         _provider = provider;
         _modelLoadMs = started.ElapsedMilliseconds;
         ExecutionProviderService.RecordActive(role, provider, _model.Id, _modelLoadMs, null);
-        _shortSpeech.Prepare();
+        if (_cohere2 is not null)
+        {
+            // TinyASR returns nothing for key clicks on its own.
+            _shortSpeech.Prepare();
+        }
     }
 
     /// <summary>
@@ -429,30 +446,50 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     /// Windows paged out while idle cost more again. Initialization runs when the model is selected
     /// and when the dictation key goes down, so that cost is paid before the user is waiting.
     /// </summary>
-    private void WarmUpCohere2()
+    private void WarmUpDirectModel()
     {
-        if (_cohere2 is null ||
-            (_lastCohere2Run is { } last && Stopwatch.GetElapsedTime(last) < NativeParakeetClient.RefreshAfterIdle))
+        if (_recognizer is not null ||
+            (_lastDirectRun is { } last && Stopwatch.GetElapsedTime(last) < NativeParakeetClient.RefreshAfterIdle))
         {
             return;
         }
 
         var started = Stopwatch.StartNew();
-        _cohere2.Transcribe(WarmUpAudio(), ModelLanguageSupport.AutomaticCode);
+        if (_tinyAsr is not null)
+        {
+            _tinyAsr.Transcribe(WarmUpAudio(), TranscriptionLanguageSelection.Resolve(_model));
+        }
+        else
+        {
+            _cohere2!.Transcribe(WarmUpAudio(), ModelLanguageSupport.AutomaticCode);
+        }
+
         _warmupMs = started.ElapsedMilliseconds;
-        _lastCohere2Run = Stopwatch.GetTimestamp();
+        _lastDirectRun = Stopwatch.GetTimestamp();
     }
 
-    private CohereTranscript TranscribeCohere2(float[] chunk, bool timeWords)
+    private (string Text, IReadOnlyList<TimedWord>? Words) TranscribeDirectly(float[] chunk, string language, bool timeWords)
     {
         if (_shortSpeech.IsKnownToBeSilent(chunk))
         {
-            return new CohereTranscript("", null);
+            return ("", null);
         }
 
-        var transcript = _cohere2!.Transcribe(chunk, TranscriptionLanguageSelection.Resolve(_model), timeWords);
-        _lastCohere2Run = Stopwatch.GetTimestamp();
-        return transcript;
+        (string, IReadOnlyList<TimedWord>?) result;
+        if (_tinyAsr is not null)
+        {
+            // Its times come with the text at no extra cost, so timeWords does not matter.
+            var pieces = _tinyAsr.Transcribe(chunk, language);
+            result = (string.Concat(pieces.Select(piece => piece.Text)), pieces);
+        }
+        else
+        {
+            var transcript = _cohere2!.Transcribe(chunk, language, timeWords);
+            result = (transcript.Text, transcript.Words);
+        }
+
+        _lastDirectRun = Stopwatch.GetTimestamp();
+        return result;
     }
 
     /// <summary>
@@ -855,7 +892,9 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         _recognizer = null;
         _cohere2?.Dispose();
         _cohere2 = null;
-        _lastCohere2Run = null;
+        _tinyAsr?.Dispose();
+        _tinyAsr = null;
+        _lastDirectRun = null;
     }
 
     private void ThrowIfDisposed()

@@ -718,7 +718,7 @@ public sealed class ChatProtectedSettingsTests : IDisposable
     /// <summary>Saved fields chat deliberately does not know, by the reason.</summary>
     private static readonly Dictionary<string, string[]> Unmapped = new()
     {
-        ["state, not a preference"] = ["SchemaVersion", "OnboardingUseCase", "OnboardingCompleted", "LastCompletedFeatureTourVersion", "IndicatorLeft", "IndicatorTop", "DictionarySuggestions", "DismissedDictionarySuggestionKeys", "CrashReportingPromptShown"],
+        ["state, not a preference"] = ["SchemaVersion", "OnboardingUseCase", "OnboardingCompleted", "LastCompletedFeatureTourVersion", "IndicatorLeft", "IndicatorTop", "DictionarySuggestions", "DismissedDictionarySuggestionKeys", "CrashReportingPromptShown", "TinyAsrModelId"],
         ["read by nothing or only once from an old file"] =
         [
             "PasteBehavior", "LegacyTranscriptionModelIdForMigration", "LegacyAsrEngineForMigration", "LegacyModelProfileForMigration", "LegacyDictationModelProfileForMigration",

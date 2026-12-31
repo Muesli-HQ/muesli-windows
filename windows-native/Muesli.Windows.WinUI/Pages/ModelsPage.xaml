@@ -288,6 +288,19 @@
                                                           SelectionChanged="ModelLanguage_SelectionChanged" />
                                             </Grid>
 
+                                            <!-- TinyASR: the language is the only choice, and the model follows from it. -->
+                                            <Grid ColumnDefinitions="64,Auto" ColumnSpacing="12"
+                                                  Visibility="{Binding HasLanguagePicker, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <TextBlock Text="Language" Style="{StaticResource ModelMetaLabelStyle}" />
+                                                <ComboBox Grid.Column="1"
+                                                          Style="{StaticResource ModelPickerStyle}"
+                                                          ItemsSource="{Binding Languages}"
+                                                          DisplayMemberPath="Label"
+                                                          SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
+                                                          AutomationProperties.Name="{Binding LanguagePickerAccessibleName}"
+                                                          AutomationProperties.AutomationId="{Binding LanguagePickerAutomationId}" />
+                                            </Grid>
+
                                             <TextBlock Text="{Binding VariantDescription}"
                                                        Style="{StaticResource ModelCaptionStyle}"
                                                        Visibility="{Binding HasVariantDescription, Converter={StaticResource BooleanToVisibilityConverter}}" />

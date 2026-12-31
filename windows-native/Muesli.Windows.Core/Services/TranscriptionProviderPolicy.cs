@@ -29,6 +29,8 @@ public static class TranscriptionProviderPolicy
         NativeAsrModelKind.CohereTranscribe => false,
         // Cohere Transcribe 2 only has a CPU path.
         NativeAsrModelKind.CohereTranscribe2 => false,
+        // TinyASR only has a CPU path.
+        NativeAsrModelKind.TinyAsr => false,
         // Qwen3-ASR measured 1.8x slower on CUDA, and the CUDA transcript differed from CPU.
         NativeAsrModelKind.Qwen3Asr => false,
         _ => false
@@ -55,6 +57,8 @@ public static class TranscriptionProviderPolicy
             "Measured: Cohere Transcribe is a CPU/CUDA tie, so Automatic keeps CPU and avoids the slower CUDA model load.",
         NativeAsrModelKind.CohereTranscribe2 =>
             "Cohere Transcribe 2 runs on CPU only.",
+        NativeAsrModelKind.TinyAsr =>
+            "TinyASR runs on CPU only.",
         NativeAsrModelKind.Qwen3Asr =>
             "Measured: Qwen3-ASR is 1.8x slower on CUDA and its CUDA transcript differed from CPU, so Automatic keeps CPU.",
         _ => ""

@@ -269,6 +269,9 @@ public sealed class SettingsStore
                 .TakeLast(DictionarySuggestionLedger.MaxDismissedKeys)
                 .ToArray(),
             ModelLanguages = NormalizeModelLanguages(settings.ModelLanguages),
+            TinyAsrModelId = TranscriptionModelCatalog.TryGet(settings.TinyAsrModelId, out var tinyAsr) && tinyAsr.Kind == NativeAsrModelKind.TinyAsr
+                ? tinyAsr.Id
+                : TranscriptionModelCatalog.TinyAsrDefaultModelId,
             ExecutionProvider = NormalizeExecutionProvider(settings.ExecutionProvider),
             CleanupModelId = CleanupModelCatalog.Normalize(settings.CleanupModelId),
             OpenAIModel = DefaultIfBlank(settings.OpenAIModel, "gpt-5.4-mini").Trim(),
@@ -695,6 +698,12 @@ public sealed record MuesliSettings
     /// <summary>Per-model language code selections, keyed by model id. Empty uses each model's default.</summary>
     public IReadOnlyDictionary<string, string> ModelLanguages { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The model of the TinyASR language last chosen on the Models page. The page shows it again while no
+    /// TinyASR model is in use. It selects nothing for dictation or meetings.
+    /// </summary>
+    public string TinyAsrModelId { get; init; } = TranscriptionModelCatalog.TinyAsrDefaultModelId;
     [JsonPropertyName("OpenAIApiKey")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public string? PlaintextOpenAIApiKeyForMigration { get; init; }

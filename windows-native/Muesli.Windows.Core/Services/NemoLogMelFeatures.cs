@@ -96,7 +96,7 @@ internal static class NemoLogMelFeatures
     }
 
     /// <summary>In-place radix-2 FFT of <see cref="FftSize"/> points.</summary>
-    private static void Transform(double[] real, double[] imaginary)
+    internal static void Transform(double[] real, double[] imaginary)
     {
         for (int i = 1, j = 0; i < FftSize; i++)
         {
