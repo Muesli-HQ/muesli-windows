@@ -91,6 +91,15 @@ public sealed class HotkeyRecorderCore
         _ => null
     };
 
+    /// <summary>The virtual key with its side: window key events say only "Ctrl", "Alt" or "Shift".</summary>
+    public static int SideSpecificKey(RecorderKey key) => key.VirtualKey switch
+    {
+        Control => key.IsExtended ? RightControl : LeftControl,
+        Menu => key.IsExtended ? RightMenu : LeftMenu,
+        Shift => key.ScanCode == RightShiftScanCode ? RightShift : LeftShift,
+        var other => other
+    };
+
     private static bool OnlyThisModifierDown(RecorderKey key, HeldModifiers held)
     {
         var label = RightSideLabel(key);

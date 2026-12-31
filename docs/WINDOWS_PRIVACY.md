@@ -63,7 +63,7 @@ The About page includes an explicit capture-inspection action for legacy or inte
 
 ## Models and optional cloud processing
 
-- Offline ASR and speaker-diarization models download only after an explicit user action from pinned HTTPS release URLs into `%USERPROFILE%\.cache\muesli`. Archives and every ASR file required at runtime are SHA-256 verified before native initialization. Choosing a dictation or final-meeting role does not access the network.
+- Offline ASR and speaker-diarization models download only after an explicit user action from pinned HTTPS release URLs into `%USERPROFILE%\.cache\muesli`. Archives and every ASR file required at runtime are SHA-256 verified before native initialization. In setup, choosing Meetings or Everything includes both speaker models when you select Download & Continue. Dictation-only setup skips them. Selecting a use case or model alone does not access the network.
 - Live transcription is off by default. Preparing Nemotron 3.5 and Silero is an explicit network download into `%USERPROFILE%\.cache\muesli\streaming-models`; preparing does not select or enable live transcription. Archive, ASR-file, and VAD SHA-256 hashes are pinned and verified. Once prepared, live preview, VAD, final ownership, and measured-gap recovery run locally and do not send audio or transcript text over the network.
 - Optional Qwen/GGUF cleanup is disabled by default. Models offers explicit download and verification; existing manually placed GGUF files remain usable.
 - The **local** summary provider keeps meeting summarization on the device.
@@ -81,6 +81,13 @@ The About page includes an explicit capture-inspection action for legacy or inte
 - The **local** notes provider cannot answer questions, so with it selected chat is unavailable and sends nothing; chat never falls back to another provider. The composer names the model that will answer, and its menu says where each provider sends text. Changing it there changes it for meeting notes too.
 - Chats are stored only in `muesli.db`. An answer and its quoted passages are deleted with any dictation, meeting or chat it was written from. Logs record a chat failure as a reason code, never the question, the answer or your history.
 - API keys can come from `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or `MUESLI_CUSTOM_LLM_API_KEY`. Keys entered in the UI are masked and stored in Windows Credential Manager for the current Windows user (the custom HTTP key under `custom-llm-api-key`); they are not written to `windows-settings.json`.
+
+## Importing your setup from another app
+
+- Setup checks whether Wispr Flow's local database, `%APPDATA%\Wispr Flow\flow.sqlite`, exists on this PC. This check does not open the file. If it exists, setup shows a **Bring your setup over** step. You can also open that step from the last page of setup.
+- Muesli reads that database, or a dictionary file you choose, only when you select **Review** or choose the file, and once more when you select **Import** to make sure nothing changed. From a database it queries only the `Dictionary` table: phrases, replacements, and whether an entry is a voice shortcut. It does not query dictations, accounts or keys.
+- Muesli never writes to the other app's files. If that app has changes it has not yet merged into its database, Muesli copies the database and its log to a temporary folder in your Windows account, reads only the dictionary table, and removes the copy when done. If Windows interrupts cleanup, a copy of the full database may remain in a folder named `muesli-import-…` under `%TEMP%`. You can delete that temporary folder after closing Muesli.
+- Only the entries you tick are added to your dictionary in `muesli.db`. Leaving the step imports nothing, and nothing is sent over the network.
 
 ## Meeting detection
 

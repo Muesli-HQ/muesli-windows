@@ -57,5 +57,6 @@
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiDictationContext.cs" Link="WinUi\WinUiDictationContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiComputerUseContext.cs" Link="WinUi\WinUiComputerUseContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\ViewModels\ShortcutsPageViewModel.cs" Link="WinUi\ShortcutsPageViewModel.cs" />
+    <Compile Include="..\Muesli.Windows.WinUI\ViewModels\SetupImportViewModel.cs" Link="WinUi\SetupImportViewModel.cs" />
   </ItemGroup>
 </Project>

@@ -47,6 +47,7 @@ public sealed class OnboardingDraft(MuesliSettings opened)
             FinalMeetingModelId = Merge(settings => settings.FinalMeetingModelId, latest),
             LiveMeetingModelId = Merge(settings => settings.LiveMeetingModelId, latest),
             Hotkey = Merge(settings => settings.Hotkey, latest),
+            DictationRecordingMode = Merge(settings => settings.DictationRecordingMode, latest),
             MeetingSummaryProvider = Merge(settings => settings.MeetingSummaryProvider, latest),
             StartAtLogin = Merge(settings => settings.StartAtLogin, latest),
             ShowFloatingIndicator = Merge(settings => settings.ShowFloatingIndicator, latest)
@@ -70,7 +71,7 @@ public sealed class OnboardingDraft(MuesliSettings opened)
     public static OnboardingSelection SelectionOf(MuesliSettings settings) =>
         new(settings.MicrophoneName, settings.DictationModelId, settings.FinalMeetingModelId, settings.LiveMeetingModelId, settings.Hotkey);
 
-    private static (OnboardingSelection, string, string, string?, string, bool, bool) Choices(MuesliSettings settings) =>
-        (SelectionOf(settings), settings.UserName, settings.OnboardingUseCase, settings.MeetingMicrophoneName,
+    private static (OnboardingSelection, string, string, string, string?, string, bool, bool) Choices(MuesliSettings settings) =>
+        (SelectionOf(settings), settings.DictationRecordingMode, settings.UserName, settings.OnboardingUseCase, settings.MeetingMicrophoneName,
             settings.MeetingSummaryProvider, settings.StartAtLogin, settings.ShowFloatingIndicator);
 }

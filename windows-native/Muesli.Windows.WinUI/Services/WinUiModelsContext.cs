@@ -16,6 +16,8 @@ public sealed class WinUiModelsContext : IDisposable
 
     public event EventHandler<string>? ModelChanged;
 
+    public OnboardingSpeakerSetup MeetingSpeakers { get; } = new();
+
     public MuesliSettings Settings => _settingsStore.Load();
 
     /// <summary>What dictation is doing with its selected model; null until one is selected.</summary>

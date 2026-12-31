@@ -30,10 +30,8 @@ public sealed class OnboardingProgressStore
         return loaded.Value with
         {
             SchemaVersion = CurrentSchemaVersion,
-            Step = Math.Clamp(
-                loaded.Value.SchemaVersion < 2 ? OnboardingSteps.FromSchema1(loaded.Value.Step) : loaded.Value.Step,
-                0,
-                OnboardingProgress.LastStep),
+            Step = OnboardingSteps.Clamp(
+                loaded.Value.SchemaVersion < 2 ? OnboardingSteps.FromSchema1(loaded.Value.Step) : loaded.Value.Step),
             LastStatus = (loaded.Value.LastStatus ?? "").Trim()[..Math.Min((loaded.Value.LastStatus ?? "").Trim().Length, 300)]
         };
     }
@@ -41,7 +39,7 @@ public sealed class OnboardingProgressStore
     public void Save(OnboardingProgress progress)
     {
         if (!_writeSuppressed)
-            _json.Save(_path, progress with { SchemaVersion = CurrentSchemaVersion, Step = Math.Clamp(progress.Step, 0, OnboardingProgress.LastStep) });
+            _json.Save(_path, progress with { SchemaVersion = CurrentSchemaVersion, Step = OnboardingSteps.Clamp(progress.Step) });
     }
 
     public void Clear()

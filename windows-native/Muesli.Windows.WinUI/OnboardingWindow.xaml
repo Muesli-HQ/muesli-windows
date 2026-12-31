@@ -70,6 +70,134 @@
                     </Grid>
                 </Button>
             </DataTemplate>
+            <!-- A key of the drawn keyboard. Dimming is data, so a key that is lit stays bright while disabled. -->
+            <Style x:Key="OnboardingKeyButtonStyle" TargetType="Button">
+                <Setter Property="Height" Value="32" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid Background="Transparent">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Wash.Opacity" Value="0.1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Wash.Opacity" Value="0.2" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter Content="{TemplateBinding Content}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                                <Border x:Name="Wash" Background="{ThemeResource MuesliTextPrimaryBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" IsHitTestVisible="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <DataTemplate x:Key="OnboardingKeyRowTemplate">
+                <ItemsControl ItemsSource="{Binding Keys}" IsTabStop="False" Margin="0,0,0,4">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="4" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource OnboardingKeyButtonStyle}"
+                                    Width="{Binding Width}"
+                                    Opacity="{Binding KeyOpacity}"
+                                    IsEnabled="{Binding IsAvailable}"
+                                    Tag="{Binding}"
+                                    Click="ShortcutKey_Click"
+                                    AutomationProperties.AutomationId="{Binding AutomationId}"
+                                    AutomationProperties.Name="{Binding AccessibleName}">
+                                <Grid>
+                                    <Border Background="{ThemeResource MuesliBackgroundRaisedBrush}" BorderBrush="{ThemeResource MuesliBorderBrush}" BorderThickness="1" CornerRadius="5" Visibility="{Binding IsLit, Converter={StaticResource InvertBoolVis}}">
+                                        <TextBlock Text="{Binding Label}" FontSize="11" Foreground="{ThemeResource MuesliTextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <Border Background="{ThemeResource MuesliAccentBrush}" CornerRadius="5" Visibility="{Binding IsLit, Converter={StaticResource BoolVis}}">
+                                        <TextBlock Text="{Binding Label}" FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource MuesliOnAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </Grid>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DataTemplate>
+            <!-- One word or voice shortcut to bring over: what is said, what muesli writes, and any conflict. -->
+            <DataTemplate x:Key="OnboardingImportItemTemplate">
+                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                          IsEnabled="{Binding CanSelect}"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Stretch"
+                          MinHeight="32"
+                          ToolTipService.ToolTip="{Binding FullText}"
+                          AutomationProperties.AutomationId="{Binding AutomationId}"
+                          AutomationProperties.Name="{Binding AccessibleName}">
+                    <StackPanel Spacing="1">
+                        <TextBlock Text="{Binding Phrase}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Detail}" Style="{StaticResource MuesliCaptionStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="{Binding HasDetail, Converter={StaticResource BoolVis}}" />
+                        <TextBlock Text="{Binding Badge}" Style="{StaticResource MuesliCaptionMediumStyle}" Foreground="{ThemeResource MuesliWarningTextBrush}" TextWrapping="Wrap" Visibility="{Binding HasConflict, Converter={StaticResource BoolVis}}" />
+                        <TextBlock Text="{Binding Badge}" Style="{StaticResource MuesliCaptionStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" Visibility="{Binding HasNote, Converter={StaticResource BoolVis}}" />
+                    </StackPanel>
+                </CheckBox>
+            </DataTemplate>
+            <!-- A source: an app found on this PC or a chosen file. It is read only from its Review button. -->
+            <DataTemplate x:Key="OnboardingImportCardTemplate">
+                <Border Style="{StaticResource MuesliCardStyle}" Padding="16,12" Margin="0,0,0,12">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" Style="{StaticResource MuesliHeadlineStyle}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding Status}" Style="{StaticResource MuesliCaptionStyle}" TextWrapping="Wrap"
+                                           Visibility="{Binding IsError, Converter={StaticResource InvertBoolVis}}"
+                                           AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="{Binding StatusId}" />
+                                <TextBlock Text="{Binding Status}" Style="{StaticResource MuesliCaptionMediumStyle}" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource MuesliDestructiveTextBrush}"
+                                           Visibility="{Binding IsError, Converter={StaticResource BoolVis}}"
+                                           AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="{Binding ErrorId}" />
+                            </StackPanel>
+                            <ProgressRing Grid.Column="1" Width="16" Height="16" IsActive="{Binding IsBusy}" Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}" />
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button Content="Remove" Style="{StaticResource MuesliGhostButtonStyle}" Padding="10,4" MinHeight="0" FontSize="12"
+                                        Command="{Binding RemoveCommand}" Visibility="{Binding CanRemove, Converter={StaticResource BoolVis}}"
+                                        AutomationProperties.AutomationId="{Binding RemoveId}" />
+                                <Button Content="{Binding ReviewLabel}" Style="{StaticResource MuesliTintedButtonStyle}" Padding="12,4" MinHeight="0" FontSize="12"
+                                        Command="{Binding ReviewCommand}" Visibility="{Binding CanReview, Converter={StaticResource BoolVis}}"
+                                        AutomationProperties.AutomationId="{Binding ReviewId}" />
+                                <FontIcon Glyph="&#xEC61;" FontSize="16" Foreground="{ThemeResource MuesliSuccessBrush}" Visibility="{Binding IsImported, Converter={StaticResource BoolVis}}" />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Spacing="10" Visibility="{Binding ShowItems, Converter={StaticResource BoolVis}}">
+                            <ScrollViewer MaxHeight="230" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,0">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{Binding ShortcutsTitle}" Style="{StaticResource MuesliCaptionMediumStyle}" Visibility="{Binding HasShortcuts, Converter={StaticResource BoolVis}}" />
+                                    <ItemsRepeater ItemsSource="{Binding Shortcuts}" ItemTemplate="{StaticResource OnboardingImportItemTemplate}" AutomationProperties.Name="Voice shortcuts" />
+                                    <TextBlock Text="{Binding WordsTitle}" Style="{StaticResource MuesliCaptionMediumStyle}" Visibility="{Binding HasWords, Converter={StaticResource BoolVis}}" />
+                                    <ItemsRepeater ItemsSource="{Binding Words}" ItemTemplate="{StaticResource OnboardingImportItemTemplate}" AutomationProperties.Name="Dictionary words" />
+                                </StackPanel>
+                            </ScrollViewer>
+                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="4">
+                                <Button Content="Select new" Style="{StaticResource MuesliGhostButtonStyle}" Padding="10,4" MinHeight="0" FontSize="12"
+                                        Command="{Binding SelectNewCommand}" AutomationProperties.AutomationId="{Binding SelectNewId}" AutomationProperties.Name="Select everything without a conflict" />
+                                <Button Grid.Column="1" Content="Clear" Style="{StaticResource MuesliGhostButtonStyle}" Padding="10,4" MinHeight="0" FontSize="12"
+                                        Command="{Binding ClearCommand}" AutomationProperties.AutomationId="{Binding ClearId}" AutomationProperties.Name="Clear the selection" />
+                                <Button Grid.Column="3" Content="{Binding ImportLabel}" Style="{StaticResource MuesliTintedButtonStyle}" Padding="14,6" MinHeight="0" FontSize="13"
+                                        Command="{Binding ImportCommand}" IsEnabled="{Binding CanImport}" AutomationProperties.AutomationId="{Binding ImportId}" />
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </DataTemplate>
         </Grid.Resources>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="RailColumn" Width="236" />
@@ -183,15 +311,59 @@
             not change that. MoreBelowButton is an explicit, focusable, screen-reader-visible
             affordance shown only while content really does continue past the fold.
         -->
-        <Grid Grid.Row="1" Grid.Column="1">
-        <ScrollViewer
+        <Grid Grid.Row="1" Grid.Column="1" RowDefinitions="Auto,*,Auto">
+            <!-- Follow transfers across steps, outside the scroller. Hide completed transfers. -->
+            <StackPanel MaxWidth="520" Margin="24,0" HorizontalAlignment="Stretch">
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.ModelRoles, Mode=OneWay}" AutomationProperties.Name="Selected model download">
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="0,6"
+                                  Visibility="{Binding ShowTransfer, Converter={StaticResource BoolVis}}">
+                                <StackPanel Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding StatusText}" Style="{StaticResource MuesliCaptionStyle}"
+                                               MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+                                    <ProgressBar Value="{Binding ProgressValue}" Maximum="100"
+                                                 IsIndeterminate="{Binding IsProgressIndeterminate}"
+                                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}"
+                                                 AutomationProperties.Name="{Binding ProgressLabel}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Content="Retry" Style="{StaticResource MuesliTintedButtonStyle}" Padding="12,4" MinHeight="0" FontSize="12"
+                                            Click="RetryModel_Click" Visibility="{Binding CanRetry, Converter={StaticResource BoolVis}}"
+                                            AutomationProperties.Name="Retry model download" AutomationProperties.AutomationId="OnboardingRetryModel" />
+                                    <Button Content="Resume" Style="{StaticResource MuesliTintedButtonStyle}" Padding="12,4" MinHeight="0" FontSize="12"
+                                            Click="PrepareModel_Click" Visibility="{Binding CanResume, Converter={StaticResource BoolVis}}"
+                                            AutomationProperties.Name="Resume model download" AutomationProperties.AutomationId="OnboardingResumeModel" />
+                                    <Button Content="Pause" Style="{StaticResource MuesliGhostButtonStyle}" Padding="12,4" MinHeight="0" FontSize="12"
+                                            Click="CancelModel_Click" Visibility="{Binding CanCancel, Converter={StaticResource BoolVis}}"
+                                            AutomationProperties.Name="Pause model download" AutomationProperties.AutomationId="OnboardingCancelModel" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Padding="0,6"
+                      Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowSpeakerTransfer), Mode=OneWay}">
+                    <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.PreparingSpeakers, Mode=OneWay}"
+                                  Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.PreparingSpeakers), Mode=OneWay}" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.SpeakerStatus, Mode=OneWay}" TextWrapping="Wrap" VerticalAlignment="Center"
+                               Style="{StaticResource MuesliCaptionStyle}" AutomationProperties.LiveSetting="Polite"
+                               AutomationProperties.AutomationId="OnboardingSpeakerStatus" />
+                    <Button Grid.Column="2" Content="{x:Bind ViewModel.SpeakerAction, Mode=OneWay}"
+                            Style="{StaticResource MuesliGhostButtonStyle}" Padding="12,4" MinHeight="0" FontSize="12"
+                            Command="{x:Bind ViewModel.ChangeSpeakerTransferCommand}"
+                            Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.CanChangeSpeakerTransfer), Mode=OneWay}"
+                            AutomationProperties.AutomationId="OnboardingSpeakerAction" />
+                </Grid>
+            </StackPanel>
+        <ScrollViewer Grid.Row="1"
             x:Name="ContentScroller"
             VerticalScrollBarVisibility="Auto"
             HorizontalScrollBarVisibility="Disabled"
             ViewChanged="ContentScroller_ViewChanged"
             SizeChanged="ContentScroller_SizeChanged"
             TabNavigation="Cycle">
-            <StackPanel x:Name="ContentColumn" Padding="{StaticResource MuesliPageContentPadding}" Spacing="16">
+            <StackPanel x:Name="ContentColumn" VerticalAlignment="{x:Bind local:OnboardingWindow.StepAlignment(ViewModel.Step), Mode=OneWay}" Padding="{StaticResource MuesliPageContentPadding}" Spacing="16">
                 <!--
                     P8-04: "SETUP · n OF 7" used to be printed twice on the same line — once as this
                     eyebrow and once as an accent badge in a second column. The eyebrow is the one
@@ -242,6 +414,7 @@
                                         CornerRadius="6"
                                         Width="132"
                                         Height="74"
+                                        VerticalContentAlignment="Stretch"
                                         Tag="{Binding Id}"
                                         Click="UseCase_Click"
                                         AutomationProperties.Name="{Binding Title}">
@@ -378,7 +551,18 @@
                     "Download &amp; Continue" and the download carries on through the next steps.
                 -->
                 <StackPanel Spacing="8" MaxWidth="520" HorizontalAlignment="Stretch" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowModels), Mode=OneWay}">
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.RecommendedModelChoices}" ItemTemplate="{StaticResource OnboardingModelChoiceTemplate}" AutomationProperties.Name="Recommended model" />
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.FeaturedModelChoices, Mode=OneWay}"
+                                   ItemTemplate="{StaticResource OnboardingModelChoiceTemplate}" AutomationProperties.Name="Transcription models">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="8" />
+                        </ItemsRepeater.Layout>
+                    </ItemsRepeater>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="10,2,0,0"
+                                Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.UsesMeetings), Mode=OneWay}">
+                        <FontIcon Glyph="&#xE716;" FontSize="14" Foreground="{ThemeResource MuesliAccentTextBrush}" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.SpeakerDetail, Mode=OneWay}" Style="{StaticResource MuesliCaptionStyle}"
+                                   TextWrapping="Wrap" AutomationProperties.AutomationId="OnboardingSpeakerDetail" />
+                    </Grid>
                     <Button
                         Style="{StaticResource MuesliGhostButtonStyle}"
                         HorizontalAlignment="Left"
@@ -401,74 +585,60 @@
                         </ItemsRepeater>
                         <TextBlock Text="More models are available after setup, on the Models page." Style="{StaticResource MuesliMetadataStyle}" />
                     </StackPanel>
-                    <!-- The chosen model's download state, while it downloads or if it needs a retry. -->
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.ModelRoles, Mode=OneWay}" Margin="0,8,0,0" AutomationProperties.Name="Selected model download">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Spacing="8" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Spacing="6" AutomationProperties.Name="{Binding AccessibleName}">
-                                    <TextBlock Text="{Binding StatusText}" Style="{StaticResource MuesliCaptionStyle}" AutomationProperties.LiveSetting="Polite" />
-                                    <ProgressBar
-                                        Value="{Binding ProgressValue}"
-                                        Maximum="100"
-                                        IsIndeterminate="{Binding IsProgressIndeterminate}"
-                                        Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}"
-                                        AutomationProperties.Name="{Binding ProgressLabel}" />
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button
-                                            Content="Retry"
-                                            Style="{StaticResource MuesliTintedButtonStyle}"
-                                            Padding="12,4"
-                                            MinHeight="0"
-                                            FontSize="12"
-                                            Click="RetryModel_Click"
-                                            Visibility="{Binding CanRetry, Converter={StaticResource BoolVis}}"
-                                            AutomationProperties.Name="Retry model download"
-                                            AutomationProperties.AutomationId="OnboardingRetryModel" />
-                                        <Button
-                                            Content="Pause"
-                                            Style="{StaticResource MuesliGhostButtonStyle}"
-                                            Padding="12,4"
-                                            MinHeight="0"
-                                            FontSize="12"
-                                            Click="CancelModel_Click"
-                                            Visibility="{Binding CanCancel, Converter={StaticResource BoolVis}}"
-                                            AutomationProperties.Name="Pause model download"
-                                            AutomationProperties.AutomationId="OnboardingCancelModel" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
+
                 </StackPanel>
 
                 <!--
-                    Shortcut: the macOS key cap (24 semibold in a raised 10-radius frame), a "Change
-                    Shortcut" control that listens for the next key, and the supported keys. The
-                    recorded key is checked at once.
+                    Shortcut: the macOS key picker for a Windows keyboard. The key cap shows the
+                    shortcut being built, the keyboard below picks its keys, and "Press shortcut
+                    keys…" listens to the real keyboard instead. A finished shortcut is checked and
+                    saved at once.
                 -->
-                <StackPanel Spacing="20" HorizontalAlignment="Center" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowHotkey), Mode=OneWay}">
-                    <Grid HorizontalAlignment="Center" AutomationProperties.Name="Current dictation shortcut">
+                <StackPanel Spacing="8" HorizontalAlignment="Center" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowHotkey), Mode=OneWay}">
+                    <Border Style="{StaticResource MuesliSegmentedContainerStyle}" HorizontalAlignment="Center">
+                        <SelectorBar x:Name="ShortcutModeBar" SelectionChanged="ShortcutModeBar_SelectionChanged"
+                                     AutomationProperties.Name="How the shortcut works" AutomationProperties.AutomationId="OnboardingShortcutMode">
+                            <SelectorBarItem x:Name="HoldModeItem" Text="Hold to talk" AutomationProperties.AutomationId="OnboardingShortcutModeHold" />
+                            <SelectorBarItem x:Name="ToggleModeItem" Text="Press to toggle" AutomationProperties.AutomationId="OnboardingShortcutModeToggle" />
+                        </SelectorBar>
+                    </Border>
+                    <Grid HorizontalAlignment="Center">
                         <Border Background="{ThemeResource MuesliBackgroundRaisedBrush}" BorderBrush="{ThemeResource MuesliBorderBrush}" BorderThickness="1" CornerRadius="10" />
                         <!-- Listening for a key: the macOS .tinted accent wash over the cap. -->
                         <Border Background="{ThemeResource MuesliAccentMutedBrush}" BorderBrush="{ThemeResource MuesliAccentBrush}" BorderThickness="1" CornerRadius="10" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.IsRecordingHotkey), Mode=OneWay}" />
-                        <TextBlock Margin="32,16" Text="{x:Bind ViewModel.SelectedHotkey, Mode=OneWay}" FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource MuesliTextPrimaryBrush}" />
+                        <TextBlock Margin="24,4" Text="{x:Bind ViewModel.ShortcutDisplay, Mode=OneWay}" FontFamily="{StaticResource MuesliFontFamilySemiBold}" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource MuesliTextPrimaryBrush}"
+                                   AutomationProperties.AutomationId="OnboardingShortcutValue" />
                     </Grid>
-                    <Button
-                        x:Name="ChangeShortcutButton"
-                        HorizontalAlignment="Center"
-                        Style="{StaticResource MuesliSecondaryButtonStyle}"
-                        Padding="16,8"
-                        Command="{x:Bind ViewModel.ToggleHotkeyRecordingCommand}"
-                        Content="{x:Bind ViewModel.ChangeShortcutLabel, Mode=OneWay}"
-                        AutomationProperties.AutomationId="OnboardingHotkey"
-                        AutomationProperties.Name="{x:Bind ViewModel.ChangeShortcutLabel, Mode=OneWay}" />
-                    <TextBlock Text="{x:Bind ViewModel.SupportedHotkeysLabel}" Style="{StaticResource MuesliCaptionStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" HorizontalAlignment="Center" MaxWidth="420" />
-                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.HotkeyReady), Mode=OneWay}">
+                    <TextBlock Text="{x:Bind ViewModel.ShortcutPrompt, Mode=OneWay}" Style="{StaticResource MuesliCaptionStyle}" TextAlignment="Center" HorizontalAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="OnboardingShortcutPrompt" />
+                    <!-- The keyboard shrinks in a narrow window instead of losing keys. Tab enters it once; the arrow keys move between keys. -->
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Center">
+                        <StackPanel TabFocusNavigation="Once" XYFocusKeyboardNavigation="Enabled">
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.KeyboardRows}" ItemTemplate="{StaticResource OnboardingKeyRowTemplate}" IsTabStop="False"
+                                          AutomationProperties.Name="Keyboard" AutomationProperties.AutomationId="OnboardingKeyboard" />
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.ExtendedKeyRows}" ItemTemplate="{StaticResource OnboardingKeyRowTemplate}" IsTabStop="False"
+                                          Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowExtendedKeys), Mode=OneWay}"
+                                          AutomationProperties.Name="Extended function keys" />
+                        </StackPanel>
+                    </Viewbox>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                        <Button
+                            x:Name="ChangeShortcutButton"
+                            Style="{StaticResource MuesliSecondaryButtonStyle}"
+                            Padding="16,8"
+                            Command="{x:Bind ViewModel.ToggleHotkeyRecordingCommand}"
+                            Content="{x:Bind ViewModel.ChangeShortcutLabel, Mode=OneWay}"
+                            AutomationProperties.AutomationId="OnboardingHotkey"
+                            AutomationProperties.Name="{x:Bind ViewModel.ChangeShortcutLabel, Mode=OneWay}" />
+                        <Button
+                            Style="{StaticResource MuesliGhostButtonStyle}"
+                            Command="{x:Bind ViewModel.ToggleExtendedKeysCommand}"
+                            Content="{x:Bind ViewModel.ExtendedKeysLabel, Mode=OneWay}"
+                            AutomationProperties.AutomationId="OnboardingExtendedKeys" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowShortcutReady), Mode=OneWay}">
                         <FontIcon Glyph="&#xEC61;" FontSize="14" Foreground="{ThemeResource MuesliSuccessBrush}" />
-                        <TextBlock Text="Shortcut ready" Foreground="{ThemeResource MuesliSuccessTextBrush}" />
+                        <TextBlock Text="Shortcut ready" Foreground="{ThemeResource MuesliSuccessTextBrush}" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="OnboardingShortcutReady" />
                     </StackPanel>
                     <HyperlinkButton
                         HorizontalAlignment="Center"
@@ -477,7 +647,7 @@
                         Foreground="{ThemeResource MuesliAccentTextBrush}"
                         Command="{x:Bind ViewModel.CheckHotkeyCommand}"
                         Content="Check this shortcut"
-                        Visibility="{x:Bind local:OnboardingWindow.ToInvertedVisibility(ViewModel.HotkeyReady), Mode=OneWay}"
+                        Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowCheckShortcut), Mode=OneWay}"
                         AutomationProperties.AutomationId="OnboardingCheckHotkey"
                         AutomationProperties.Name="Check shortcut" />
                 </StackPanel>
@@ -512,6 +682,24 @@
                         <TextBlock Text="Dictation is working!" Foreground="{ThemeResource MuesliSuccessTextBrush}" />
                     </StackPanel>
                     <TextBlock Text="{x:Bind ViewModel.PipelineMicrophoneLabel, Mode=OneWay}" Style="{StaticResource MuesliMetadataStyle}" HorizontalAlignment="Center" TextAlignment="Center" AutomationProperties.Name="Microphone used by the dictation test" />
+                </StackPanel>
+
+                <!--
+                    Bring your setup over (macOS importSetupStep): a card per source. Finding an app
+                    reads nothing; Review reads it, and only Import adds the ticked entries.
+                -->
+                <StackPanel Width="480" HorizontalAlignment="Center" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowImport), Mode=OneWay}">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.Import.Cards, Mode=OneWay}" ItemTemplate="{StaticResource OnboardingImportCardTemplate}" IsTabStop="False"
+                                  AutomationProperties.Name="Apps and files to import from" AutomationProperties.AutomationId="OnboardingImportSources" />
+                    <TextBlock Text="{x:Bind ViewModel.Import.Message, Mode=OneWay}" Style="{StaticResource MuesliCaptionMediumStyle}" Foreground="{ThemeResource MuesliDestructiveTextBrush}"
+                               TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,12"
+                               Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.Import.HasMessage), Mode=OneWay}"
+                               AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="OnboardingImportMessage" />
+                    <Button Content="Choose a dictionary file…" Style="{StaticResource MuesliSecondaryButtonStyle}" HorizontalAlignment="Center"
+                            Command="{x:Bind ViewModel.Import.ChooseFileCommand}" IsEnabled="{x:Bind local:OnboardingWindow.Not(ViewModel.Import.IsBusy), Mode=OneWay}"
+                            AutomationProperties.AutomationId="OnboardingImportChooseFile" />
+                    <TextBlock Text="A muesli dictionary (.json) or Wispr Flow's flow.sqlite" Style="{StaticResource MuesliMetadataStyle}" HorizontalAlignment="Center" Margin="0,6,0,16" />
+                    <TextBlock Text="Reads local data on this PC only. Your other apps are not changed." Style="{StaticResource MuesliMetadataStyle}" HorizontalAlignment="Center" TextAlignment="Center" />
                 </StackPanel>
 
                 <!--
@@ -635,10 +823,10 @@
                             </Grid>
                         </Button>
                         <Border Height="1" Margin="8,0" Background="{ThemeResource MuesliBorderSoftBrush}" />
-                        <Button Style="{StaticResource OnboardingChecklistRowStyle}" Command="{x:Bind ViewModel.GoToStepCommand}" CommandParameter="1" AutomationProperties.AutomationId="OnboardingReadyModel" AutomationProperties.Name="Transcription model, go to step">
+                        <Button Style="{StaticResource OnboardingChecklistRowStyle}" Command="{x:Bind ViewModel.GoToStepCommand}" CommandParameter="1" AutomationProperties.AutomationId="OnboardingReadyModel" AutomationProperties.Name="{x:Bind ViewModel.ModelChecklistTitle, Mode=OneWay}">
                             <Grid ColumnDefinitions="24,*,Auto" MinHeight="44">
                                 <FontIcon Glyph="{x:Bind local:OnboardingWindow.CheckGlyph(ViewModel.ModelsReady), Mode=OneWay}" FontSize="14" Foreground="{x:Bind local:OnboardingWindow.CheckBrush(ViewModel.ModelsReady), Mode=OneWay}" HorizontalAlignment="Left" />
-                                <TextBlock Grid.Column="1" Text="Transcription model" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.ModelChecklistTitle, Mode=OneWay}" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="2" Text="Ready" Style="{StaticResource MuesliCaptionStyle}" VerticalAlignment="Center" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ModelsReady), Mode=OneWay}" />
                                 <TextBlock Grid.Column="2" Text="{x:Bind local:OnboardingWindow.ActionText(ViewModel.ModelsGateLabel), Mode=OneWay}" Foreground="{ThemeResource MuesliAccentTextBrush}" Style="{StaticResource MuesliCaptionMediumStyle}" VerticalAlignment="Center" Visibility="{x:Bind local:OnboardingWindow.ToInvertedVisibility(ViewModel.ModelsReady), Mode=OneWay}" />
                             </Grid>
@@ -664,6 +852,16 @@
                     </StackPanel>
                 </Border>
 
+                <HyperlinkButton
+                    HorizontalAlignment="Center"
+                    Padding="0"
+                    FontSize="11"
+                    Foreground="{ThemeResource MuesliAccentTextBrush}"
+                    Command="{x:Bind ViewModel.OpenImportCommand}"
+                    Content="Import words and voice shortcuts from another app"
+                    Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowReady), Mode=OneWay}"
+                    AutomationProperties.AutomationId="OnboardingImportOpen" />
+
                 <!-- Status: one centred line, red for problems (macOS shows inline text, not a banner). -->
                 <TextBlock
                     x:Name="StatusBar"
@@ -688,7 +886,7 @@
             </StackPanel>
         </ScrollViewer>
             <Button
-                x:Name="MoreBelowButton"
+                x:Name="MoreBelowButton" Grid.Row="2"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Bottom"
                 Margin="0,0,0,10"
@@ -740,7 +938,7 @@
                         Command="{x:Bind ViewModel.BackCommand}"
                         Content="Back"
                         MinHeight="0"
-                        IsEnabled="{x:Bind ViewModel.CanGoBack, Mode=OneWay}"
+                        Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.CanGoBack), Mode=OneWay}"
                         AutomationProperties.AutomationId="OnboardingBackButton"
                         AutomationProperties.Name="Previous setup step">
                         <Button.KeyboardAccelerators>
@@ -754,7 +952,7 @@
                         HorizontalAlignment="Right">
                         <Button
                             x:Name="SkipButton"
-                            Style="{StaticResource MuesliSecondaryButtonStyle}"
+                            Style="{StaticResource MuesliGhostButtonStyle}"
                             Padding="16,8"
                             Foreground="{ThemeResource MuesliTextSecondaryBrush}"
                             Command="{x:Bind ViewModel.SkipCommand}"
@@ -769,11 +967,11 @@
                             FontWeight="Medium"
                             Padding="20,8"
                             Command="{x:Bind ViewModel.NextCommand}"
-                            Content="Continue"
+                            Content="{x:Bind ViewModel.NextLabel, Mode=OneWay}"
                             MinHeight="0"
                             Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.CanGoNext), Mode=OneWay}"
                             AutomationProperties.AutomationId="OnboardingNextButton"
-                            AutomationProperties.Name="Next setup step">
+                            AutomationProperties.Name="{x:Bind ViewModel.NextLabel, Mode=OneWay}">
                             <Button.KeyboardAccelerators>
                                 <KeyboardAccelerator Key="Right" Modifiers="Menu" />
                             </Button.KeyboardAccelerators>

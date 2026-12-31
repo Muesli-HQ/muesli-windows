@@ -62,8 +62,14 @@ public sealed partial class OnboardingWindow : Window
             App.Startup,
             App.Dictation,
             App.Models,
-            new OnboardingProgressStore(App.Library.Profile.OnboardingProgressPath));
+            new OnboardingProgressStore(App.Library.Profile.OnboardingProgressPath),
+            new SetupImportViewModel(
+                App.Library.LoadDictionary,
+                App.Library.SaveDictionary,
+                new WinUiFilePickerService(() => _hwnd),
+                SetupImportSource.Detect(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))));
         InitializeComponent();
+        ShowShortcutMode();
         // A development slot names itself in the taskbar preview and Alt+Tab; other builds keep
         // the welcome title from XAML.
         if (Muesli.Windows.Core.Profiles.MuesliDevSlot.Current is not null)
@@ -90,6 +96,11 @@ public sealed partial class OnboardingWindow : Window
             {
                 ApplyRecordingChrome();
             }
+            else if (args.PropertyName == nameof(ViewModel.IsToggleShortcut))
+            {
+                // Queued: a mode that was refused is put back while the selector still reports the click.
+                DispatcherQueue.TryEnqueue(ShowShortcutMode);
+            }
             else if (args.PropertyName == nameof(ViewModel.MicrophoneLevel))
             {
                 ApplyMicrophoneLevel(ViewModel.MicrophoneLevel);
@@ -97,6 +108,11 @@ public sealed partial class OnboardingWindow : Window
         };
         RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
         RootGrid.PreviewKeyUp += RootGrid_PreviewKeyUp;
+        Activated += (_, args) =>
+        {
+            // The keys go to another window now, so the recorder would wait with both shortcuts paused.
+            if (args.WindowActivationState == WindowActivationState.Deactivated) ViewModel.CancelHotkeyRecording();
+        };
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _lastDpi = GetDpiForWindow(_hwnd);
@@ -130,11 +146,17 @@ public sealed partial class OnboardingWindow : Window
 
     public bool Completed { get; private set; }
 
+    public static VerticalAlignment StepAlignment(int step) =>
+        step is OnboardingSteps.Welcome or OnboardingSteps.Ready
+            ? VerticalAlignment.Center : VerticalAlignment.Top;
+
     public static Visibility ToVisibility(bool value) =>
         value ? Visibility.Visible : Visibility.Collapsed;
 
     public static Visibility ToInvertedVisibility(bool value) =>
         value ? Visibility.Collapsed : Visibility.Visible;
+
+    public static bool Not(bool value) => !value;
 
     public Visibility BoolToVisibility(bool value) => ToVisibility(value);
 
@@ -160,8 +182,24 @@ public sealed partial class OnboardingWindow : Window
         }
     }
 
+    private void ShortcutKey_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: OnboardingKeyViewModel key }) ViewModel.PressKeyCommand.Execute(key);
+    }
+
+    private void ShortcutModeBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedItem is { } chosen) ViewModel.ChooseShortcutMode(chosen == ToggleModeItem);
+    }
+
+    private void ShowShortcutMode()
+    {
+        var mode = ViewModel.IsToggleShortcut ? ToggleModeItem : HoldModeItem;
+        if (ShortcutModeBar.SelectedItem != mode) ShortcutModeBar.SelectedItem = mode;
+    }
+
     /// <summary>
-    /// "Change Shortcut" listens for the next key, as the macOS recorder does. Preview events run
+    /// "Press shortcut keys…" listens for the next key, as the macOS recorder does. Preview events run
     /// before the focused button sees the key, so Space and Enter record instead of clicking it.
     /// </summary>
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -173,6 +211,7 @@ public sealed partial class OnboardingWindow : Window
             ViewModel.CancelHotkeyRecording();
             return;
         }
+        ViewModel.ShowPhysicalKey(HotkeyRecorder.ToKey(e), down: true);
         if (_hotkeyRecorder.KeyDown(e) is { } gesture) ViewModel.ApplyRecordedHotkey(gesture);
     }
 
@@ -180,6 +219,7 @@ public sealed partial class OnboardingWindow : Window
     {
         if (!ViewModel.IsRecordingHotkey) return;
         e.Handled = true;
+        ViewModel.ShowPhysicalKey(HotkeyRecorder.ToKey(e), down: false);
         if (_hotkeyRecorder.KeyUp(e) is { } gesture) ViewModel.ApplyRecordedHotkey(gesture);
     }
 
