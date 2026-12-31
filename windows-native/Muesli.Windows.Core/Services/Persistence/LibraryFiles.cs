@@ -55,9 +55,14 @@ public static class LibraryFiles
     private static readonly Regex SessionFile = Whole(
         $@"{Json(@"session\.json")}|(?:microphone|system)-(?:part-[0-9]{{4,}}|final)\.wav{BeingWritten}|{LiveCapture}|{ClipBesideRecording}");
 
-    private static readonly Regex CaptureFile = Whole(
-        $@"last-dictation\.wav{BeingWritten}|{Regex.Escape(DictationTemporaryAudioPolicy.SegmentPrefix)}{Milliseconds}-{Unique}\.wav" +
-        $@"|{Regex.Escape(DictationTemporaryAudioPolicy.MergedPrefix)}{Unique}\.wav|{LiveCapture}");
+    /// <summary>A file of one dictation alone, unlike last-dictation.wav, which the next one replaces.</summary>
+    private static readonly string SingleDictation =
+        $@"last-dictation\.wav\.{Unique}\.tmp|{Regex.Escape(DictationTemporaryAudioPolicy.SegmentPrefix)}{Milliseconds}-{Unique}\.wav" +
+        $@"|{Regex.Escape(DictationTemporaryAudioPolicy.MergedPrefix)}{Unique}\.wav";
+
+    private static readonly Regex SingleDictationFile = Whole(SingleDictation);
+
+    private static readonly Regex CaptureFile = Whole($@"last-dictation\.wav|{SingleDictation}|{LiveCapture}");
 
     private static readonly Regex RetranscriptionFile = Whole(Json($@"{Meeting}-(?:candidate|notes-stale)\.json"));
 
@@ -73,6 +78,8 @@ public static class LibraryFiles
     internal static bool IsRecordingFileName(string name) => RecordingFile.IsMatch(name);
 
     internal static bool IsSessionFileName(string name) => SessionFile.IsMatch(name);
+
+    internal static bool IsSingleDictationFileName(string name) => SingleDictationFile.IsMatch(name);
 
     internal static bool IsCaptureFileName(string name) => CaptureFile.IsMatch(name);
 

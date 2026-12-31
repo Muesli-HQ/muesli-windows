@@ -16,14 +16,17 @@ namespace Muesli.Windows.Tests;
 public sealed class DictationPrivacySessionTests
 {
     private const string Spoken = "Synthetic words";
+    private const int LongEnough = HotkeyTriggerTiming.ShortDiscardMilliseconds + 200;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    public enum Moment { Start, Recording, AudioKept, Transcribing }
+    public enum Moment { Start, Recording, CaptureEnded, Transcribing }
+
+    public enum Ending { Captured, Transcribed, Pasted, Failed, Short, Silent }
 
     [Theory]
     [InlineData(Moment.Start)]
     [InlineData(Moment.Recording)]
-    [InlineData(Moment.AudioKept)]
+    [InlineData(Moment.CaptureEnded)]
     [InlineData(Moment.Transcribing)]
     public void On_at_any_moment_pastes_the_text_and_saves_nothing(Moment moment) => InApp(async app =>
     {
@@ -31,7 +34,7 @@ public sealed class DictationPrivacySessionTests
         await app.StartAsync();
         if (moment == Moment.Start) app.SetPrivacy(false);
         if (moment == Moment.Recording) app.TurnPrivacyOnAndOff();
-        if (moment == Moment.AudioKept) app.Coordinator.CaptureEnded += app.TurnPrivacyOnAndOff;
+        if (moment == Moment.CaptureEnded) app.Coordinator.CaptureEnded += app.TurnPrivacyOnAndOff;
         if (moment == Moment.Transcribing) app.Recognizer.Answer = _ =>
         {
             app.TurnPrivacyOnAndOff();
@@ -79,15 +82,182 @@ public sealed class DictationPrivacySessionTests
         Assert.Equal(1, app.PastedEvents);
     });
 
+    [Theory]
+    [InlineData(Ending.Captured)]
+    [InlineData(Ending.Transcribed)]
+    [InlineData(Ending.Pasted)]
+    [InlineData(Ending.Failed)]
+    [InlineData(Ending.Short)]
+    [InlineData(Ending.Silent)]
+    public void Audio_another_program_has_open_is_never_kept_and_goes_once_it_is_closed(Ending ending) => InApp(async app =>
+    {
+        FileStream? reader = null;
+        app.Coordinator.CaptureEnded += () =>
+        {
+            reader = OpenAgainstDeletion(Assert.Single(app.CaptureFiles));
+            if (ending is Ending.Captured or Ending.Short or Ending.Silent) app.TurnPrivacyOnAndOff();
+        };
+        app.Recognizer.Answer = _ =>
+        {
+            Assert.False(File.Exists(app.KeptAudio));
+            if (ending is Ending.Transcribed or Ending.Failed) app.TurnPrivacyOnAndOff();
+            return ending == Ending.Failed
+                ? Task.FromException<TranscriptionResult>(new InvalidOperationException("synthetic failure"))
+                : Task.FromResult(new TranscriptionResult(Spoken));
+        };
+        if (ending == Ending.Pasted) app.Keyboard.Typing = () =>
+        {
+            Assert.False(File.Exists(app.KeptAudio));
+            app.TurnPrivacyOnAndOff();
+        };
+        if (ending == Ending.Silent) app.Loudness = 0;
+
+        try
+        {
+            await app.StartAsync(milliseconds: ending == Ending.Short ? 60 : LongEnough);
+            if (ending == Ending.Failed) await Assert.ThrowsAsync<InvalidOperationException>(app.StopAsync);
+            else await app.StopAsync();
+
+            // The dictation is over, and did not wait for the reader. Longer than the quick attempts take.
+            var recording = Assert.Single(app.CaptureFiles);
+            await Task.Delay(500);
+            Assert.Equal([recording], app.CaptureFiles);
+            Assert.NotEqual(app.KeptAudio, recording);
+        }
+        finally
+        {
+            reader?.Dispose();
+        }
+
+        await HeldDictationDecodingTests.UntilAsync(() => app.CaptureFiles.Length == 0);
+        // Only text pasted before the mode came on had been saved.
+        Assert.Equal(ending == Ending.Pasted ? 1 : 0, app.History.Count);
+    });
+
     [Fact]
-    public void Escape_removes_the_audio_while_recognition_is_still_reading_it() => InApp(async app =>
+    public void Late_cleanup_of_a_private_dictation_leaves_the_ones_before_and_after_it_alone() => InApp(async app =>
+    {
+        await app.StartAsync();
+        await app.StopAsync();
+        var before = File.ReadAllBytes(app.KeptAudio);
+
+        FileStream? reader = null;
+        void Private()
+        {
+            reader = OpenAgainstDeletion(app.CaptureFiles.Single(path => path != app.KeptAudio));
+            app.TurnPrivacyOnAndOff();
+        }
+        app.Coordinator.CaptureEnded += Private;
+        try
+        {
+            await app.StartAsync();
+            await app.StopAsync();
+            app.Coordinator.CaptureEnded -= Private;
+            Assert.Equal(before, File.ReadAllBytes(app.KeptAudio));
+
+            await app.StartAsync(milliseconds: LongEnough + 200);
+            await app.StopAsync();
+            Assert.Equal(2, app.CaptureFiles.Length);
+        }
+        finally
+        {
+            reader?.Dispose();
+        }
+        var after = File.ReadAllBytes(app.KeptAudio);
+        Assert.NotEqual(before, after);
+
+        await HeldDictationDecodingTests.UntilAsync(() => app.CaptureFiles.Length == 1);
+        Assert.Equal(after, File.ReadAllBytes(app.KeptAudio));
+        Assert.Equal(2, app.History.Count);
+    });
+
+    [Fact]
+    public void An_ordinary_dictation_is_kept_even_while_another_program_has_it_open() => InApp(async app =>
+    {
+        FileStream? reader = null;
+        app.Coordinator.CaptureEnded += () => reader = OpenAgainstDeletion(Assert.Single(app.CaptureFiles));
+        byte[] recorded;
+        try
+        {
+            await app.StartAsync();
+            await app.StopAsync();
+            recorded = new byte[reader!.Length];
+            await reader.ReadExactlyAsync(recorded);
+        }
+        finally
+        {
+            reader?.Dispose();
+        }
+
+        await HeldDictationDecodingTests.UntilAsync(() => app.CaptureFiles.Length == 1);
+        Assert.Equal(recorded, File.ReadAllBytes(app.KeptAudio));
+        Assert.Equal(Spoken, app.History.Single().Text);
+    });
+
+    [Fact]
+    public void A_previous_copy_another_program_has_open_does_not_fail_the_dictation() => InApp(async app =>
+    {
+        await app.StartAsync();
+        await app.StopAsync();
+        var before = File.ReadAllBytes(app.KeptAudio);
+
+        using (OpenAgainstDeletion(app.KeptAudio))
+        {
+            await app.StartAsync();
+            await app.StopAsync();
+        }
+
+        Assert.Equal("Dictation inserted", app.Dictation.Status);
+        Assert.Equal(2, app.History.Count);
+        Assert.Equal(before, File.ReadAllBytes(app.KeptAudio));
+        await HeldDictationDecodingTests.UntilAsync(() => app.CaptureFiles.Length == 1);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Escape_deletes_a_recording_only_after_recognition_has_finished_with_it(bool isPrivate) => InApp(async app =>
+    {
+        var reading = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Recognizer.Answer = async path =>
+        {
+            reading.SetResult(path);
+            await release.Task;
+            return new TranscriptionResult(Spoken);
+        };
+        try
+        {
+            await app.StartAsync();
+            var stop = app.StopAsync();
+            var recording = await reading.Task.WaitAsync(Timeout);
+            if (isPrivate) app.TurnPrivacyOnAndOff();
+            await app.Dictation.OnEscape().WaitAsync(Timeout);
+            await stop;
+
+            Assert.True(File.Exists(recording));
+            Assert.Empty(app.History);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        // As before, cancelling an ordinary dictation keeps the benchmark copy.
+        string[] kept = isPrivate ? [] : [app.KeptAudio];
+        await HeldDictationDecodingTests.UntilAsync(() => app.CaptureFiles.SequenceEqual(kept));
+    });
+
+    [Theory]
+    [InlineData(FileShare.Read | FileShare.Delete)] // As NativeParakeetClient shares it.
+    [InlineData(FileShare.Read)]
+    public void Escape_keeps_no_audio_while_recognition_is_still_reading_it(FileShare sharing) => InApp(async app =>
     {
         var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         app.Recognizer.Answer = async path =>
         {
-            // Shared as NativeParakeetClient shares it.
-            await using var audio = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            await using var audio = new FileStream(path, FileMode.Open, FileAccess.Read, sharing);
             reading.SetResult();
             await release.Task;
             return new TranscriptionResult(Spoken);
@@ -97,7 +267,7 @@ public sealed class DictationPrivacySessionTests
             await app.StartAsync();
             var stop = app.StopAsync();
             await reading.Task.WaitAsync(Timeout);
-            Assert.True(File.Exists(app.KeptAudio));
+            Assert.False(File.Exists(app.KeptAudio));
 
             app.TurnPrivacyOnAndOff();
             await app.Dictation.OnEscape().WaitAsync(Timeout);
@@ -111,6 +281,8 @@ public sealed class DictationPrivacySessionTests
         {
             release.TrySetResult();
         }
+
+        await HeldDictationDecodingTests.UntilAsync(() => app.CaptureFiles.Length == 0);
 
         // Runs behind Escape's own cleanup, and is an ordinary dictation again.
         await app.Dictation.CancelAsync().WaitAsync(Timeout);
@@ -205,6 +377,165 @@ public sealed class DictationPrivacySessionTests
         Assert.False(app.Settings.SaveUnlessPrivateSince(mark, () => Assert.Fail("Saved a private dictation.")));
     });
 
+    [Fact]
+    public async Task Background_deletion_ends_by_itself_and_the_next_recording_resumes_it()
+    {
+        using var directory = new TestDirectory();
+        var recording = directory.File($"dictation-tmp-1767000000123-{Guid.NewGuid():N}.wav");
+        File.WriteAllText(recording, "audio");
+        var deletion = new DictationAudioDeletion(attempts: 2, TimeSpan.FromMilliseconds(10));
+
+        using (OpenAgainstDeletion(recording))
+        {
+            deletion.Defer(recording);
+            Assert.True(deletion.IsRunning);
+            await HeldDictationDecodingTests.UntilAsync(() => !deletion.IsRunning);
+        }
+        Assert.True(File.Exists(recording));
+
+        deletion.Resume();
+        await HeldDictationDecodingTests.UntilAsync(() => !File.Exists(recording));
+        await HeldDictationDecodingTests.UntilAsync(() => !deletion.IsRunning);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Background_deletion_waits_while_the_folder_is_redirected_or_missing(bool redirected)
+    {
+        using var directory = new TestDirectory();
+        var captures = directory.File("captures");
+        var elsewhere = directory.File("elsewhere");
+        var recording = Path.Combine(captures, $"dictation-tmp-1767000000123-{Guid.NewGuid():N}.wav");
+        var moved = Path.Combine(elsewhere, Path.GetFileName(recording));
+        Directory.CreateDirectory(captures);
+        File.WriteAllText(recording, "audio");
+        var deletion = new DictationAudioDeletion(attempts: 2, TimeSpan.FromMilliseconds(10));
+
+        // First refused in its own folder, so only the retries see the change.
+        using (OpenAgainstDeletion(recording))
+        {
+            deletion.Defer(recording);
+            await HeldDictationDecodingTests.UntilAsync(() => !deletion.IsRunning);
+        }
+        Directory.Move(captures, elsewhere);
+        if (redirected) ManagedLibraryTests.Junction(captures, elsewhere);
+        deletion.Resume();
+        await HeldDictationDecodingTests.UntilAsync(() => !deletion.IsRunning);
+        Assert.Equal("audio", File.ReadAllText(moved));
+
+        // Still waiting for it: once the folder is back, the next recording's retry deletes it.
+        if (redirected) Directory.Delete(captures);
+        Directory.Move(elsewhere, captures);
+        deletion.Resume();
+        await HeldDictationDecodingTests.UntilAsync(() => !File.Exists(recording));
+    }
+
+    [Fact]
+    public void Cancelling_a_private_dictation_does_not_even_start_a_copy()
+    {
+        using var directory = new TestDirectory();
+        using var hold = Hold(directory, heldMs: 1_000);
+        var recording = Assert.Single(Directory.GetFiles(directory.Path));
+        var recognition = new TaskCompletionSource();
+        hold.ReadBy(recognition.Task);
+        var asked = 0;
+
+        // Shared with nobody, so starting a copy would throw.
+        using (new FileStream(recording, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            hold.KeepAsLatest(_ =>
+            {
+                asked++;
+                Assert.Equal([recording], Directory.GetFiles(directory.Path));
+                return false;
+            });
+        }
+
+        Assert.Equal(1, asked);
+        hold.Dispose();
+        Assert.Equal([recording], Directory.GetFiles(directory.Path));
+        recognition.SetResult();
+        Assert.Empty(Directory.GetFiles(directory.Path));
+    }
+
+    [Theory]
+    [InlineData("last-dictation.wav")] // The next dictation reuses this name.
+    [InlineData("dictation-tmp-notes.wav")]
+    [InlineData("meeting-mic-merged-0123456789abcdef0123456789abcdef.wav")]
+    public void Background_deletion_takes_only_files_of_a_single_dictation(string name)
+    {
+        using var directory = new TestDirectory();
+        var deletion = new DictationAudioDeletion(attempts: 2, TimeSpan.FromMilliseconds(10));
+
+        deletion.Defer(directory.File(name));
+
+        Assert.False(deletion.IsRunning);
+    }
+
+    [Theory]
+    [InlineData(2)] // Before the copy is made.
+    [InlineData(3)] // While it is being made.
+    public void Privacy_mode_coming_on_before_the_copy_is_in_place_leaves_no_copy(int privateFrom)
+    {
+        using var directory = new TestDirectory();
+        using var hold = Hold(directory, heldMs: 1_000);
+        var recording = Assert.Single(Directory.GetFiles(directory.Path));
+        var asked = 0;
+
+        using (OpenAgainstDeletion(recording))
+        {
+            hold.KeepAsLatest(keep =>
+            {
+                if (++asked == privateFrom) return false;
+                // Two files only while the copy is waiting to be put in place.
+                Assert.Equal(asked == 3 ? 2 : 1, Directory.GetFiles(directory.Path).Length);
+                keep();
+                return true;
+            });
+        }
+
+        Assert.Equal(privateFrom, asked);
+        Assert.Equal([recording], Directory.GetFiles(directory.Path));
+        hold.Dispose();
+        Assert.Empty(Directory.GetFiles(directory.Path));
+    }
+
+    [Theory]
+    [InlineData(false, true, false)] // Over the bound: neither it nor the previous copy stays.
+    [InlineData(true, true, true)] // Private: the previous copy is not its to remove.
+    [InlineData(false, false, true)] // The microphone never sent anything.
+    public void Audio_that_cannot_be_kept_follows_the_retention_bound(bool isPrivate, bool hasAudio, bool previousStays)
+    {
+        using var directory = new TestDirectory();
+        var previous = directory.File("last-dictation.wav");
+        File.WriteAllText(previous, "previous");
+
+        using (var hold = Hold(directory, BenchmarkCaptureRetentionPolicy.MaximumDurationMs + 1, hasAudio))
+        {
+            hold.KeepAsLatest(keep =>
+            {
+                if (!isPrivate) keep();
+                return !isPrivate;
+            });
+        }
+
+        string[] expected = previousStays ? [previous] : [];
+        Assert.Equal(expected, Directory.GetFiles(directory.Path));
+    }
+
+    private static DictationAudioHold Hold(TestDirectory directory, int heldMs, bool hasAudio = true)
+    {
+        var recording = directory.File($"dictation-tmp-1767000000123-{Guid.NewGuid():N}.wav");
+        File.WriteAllBytes(recording, new byte[1_000]);
+        var hold = new DictationAudioHold();
+        hold.Take(new CapturedAudio(recording, recording, [recording], 1_000, heldMs, 0, 0, "test", "test") { HasAudio = hasAudio });
+        return hold;
+    }
+
+    /// <summary>As a program that does not share deletion: Windows then refuses to delete or rename the file.</summary>
+    private static FileStream OpenAgainstDeletion(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+
     /// <summary>Runs a test against the app's contexts. The library's profile lease belongs to this thread, so it waits here.</summary>
     private static void InApp(Func<App, Task> test)
     {
@@ -243,7 +574,7 @@ public sealed class DictationPrivacySessionTests
                 new NativeTranscriptionClient(
                     TranscriptionModelCatalog.GetRequired(TranscriptionModelCatalog.DefaultModelId), Recognizer, _ => true),
                 new SoundFeedbackService(new SilentPlayer(), () => default),
-                new AudioCaptureService(directory.File("captures")) { SyntheticSource = () => new ToneSource() });
+                new AudioCaptureService(directory.File("captures")) { SyntheticSource = () => new ToneSource(Loudness) });
             Dictation = new WinUiDictationContext(
                 _library, Settings, new InlineDispatcher(), Coordinator, new WinUiMediaPlaybackControl(),
                 paste: new ActiveAppPasteService(Clipboard, new TargetWindow(), Keyboard));
@@ -257,6 +588,8 @@ public sealed class DictationPrivacySessionTests
         public Clipboard Clipboard { get; } = new();
         public Keyboard Keyboard { get; } = new();
         public string KeptAudio { get; }
+        public string[] CaptureFiles => Directory.GetFiles(Path.GetDirectoryName(KeptAudio)!);
+        public int Loudness { get; set; } = 3_000;
         public IReadOnlyList<PersistedDictation> History => _library.History.LoadDictations();
         public int PastedEvents => Volatile.Read(ref _pastedEvents);
 
@@ -268,12 +601,12 @@ public sealed class DictationPrivacySessionTests
             SetPrivacy(false);
         }
 
-        /// <summary>Records long enough to be transcribed.</summary>
-        public async Task StartAsync(bool paste = true)
+        /// <summary>Records, by default long enough to be transcribed.</summary>
+        public async Task StartAsync(bool paste = true, int milliseconds = LongEnough)
         {
             await Dictation.StartAsync(shouldPasteToActiveApp: paste).WaitAsync(Timeout);
             Assert.True(Dictation.IsRecording, Dictation.Status);
-            await Task.Delay(HotkeyTriggerTiming.ShortDiscardMilliseconds + 200);
+            await Task.Delay(milliseconds);
         }
 
         public Task StopAsync() => Dictation.StopRecordingAsync().WaitAsync(Timeout);
@@ -367,7 +700,7 @@ public sealed class DictationPrivacySessionTests
     }
 
     /// <summary>A quiet 440 Hz tone in 20 ms packets.</summary>
-    private sealed class ToneSource : IWaveIn
+    private sealed class ToneSource(int loudness) : IWaveIn
     {
         private Timer? _timer;
         private int _sample;
@@ -391,7 +724,7 @@ public sealed class DictationPrivacySessionTests
             var packet = new byte[640];
             for (var index = 0; index < packet.Length; index += 2)
             {
-                var value = (short)(3_000 * Math.Sin(2 * Math.PI * 440 * _sample++ / 16_000));
+                var value = (short)(loudness * Math.Sin(2 * Math.PI * 440 * _sample++ / 16_000));
                 BitConverter.TryWriteBytes(packet.AsSpan(index), value);
             }
             DataAvailable?.Invoke(this, new WaveInEventArgs(packet, packet.Length));

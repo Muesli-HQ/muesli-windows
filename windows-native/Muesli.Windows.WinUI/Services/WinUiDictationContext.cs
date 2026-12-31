@@ -933,9 +933,9 @@ public sealed class WinUiDictationContext : IDisposable
         var deliveryInputMs = 0L;
         var deliveryClipboardMs = 0L;
         var persisted = false;
-        // The bounded latest-dictation audio copy was kept when this capture stopped. If privacy
-        // mode was on at any moment before this method leaves, by any path, finally deletes the copy.
-        var audioKept = false;
+        // This dictation's recording. It is deleted however this method leaves, unless finally keeps
+        // it as the bounded latest-dictation copy.
+        using var audio = new DictationAudioHold();
         // Anything that leaves this method without setting an outcome was an unexpected failure.
         var analyticsOutcome = AnalyticsOutcome.Failed;
         var analyticsDelivery = AnalyticsValue.None;
@@ -954,15 +954,10 @@ public sealed class WinUiDictationContext : IDisposable
         RaiseChanged();
         try
         {
-            // A private dictation keeps no audio.
-            var isPrivate = _settings.WasPrivateSince(_privacyMark);
-            // Set before the await: the copy is written before transcription, so an Escape or a
-            // failure during transcription must still let finally remove it.
-            audioKept = !isPrivate;
             var stop = await _coordinator.StopAsync(
                 _captureTraceId ?? Guid.NewGuid().ToString("N")[..12],
                 _operationCancellation.Token,
-                keepLatestDictationAlias: !isPrivate);
+                audio);
             latency = stop.Latency;
             var result = stop.Transcription;
             audioDurationMs = result.DurationMs;
@@ -1013,8 +1008,7 @@ public sealed class WinUiDictationContext : IDisposable
 
             stageStarted.Restart();
             // Decided together with the save itself: privacy mode on at any moment until now, even
-            // if it is off again, keeps this dictation out of history. Its kept audio copy is
-            // removed in finally.
+            // if it is off again, keeps this dictation out of history. Its audio is decided in finally.
             var dictationId = $"dict_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}";
             persisted = _settings.SaveUnlessPrivateSince(_privacyMark, () =>
                 _library.History.AppendDictation(new PersistedDictation(
@@ -1023,7 +1017,7 @@ public sealed class WinUiDictationContext : IDisposable
                     text,
                     result.DurationMs,
                     hostedText ? HostedDictationTranscriber.ModelLabel(result) : _coordinator.ModelId)));
-            isPrivate = !persisted;
+            var isPrivate = !persisted;
             analyticsOutcome = AnalyticsOutcome.Success;
             persistenceMs = stageStarted.ElapsedMilliseconds;
 
@@ -1085,7 +1079,6 @@ public sealed class WinUiDictationContext : IDisposable
         catch (MicrophoneNoAudioException exception)
         {
             // Stopped before the first-buffer timeout, or while the failure was queued.
-            audioKept = false;
             Status = exception.Message;
         }
         catch (HostedDictationException exception)
@@ -1100,12 +1093,16 @@ public sealed class WinUiDictationContext : IDisposable
             // A stop that never reached the microphone (cancelled or failed first) still gives the
             // audio back; after CaptureEnded this finds nothing left to restore.
             await _quieting.RestoreAsync();
-            // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed): if this
-            // dictation's audio copy was kept and privacy mode has been on since it started, it goes.
-            if (audioKept && _settings.WasPrivateSince(_privacyMark))
+            // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed). Audio is kept
+            // only here, together with the check that privacy mode has been off since the start, so
+            // there is never a private copy to take back. Off the UI thread: it can be a large file.
+            try
             {
-                try { _coordinator.DeleteLatestDictationAudio(); }
-                catch (Exception exception) { _log.Error("Could not remove the kept dictation audio.", exception); }
+                await Task.Run(() => audio.KeepAsLatest(keep => _settings.SaveUnlessPrivateSince(_privacyMark, keep)));
+            }
+            catch (Exception exception)
+            {
+                _log.Error("Could not keep the dictation audio for the benchmark tool.", exception);
             }
 
             // Only a dictation that was delivered normally gets the explanation; a failure or a

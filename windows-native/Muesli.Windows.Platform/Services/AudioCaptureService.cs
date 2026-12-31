@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
@@ -52,6 +51,7 @@ public sealed class AudioCaptureService : IDisposable
         StartupCleanupResult = cleanupInterruptedDictation
             ? DictationTemporaryAudioPolicy.CleanupInterruptedFiles(_captureDirectory)
             : new CaptureCleanupResult(0, []);
+        foreach (var path in StartupCleanupResult.FailedPaths) DictationAudioDeletion.Shared.Defer(path);
         _notificationClient = new EndpointNotificationClient(this);
         _deviceEnumerator.RegisterEndpointNotificationCallback(_notificationClient);
     }
@@ -210,6 +210,7 @@ public sealed class AudioCaptureService : IDisposable
         try
         {
             ThrowIfDisposed();
+            DictationAudioDeletion.Shared.Resume();
             var staleSegments = _segments.Count;
             StopAndCleanupUnderGate(deleteFiles: true);
             var cleanupMs = entryTimer.ElapsedMilliseconds - yieldMs - gateMs;
@@ -277,7 +278,7 @@ public sealed class AudioCaptureService : IDisposable
             if (action == MicrophoneStartupAction.None) return;
 
             // The entire attempt had zero packets, including any route changes. Neither the
-            // rolling decoder nor the retained last-dictation file has received anything.
+            // rolling decoder nor a recording that could be kept has received anything.
             var log = new AppLogService();
             try
             {
@@ -309,7 +310,7 @@ public sealed class AudioCaptureService : IDisposable
         StartupFailed?.Invoke();
     }
 
-    public async Task<CapturedAudio> StopAsync(bool keepLatestDictationAlias = true)
+    public async Task<CapturedAudio> StopAsync()
     {
         await Task.Yield();
         await _operationGate.WaitAsync().ConfigureAwait(false);
@@ -323,15 +324,12 @@ public sealed class AudioCaptureService : IDisposable
 
             var heldMs = Math.Max(1, (int)(DateTimeOffset.UtcNow - _startedAt).TotalMilliseconds);
             var startup = Interlocked.Exchange(ref _startup, null);
-            if (startup is { HasAudio: false })
+            // A WAV containing only its header can exceed 44 bytes. Never retain it as audio.
+            var hasAudio = startup is not { HasAudio: false };
+            if (!hasAudio && heldMs >= HotkeyTriggerTiming.ShortDiscardMilliseconds)
             {
-                // A WAV containing only its header can exceed 44 bytes. Never retain it as audio.
-                if (heldMs >= HotkeyTriggerTiming.ShortDiscardMilliseconds)
-                {
-                    StopAndCleanupUnderGate(deleteFiles: true);
-                    throw new MicrophoneNoAudioException();
-                }
-                keepLatestDictationAlias = false;
+                StopAndCleanupUnderGate(deleteFiles: true);
+                throw new MicrophoneNoAudioException();
             }
             var segmentPaths = _segments.Select(segment => segment.Path).ToList();
             if (segmentPaths.Count == 0)
@@ -362,19 +360,6 @@ public sealed class AudioCaptureService : IDisposable
             }
 
             var byteLength = new FileInfo(transcriptionPath).Length;
-            if (keepLatestDictationAlias && BenchmarkCaptureRetentionPolicy.ShouldRetain(byteLength, heldMs))
-            {
-                var retainedPath = Path.Combine(_captureDirectory, "last-dictation.wav");
-                LinkOrCopyCapture(transcriptionPath, retainedPath);
-                transcriptionPath = retainedPath;
-                byteLength = new FileInfo(transcriptionPath).Length;
-                preparation += "; retained as bounded latest-dictation benchmark audio";
-            }
-            else if (keepLatestDictationAlias)
-            {
-                CapturedAudio.TryDelete(Path.Combine(_captureDirectory, "last-dictation.wav"));
-                preparation += "; benchmark retention skipped because the capture exceeded its privacy bound";
-            }
             preparationStarted.Stop();
 
             var deviceNames = _segments
@@ -400,7 +385,10 @@ public sealed class AudioCaptureService : IDisposable
                 (int)stopStarted.ElapsedMilliseconds,
                 (int)flushStarted.ElapsedMilliseconds,
                 (int)preparationStarted.ElapsedMilliseconds,
-                preparation);
+                preparation)
+            {
+                HasAudio = hasAudio
+            };
             _segments.Clear();
             failureCleanup.Complete();
             return captured;
@@ -742,30 +730,6 @@ public sealed class AudioCaptureService : IDisposable
         }
     }
 
-    private static void LinkOrCopyCapture(string sourcePath, string destinationPath)
-    {
-        var temporaryPath = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            if (!CreateHardLink(temporaryPath, sourcePath, IntPtr.Zero))
-            {
-                File.Copy(sourcePath, temporaryPath, overwrite: true);
-            }
-            File.Move(temporaryPath, destinationPath, overwrite: true);
-        }
-        finally
-        {
-            CapturedAudio.TryDelete(temporaryPath);
-        }
-    }
-
-    /// <summary>
-    /// Deletes the bounded latest-dictation benchmark copy. Used when privacy mode was turned on
-    /// after a dictation's audio had already been kept; transcription has finished reading it by then.
-    /// </summary>
-    public void DeleteLatestDictationAlias() =>
-        CapturedAudio.TryDelete(Path.Combine(_captureDirectory, "last-dictation.wav"));
-
     private static string DefaultCaptureDirectory()
     {
         // The profile's own folder: start-up cleanup deletes interrupted captures here, which must
@@ -899,10 +863,6 @@ public sealed class AudioCaptureService : IDisposable
             owner.DeviceListChanged?.Invoke(owner, EventArgs.Empty);
         }
     }
-
-    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CreateHardLink(string fileName, string existingFileName, IntPtr securityAttributes);
 }
 
 public static class AudioRouteRecoveryPolicy
@@ -1030,6 +990,8 @@ public sealed class CapturedAudio : ICapturedAudioArtifact, IDisposable
     public string Preparation { get; }
     public string FilePath => SourcePath;
     public string LastCapturePath => TranscriptionPath;
+    /// <summary>False when the microphone never sent a packet.</summary>
+    internal bool HasAudio { get; init; } = true;
 
     public void Dispose()
     {
@@ -1039,28 +1001,32 @@ public sealed class CapturedAudio : ICapturedAudioArtifact, IDisposable
         }
         foreach (var path in OwnedTransientPaths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            TryDelete(path);
+            // Runs on the UI thread after a dictation, so what the background can delete is not waited for.
+            TryDelete(path, attempts: DictationTemporaryAudioPolicy.IsSingleCaptureFile(path) ? 1 : 4);
         }
     }
 
-    internal static void TryDelete(string path)
+    /// <summary>
+    /// Deletes a file, waiting briefly if it is in use. A dictation's own temporary file that is
+    /// still in use after that is deleted in the background once it is released.
+    /// </summary>
+    internal static void TryDelete(string path, int attempts = 4)
     {
-        for (var attempt = 1; attempt <= 4; attempt++)
+        for (var attempt = 1; attempt <= attempts; attempt++)
         {
             try
             {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
+                // Does nothing when the file is already gone, and throws when that cannot be told.
+                File.Delete(path);
                 return;
             }
-            catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException) && attempt < 4)
+            catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException) && attempt < attempts)
             {
                 Thread.Sleep(25 * attempt);
             }
             catch
             {
+                DictationAudioDeletion.Shared.Defer(path);
                 return;
             }
         }

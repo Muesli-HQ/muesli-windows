@@ -283,7 +283,7 @@ public sealed class HeldDictationCoordinatorTests : IDisposable
     private static async Task<TranscriptionResult> StopAsync(DictationCoordinator coordinator, CancellationToken cancellation = default)
     {
         await Task.Delay(HotkeyTriggerTiming.ShortDiscardMilliseconds + 100, CancellationToken.None);
-        return (await coordinator.StopAsync("test", cancellation, keepLatestDictationAlias: false)).Transcription;
+        return (await coordinator.StopAsync("test", cancellation)).Transcription;
     }
 
     [Fact]

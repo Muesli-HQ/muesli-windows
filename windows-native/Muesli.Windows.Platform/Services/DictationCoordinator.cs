@@ -54,8 +54,6 @@ public sealed class DictationCoordinator : IDisposable
     public bool IsModelReady => _transcriptionClient.IsSelectedModelReady;
     public CaptureCleanupResult StartupCaptureCleanup => _audioCaptureService.StartupCleanupResult;
 
-    /// <summary>Removes the kept latest-dictation audio (privacy mode turned on after it was kept).</summary>
-    public void DeleteLatestDictationAudio() => _audioCaptureService.DeleteLatestDictationAlias();
     public SoundFeedbackService SoundFeedback { get; }
 
     public DictationCoordinator(
@@ -361,30 +359,22 @@ public sealed class DictationCoordinator : IDisposable
     /// <summary>Non-retaining setup path: transcribes a temporary capture without updating the benchmark alias.</summary>
     public async Task<TranscriptionResult> StopForOnboardingTestAsync(CancellationToken cancellationToken)
     {
-        var stopResult = await StopAsync($"setup-{Guid.NewGuid().ToString("N")[..8]}", cancellationToken, keepLatestDictationAlias: false);
+        var stopResult = await StopAsync($"setup-{Guid.NewGuid().ToString("N")[..8]}", cancellationToken);
         return stopResult.Transcription with { Text = TranscriptionEngineArtifactsFilter.Apply(stopResult.Transcription.Text) };
     }
 
-    public async Task<DictationStopResult> StopAsync(string traceId)
-    {
-        return await StopAsync(traceId, CancellationToken.None);
-    }
-
-    public async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken)
-    {
-        return await StopAsync(traceId, cancellationToken, keepLatestDictationAlias: true);
-    }
-
     /// <summary>
-    /// Stops a dictation. With <paramref name="keepLatestDictationAlias"/> false (privacy mode, setup
-    /// tests) the bounded latest-dictation benchmark copy of the audio is not kept.
+    /// Stops a dictation. Its recording is deleted when this returns or throws, unless the caller
+    /// passes <paramref name="hold"/>: then it stays until the caller disposes that, also after a
+    /// failure or a cancellation, and the caller decides whether to keep it for the benchmark tool.
     /// </summary>
-    public async Task<DictationStopResult> StopAsync(string traceId, CancellationToken cancellationToken, bool keepLatestDictationAlias)
+    public async Task<DictationStopResult> StopAsync(
+        string traceId, CancellationToken cancellationToken = default, DictationAudioHold? hold = null)
     {
+        using var ownHold = hold is null ? new DictationAudioHold() : null;
+        var audio = hold ?? ownHold!;
         await _gate.WaitAsync();
-        CapturedAudio? capturedAudio = null;
         Task<TranscriptionResult>? transcriptionTask = null;
-        var disposeCapturedAudio = true;
         try
         {
             if (!IsRecording)
@@ -409,7 +399,8 @@ public sealed class DictationCoordinator : IDisposable
             SoundFeedback.PlayDictationInsert(_sessionKind);
             var coordinatorStarted = Stopwatch.StartNew();
             var stopStarted = Stopwatch.StartNew();
-            capturedAudio = await _audioCaptureService.StopAsync(keepLatestDictationAlias);
+            var capturedAudio = await _audioCaptureService.StopAsync();
+            audio.Take(capturedAudio);
             CaptureEnded?.Invoke();
             var rolling = DetachRollingTranscriber();
             stopStarted.Stop();
@@ -471,6 +462,7 @@ public sealed class DictationCoordinator : IDisposable
                     ? _transcriptionClient.TranscribeFileAsync("Dictation", capturedAudio.TranscriptionPath, timeWords: false)
                     : rolling.FinishAsync(capturedAudio.TranscriptionPath);
                 _activeTranscriptionTask = transcriptionTask;
+                audio.ReadBy(transcriptionTask);
                 TranscriptionResult result;
                 using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken,
@@ -482,20 +474,6 @@ public sealed class DictationCoordinator : IDisposable
                 catch (OperationCanceledException) when (linkedCancellation.IsCancellationRequested)
                 {
                     if (held is not null) _ = held.DiscardAsync();
-                    if (!transcriptionTask.IsCompleted)
-                    {
-                        disposeCapturedAudio = false;
-                        var audioToDispose = capturedAudio;
-                        _ = transcriptionTask.ContinueWith(
-                            completed =>
-                            {
-                                _ = completed.Exception;
-                                audioToDispose.Dispose();
-                            },
-                            CancellationToken.None,
-                            TaskContinuationOptions.ExecuteSynchronously,
-                            TaskScheduler.Default);
-                    }
                     throw;
                 }
                 transcriptionStarted.Stop();
@@ -535,15 +513,10 @@ public sealed class DictationCoordinator : IDisposable
             }
             finally
             {
-                // Normal dictation may retain the bounded benchmark alias; setup tests always dispose temporary audio.
                 IsTranscribing = false;
                 if (transcriptionTask?.IsCompleted == true && ReferenceEquals(_activeTranscriptionTask, transcriptionTask))
                 {
                     _activeTranscriptionTask = null;
-                }
-                if (disposeCapturedAudio)
-                {
-                    capturedAudio.Dispose();
                 }
             }
         }
