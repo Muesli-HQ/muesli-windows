@@ -151,14 +151,16 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
                 if (conflicts.Count > 0 && (confirmedConflicts is null || !conflicts.SequenceEqual(confirmedConflicts)))
                     return new(DictationCorrectionOutcome.Conflict,
                         "This phrase has a different remembered replacement. Confirm replacing it, or make a one-off edit.", conflicts);
-                // The phrase leaves the words that listed it as a mishearing; those words stay.
-                foreach (var owner in otherOwners)
+                // Move just this alias out of a disabled word. Enabling the whole word would
+                // activate its other spellings too. Only an active alias can satisfy the request.
+                foreach (var owner in aliasOwners.Where(entry => !entry.IsEnabled || DictionaryEntryRules.Target(entry) != target))
                     _store.Dictionary.Upsert(owner with
                     {
                         Aliases = owner.Aliases.Where(alias => !DictionaryEntryRules.SamePhrase(alias, phraseToRemember)).ToArray()
                     });
-                var alreadyAnAlias = matching.Count == 0 && aliasOwners.Count > otherOwners.Count;
-                if (!alreadyAnAlias && (matching.Count != 1 || matching[0].Replacement.Trim() != target))
+                var alreadyAnAlias = matching.Count == 0 && aliasOwners.Any(entry =>
+                    entry.IsEnabled && DictionaryEntryRules.Target(entry) == target);
+                if (!alreadyAnAlias && (matching.Count != 1 || !matching[0].IsEnabled || matching[0].Replacement.Trim() != target))
                 {
                     var entry = matching.FirstOrDefault() ?? new DictionaryEntryRecord
                     {
@@ -166,7 +168,7 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
                         MatchingThreshold = DictionaryCorrectionService.MaximumThreshold
                     };
                     foreach (var duplicate in matching.Skip(1)) _store.Dictionary.Delete(duplicate.Id);
-                    _store.Dictionary.Upsert(entry with { Replacement = target });
+                    _store.Dictionary.Upsert(entry with { Replacement = target, IsEnabled = true });
                 }
             }
             if (!TryUpdateDictationText(id, expectedText, replacementText))
