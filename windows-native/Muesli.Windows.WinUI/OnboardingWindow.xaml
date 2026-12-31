@@ -155,8 +155,14 @@
             <DataTemplate x:Key="OnboardingImportCardTemplate">
                 <Border Style="{StaticResource MuesliCardStyle}" Padding="16,12" Margin="0,0,0,12">
                     <StackPanel Spacing="10">
-                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                            <Grid Width="36" Height="36" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
+                                <FontIcon Glyph="{Binding FallbackGlyph}" FontSize="22" Foreground="{ThemeResource MuesliTextSecondaryBrush}"
+                                          Visibility="{Binding Source, ElementName=ImportIcon, Converter={StaticResource InvertBoolVis}}" />
+                                <Image x:Name="ImportIcon" DataContextChanged="ImportIconChanged" Stretch="Uniform"
+                                       AutomationProperties.AccessibilityView="Raw" />
+                            </Grid>
+                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Name}" Style="{StaticResource MuesliHeadlineStyle}" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{Binding Status}" Style="{StaticResource MuesliCaptionStyle}" TextWrapping="Wrap"
                                            Visibility="{Binding IsError, Converter={StaticResource InvertBoolVis}}"
@@ -166,8 +172,8 @@
                                            Visibility="{Binding IsError, Converter={StaticResource BoolVis}}"
                                            AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="{Binding ErrorId}" />
                             </StackPanel>
-                            <ProgressRing Grid.Column="1" Width="16" Height="16" IsActive="{Binding IsBusy}" Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}" />
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <ProgressRing Grid.Column="2" Width="16" Height="16" IsActive="{Binding IsBusy}" Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}" />
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <Button Content="Remove" Style="{StaticResource MuesliGhostButtonStyle}" Padding="10,4" MinHeight="0" FontSize="12"
                                         Command="{Binding RemoveCommand}" Visibility="{Binding CanRemove, Converter={StaticResource BoolVis}}"
                                         AutomationProperties.AutomationId="{Binding RemoveId}" />
@@ -685,8 +691,8 @@
                 </StackPanel>
 
                 <!--
-                    Bring your setup over (macOS importSetupStep): a card per source. Finding an app
-                    reads nothing; Review reads it, and only Import adds the ticked entries.
+                    Bring your setup over (macOS importSetupStep): a card per source. Review reads the
+                    dictionary. Only Import adds the ticked entries.
                 -->
                 <StackPanel Width="480" HorizontalAlignment="Center" Visibility="{x:Bind local:OnboardingWindow.ToVisibility(ViewModel.ShowImport), Mode=OneWay}">
                     <ItemsControl ItemsSource="{x:Bind ViewModel.Import.Cards, Mode=OneWay}" ItemTemplate="{StaticResource OnboardingImportCardTemplate}" IsTabStop="False"
@@ -698,8 +704,8 @@
                     <Button Content="Choose a dictionary file…" Style="{StaticResource MuesliSecondaryButtonStyle}" HorizontalAlignment="Center"
                             Command="{x:Bind ViewModel.Import.ChooseFileCommand}" IsEnabled="{x:Bind local:OnboardingWindow.Not(ViewModel.Import.IsBusy), Mode=OneWay}"
                             AutomationProperties.AutomationId="OnboardingImportChooseFile" />
-                    <TextBlock Text="A muesli dictionary (.json) or Wispr Flow's flow.sqlite" Style="{StaticResource MuesliMetadataStyle}" HorizontalAlignment="Center" Margin="0,6,0,16" />
-                    <TextBlock Text="Reads local data on this PC only. Your other apps are not changed." Style="{StaticResource MuesliMetadataStyle}" HorizontalAlignment="Center" TextAlignment="Center" />
+                    <TextBlock Text="Supports muesli and Wispr Flow dictionaries." Style="{StaticResource MuesliMetadataStyle}" HorizontalAlignment="Center" Margin="0,6,0,16" />
+                    <TextBlock Text="Only the items you select are added. Your other apps stay unchanged." Style="{StaticResource MuesliMetadataStyle}" HorizontalAlignment="Center" TextAlignment="Center" />
                 </StackPanel>
 
                 <!--

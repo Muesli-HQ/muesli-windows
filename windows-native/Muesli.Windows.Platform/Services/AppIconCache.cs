@@ -228,16 +228,32 @@ public sealed class AppIconCache(string directory, Func<string, bool>? isAppInUs
 
     private static bool WriteExecutableIcon(string executablePath, string destination)
     {
+        using var bitmap = ExtractBitmap(executablePath);
+        if (bitmap is null) return false;
+        bitmap.Save(destination, ImageFormat.Png);
+        return true;
+    }
+
+    /// <summary>Read a local program or icon resource without launching it or caching a copy.</summary>
+    public static byte[]? ReadIconPng(string path)
+    {
+        using var bitmap = ExtractBitmap(path);
+        if (bitmap is null) return null;
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, ImageFormat.Png);
+        return stream.ToArray();
+    }
+
+    private static Bitmap? ExtractBitmap(string executablePath)
+    {
         var icons = new IntPtr[1];
         var ids = new uint[1];
         var count = PrivateExtractIcons(executablePath, 0, IconSize, IconSize, icons, ids, 1, 0);
-        if (count == 0 || count == uint.MaxValue || icons[0] == IntPtr.Zero) return false;
+        if (count == 0 || count == uint.MaxValue || icons[0] == IntPtr.Zero) return null;
         try
         {
             using var icon = Icon.FromHandle(icons[0]);
-            using var bitmap = icon.ToBitmap();
-            bitmap.Save(destination, ImageFormat.Png);
-            return true;
+            return icon.ToBitmap();
         }
         finally
         {

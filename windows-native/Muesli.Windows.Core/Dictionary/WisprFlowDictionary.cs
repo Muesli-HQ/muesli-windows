@@ -47,7 +47,7 @@ internal static class WisprFlowDictionary
             while (rows.Read()) columns.Add(rows.GetString(1));
         }
         if (!columns.Contains("phrase"))
-            throw new SetupImportException("This database doesn't have a dictionary muesli can read.");
+            throw new SetupImportException("No supported dictionary was found in this file.");
 
         // Only the phrase is certain; versions of the app differ in the other columns.
         var replacement = columns.Contains("replacement") ? "replacement" : "NULL";

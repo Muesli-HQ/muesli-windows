@@ -126,6 +126,36 @@ public sealed class SetupImportTests
     }
 
     [Fact]
+    public async Task An_installed_app_without_a_dictionary_cannot_be_reviewed_or_imported()
+    {
+        var app = new SetupImportSource(SetupImportSource.WillowVoice, "Willow Voice", "", DateTimeOffset.MinValue);
+        var step = Step(app);
+        Assert.False(step.HasDetected);
+        var card = Assert.Single(step.Cards);
+        Assert.Equal("Willow Voice", card.Name);
+        Assert.False(card.CanReview);
+        Assert.False(card.CanImport);
+        await card.ReviewCommand.ExecuteAsync(null);
+        await card.ImportCommand.ExecuteAsync(null);
+        Assert.Equal((0, 0), (_reads, _saves));
+        Assert.True(Step(app, Wispr).HasDetected);
+    }
+
+    [Fact]
+    public async Task Choosing_another_flow_dictionary_identifies_the_app_and_distinguishes_the_file()
+    {
+        var file = Path.GetFullPath("flow.sqlite");
+        _picker.Path = file;
+        _sources[file] = () => [Word("Muesli")];
+        var step = Step(Wispr);
+        await step.ChooseFileCommand.ExecuteAsync(null);
+        Assert.Equal(["Wispr Flow", "Wispr Flow · Selected file"], step.Cards.Select(card => card.Name));
+        Assert.Equal("file", step.Cards[1].Key);
+        Assert.True(step.Cards[1].CanImport);
+        Assert.Equal((1, 0), (_reads, _saves));
+    }
+
+    [Fact]
     public async Task Nothing_is_read_before_review_and_nothing_is_saved_before_import()
     {
         _sources[Wispr.Path] = () => [Word("Muesli"), Shortcut("sign off", "Cheers"), Shortcut("my address", "1 Synthetic Way")];

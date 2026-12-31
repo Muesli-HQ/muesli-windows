@@ -131,7 +131,7 @@ public sealed class SetupImportSourceTests : IDisposable
     {
         var database = _directory.File("notes.sqlite");
         Create(database, "CREATE TABLE Notes (body TEXT)", "('private')");
-        Assert.Equal("This database doesn't have a dictionary muesli can read.", Failure(database).Message);
+        Assert.Equal("No supported dictionary was found in this file.", Failure(database).Message);
     }
 
     [Fact]
@@ -139,7 +139,7 @@ public sealed class SetupImportSourceTests : IDisposable
     {
         var damaged = _directory.File("damaged.sqlite");
         File.WriteAllBytes(damaged, [.. "SQLite format 3\0"u8, .. new byte[4096]]);
-        Assert.Contains("Couldn't read the dictionary from damaged.sqlite", Failure(damaged).Message);
+        Assert.Contains("Couldn't read the dictionary from the selected file", Failure(damaged).Message);
         Assert.Contains("Couldn't read the dictionary from gone.json", Failure(_directory.File("gone.json")).Message);
 
         var locked = _directory.File("locked.sqlite");
@@ -189,6 +189,47 @@ public sealed class SetupImportSourceTests : IDisposable
         var path = _directory.File("export.json");
         File.WriteAllText(path, content);
         Assert.StartsWith("This isn't a dictionary muesli can read.", Failure(path).Message);
+    }
+
+    [Fact]
+    public void An_installed_app_is_distinct_from_a_local_dictionary()
+    {
+        var local = _directory.Path;
+        var wispr = Directory.CreateDirectory(_directory.File("WisprFlow")).FullName;
+        var willow = Directory.CreateDirectory(_directory.File(Path.Combine("Programs", "Willow Voice"))).FullName;
+        var willowExe = Path.Combine(willow, "Willow Voice.exe");
+        var resource = Path.Combine(wispr, "app.ico");
+        File.WriteAllBytes(resource, [1]);
+        // A stale icon by itself is not an installation.
+        Assert.Empty(SetupImportSource.Detect(local, local));
+        File.WriteAllBytes(Path.Combine(wispr, "Wispr Flow.exe"), [1]);
+        File.WriteAllBytes(willowExe, [1]);
+        var installed = SetupImportSource.Detect(local, local);
+        Assert.Equal(["Wispr Flow", "Willow Voice"], installed.Select(app => app.Name));
+        Assert.Equal([resource, willowExe], installed.Select(app => app.IconPath));
+        Assert.All(installed, app =>
+        {
+            Assert.False(app.HasDictionary);
+            Assert.Throws<SetupImportException>(() => app.Read());
+        });
+
+        var path = WisprDatabasePath();
+        File.WriteAllBytes(path, [1]);
+        using var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var available = Assert.Single(SetupImportSource.Detect(local, local), app => app.HasDictionary);
+        Assert.Equal((path, resource), (available.Path, available.IconPath));
+    }
+
+    [Fact]
+    public void A_selected_dictionary_does_not_supply_its_own_icon()
+    {
+        File.WriteAllBytes(_directory.File("app.ico"), [1]);
+        var picked = SetupImportSource.FromFile(_directory.File("Flow.SQLite"));
+        Assert.Equal("Wispr Flow", picked.Name);
+        Assert.True(picked.IsSelectedWisprFile);
+        Assert.Null(picked.IconPath);
+        Assert.True(picked.HasDictionary);
+        Assert.Equal("Dictionary file", SetupImportSource.FromFile(_directory.File("other.sqlite")).Name);
     }
 
     private string WisprDatabasePath() => Path.Combine(Directory.CreateDirectory(_directory.File("Wispr Flow")).FullName, "flow.sqlite");

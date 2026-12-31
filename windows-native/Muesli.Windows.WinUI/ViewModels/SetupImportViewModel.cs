@@ -31,8 +31,10 @@ public sealed partial class SetupImportItemViewModel(SetupImportItem item, strin
 public sealed partial class SetupImportCardViewModel(SetupImportViewModel owner, SetupImportSource source, bool detected) : ObservableObject
 {
     public SetupImportSource Source { get; } = source;
-    public string Name => Source.Name;
-    /// <summary>"wispr-flow" or "file": the suffix of this card's automation ids.</summary>
+    public string Name => Source.IsSelectedWisprFile ? "Wispr Flow · Selected file" : Source.Name;
+    public string? IconPath { get; } = source.IsSelectedWisprFile ? owner.WisprIconPath : source.IconPath;
+    public string FallbackGlyph => detected ? "\uECAA" : "\uE8A5";
+    /// <summary>The app id or file suffix for this card’s automation ids.</summary>
     public string Key { get; } = detected ? source.Id : "file";
     public bool CanRemove => !detected && !IsBusy;
 
@@ -47,13 +49,17 @@ public sealed partial class SetupImportCardViewModel(SetupImportViewModel owner,
     [ObservableProperty] public partial bool IsImported { get; internal set; }
     [NotifyPropertyChangedFor(nameof(ReviewLabel))]
     [ObservableProperty] public partial bool IsError { get; internal set; }
-    [ObservableProperty] public partial string Status { get; internal set; } = detected
-        ? "Found on this PC. Nothing is read until you review it."
-        : "Reading…";
+    [ObservableProperty] public partial string Status { get; internal set; } = source.Id switch
+    {
+        SetupImportSource.WillowVoice => "Direct import isn’t available.",
+        SetupImportSource.WisprFlow when !source.HasDictionary => "No local dictionary found.",
+        SetupImportSource.WisprFlow => "Words and voice shortcuts on this PC",
+        _ => "Reading…"
+    };
 
     public bool HasItems => Items.Count > 0;
     public bool ShowItems => HasItems && !IsImported;
-    public bool CanReview => !HasItems && !IsBusy && !IsImported;
+    public bool CanReview => Source.HasDictionary && !HasItems && !IsBusy && !IsImported;
     public string ReviewLabel => IsError ? "Try again" : "Review";
     public IReadOnlyList<SetupImportItemViewModel> Shortcuts => [.. Items.Where(item => item.Item.Entry.Kind == DictionaryEntryKind.Shortcut)];
     public IReadOnlyList<SetupImportItemViewModel> Words => [.. Items.Where(item => item.Item.Entry.Kind == DictionaryEntryKind.Vocabulary)];
@@ -132,8 +138,11 @@ public sealed partial class SetupImportViewModel(
     public bool HasMessage => Message.Length > 0;
     public bool HasCards => Cards.Count > 0;
 
-    /// <summary>There was something to bring over when setup opened, which is what adds the step.</summary>
-    public bool HasDetected => detected.Count > 0;
+    internal string? WisprIconPath => detected.FirstOrDefault(source => source.Id == SetupImportSource.WisprFlow)?.IconPath;
+
+    // An installed app without a readable source appears in the manual import view,
+    // but never adds an otherwise empty step to the user's first run.
+    public bool HasDetected => detected.Any(source => source.HasDictionary);
 
     /// <summary>Continuing now imports nothing.</summary>
     public bool WouldSkip => HasCards && !_imported;
@@ -157,9 +166,9 @@ public sealed partial class SetupImportViewModel(
             if (picked is null || _disposed) return;
             source = SetupImportSource.FromFile(picked.Path);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            Message = $"Couldn't open that file. {exception.Message}";
+            Message = "Couldn’t open that file. Choose another dictionary and try again.";
             return;
         }
 
@@ -175,7 +184,7 @@ public sealed partial class SetupImportViewModel(
 
     internal async Task ReviewAsync(SetupImportCardViewModel card)
     {
-        if (!Begin(card, "Reading…")) return;
+        if (!card.Source.HasDictionary || !Begin(card, "Reading…")) return;
         try
         {
             card.Entries = await Task.Run(() => _read(card.Source));
@@ -186,7 +195,7 @@ public sealed partial class SetupImportViewModel(
         }
         catch (Exception exception)
         {
-            Fail(card, exception is SetupImportException ? exception.Message : $"Couldn't read the dictionary from {card.Name}. {exception.Message}");
+            Fail(card, exception is SetupImportException ? exception.Message : $"Couldn't read the dictionary from {card.Name}. Check the file and try again.");
         }
         finally { End(card); }
     }

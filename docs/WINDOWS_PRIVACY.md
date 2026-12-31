@@ -84,7 +84,8 @@ The About page includes an explicit capture-inspection action for legacy or inte
 
 ## Importing your setup from another app
 
-- Setup checks whether Wispr Flow's local database, `%APPDATA%\Wispr Flow\flow.sqlite`, exists on this PC. This check does not open the file. If it exists, setup shows a **Bring your setup over** step. You can also open that step from the last page of setup.
+- Setup checks standard Windows installation folders for Wispr Flow and Willow Voice. It reads the installed app icons locally to identify the apps. It does not start them or sign in to either service. Willow Voice is identified only. Direct import from Willow is unavailable.
+- Setup checks for a local Wispr Flow dictionary without opening it. If one is present, you see **Bring your setup over** during onboarding. You can also open this screen from the last page of setup.
 - Muesli reads that database, or a dictionary file you choose, only when you select **Review** or choose the file, and once more when you select **Import** to make sure nothing changed. From a database it queries only the `Dictionary` table: phrases, replacements, and whether an entry is a voice shortcut. It does not query dictations, accounts or keys.
 - Muesli never writes to the other app's files. If that app has changes it has not yet merged into its database, Muesli copies the database and its log to a temporary folder in your Windows account, reads only the dictionary table, and removes the copy when done. If Windows interrupts cleanup, a copy of the full database may remain in a folder named `muesli-import-…` under `%TEMP%`. You can delete that temporary folder after closing Muesli.
 - Only the entries you tick are added to your dictionary in `muesli.db`. Leaving the step imports nothing, and nothing is sent over the network.

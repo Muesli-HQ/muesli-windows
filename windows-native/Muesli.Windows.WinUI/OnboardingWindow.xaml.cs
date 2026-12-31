@@ -9,6 +9,9 @@ using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.WinUI.ViewModels;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage.Streams;
 using Windows.Graphics;
 using Windows.System;
 
@@ -20,7 +23,7 @@ public sealed class OnboardingBoolVisConverter : IValueConverter
 
     public object Convert(object value, Type targetType, object parameter, string language)
     {
-        var visible = value is true;
+        var visible = value is true or Microsoft.UI.Xaml.Media.ImageSource;
         if (Invert) visible = !visible;
         return visible ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -55,6 +58,29 @@ public sealed partial class OnboardingWindow : Window
 
     public OnboardingViewModel ViewModel { get; }
 
+    // Decode off the UI thread and retain no app artwork in the user's library.
+    private async void ImportIconChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (sender is not Image image) return;
+        image.Source = null;
+        if (args.NewValue is not SetupImportCardViewModel card || card.IconPath is not { } path) return;
+        try
+        {
+            var bytes = await Task.Run(() => AppIconCache.ReadIconPng(path));
+            if (bytes is null) return;
+            using var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(bytes.AsBuffer());
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            if (ReferenceEquals(image.DataContext, card)) image.Source = bitmap;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // An uninstall, a missing resource or an unreadable icon leaves the generic glyph.
+        }
+    }
+
     public OnboardingWindow()
     {
         ViewModel = new OnboardingViewModel(
@@ -67,7 +93,10 @@ public sealed partial class OnboardingWindow : Window
                 App.Library.LoadDictionary,
                 App.Library.SaveDictionary,
                 new WinUiFilePickerService(() => _hwnd),
-                SetupImportSource.Detect(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))));
+                SetupImportSource.Detect(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))));
         InitializeComponent();
         ShowShortcutMode();
         // A development slot names itself in the taskbar preview and Alt+Tab; other builds keep

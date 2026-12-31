@@ -9,34 +9,68 @@ public sealed record SetupImportSource(string Id, string Name, string Path, Date
 
     private const long LargestJson = 20 * 1024 * 1024;
 
+    public const string WillowVoice = "willow-voice";
+
+    // Icon paths come only from known install locations, never from the selected file.
+    public string? IconPath { get; private init; }
+    public bool IsSelectedWisprFile { get; private init; }
+    public bool HasDictionary => Path.Length > 0 && Id != WillowVoice;
+
     /// <summary>
-    /// The apps whose dictionary is a local file muesli can read (macOS
-    /// <c>ExternalAppMigrationDiscovery</c>). Only looks whether the file exists; never opens it.
-    /// Willow Voice keeps its dictionary online and muesli for Windows cannot import Granola's
-    /// meeting export, so neither is offered.
+    /// A local install can supply an icon without supplying an importable dictionary.
+    /// Check only known files. Never open a dictionary, inspect accounts or start another app.
     /// </summary>
-    /// <param name="roamingAppData">The user's %APPDATA% folder.</param>
-    public static IReadOnlyList<SetupImportSource> Detect(string roamingAppData)
+    public static IReadOnlyList<SetupImportSource> Detect(string roamingAppData, string? localAppData = null,
+        string? programFiles = null)
     {
-        if (string.IsNullOrWhiteSpace(roamingAppData)) return [];
-        try
+        var found = new List<SetupImportSource>();
+        var wispr = Existing(localAppData, "WisprFlow", "Wispr Flow.exe") ??
+                    Existing(programFiles, "Wispr Flow", "Wispr Flow.exe");
+        var icon = Existing(localAppData, "WisprFlow", "app.ico") ?? wispr;
+        var database = Existing(roamingAppData, "Wispr Flow", "flow.sqlite");
+        if (database is not null)
         {
-            var database = new FileInfo(System.IO.Path.Combine(roamingAppData, "Wispr Flow", "flow.sqlite"));
-            return database is { Exists: true, Length: > 0 }
-                ? [new SetupImportSource(WisprFlow, "Wispr Flow", database.FullName, database.LastWriteTimeUtc)]
-                : [];
+            try
+            {
+                var file = new FileInfo(database);
+                if (file.Length > 0)
+                    found.Add(new(WisprFlow, "Wispr Flow", database, file.LastWriteTimeUtc) { IconPath = icon });
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // An inaccessible profile must not hide other installed apps.
+            }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return [];
-        }
+
+        if (wispr is not null && found.Count == 0)
+            found.Add(new(WisprFlow, "Wispr Flow", "", DateTimeOffset.MinValue) { IconPath = icon });
+
+        var willow = Existing(localAppData, "Programs", "Willow Voice", "Willow Voice.exe") ??
+                     Existing(programFiles, "Willow Voice", "Willow Voice.exe");
+        if (willow is not null)
+            found.Add(new(WillowVoice, "Willow Voice", "", DateTimeOffset.MinValue) { IconPath = willow });
+        return found;
+    }
+
+    private static string? Existing(string? root, params string[] parts)
+    {
+        if (string.IsNullOrWhiteSpace(root) || !System.IO.Path.IsPathFullyQualified(root)) return null;
+        var path = System.IO.Path.Combine(root, System.IO.Path.Combine(parts));
+        return File.Exists(path) ? path : null;
     }
 
     /// <summary>A file the user chose.</summary>
     public static SetupImportSource FromFile(string path)
     {
         var full = System.IO.Path.GetFullPath(path);
-        return new SetupImportSource($"file:{full.ToUpperInvariant()}", System.IO.Path.GetFileName(full), full, File.GetLastWriteTimeUtc(full));
+        var name = System.IO.Path.GetFileName(full);
+        var isWispr = name.Equals("flow.sqlite", StringComparison.OrdinalIgnoreCase);
+        if (isWispr) name = "Wispr Flow";
+        else if (name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase)) name = "Dictionary file";
+        return new SetupImportSource($"file:{full.ToUpperInvariant()}", name, full, File.GetLastWriteTimeUtc(full))
+        {
+            IsSelectedWisprFile = isWispr
+        };
     }
 
     /// <summary>
@@ -46,6 +80,7 @@ public sealed record SetupImportSource(string Id, string Name, string Path, Date
     /// <exception cref="SetupImportException">Says in plain words why there is nothing to import.</exception>
     public IReadOnlyList<DictionaryEntryRecord> Read()
     {
+        if (!HasDictionary) throw new SetupImportException($"No local dictionary is available from {Name}.");
         try
         {
             var entries = IsSqlite(Path) ? WisprFlowDictionary.Read(Path) : ReadJson(Path);
@@ -53,7 +88,9 @@ public sealed record SetupImportSource(string Id, string Name, string Path, Date
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException)
         {
-            throw new SetupImportException($"Couldn't read the dictionary from {Name}. Close the app that uses it, then try again.", exception);
+            var source = Id != WisprFlow && Path.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase)
+                ? "the selected file" : Name;
+            throw new SetupImportException($"Couldn't read the dictionary from {source}. Close the app that uses it, then try again.", exception);
         }
     }
 
@@ -71,7 +108,7 @@ public sealed record SetupImportSource(string Id, string Name, string Path, Date
     /// <summary>The formats the Dictionary page imports: a portable word list, custom_words, or an exported dictionary.</summary>
     private static IReadOnlyList<DictionaryEntryRecord> ReadJson(string path)
     {
-        const string unsupported = "This isn't a dictionary muesli can read. Choose a muesli dictionary (.json) or Wispr Flow's flow.sqlite.";
+        const string unsupported = "This isn't a dictionary muesli can read. Choose a muesli dictionary or a Wispr Flow dictionary.";
         if (new FileInfo(path).Length > LargestJson) throw new SetupImportException(unsupported);
         var preview = new DictionaryExchangeService().PreviewImport(path, []);
         return preview.IsValid ? preview.Incoming : throw new SetupImportException(unsupported);
