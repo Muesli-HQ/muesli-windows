@@ -145,6 +145,53 @@
                          AutomationProperties.AutomationId="ModelsStatus" />
 
                 <StackPanel x:Name="ModelsPanel" Spacing="12">
+                    <!-- macOS "Search models or languages". It filters the cards below and nothing else. -->
+                    <Border Background="{ThemeResource MuesliSurfaceBrush}"
+                            BorderBrush="{ThemeResource MuesliBorderSoftBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="10,0,3,0"
+                            Visibility="{x:Bind local:ModelsPage.BoolToVisibility(ViewModel.CanSearch), Mode=OneWay}">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                            <FontIcon Glyph="&#xE721;" FontSize="12" VerticalAlignment="Center"
+                                      Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+                            <TextBox x:Name="ModelSearchBox"
+                                     Grid.Column="1"
+                                     Style="{StaticResource MuesliSearchTextBoxStyle}"
+                                     Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="Search models or languages"
+                                     KeyDown="ModelSearchBox_KeyDown"
+                                     IsSpellCheckEnabled="False"
+                                     AutomationProperties.Name="Search models or languages"
+                                     AutomationProperties.AutomationId="ModelsSearchBox" />
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource MuesliGhostButtonStyle}"
+                                    Click="ClearModelSearch_Click"
+                                    Visibility="{x:Bind local:ModelsPage.BoolToVisibility(ViewModel.HasSearchText), Mode=OneWay}"
+                                    Width="28" Height="28" MinWidth="0" MinHeight="0" Padding="0"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="Clear search"
+                                    AutomationProperties.Name="Clear model search"
+                                    AutomationProperties.AutomationId="ModelsSearchClear">
+                                <FontIcon Glyph="&#xE711;" FontSize="10" />
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="NoSearchResults"
+                            Style="{StaticResource ModelCardStyle}"
+                            Padding="24"
+                            Visibility="{x:Bind local:ModelsPage.BoolToVisibility(ViewModel.HasNoSearchResults), Mode=OneWay}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{x:Bind ViewModel.NoSearchResultsTitle, Mode=OneWay}"
+                                       Style="{StaticResource MuesliRowTitleStyle}" TextWrapping="Wrap"
+                                       AutomationProperties.AutomationId="ModelsNoSearchResults" />
+                            <TextBlock Text="Search by model name, language or language code, such as Whisper, Ukrainian or uk."
+                                       Style="{StaticResource MuesliBodyStyle}" TextWrapping="Wrap" />
+                            <Button Content="Clear search" Style="{StaticResource ModelNeutralPillStyle}"
+                                    Click="ClearModelSearch_Click"
+                                    AutomationProperties.AutomationId="ModelsNoResultsClear" />
+                        </StackPanel>
+                    </Border>
+
                     <Border x:Name="EmptyState"
                             Style="{StaticResource ModelCardStyle}"
                             Padding="24"

@@ -52,7 +52,7 @@ public static class DictationProviders
 
     /// <summary>Hosted text is delivered as it came, so the cleanup settings do not touch it.</summary>
     public static string HostedTextNote(string? value) =>
-        $"Text from {Label(value)} is pasted as it comes: filler removal, cleanup and your dictionary are not applied.";
+        $"Text from {Label(value)} is pasted as it comes: filler removal, cleanup and your vocabulary are not applied.";
 
     public static string FallbackNote(string providerLabel, bool fallbackModelInstalled) => fallbackModelInstalled
         ? $"If {providerLabel} fails, the recording is transcribed on this PC with the fallback model."

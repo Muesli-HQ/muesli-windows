@@ -7,8 +7,9 @@ using Muesli.Windows.WinUI.Services;
 namespace Muesli.Windows.WinUI.ViewModels;
 
 /// <summary>
-/// The Dictionary page: one list of words and one of voice shortcuts, as on macOS. What may be saved
-/// is decided by <see cref="DictionaryEntryDraft"/> in Core; this type only lists, loads and saves.
+/// The Vocabulary page, which code, routes and files call the dictionary: one list of words and one of
+/// voice shortcuts, as on macOS. What may be saved is decided by <see cref="DictionaryEntryDraft"/> in
+/// Core; this type only lists, loads and saves.
 /// </summary>
 public partial class DictionaryPageViewModel(
     WinUiLibraryContext library,
@@ -231,7 +232,7 @@ public partial class DictionaryPageViewModel(
         }
         catch (Exception exception)
         {
-            ShowStatus($"Could not export the dictionary: {exception.Message}", isError: true);
+            ShowStatus($"Could not export the vocabulary: {exception.Message}", isError: true);
         }
     }
 
@@ -256,7 +257,7 @@ public partial class DictionaryPageViewModel(
             {
                 ShowStatus(preview.Incoming.Count == 0
                     ? $"{picked.DisplayName} has no words or shortcuts."
-                    : $"Everything in {picked.DisplayName} is already in your dictionary.");
+                    : $"Everything in {picked.DisplayName} is already in your vocabulary.");
                 return;
             }
 
@@ -279,7 +280,7 @@ public partial class DictionaryPageViewModel(
             var updated = DictionaryExchangeService.MergeReviewed(atReview, library.LoadDictionary(), preview);
             if (updated is null)
             {
-                ShowStatus("Your dictionary changed. Review the import again.", isError: true);
+                ShowStatus("Your vocabulary changed. Review the import again.", isError: true);
                 return;
             }
             library.SaveDictionary(updated);
@@ -291,7 +292,7 @@ public partial class DictionaryPageViewModel(
         }
         catch (Exception exception)
         {
-            ShowStatus($"Could not import the dictionary: {exception.Message}", isError: true);
+            ShowStatus($"Could not import the vocabulary: {exception.Message}", isError: true);
         }
     }
 
@@ -350,7 +351,7 @@ public partial class DictionaryPageViewModel(
             catch (Exception exception)
             {
                 // A bare dispatcher callback: a busy database must not end the app over a list refresh.
-                ShowStatus($"Could not refresh the dictionary: {exception.Message}", isError: true);
+                ShowStatus($"Could not refresh the vocabulary: {exception.Message}", isError: true);
             }
         }
 
@@ -374,7 +375,7 @@ public partial class DictionaryPageViewModel(
         }
         catch (Exception exception)
         {
-            ShowStatus($"Could not save dictionary suggestions: {exception.Message}", isError: true);
+            ShowStatus($"Could not save vocabulary suggestions: {exception.Message}", isError: true);
             _loadingSuggestionsEnabled = true;
             SuggestionsEnabled = current.EnableDictionaryCorrectionPrompts;
             _loadingSuggestionsEnabled = false;

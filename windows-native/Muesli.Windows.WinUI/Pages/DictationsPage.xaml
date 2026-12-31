@@ -152,25 +152,74 @@
                     (BACKEND-05), so a source filter here could only ever have one real option.
                     macOS shows "This Mac / From iPhone" because a second source genuinely exists
                     there; inventing the Windows equivalent would be fake data.
+                    The app and date pills filter by what is saved with each dictation. Like the
+                    sort, each is a bare icon at its default and an accent pill with the choice otherwise.
                 -->
-                <Grid ColumnDefinitions="*,Auto" Margin="0,-4,0,-8">
-                    <Button x:Name="SortButton" Grid.Column="1"
-                            Style="{StaticResource MuesliGhostButtonStyle}"
-                            Padding="8,3" MinHeight="0" MinWidth="0" CornerRadius="10"
-                            ToolTipService.ToolTip="Sort"
-                            AutomationProperties.Name="Sort dictations"
-                            AutomationProperties.AutomationId="DictationsSort">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon x:Name="SortIcon" Glyph="&#xE8CB;" FontSize="11" />
-                            <TextBlock x:Name="SortLabel" Text="Oldest first" FontSize="11" VerticalAlignment="Center" Visibility="Collapsed" />
-                        </StackPanel>
-                        <Button.Flyout>
-                            <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                <RadioMenuFlyoutItem x:Name="NewestFirstItem" Text="Newest first" GroupName="DictationsSort" Click="SortItem_Click" Tag="0" />
-                                <RadioMenuFlyoutItem x:Name="OldestFirstItem" Text="Oldest first" GroupName="DictationsSort" Click="SortItem_Click" Tag="1" />
-                            </MenuFlyout>
-                        </Button.Flyout>
-                    </Button>
+                <Grid RowDefinitions="Auto,Auto" Margin="0,-4,0,-8">
+                    <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
+                        <Button x:Name="ClearFiltersButton"
+                                Style="{StaticResource MuesliGhostButtonStyle}"
+                                Padding="8,3" MinHeight="0" MinWidth="0" CornerRadius="10"
+                                Click="ClearFilters_Click"
+                                Visibility="{x:Bind local:DictationsPage.BoolToVisibility(ViewModel.IsFiltered), Mode=OneWay}"
+                                ToolTipService.ToolTip="Show all dictations"
+                                AutomationProperties.Name="Clear app and date filters"
+                                AutomationProperties.AutomationId="DictationsClearFilters">
+                            <TextBlock Text="Clear" FontSize="11" VerticalAlignment="Center" />
+                        </Button>
+                        <Button x:Name="AppFilterButton"
+                                Style="{StaticResource MuesliGhostButtonStyle}"
+                                Padding="8,3" MinHeight="0" MinWidth="0" CornerRadius="10"
+                                Click="AppFilter_Click"
+                                ToolTipService.ToolTip="Filter by app"
+                                AutomationProperties.AutomationId="DictationsAppFilter">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon x:Name="AppFilterIcon" Glyph="&#xE71D;" FontSize="11" />
+                                <TextBlock x:Name="AppFilterText" FontSize="11" VerticalAlignment="Center" MaxWidth="160"
+                                           MaxLines="1" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout x:Name="AppFilterFlyout" Placement="BottomEdgeAlignedRight" />
+                            </Button.Flyout>
+                        </Button>
+                        <Button x:Name="DateFilterButton"
+                                Style="{StaticResource MuesliGhostButtonStyle}"
+                                Padding="8,3" MinHeight="0" MinWidth="0" CornerRadius="10"
+                                Click="DateFilter_Click"
+                                ToolTipService.ToolTip="Filter by date"
+                                AutomationProperties.AutomationId="DictationsDateFilter">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon x:Name="DateFilterIcon" Glyph="&#xE787;" FontSize="11" />
+                                <TextBlock x:Name="DateFilterText" FontSize="11" VerticalAlignment="Center" Visibility="Collapsed" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout x:Name="DateFilterFlyout" Placement="BottomEdgeAlignedRight" />
+                            </Button.Flyout>
+                        </Button>
+                        <Button x:Name="SortButton"
+                                Style="{StaticResource MuesliGhostButtonStyle}"
+                                Padding="8,3" MinHeight="0" MinWidth="0" CornerRadius="10"
+                                ToolTipService.ToolTip="Sort"
+                                AutomationProperties.Name="Sort dictations"
+                                AutomationProperties.AutomationId="DictationsSort">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon x:Name="SortIcon" Glyph="&#xE8CB;" FontSize="11" />
+                                <TextBlock x:Name="SortLabel" Text="Oldest first" FontSize="11" VerticalAlignment="Center" Visibility="Collapsed" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <RadioMenuFlyoutItem x:Name="NewestFirstItem" Text="Newest first" GroupName="DictationsSort" Click="SortItem_Click" Tag="0" />
+                                    <RadioMenuFlyoutItem x:Name="OldestFirstItem" Text="Oldest first" GroupName="DictationsSort" Click="SortItem_Click" Tag="1" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                    <TextBlock Grid.Row="1"
+                               Text="{x:Bind ViewModel.FilterSummary, Mode=OneWay}"
+                               Visibility="{x:Bind local:DictationsPage.HasText(ViewModel.FilterSummary), Mode=OneWay}"
+                               FontSize="12" Margin="4,6,0,4" TextWrapping="Wrap"
+                               Foreground="{ThemeResource MuesliTextSecondaryBrush}"
+                               AutomationProperties.AutomationId="DictationsFilterSummary" />
                 </Grid>
 
                 <!--
@@ -308,8 +357,8 @@
                     <Border x:Name="EmptyState" MinHeight="200">
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
                             <FontIcon Glyph="&#xE720;" FontSize="40" Foreground="{ThemeResource MuesliTextTertiaryBrush}" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="EmptyStateTitle" Text="No dictations yet" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="EmptyStateBody" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" />
+                            <TextBlock x:Name="EmptyStateTitle" Text="No dictations yet" AutomationProperties.AutomationId="DictationsEmptyState" Style="{StaticResource MuesliTitle3Style}" Foreground="{ThemeResource MuesliTextSecondaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="EmptyStateBody" Style="{StaticResource MuesliCalloutStyle}" Foreground="{ThemeResource MuesliTextTertiaryBrush}" TextAlignment="Center" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
                 </Grid>

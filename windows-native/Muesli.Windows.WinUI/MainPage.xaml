@@ -309,11 +309,11 @@
                                 Tag="dictionary"
                                 Click="NavButton_Click"
                                 AutomationProperties.AutomationId="NavDictionary"
-                                AutomationProperties.Name="Navigate to Dictionary">
+                                AutomationProperties.Name="Navigate to Vocabulary">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <FontIcon x:Name="DictionaryIcon" Glyph="&#xE82D;" Style="{StaticResource MuesliSidebarIconStyle}" />
-                                <TextBlock Grid.Column="1" Text="Dictionary" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="Vocabulary" VerticalAlignment="Center" />
                             </Grid>
                         </Button>
                     </StackPanel>

@@ -302,9 +302,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             CustomLlmEndpoint,
             OllamaModel);
     // P5-04: the "Sync" tab held nothing but an unavailable-on-Windows notice. Its single honest
-    // statement now sits in the General tab's DATA section, next to the permission row that already
-    // reports "Calendar / iPhone sync - Not available"
-    // (Muesli.Windows.Core/Services/WindowsPermissionStatus.cs:41-45).
+    // statement now sits in the General tab's DATA section (LocalOnlyLibraryNotice).
     public bool ShowGeneral => SectionIndex == 0;
     public bool ShowDictation => SectionIndex == 1;
     public bool ShowComputerUse => SectionIndex == 2;
@@ -1011,7 +1009,7 @@ public partial class SettingsPageViewModel : ObservableObject, IDisposable
             }
 
             var choice = await _dialogs.ConfirmAsync(
-                $"This permanently deletes every dictation, meeting, note, transcript, saved recording, recovery file, chat, folder, template and dictionary entry in {LibraryPath}. It cannot be undone.\n\n" +
+                $"This permanently deletes every dictation, meeting, note, transcript, saved recording, recovery file, chat, folder, template and vocabulary entry in {LibraryPath}. It cannot be undone.\n\n" +
                 "Files you imported from other folders, exported notes, settings, sign-ins and downloaded models are not deleted. Muesli restarts when it is done.",
                 "Delete your entire Muesli library?",
                 "Delete library",

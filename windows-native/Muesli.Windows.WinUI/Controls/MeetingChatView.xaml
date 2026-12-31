@@ -197,7 +197,7 @@
                         </StackPanel>
                         <TextBox x:Name="ComposerBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="34" MaxHeight="144"
                                  FontSize="14" BorderThickness="0" Background="Transparent"
-                                 PlaceholderText="What’s on your mind? Type / for skills."
+                                 PlaceholderText="What’s on your mind? Type @ for meetings or / for skills."
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  AutomationProperties.Name="Message. Type @ for meetings and MCP connections or / for skills."
                                  AutomationProperties.AutomationId="ChatComposer"

@@ -3,7 +3,7 @@
     x:Class="Muesli.Windows.WinUI.DictionarySuggestionPromptWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Muesli dictionary suggestion">
+    Title="Muesli vocabulary suggestion">
 
     <!--
       Geometry and colours are macOS DictionarySuggestionPromptController's: a 356x96 card inset by
