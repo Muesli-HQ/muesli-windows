@@ -348,12 +348,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         HasYourNotesTab = true;
     }
 
-    partial void OnShowNotesTabChanged(bool value)
-    {
-        NotifyPresentation();
-        OnPropertyChanged(nameof(CopyHint));
-        OnPropertyChanged(nameof(ExportCurrentLabel));
-    }
+    partial void OnShowNotesTabChanged(bool value) => NotifyPresentation();
 
     /// <summary>
     /// Generated notes are read-only while notes are being generated, which replaces them: typing
@@ -373,11 +368,18 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsTitleReadOnly));
     }
 
-    /// <summary>macOS "Copy" copies whichever document is showing, Notes or Transcript.</summary>
-    public string CopyHint => ShowNotesTab ? "Copy notes" : "Copy transcript";
+    private MeetingNotesSection CurrentNotesSection => !HasYourNotesTab ? MeetingNotesSection.Combined
+        : ShowYourNotes ? MeetingNotesSection.Personal : MeetingNotesSection.Summary;
 
-    /// <summary>macOS names the first Export item after the document that is showing.</summary>
-    public string ExportCurrentLabel => ShowNotesTab ? "Export Notes" : "Export Transcript";
+    private string CurrentDocumentName => !ShowNotesTab ? "Transcript" : CurrentNotesSection switch
+    {
+        MeetingNotesSection.Personal => "Your notes",
+        MeetingNotesSection.Summary => "Summary",
+        _ => "Notes"
+    };
+
+    public string CopyHint => $"Copy {CurrentDocumentName.ToLowerInvariant()}";
+    public string ExportCurrentLabel => $"Export {CurrentDocumentName}";
 
     partial void OnManualNotesChanged(string value)
     {
@@ -574,7 +576,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         ShowStatus(result.Status, !result.Succeeded);
     }
 
-    /// <summary>The document that is showing: Notes (generated notes and My notes) or Transcript.</summary>
     private MeetingExportMode CurrentDocument => ShowNotesTab ? MeetingExportMode.Notes : MeetingExportMode.Transcript;
 
     [RelayCommand]
@@ -582,17 +583,17 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     {
         if (_meeting is null) return;
         var mode = CurrentDocument;
-        var what = mode == MeetingExportMode.Notes ? "notes" : "transcript";
+        var what = CurrentDocumentName;
         try
         {
             // macOS copies the showing document, unsaved edits included, under the export metadata
             // header (title, date, duration, words).
             await _clipboard.SetTextAsync(MeetingExportFormatter.BuildVisibleDocument(
-                CurrentExportItem(), mode, _meeting.SpeakerAliases), cancellationToken);
-            ShowStatus(mode == MeetingExportMode.Notes ? "Notes copied to the clipboard." : "Transcript copied to the clipboard.");
+                CurrentExportItem(), mode, _meeting.SpeakerAliases, CurrentNotesSection), cancellationToken);
+            ShowStatus($"{what} copied to the clipboard.");
         }
         catch (OperationCanceledException) { }
-        catch (Exception exception) { ShowStatus($"Could not copy the {what}: {WinUiClipboardService.DescribeFailure(exception)}", true); }
+        catch (Exception exception) { ShowStatus($"Could not copy {what.ToLowerInvariant()}: {WinUiClipboardService.DescribeFailure(exception)}", true); }
     }
 
     [RelayCommand]
@@ -606,18 +607,21 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         if (_meeting is null) return;
         try
         {
+            // Capture the active tab and its data together, before the asynchronous picker.
             var model = CurrentExportItem();
+            var section = CurrentNotesSection;
+            var aliases = _meeting.SpeakerAliases;
             var suggestedName = Path.ChangeExtension(MeetingExportFormatter.SuggestFilename(model, mode), ".md");
             var pickerTitle = mode switch
             {
-                MeetingExportMode.Notes => "Export notes",
+                MeetingExportMode.Notes => ExportCurrentLabel,
                 MeetingExportMode.Transcript => "Export transcript",
                 _ => "Export meeting"
             };
             var picked = await _filePickers.PickSaveFileAsync(
                 new FilePickerRequest(pickerTitle, MeetingDocumentWriter.ExportExtensions, suggestedName), cancellationToken);
             if (picked is null) return;
-            var markdown = MeetingExportFormatter.BuildMarkdown(model, mode, _meeting.SpeakerAliases);
+            var markdown = MeetingExportFormatter.BuildMarkdown(model, mode, aliases, section);
             await Task.Run(() => MeetingDocumentWriter.Write(markdown, picked.Path), cancellationToken);
             // Like macOS, the export opens in the user's default app; that is the confirmation. The
             // status line is only the fallback for when nothing on this PC can open the file.
@@ -940,6 +944,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     private void NotifyPresentation()
     {
+        OnPropertyChanged(nameof(CopyHint));
+        OnPropertyChanged(nameof(ExportCurrentLabel));
         OnPropertyChanged(nameof(ShowGeneratedNotes));
         OnPropertyChanged(nameof(ShowSummarySection));
         OnPropertyChanged(nameof(ShowYourNotesSection));

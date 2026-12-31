@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 
 namespace Muesli.Windows.Services;
 
+public enum MeetingNotesSection { Combined, Summary, Personal }
+
 /// <summary>
 /// Framework-neutral meeting export formatting. File picking, PDF rendering, and shell activation
 /// remain host responsibilities; this formatter is shared by WPF, WinUI, and CommandHost.
@@ -13,13 +15,16 @@ public static class MeetingExportFormatter
     /// else. Unlike an export, Notes without generated notes is My notes alone, never the raw
     /// transcript, which is not on screen.
     /// </summary>
-    public static string BuildVisibleDocument(MeetingItem meeting, MeetingExportMode mode, Dictionary<string, string>? aliases = null) =>
-        BuildMarkdown(meeting, mode, aliases, transcriptFallback: false);
+    public static string BuildVisibleDocument(MeetingItem meeting, MeetingExportMode mode,
+        Dictionary<string, string>? aliases = null, MeetingNotesSection section = MeetingNotesSection.Combined) =>
+        BuildMarkdown(meeting, mode, aliases, section, transcriptFallback: false);
 
-    public static string BuildMarkdown(MeetingItem meeting, MeetingExportMode mode, Dictionary<string, string>? aliases = null) =>
-        BuildMarkdown(meeting, mode, aliases, transcriptFallback: true);
+    public static string BuildMarkdown(MeetingItem meeting, MeetingExportMode mode,
+        Dictionary<string, string>? aliases = null, MeetingNotesSection section = MeetingNotesSection.Combined) =>
+        BuildMarkdown(meeting, mode, aliases, section, transcriptFallback: true);
 
-    private static string BuildMarkdown(MeetingItem meeting, MeetingExportMode mode, Dictionary<string, string>? aliases, bool transcriptFallback)
+    private static string BuildMarkdown(MeetingItem meeting, MeetingExportMode mode, Dictionary<string, string>? aliases,
+        MeetingNotesSection section, bool transcriptFallback)
     {
         ArgumentNullException.ThrowIfNull(meeting);
         var summary = ApplyAliasesToNotes(meeting.Summary ?? "", aliases);
@@ -47,7 +52,16 @@ public static class MeetingExportFormatter
         switch (mode)
         {
             case MeetingExportMode.Notes:
-                if (!string.IsNullOrWhiteSpace(summary))
+                // A split tab may be empty during editing. Never substitute a different document.
+                if (section == MeetingNotesSection.Personal)
+                {
+                    AppendManualNotes(parts, meeting);
+                }
+                else if (section == MeetingNotesSection.Summary)
+                {
+                    if (!string.IsNullOrWhiteSpace(summary)) parts.Add(summary);
+                }
+                else if (!string.IsNullOrWhiteSpace(summary))
                 {
                     parts.Add(summary);
                     AppendManualNotes(parts, meeting);
