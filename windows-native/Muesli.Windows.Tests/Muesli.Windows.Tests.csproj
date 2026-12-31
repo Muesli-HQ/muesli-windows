@@ -56,6 +56,7 @@
     <Compile Include="..\Muesli.Windows.WinUI\Services\LibraryDeletionSteps.cs" Link="WinUi\LibraryDeletionSteps.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiDictationContext.cs" Link="WinUi\WinUiDictationContext.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\Services\WinUiComputerUseContext.cs" Link="WinUi\WinUiComputerUseContext.cs" />
+    <Compile Include="..\Muesli.Windows.WinUI\ViewModels\ModelsPageViewModel.cs" Link="WinUi\ModelsPageViewModel.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\ViewModels\ShortcutsPageViewModel.cs" Link="WinUi\ShortcutsPageViewModel.cs" />
   </ItemGroup>
 </Project>

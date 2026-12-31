@@ -7,7 +7,11 @@ using static Muesli.Windows.Services.Chat.ChatSettingEntry;
 namespace Muesli.Windows.Services.Chat;
 
 /// <summary>One value a setting can take. <see cref="Problem"/> says why it cannot be chosen now.</summary>
-internal sealed record ChatSettingChoice(string Value, string? Label = null, string? Problem = null);
+/// <param name="Family">
+/// Names a large set of similar choices, to keep answers short: those that can be chosen are listed without their
+/// labels, and those that cannot as this one name. Every value and label can still be used.
+/// </param>
+internal sealed record ChatSettingChoice(string Value, string? Label = null, string? Problem = null, string? Family = null);
 
 /// <summary>The settings with the change made, or why it was refused. An equal record means nothing changed.</summary>
 /// <param name="Unavailable">The value is a real one, but something it needs is missing on this PC.</param>
@@ -432,7 +436,9 @@ internal static class ChatSettingEntries
     private static ChatSettingEntry TranscriptionModel(string id, string label, string page, bool forMeetings,
         Func<MuesliSettings, string> read, Func<MuesliSettings, string, MuesliSettings> write) => new(id, label, page)
     {
-        Live = (_, host) => [.. TranscriptionModelCatalog.Models.Select(model => new ChatSettingChoice(model.Id, model.DisplayName, ModelProblem(model, host)))],
+        // TinyASR has a model for nearly every language, too many for a small local model. Its ids name the language.
+        Live = (_, host) => [.. TranscriptionModelCatalog.Models.Select(model => new ChatSettingChoice(
+            model.Id, model.DisplayName, ModelProblem(model, host), model.Kind == NativeAsrModelKind.TinyAsr ? "TinyASR (downloaded by language)" : null))],
         Read = (s, _) => read(s),
         Write = (s, v, _) => write(s, v),
         Save = (s, host) =>
@@ -508,6 +514,10 @@ internal static class ChatSettingEntries
         if (TranscriptionModelCatalog.Models.FirstOrDefault(item => Same(item.Id, id) || Same(item.DisplayName, id)) is not { } model)
             return ChatSettingChange.Refuse("Unknown model. Use one of the listed model ids.");
         var options = ModelLanguageSupport.OptionsFor(model);
+        // Every other TinyASR language is a model of its own.
+        if (model.Kind == NativeAsrModelKind.TinyAsr && !options.Any(option => Same(option.Code, language) || Same(option.Label, language)) &&
+            ModelLanguageSupport.TinyAsrLanguages.FirstOrDefault(item => Same(item.Code, language) || Same(item.Label, language)) is { } other)
+            return ChatSettingChange.Refuse($"TinyASR uses {other.ModelId} for {other.Label}. Choose it as dictation_model or meeting_model.");
         if (options.Count < 2) return ChatSettingChange.Refuse($"{model.DisplayName} has no language choice: {options[0].Label}.");
         if (options.FirstOrDefault(option => Same(option.Code, language) || Same(option.Label, language)) is not { } chosen)
             return ChatSettingChange.Refuse($"{model.DisplayName} supports: {string.Join(", ", options.Select(option => option.Code))}.");

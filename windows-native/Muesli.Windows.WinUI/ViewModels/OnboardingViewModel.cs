@@ -164,6 +164,9 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         RecommendedModelChoice = new OnboardingModelChoice(TranscriptionModelCatalog.GetRequired(TranscriptionModelCatalog.RecommendedModelId), isRecommended: true);
         OtherModelChoices = TranscriptionModelCatalog.Models
             .Where(model => !model.Id.Equals(TranscriptionModelCatalog.RecommendedModelId, StringComparison.OrdinalIgnoreCase))
+            // Each TinyASR language is a model. Setup offers one of them, and the Models page the rest.
+            .Where(model => model.Kind != NativeAsrModelKind.TinyAsr ||
+                model.Id == TranscriptionModelCatalog.TinyAsrDefaultModelId || model.Id == _draft.Current.DictationModelId)
             .Select(model => new OnboardingModelChoice(model, isRecommended: false))
             .ToList();
         LiveModels = [OnboardingLiveChoice.Off, .. StreamingModelCatalog.Models.Select(model => new OnboardingLiveChoice(model.Id, model.PickerLabel))];

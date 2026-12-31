@@ -68,6 +68,32 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         CloseStatus();
     }
 
+    /// <summary>
+    /// The TinyASR card chooses a language and the model follows from it. The choice is saved. Where TinyASR
+    /// is already in use and the language is downloaded, it takes effect at once; otherwise the card offers
+    /// the download or Set Active, and what is in use stays in use.
+    /// </summary>
+    private void ChooseTinyAsrLanguage(ModelFamilyCardItem card, TinyAsrLanguage language)
+    {
+        var settings = _settings.Update(settings => settings with
+        {
+            TinyAsrModelId = language.ModelId,
+            ModelLanguages = new Dictionary<string, string>(settings.ModelLanguages, StringComparer.OrdinalIgnoreCase)
+            {
+                [language.ModelId] = language.Code
+            }
+        });
+        var forMeetings = RoleIndex == 1;
+        var active = TranscriptionModelCatalog.Get(forMeetings ? settings.FinalMeetingModelId : settings.DictationModelId);
+        if (active.Kind == NativeAsrModelKind.TinyAsr && active.Id != language.ModelId && card.SelectedVariant is { IsReady: true })
+        {
+            _models.SetActive(language.ModelId, forMeetings);
+        }
+
+        Reload();
+        CloseStatus();
+    }
+
     [ObservableProperty] public partial IReadOnlyList<ModelFamilyCardItem> Items { get; private set; } = [];
     [ObservableProperty] public partial int RoleIndex { get; set; }
     [ObservableProperty] public partial int CategoryIndex { get; set; }
@@ -215,15 +241,14 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         {
             if (!_families.TryGetValue(group.Key, out var family))
             {
-                family = new ModelFamilyCardItem(ModelFamilyCatalog.Describe(group.Key, group.First().Model));
+                family = new ModelFamilyCardItem(ModelFamilyCatalog.Describe(group.Key, group.First().Model), ChooseTinyAsrLanguage);
                 _families[group.Key] = family;
             }
 
             var familyLinger = family.Update(
                 group.ToList(),
                 activeId,
-                settings.DictationModelId,
-                settings.FinalMeetingModelId,
+                settings,
                 // Meetings load their model when a recording starts.
                 RoleIndex == 0 ? _models.Preparation : null,
                 reset);
@@ -307,9 +332,12 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
 /// </summary>
 internal static class ModelFamilyCatalog
 {
+    public const string TinyAsr = "tinyasr";
+
     public static string KeyFor(TranscriptionModelDefinition model) => model.Kind switch
     {
         NativeAsrModelKind.Parakeet or NativeAsrModelKind.ParakeetTransducer => "parakeet",
+        NativeAsrModelKind.TinyAsr => TinyAsr,
         NativeAsrModelKind.Whisper => "whisper",
         NativeAsrModelKind.SenseVoice => "sensevoice",
         NativeAsrModelKind.Qwen3Asr => "qwen3-asr",
@@ -328,6 +356,15 @@ internal static class ModelFamilyCatalog
             "Default: Unified",
             "parakeet-unified-en-int8",
             "nvidia-logo"),
+        TinyAsr => new ModelFamilyDescriptor(
+            key,
+            "TinyASR",
+            "Telegram",
+            "",
+            "Compact transcription for one language at a time. Choose the language you speak, then download it. Russian and Ukrainian share a download.",
+            "",
+            TranscriptionModelCatalog.TinyAsrDefaultModelId,
+            "telegram-logo"),
         "whisper" => new ModelFamilyDescriptor(
             key,
             "Whisper",
@@ -370,9 +407,15 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
 {
     private readonly ModelFamilyDescriptor _descriptor;
     private readonly Dictionary<string, ModelVariantItem> _byId = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Action<ModelFamilyCardItem, TinyAsrLanguage> _languageChosen;
     private List<ModelVariantItem> _variants = [];
+    private TinyAsrLanguage? _selectedLanguage;
 
-    internal ModelFamilyCardItem(ModelFamilyDescriptor descriptor) => _descriptor = descriptor;
+    internal ModelFamilyCardItem(ModelFamilyDescriptor descriptor, Action<ModelFamilyCardItem, TinyAsrLanguage> languageChosen)
+    {
+        _descriptor = descriptor;
+        _languageChosen = languageChosen;
+    }
 
     public string Key => _descriptor.Key;
     public string FamilyLabel => _descriptor.Label;
@@ -389,15 +432,43 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
     public bool HasBadge => !string.IsNullOrWhiteSpace(BadgeLabel);
 
     public IReadOnlyList<ModelVariantItem> Variants => _variants;
-    public bool HasVariantPicker => _variants.Count > 1;
+    public bool HasVariantPicker => _variants.Count > 1 && !HasLanguagePicker;
 
     [ObservableProperty] public partial ModelVariantItem? SelectedVariant { get; set; }
+
+    /// <summary>
+    /// The TinyASR card has one picker, for the language, instead of the variant and language pickers. Its
+    /// list never changes, so a picker bound to it keeps its selection through every reload.
+    /// </summary>
+    public IReadOnlyList<TinyAsrLanguage> Languages => HasLanguagePicker ? ModelLanguageSupport.TinyAsrLanguages : [];
+    public bool HasLanguagePicker => Key == ModelFamilyCatalog.TinyAsr;
+    public string LanguagePickerAccessibleName => $"{FamilyLabel} language";
+
+    /// <summary>The language shown. Setting it is the user's choice; <see cref="SelectedVariant"/> follows it.</summary>
+    public TinyAsrLanguage? SelectedLanguage
+    {
+        get => _selectedLanguage;
+        set
+        {
+            // A picker clears its selection while it is built or torn down. That is not a choice.
+            if (value is null || value == _selectedLanguage || !Languages.Contains(value)) return;
+            ShowLanguage(value);
+            _languageChosen(this, value);
+        }
+    }
+
+    private void ShowLanguage(TinyAsrLanguage language)
+    {
+        _selectedLanguage = language;
+        SelectedVariant = _byId[language.ModelId];
+        OnPropertyChanged(nameof(SelectedLanguage));
+    }
 
     /// <summary>
     /// A single-variant family has nothing to choose between, so the card shows that model's own
     /// summary in the header and does not repeat it under the (absent) picker.
     /// </summary>
-    public string FamilySummary => HasVariantPicker
+    public string FamilySummary => HasVariantPicker || HasLanguagePicker
         ? _descriptor.Summary
         : SelectedVariant?.Summary ?? _descriptor.Summary;
 
@@ -411,6 +482,7 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
     /// by every card in the list.
     /// </summary>
     public string VariantPickerAutomationId => $"ModelVariantPicker_{Key}";
+    public string LanguagePickerAutomationId => $"ModelLanguagePicker_{Key}";
     public string CardAutomationId => $"ModelCard_{Key}";
     public string VendorAccessibleName => $"{VendorLabel} model family";
 
@@ -420,9 +492,10 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
         {
             var variant = SelectedVariant;
             if (variant is null) return FamilyLabel;
+            var name = _selectedLanguage?.Label ?? variant.DisplayName;
             return string.IsNullOrWhiteSpace(variant.StatusChipLabel)
-                ? $"{FamilyLabel}. {variant.DisplayName}."
-                : $"{FamilyLabel}. {variant.DisplayName}. {variant.StatusChipLabel}.";
+                ? $"{FamilyLabel}. {name}."
+                : $"{FamilyLabel}. {name}. {variant.StatusChipLabel}.";
         }
     }
 
@@ -438,8 +511,7 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
     internal TimeSpan Update(
         IReadOnlyList<TranscriptionModelSnapshot> snapshots,
         string? activeId,
-        string? dictationModelId,
-        string? meetingModelId,
+        MuesliSettings settings,
         ModelPreparation? preparation,
         bool resetSelection)
     {
@@ -457,8 +529,8 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
                 snapshot,
                 isActive: Matches(snapshot.Model.Id, activeId) &&
                           snapshot.Status is TranscriptionModelStatus.Ready or TranscriptionModelStatus.Selected,
-                isSelectedForDictation: Matches(snapshot.Model.Id, dictationModelId),
-                isSelectedForMeetings: Matches(snapshot.Model.Id, meetingModelId),
+                isSelectedForDictation: Matches(snapshot.Model.Id, settings.DictationModelId),
+                isSelectedForMeetings: Matches(snapshot.Model.Id, settings.FinalMeetingModelId),
                 Matches(snapshot.Model.Id, preparation?.ModelId) ? preparation : null);
             if (variantLinger > linger) linger = variantLinger;
             rebuilt.Add(variant);
@@ -472,7 +544,19 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
             OnPropertyChanged(nameof(HasVariantPicker));
         }
 
-        if (resetSelection || SelectedVariant is null || !_variants.Contains(SelectedVariant))
+        if (HasLanguagePicker)
+        {
+            // The language in use comes first, then the one last chosen. Later reloads keep what is shown.
+            var modelId = resetSelection || _selectedLanguage is null
+                ? _variants.FirstOrDefault(variant => Matches(variant.Id, activeId))?.Id ?? settings.TinyAsrModelId
+                : _selectedLanguage.ModelId;
+            // For a model with two languages, the saved one is what will be transcribed. Chat can change it too.
+            var code = ModelLanguageSupport.Normalize(
+                TranscriptionModelCatalog.GetRequired(modelId), settings.ModelLanguages.GetValueOrDefault(modelId));
+            ShowLanguage(Languages.First(language => language.ModelId == modelId && language.Code == code));
+            OnPropertyChanged(nameof(AccessibleName));
+        }
+        else if (resetSelection || SelectedVariant is null || !_variants.Contains(SelectedVariant))
         {
             SelectedVariant = ChooseVariant(activeId);
         }
@@ -529,7 +613,8 @@ public sealed partial class ModelVariantItem : ObservableObject
 
     /// <summary>The languages this model's runtime genuinely accepts (English-only, automatic, or a list).</summary>
     public IReadOnlyList<ModelLanguageOption> LanguageOptions => ModelLanguageSupport.OptionsFor(_model);
-    public bool IsLanguageSelectable => ModelLanguageSupport.IsSelectable(_model);
+    /// <summary>False for TinyASR, whose card has its own language picker.</summary>
+    public bool IsLanguageSelectable => _model.Kind != NativeAsrModelKind.TinyAsr && ModelLanguageSupport.IsSelectable(_model);
     public string LanguageAccessibleName => $"{DisplayName} language";
 
     [ObservableProperty] public partial string SelectedLanguageCode { get; private set; }

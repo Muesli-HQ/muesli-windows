@@ -3,6 +3,13 @@ namespace Muesli.Windows.Services;
 /// <summary>A language the runtime can actually be asked to transcribe.</summary>
 public sealed record ModelLanguageOption(string Code, string Label);
 
+/// <summary>A language TinyASR can transcribe and the model it needs. Two languages can share a model.</summary>
+public sealed record TinyAsrLanguage(string ModelId, string Code, string Label)
+{
+    // What a screen reader says for the item in a picker.
+    public override string ToString() => Label;
+}
+
 /// <summary>
 /// The truthful language choices per Windows model. Only backends whose sherpa-onnx runtime consumes
 /// a language are offered more than one option; everything else shows its single real behaviour
@@ -63,12 +70,36 @@ public static class ModelLanguageSupport
     private static readonly IReadOnlyList<ModelLanguageOption> Cohere2Languages =
         [new(AutomaticCode, "Automatic"), .. CohereLanguages];
 
+    // TinyASR cannot detect the language, so no model offers Automatic. All but one have a single language.
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<ModelLanguageOption>> TinyAsrOptions =
+        TranscriptionModelCatalog.Models
+            .Where(model => model.Kind == NativeAsrModelKind.TinyAsr)
+            .ToDictionary(
+                model => model.Id,
+                IReadOnlyList<ModelLanguageOption> (model) => model.Id == TranscriptionModelCatalog.TinyAsrRussianUkrainianModelId
+                    ? [new("ru", "Russian"), new("uk", "Ukrainian")]
+                    : [new(model.Language, model.Languages)],
+                StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Every TinyASR language, each once, with the model that transcribes it: English first, then by name.
+    /// The user only ever chooses a language; which download it needs follows from it.
+    /// </summary>
+    public static IReadOnlyList<TinyAsrLanguage> TinyAsrLanguages { get; } =
+    [
+        .. TinyAsrOptions
+            .SelectMany(model => model.Value.Select(option => new TinyAsrLanguage(model.Key, option.Code, option.Label)))
+            .OrderBy(language => language.ModelId != TranscriptionModelCatalog.TinyAsrDefaultModelId)
+            .ThenBy(language => language.Label, StringComparer.Ordinal)
+    ];
+
     /// <summary>The selectable options for a model, in menu order.</summary>
     public static IReadOnlyList<ModelLanguageOption> OptionsFor(TranscriptionModelDefinition model) => model.Kind switch
     {
         NativeAsrModelKind.Whisper => IsEnglishOnly(model) ? EnglishOnly : WhisperMultilingual,
         NativeAsrModelKind.CohereTranscribe => CohereLanguages,
         NativeAsrModelKind.CohereTranscribe2 => Cohere2Languages,
+        NativeAsrModelKind.TinyAsr => TinyAsrOptions[model.Id],
         NativeAsrModelKind.SenseVoice => AutomaticMultilingual,
         NativeAsrModelKind.Parakeet or NativeAsrModelKind.ParakeetTransducer =>
             IsEnglishOnly(model) ? EnglishOnly : AutomaticMultilingual,

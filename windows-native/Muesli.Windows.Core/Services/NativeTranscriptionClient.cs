@@ -184,10 +184,10 @@ public sealed class NativeTranscriptionClient : IDisposable
         _isReady = isReady ?? TranscriptionModelReadiness.IsVerified;
         // A language change must not leave a recognizer running with the old language; the next
         // transcription rebuilds the session from the new selection. Another model's language does
-        // not matter here, and Cohere Transcribe 2 reads its language on every transcription.
+        // not matter here, and Cohere Transcribe 2 and TinyASR read their language on every transcription.
         _languageChanged = () =>
         {
-            if (_model.Kind != NativeAsrModelKind.CohereTranscribe2 &&
+            if (_model.Kind is not (NativeAsrModelKind.CohereTranscribe2 or NativeAsrModelKind.TinyAsr) &&
                 _sessionLanguage is { } loaded && loaded != TranscriptionLanguageSelection.Resolve(_model))
             {
                 _reconfigurePending = true;

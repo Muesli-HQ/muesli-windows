@@ -7,10 +7,14 @@ public sealed class WinUiModelsContext : IDisposable
     private readonly WinUiSettingsContext _settingsStore;
     private readonly TranscriptionModelLifecycleService _lifecycle;
 
-    public WinUiModelsContext(WinUiLibraryContext library, WinUiSettingsContext? settings = null)
+    /// <param name="lifecycle">Test seam for the downloads, given what is selected.</param>
+    public WinUiModelsContext(
+        WinUiLibraryContext library,
+        WinUiSettingsContext? settings = null,
+        Func<Func<IReadOnlySet<string>>, TranscriptionModelLifecycleService>? lifecycle = null)
     {
         _settingsStore = settings ?? new WinUiSettingsContext(library);
-        _lifecycle = new TranscriptionModelLifecycleService(SelectedModelIds);
+        _lifecycle = lifecycle?.Invoke(SelectedModelIds) ?? new TranscriptionModelLifecycleService(SelectedModelIds);
         _lifecycle.ModelChanged += (_, modelId) => ModelChanged?.Invoke(this, modelId);
     }
 

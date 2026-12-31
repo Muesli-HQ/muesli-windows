@@ -401,7 +401,33 @@ public sealed class ChatSettingsToolTests : IDisposable
         Assert.Equal(["parakeet-v3", Whisper], Strings(result["options"]).Order());
         var missing = Assert.Single((JsonArray)Get("dictation_model")["unavailable"]!)!;
         Assert.Contains("Models", Str(missing["reason"]));
-        Assert.Equal(TranscriptionModelCatalog.Models.Count - 2, Strings(missing["choices"]).Count);
+        // The TinyASR languages are one entry, and one that is not downloaded is still recognized.
+        var others = TranscriptionModelCatalog.Models.Where(model => model.Kind != NativeAsrModelKind.TinyAsr && model.Id is not ("parakeet-v3" or Whisper));
+        Assert.Equal([.. others.Select(model => model.DisplayName), "TinyASR (downloaded by language)"], Strings(missing["choices"]));
+        Assert.Contains("download it in Models", Str(Set("dictation_model", "TinyASR Japanese")["error"]));
+    }
+
+    [Fact]
+    public void AModelNameIsOnlyAddedWhenItSaysMoreThanTheId()
+    {
+        FillThePc();
+        var labels = (JsonObject)Get("dictation_model")["labels"]!;
+        Assert.Equal("Whisper Tiny English", Str(labels["whisper-tiny-en"]));
+        Assert.Null(labels["parakeet-v3"]);
+        Assert.Null(labels["tinyasr-ja"]);
+        // A name that was left out still works.
+        Assert.Equal("changed", Str(Set("dictation_model", "TinyASR Japanese")["outcome"]));
+        Assert.Equal("changed", Str(Set("dictation_model", "tinyasr-zh-hant")["outcome"]));
+    }
+
+    [Fact]
+    public void ATinyAsrLanguageIsChosenAsAModelUnlessTheModelHasIt()
+    {
+        FillThePc();
+        Assert.Equal("changed", Str(Set("model_language", "tinyasr-en-ru-uk=uk")["outcome"]));
+        foreach (var value in new[] { "tinyasr-en=ja", "tinyasr-en-ru-uk=Japanese" })
+            Assert.Contains("tinyasr-ja", Str(Set("model_language", value)["error"]));
+        Assert.Contains("tinyasr-en for English", Str(Set("model_language", "tinyasr-en-ru-uk=en")["error"]));
     }
 
     // ── Choices are checked again when they are used ────────────────────────────────────────────
@@ -1093,7 +1119,7 @@ public sealed class ChatSettingsToolTests : IDisposable
         Assert.Equal("parakeet-v3", Str(kept["effective"]));
         var missing = Assert.Single((JsonArray)kept["unavailable"]!)!;
         Assert.Contains("download it in Models", Str(missing["reason"]));
-        Assert.Equal(TranscriptionModelCatalog.Models.Count - 2, Strings(missing["choices"]).Count);
+        Assert.Equal(Strings(Assert.Single((JsonArray)Get("dictation_model")["unavailable"]!)!["choices"]), Strings(missing["choices"]));
 
         // Another setting, a search, an unknown id or no result at all replaces nothing.
         Assert.Equal(get, Shorten(Get("theme").ToJsonString(), Run(ChatSettingsAction.List, "dictation model").ToJsonString(), Get("private_mode").ToJsonString(), "not json"));

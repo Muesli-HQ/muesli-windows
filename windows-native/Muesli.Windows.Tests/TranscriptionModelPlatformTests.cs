@@ -5,7 +5,7 @@ public sealed class TranscriptionModelPlatformTests
     [Fact]
     public void CatalogPinsArchiveAndEveryRequiredFileAndRejectsUnknownRuntimeIds()
     {
-        Assert.Equal(13, TranscriptionModelCatalog.Models.Count);
+        Assert.Equal(30, TranscriptionModelCatalog.Models.Count);
         Assert.All(TranscriptionModelCatalog.Models, model =>
         {
             Assert.Matches("^[A-F0-9]{64}$", model.ArchiveSha256);
@@ -365,12 +365,13 @@ public sealed class TranscriptionModelPlatformTests
     }
 
     [Theory]
-    // Whisper holds its language in the loaded recognizer; Cohere Transcribe 2 reads it every time.
-    [InlineData("whisper-tiny-multilingual", "whisper-tiny-multilingual", true)]
-    [InlineData("whisper-tiny-multilingual", "cohere-transcribe-2-nano-q4", false)]
-    [InlineData("cohere-transcribe-2-nano-q4", "cohere-transcribe-2-nano-q4", false)]
+    // Whisper holds its language in the loaded recognizer; Cohere Transcribe 2 and TinyASR read it every time.
+    [InlineData("whisper-tiny-multilingual", "whisper-tiny-multilingual", "de", true)]
+    [InlineData("whisper-tiny-multilingual", "cohere-transcribe-2-nano-q4", "de", false)]
+    [InlineData("cohere-transcribe-2-nano-q4", "cohere-transcribe-2-nano-q4", "de", false)]
+    [InlineData("tinyasr-en-ru-uk", "tinyasr-en-ru-uk", "uk", false)]
     public async Task ALanguageChangeReloadsOnlyAModelThatWasLoadedWithTheOldOne(
-        string loaded, string changed, bool reloads)
+        string loaded, string changed, string language, bool reloads)
     {
         TranscriptionLanguageSelection.Reset();
         try
@@ -379,7 +380,7 @@ public sealed class TranscriptionModelPlatformTests
             using var client = new NativeTranscriptionClient(TranscriptionModelCatalog.GetRequired(loaded), factory, _ => true);
             await client.InitializeAsync();
 
-            TranscriptionLanguageSelection.Apply(new Dictionary<string, string> { [changed] = "de" });
+            TranscriptionLanguageSelection.Apply(new Dictionary<string, string> { [changed] = language });
             await client.InitializeAsync();
 
             Assert.Equal(reloads ? 2 : 1, factory.Sessions.Count);

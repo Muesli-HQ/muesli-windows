@@ -279,12 +279,14 @@ public sealed class ChatSettingsCatalog(Func<MuesliSettings> load, Action<Muesli
         if (Choices(entry, settings) is not { } choices) return;
         var usable = choices.Where(choice => choice.Problem is null).ToList();
         result["options"] = Values(usable);
-        if (usable.Any(choice => choice.Label is not null))
-            result["labels"] = new JsonObject(usable.Where(choice => choice.Label is not null).DistinctBy(choice => choice.Value).Select(choice => KeyValuePair.Create(choice.Value, (JsonNode?)choice.Label)));
+        // "Parakeet v3" adds nothing to "parakeet-v3", and two settings have to fit one answer from a small local model.
+        var labelled = usable.Where(choice => choice is { Family: null, Label: { } label } && !label.Replace(' ', '-').Equals(choice.Value, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (labelled.Count > 0)
+            result["labels"] = new JsonObject(labelled.DistinctBy(choice => choice.Value).Select(choice => KeyValuePair.Create(choice.Value, (JsonNode?)choice.Label)));
         if (unavailable && usable.Count < choices.Count)
             result["unavailable"] = new JsonArray([.. choices.Where(choice => choice.Problem is not null).GroupBy(choice => choice.Problem).Select(group => (JsonNode)new JsonObject
             {
-                ["reason"] = group.Key, ["choices"] = new JsonArray([.. group.Select(choice => (JsonNode)(choice.Label ?? choice.Value))])
+                ["reason"] = group.Key, ["choices"] = new JsonArray([.. group.Select(choice => choice.Family ?? choice.Label ?? choice.Value).Distinct().Select(name => (JsonNode)name)])
             })]);
     }
 
