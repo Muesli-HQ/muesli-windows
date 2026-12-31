@@ -9,6 +9,9 @@ using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.Services;
 using Muesli.Windows.WinUI.ViewModels;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage.Streams;
 using Windows.Graphics;
 using Windows.System;
 
@@ -20,7 +23,7 @@ public sealed class OnboardingBoolVisConverter : IValueConverter
 
     public object Convert(object value, Type targetType, object parameter, string language)
     {
-        var visible = value is true;
+        var visible = value is true or Microsoft.UI.Xaml.Media.ImageSource;
         if (Invert) visible = !visible;
         return visible ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -55,6 +58,29 @@ public sealed partial class OnboardingWindow : Window
 
     public OnboardingViewModel ViewModel { get; }
 
+    // Decode off the UI thread and retain no app artwork in the user's library.
+    private async void ImportIconChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (sender is not Image image) return;
+        image.Source = null;
+        if (args.NewValue is not SetupImportCardViewModel card || card.IconPath is not { } path) return;
+        try
+        {
+            var bytes = await Task.Run(() => AppIconCache.ReadIconPng(path));
+            if (bytes is null) return;
+            using var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(bytes.AsBuffer());
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            if (ReferenceEquals(image.DataContext, card)) image.Source = bitmap;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // An uninstall, a missing resource or an unreadable icon leaves the generic glyph.
+        }
+    }
+
     public OnboardingWindow()
     {
         ViewModel = new OnboardingViewModel(
@@ -62,8 +88,17 @@ public sealed partial class OnboardingWindow : Window
             App.Startup,
             App.Dictation,
             App.Models,
-            new OnboardingProgressStore(App.Library.Profile.OnboardingProgressPath));
+            new OnboardingProgressStore(App.Library.Profile.OnboardingProgressPath),
+            new SetupImportViewModel(
+                App.Library.LoadDictionary,
+                App.Library.SaveDictionary,
+                new WinUiFilePickerService(() => _hwnd),
+                SetupImportSource.Detect(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))));
         InitializeComponent();
+        ShowShortcutMode();
         // A development slot names itself in the taskbar preview and Alt+Tab; other builds keep
         // the welcome title from XAML.
         if (Muesli.Windows.Core.Profiles.MuesliDevSlot.Current is not null)
@@ -90,6 +125,11 @@ public sealed partial class OnboardingWindow : Window
             {
                 ApplyRecordingChrome();
             }
+            else if (args.PropertyName == nameof(ViewModel.IsToggleShortcut))
+            {
+                // Queued: a mode that was refused is put back while the selector still reports the click.
+                DispatcherQueue.TryEnqueue(ShowShortcutMode);
+            }
             else if (args.PropertyName == nameof(ViewModel.MicrophoneLevel))
             {
                 ApplyMicrophoneLevel(ViewModel.MicrophoneLevel);
@@ -97,6 +137,11 @@ public sealed partial class OnboardingWindow : Window
         };
         RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
         RootGrid.PreviewKeyUp += RootGrid_PreviewKeyUp;
+        Activated += (_, args) =>
+        {
+            // The keys go to another window now, so the recorder would wait with both shortcuts paused.
+            if (args.WindowActivationState == WindowActivationState.Deactivated) ViewModel.CancelHotkeyRecording();
+        };
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _lastDpi = GetDpiForWindow(_hwnd);
@@ -130,11 +175,17 @@ public sealed partial class OnboardingWindow : Window
 
     public bool Completed { get; private set; }
 
+    public static VerticalAlignment StepAlignment(int step) =>
+        step is OnboardingSteps.Welcome or OnboardingSteps.Ready
+            ? VerticalAlignment.Center : VerticalAlignment.Top;
+
     public static Visibility ToVisibility(bool value) =>
         value ? Visibility.Visible : Visibility.Collapsed;
 
     public static Visibility ToInvertedVisibility(bool value) =>
         value ? Visibility.Collapsed : Visibility.Visible;
+
+    public static bool Not(bool value) => !value;
 
     public Visibility BoolToVisibility(bool value) => ToVisibility(value);
 
@@ -160,8 +211,24 @@ public sealed partial class OnboardingWindow : Window
         }
     }
 
+    private void ShortcutKey_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: OnboardingKeyViewModel key }) ViewModel.PressKeyCommand.Execute(key);
+    }
+
+    private void ShortcutModeBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedItem is { } chosen) ViewModel.ChooseShortcutMode(chosen == ToggleModeItem);
+    }
+
+    private void ShowShortcutMode()
+    {
+        var mode = ViewModel.IsToggleShortcut ? ToggleModeItem : HoldModeItem;
+        if (ShortcutModeBar.SelectedItem != mode) ShortcutModeBar.SelectedItem = mode;
+    }
+
     /// <summary>
-    /// "Change Shortcut" listens for the next key, as the macOS recorder does. Preview events run
+    /// "Press shortcut keys…" listens for the next key, as the macOS recorder does. Preview events run
     /// before the focused button sees the key, so Space and Enter record instead of clicking it.
     /// </summary>
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -173,6 +240,7 @@ public sealed partial class OnboardingWindow : Window
             ViewModel.CancelHotkeyRecording();
             return;
         }
+        ViewModel.ShowPhysicalKey(HotkeyRecorder.ToKey(e), down: true);
         if (_hotkeyRecorder.KeyDown(e) is { } gesture) ViewModel.ApplyRecordedHotkey(gesture);
     }
 
@@ -180,6 +248,7 @@ public sealed partial class OnboardingWindow : Window
     {
         if (!ViewModel.IsRecordingHotkey) return;
         e.Handled = true;
+        ViewModel.ShowPhysicalKey(HotkeyRecorder.ToKey(e), down: false);
         if (_hotkeyRecorder.KeyUp(e) is { } gesture) ViewModel.ApplyRecordedHotkey(gesture);
     }
 

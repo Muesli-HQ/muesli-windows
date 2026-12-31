@@ -21,7 +21,7 @@ internal sealed class HotkeyRecorder
     /// <returns>"Right Ctrl" etc. when a right-side modifier was pressed and released alone.</returns>
     public string? KeyUp(KeyRoutedEventArgs e) => _core.KeyUp(ToKey(e));
 
-    private static RecorderKey ToKey(KeyRoutedEventArgs e) =>
+    internal static RecorderKey ToKey(KeyRoutedEventArgs e) =>
         new((int)e.Key, e.KeyStatus.IsExtendedKey, e.KeyStatus.ScanCode, e.KeyStatus.WasKeyDown);
 
     private static HeldModifiers Held() => new(

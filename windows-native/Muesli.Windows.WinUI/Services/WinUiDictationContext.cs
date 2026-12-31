@@ -145,54 +145,14 @@ public sealed class WinUiDictationContext : IDisposable
         {
             _hotkey.Register(
                 _settings.Load().Hotkey,
-                () =>
-                {
-                    // Only the setup test step takes the shortcut; everywhere else it dictates.
-                    // The choice is made here, on press, so the release always goes to the same
-                    // owner even if the step changes while the key is held.
-                    if (_testRoute is { } route && route.CanStart())
-                    {
-                        _testKeyHeld = true;
-                        EnqueueHotkeyWork(() => StartTestAsync(route), "test-down");
-                    }
-                    // Setup keeps the hook listening for its test step even with the shortcut
-                    // switched off; on every other step a switched-off shortcut never dictates.
-                    else if (!_settings.Load().EnablePushToTalk) _pressIgnored = true;
-                    else EnqueueHotkeyWork(() =>
-                    {
-                        var current = _settings.Load();
-                        return ExecuteActionAsync(_hotkeyState.KeyDown(
-                            current.EnableDoubleTapDictation, DictationRecordingModes.IsToggleActive(current)));
-                    }, "down");
-                },
-                () =>
-                {
-                    if (_testKeyHeld && _testRoute is { } route)
-                    {
-                        _testKeyHeld = false;
-                        EnqueueHotkeyWork(() => StopTestAsync(route), "test-up");
-                    }
-                    else if (_pressIgnored) _pressIgnored = false;
-                    else EnqueueHotkeyWork(() => ExecuteActionAsync(
-                        _hotkeyState.KeyUp(_settings.Load().EnableDoubleTapDictation)), "up");
-                },
+                OnShortcutDown,
+                OnShortcutUp,
                 // WPF's cancellation predicate. Escape must reach a dictation that is merely armed
                 // or preparing, one that is transcribing, and one whose operation token is still
                 // live — not only an actively recording one.
                 () => CanCancelWithEscape,
                 () => _ = OnEscape(),
-                () =>
-                {
-                    if (_testKeyHeld && _testRoute is { } route)
-                    {
-                        // A combination is typing, not a test: drop it as hold-to-talk would.
-                        _testKeyHeld = false;
-                        EnqueueHotkeyWork(CancelCoreAsync, "test-other-key");
-                        Post(() => route.Failed("Another key was pressed. Hold only the shortcut to test."));
-                    }
-                    else if (_pressIgnored) _pressIgnored = false;
-                    else EnqueueHotkeyWork(() => ExecuteActionAsync(_hotkeyState.OtherKeyWhileArmed()), "other-key");
-                });
+                OnOtherKey);
             IsHotkeyRegistered = true;
             ApplyGestureEnabled(_settings.Load());
             PrepareMicrophone();
@@ -206,6 +166,62 @@ public sealed class WinUiDictationContext : IDisposable
             _log.Error("WinUI dictation hotkey registration failed.", exception);
         }
         RaiseChanged();
+    }
+
+    /// <summary>The keyboard hook's callback for the shortcut going down.</summary>
+    internal void OnShortcutDown()
+    {
+        // Only the setup test step takes the shortcut; everywhere else it dictates.
+        // The choice is made here, on press, so the release always goes to the same
+        // owner even if the step changes while the key is held.
+        if (_testRoute is { } route && (route.CanStart() || _auxiliary.IsOwnedBy(route)))
+        {
+            if (DictationRecordingModes.IsToggleActive(_settings.Load()))
+            {
+                // Press to toggle: this press starts or stops the test and its release means nothing.
+                _pressIgnored = true;
+                EnqueueHotkeyWork(() => ToggleTestAsync(route), "test-toggle");
+                return;
+            }
+            _testKeyHeld = true;
+            EnqueueHotkeyWork(() => StartTestAsync(route), "test-down");
+        }
+        // Setup keeps the hook listening for its test step even with the shortcut
+        // switched off; on every other step a switched-off shortcut never dictates.
+        else if (!_settings.Load().EnablePushToTalk) _pressIgnored = true;
+        else EnqueueHotkeyWork(() =>
+        {
+            var current = _settings.Load();
+            return ExecuteActionAsync(_hotkeyState.KeyDown(
+                current.EnableDoubleTapDictation, DictationRecordingModes.IsToggleActive(current)));
+        }, "down");
+    }
+
+    /// <summary>The keyboard hook's callback for the shortcut coming up.</summary>
+    internal void OnShortcutUp()
+    {
+        if (_testKeyHeld && _testRoute is { } route)
+        {
+            _testKeyHeld = false;
+            EnqueueHotkeyWork(() => StopTestAsync(route), "test-up");
+        }
+        else if (_pressIgnored) _pressIgnored = false;
+        else EnqueueHotkeyWork(() => ExecuteActionAsync(
+            _hotkeyState.KeyUp(_settings.Load().EnableDoubleTapDictation)), "up");
+    }
+
+    /// <summary>The keyboard hook's callback for another key pressed while the shortcut is down.</summary>
+    internal void OnOtherKey()
+    {
+        if (_testKeyHeld && _testRoute is { } route)
+        {
+            // A combination is typing, not a test: drop it as hold-to-talk would.
+            _testKeyHeld = false;
+            EnqueueHotkeyWork(CancelCoreAsync, "test-other-key");
+            Post(() => route.Failed("Another key was pressed. Hold only the shortcut to test."));
+        }
+        else if (_pressIgnored) _pressIgnored = false;
+        else EnqueueHotkeyWork(() => ExecuteActionAsync(_hotkeyState.OtherKeyWhileArmed()), "other-key");
     }
 
     /// <summary>Whether the keyboard hook takes Escape instead of passing it to the focused app.</summary>
@@ -227,12 +243,13 @@ public sealed class WinUiDictationContext : IDisposable
         // shortcut chain reaches the rest of cancellation cleanup, and only the operations live at
         // this key press, never one that starts later.
         var signalled = Task.WhenAll(SignalAsync(_operationCancellation), SignalAsync(_plannerSession));
-        EnqueueHotkeyWork(CancelCoreAsync, "escape");
-        if (_testKeyHeld && _testRoute is { } route)
+        // A toggled test records with no key held, so who owns the recording decides, not the key.
+        if (_testRoute is { } route && (_testKeyHeld || _auxiliary.IsOwnedBy(route)))
         {
             _testKeyHeld = false;
-            Post(() => route.Failed("Test cancelled. Hold the shortcut to try again."));
+            Post(() => route.Failed(TestCancelled));
         }
+        EnqueueHotkeyWork(CancelCoreAsync, "escape");
         return signalled;
     }
 
@@ -348,11 +365,13 @@ public sealed class WinUiDictationContext : IDisposable
 
     /// <summary>
     /// macOS dictationTestCallback: while setup's test step is open, the real shortcut records a
-    /// test instead of a dictation. Hold to record, release to transcribe; nothing is saved or
+    /// test instead of a dictation, held or toggled as the user chose; nothing is saved or
     /// pasted. Callbacks run on the UI thread. Pass null to give the shortcut back to dictation.
     /// </summary>
     public void RouteHotkeyToTest(DictationTestRoute? route)
     {
+        // No release will end a toggled test whose window has gone.
+        if (_testRoute is { } previous && previous != route && _auxiliary.IsOwnedBy(previous)) _ = CancelAsync();
         _testRoute = route;
         ApplyGestureEnabled(_settings.Load());
     }
@@ -438,6 +457,13 @@ public sealed class WinUiDictationContext : IDisposable
         if (!paused) _testKeyHeld = false;
     }
 
+    private string TestCancelled =>
+        $"Test cancelled. {DictationRecordingModes.StartVerb(DictationRecordingModes.IsToggleActive(_settings.Load()))} the shortcut to try again.";
+
+    // Decided on the serialized chain, so a second press always sees what the first one started.
+    private Task ToggleTestAsync(DictationTestRoute route) =>
+        _auxiliary.IsOwnedBy(route) && IsRecording ? StopTestAsync(route) : StartTestAsync(route);
+
     private async Task StartTestAsync(DictationTestRoute route)
     {
         if (!route.CanStart() || IsRecording || IsBusy) return;
@@ -484,7 +510,7 @@ public sealed class WinUiDictationContext : IDisposable
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            Post(() => route.Failed("Test cancelled. Hold the shortcut to try again."));
+            Post(() => route.Failed(TestCancelled));
         }
         catch (Exception exception)
         {

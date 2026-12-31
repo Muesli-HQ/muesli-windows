@@ -30,10 +30,8 @@ public sealed class OnboardingProgressStore
         return loaded.Value with
         {
             SchemaVersion = CurrentSchemaVersion,
-            Step = Math.Clamp(
-                loaded.Value.SchemaVersion < 2 ? OnboardingSteps.FromSchema1(loaded.Value.Step) : loaded.Value.Step,
-                0,
-                OnboardingProgress.LastStep),
+            Step = OnboardingSteps.Clamp(
+                loaded.Value.SchemaVersion < 2 ? OnboardingSteps.FromSchema1(loaded.Value.Step) : loaded.Value.Step),
             LastStatus = (loaded.Value.LastStatus ?? "").Trim()[..Math.Min((loaded.Value.LastStatus ?? "").Trim().Length, 300)]
         };
     }
@@ -41,7 +39,7 @@ public sealed class OnboardingProgressStore
     public void Save(OnboardingProgress progress)
     {
         if (!_writeSuppressed)
-            _json.Save(_path, progress with { SchemaVersion = CurrentSchemaVersion, Step = Math.Clamp(progress.Step, 0, OnboardingProgress.LastStep) });
+            _json.Save(_path, progress with { SchemaVersion = CurrentSchemaVersion, Step = OnboardingSteps.Clamp(progress.Step) });
     }
 
     public void Clear()
@@ -70,7 +68,8 @@ public sealed record OnboardingProgress
     public string LastStatus { get; init; } = "";
 }
 
-public sealed record OnboardingSelection(string? Microphone, string DictationModelId, string FinalModelId, string? LiveModelId, string Hotkey);
+public sealed record OnboardingSelection(string? Microphone, string DictationModelId, string FinalModelId, string? LiveModelId, string Hotkey,
+    string? UseCase = OnboardingUseCases.Everything);
 
 public static class OnboardingProgressReconciler
 {
@@ -83,8 +82,8 @@ public static class OnboardingProgressReconciler
     {
         var microphoneChanged = !Same(before.Microphone, after.Microphone);
         var modelsChanged = !Same(before.DictationModelId, after.DictationModelId) ||
-                            !Same(before.FinalModelId, after.FinalModelId) ||
-                            !Same(before.LiveModelId, after.LiveModelId);
+                            (OnboardingUseCases.IncludesMeetings(after.UseCase) &&
+                             (!Same(before.FinalModelId, after.FinalModelId) || !Same(before.LiveModelId, after.LiveModelId)));
         var hotkeyChanged = !Same(before.Hotkey, after.Hotkey);
         if (!microphoneChanged && !modelsChanged && !hotkeyChanged)
             return progress;
@@ -111,11 +110,16 @@ public static class OnboardingProgressReconciler
     {
         var microphone = Same(progress.VerifiedMicrophone, selection.Microphone);
         var hotkey = Same(progress.VerifiedHotkey, selection.Hotkey);
-        var models = Same(progress.VerifiedDictationModelId, selection.DictationModelId) &&
-                     Same(progress.VerifiedFinalModelId, selection.FinalModelId) &&
-                     Same(progress.VerifiedLiveModelId, selection.LiveModelId) &&
-                     offlineReady(selection.DictationModelId) && offlineReady(selection.FinalModelId) &&
-                     (selection.LiveModelId is null || liveReady(selection.LiveModelId));
+        // Match the setup checklist. A role outside this workflow may never have been downloaded.
+        var dictation = !OnboardingUseCases.IncludesDictation(selection.UseCase) ||
+                        (Same(progress.VerifiedDictationModelId, selection.DictationModelId) &&
+                         offlineReady(selection.DictationModelId));
+        var meetings = !OnboardingUseCases.IncludesMeetings(selection.UseCase) ||
+                       (Same(progress.VerifiedFinalModelId, selection.FinalModelId) &&
+                        Same(progress.VerifiedLiveModelId, selection.LiveModelId) &&
+                        offlineReady(selection.FinalModelId) &&
+                        (string.IsNullOrWhiteSpace(selection.LiveModelId) || liveReady(selection.LiveModelId)));
+        var models = dictation && meetings;
         return progress with { MicrophoneVerified = progress.MicrophoneVerified && microphone, HotkeyVerified = progress.HotkeyVerified && hotkey, ModelsVerified = progress.ModelsVerified && models, PipelineVerified = progress.PipelineVerified && microphone && models };
     }
     // The system default microphone is saved as null and verified as "": both mean "no explicit device".

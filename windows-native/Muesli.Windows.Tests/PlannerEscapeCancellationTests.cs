@@ -274,7 +274,7 @@ namespace Muesli.Windows.Tests
             public void Dispose() => Release();
         }
 
-        private sealed class Recognizer : ITranscriptionModelSessionFactory, ITranscriptionModelSession
+        internal sealed class Recognizer : ITranscriptionModelSessionFactory, ITranscriptionModelSession
         {
             public Func<Task<TranscriptionResult>> Answer { get; set; } = () => throw new InvalidOperationException("No answer set.");
             public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -328,7 +328,7 @@ namespace Muesli.Windows.Tests
         }
 
         /// <summary>A quiet 440 Hz tone in 20 ms packets.</summary>
-        private sealed class ToneSource : IWaveIn
+        internal sealed class ToneSource : IWaveIn
         {
             private Timer? _timer;
             private int _sample;
@@ -359,13 +359,13 @@ namespace Muesli.Windows.Tests
             }
         }
 
-        private sealed class SilentPlayer : ISystemSoundPlayer
+        internal sealed class SilentPlayer : ISystemSoundPlayer
         {
             public void Play(SoundCue cue) { }
         }
 
         /// <summary>One thread with a message queue: awaits resume on it and dispatched callbacks run on it.</summary>
-        private sealed class UiThread : SynchronizationContext, IUiDispatcher
+        internal sealed class UiThread : SynchronizationContext, IUiDispatcher
         {
             private readonly BlockingCollection<Action> _queue = [];
             private int _threadId;

@@ -203,7 +203,7 @@ public sealed class NativeTranscriptionClient : IDisposable
     public string ModelId => _model.Id;
     public string ModelDisplayName => _model.DisplayName;
     public TranscriptionModelDefinition SelectedModel => _model;
-    public bool IsSelectedModelReady => TranscriptionModelReadiness.IsVerified(_model);
+    public bool IsSelectedModelReady => _isReady(_model);
 
     public async Task SwitchModelAsync(string modelId, CancellationToken cancellationToken = default)
     {
