@@ -97,6 +97,8 @@ public sealed class DictionarySuggestionPrompts : IDisposable
         try
         {
             var dictionary = _library.LoadDictionary();
+            // Editing a signature after its shortcut inserted it is not a correction of speech.
+            if (DictionarySuggestionLedger.IsShortcutOutput(dictionary, suggestion.Observed, dictionaryInput)) return;
             // Which rule produced the corrected word is only knowable now, while this dictation's
             // dictionary input is at hand; it is saved with the suggestion so both the card's and the
             // Dictionary page's Add use it.
@@ -151,9 +153,8 @@ public sealed class DictionarySuggestionPrompts : IDisposable
             var key = _queue[0];
             _queue.RemoveAt(0);
             if ((settings.DismissedDictionarySuggestionKeys ?? []).Contains(key)) continue;
-            if (dictionary.Any(entry => DictionarySuggestionLedger.Key(entry.Phrase, entry.Replacement) == key)) continue;
             var suggestion = (settings.DictionarySuggestions ?? []).FirstOrDefault(item => DictionarySuggestionLedger.Key(item.Observed, item.Replacement) == key);
-            if (suggestion is null) continue;
+            if (suggestion is null || DictionarySuggestionLedger.IsAnswered(dictionary, suggestion.Observed, suggestion.Replacement)) continue;
             Present(suggestion, key);
             return;
         }

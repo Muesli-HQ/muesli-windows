@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Muesli.Windows.WinUI.Controls.DictionaryEntryEditor"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Muesli.Windows.WinUI.Controls"
+    KeyDown="Editor_KeyDown"
+    AutomationProperties.AutomationId="DictionaryEntryEditor">
+    <!-- macOS DictionaryEntryEditor: phrase, saved text (shortcuts), aliases, threshold (words), Cancel and Save. -->
+    <StackPanel Width="420" Spacing="14">
+        <TextBox x:Name="PhraseBox" MaxLength="200" IsSpellCheckEnabled="False" KeyDown="Phrase_KeyDown" TextChanged="Field_Changed"
+                 AutomationProperties.AutomationId="DictionaryPhraseEditor" />
+
+        <TextBox x:Name="ReplacementBox" Header="Text to insert" Visibility="Collapsed"
+                 PlaceholderText="Inserted exactly as typed, including line breaks"
+                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" MaxHeight="200" IsSpellCheckEnabled="False"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto" TextChanged="Field_Changed"
+                 AutomationProperties.AutomationId="DictionaryReplacementEditor" />
+
+        <StackPanel Spacing="6">
+            <TextBlock x:Name="AliasHeader" />
+            <ScrollViewer x:Name="AliasScroller" MaxHeight="150" Visibility="Collapsed">
+                <ItemsControl x:Name="AliasList" AutomationProperties.AutomationId="DictionaryAliasList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="local:DictionaryAliasItem">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" MinHeight="30" Padding="0,0,12,0">
+                                <TextBlock Text="{x:Bind Text}" ToolTipService.ToolTip="{x:Bind Text}" FontSize="13"
+                                           MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Tag="{x:Bind}" Click="RemoveAlias_Click" Style="{StaticResource MuesliGhostButtonStyle}"
+                                        Width="28" Height="28" MinWidth="0" MinHeight="0" Padding="0"
+                                        AutomationProperties.Name="{x:Bind RemoveName}"
+                                        AutomationProperties.AutomationId="DictionaryAliasRemoveButton"
+                                        ToolTipService.ToolTip="{x:Bind RemoveName}">
+                                    <FontIcon Glyph="&#xE711;" FontSize="11" />
+                                </Button>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox x:Name="AliasBox" MaxLength="200" IsSpellCheckEnabled="False" KeyDown="Alias_KeyDown" TextChanged="Field_Changed"
+                         AutomationProperties.AutomationId="DictionaryAliasEditor" />
+                <Button Grid.Column="1" Content="Add" Click="AddAlias_Click" Style="{StaticResource MuesliSecondaryButtonStyle}"
+                        AutomationProperties.Name="Add alias" AutomationProperties.AutomationId="DictionaryAliasAddButton" />
+            </Grid>
+        </StackPanel>
+
+        <StackPanel x:Name="ThresholdPanel" Spacing="2">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="Matching threshold" />
+                <TextBlock x:Name="ThresholdText" Grid.Column="1" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center" />
+            </Grid>
+            <Slider x:Name="ThresholdSlider" StepFrequency="0.01" SmallChange="0.01" IsThumbToolTipEnabled="False"
+                    AutomationProperties.Name="Matching threshold" AutomationProperties.AutomationId="DictionaryThresholdSlider" />
+            <TextBlock Text="Higher values correct only very close mishearings." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{ThemeResource MuesliTextTertiaryBrush}" />
+        </StackPanel>
+
+        <CheckBox x:Name="EnabledBox" Visibility="Collapsed" AutomationProperties.AutomationId="DictionaryEnabledCheckBox" />
+
+        <TextBlock x:Name="ValidationText" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap"
+                   Foreground="{ThemeResource MuesliDestructiveTextBrush}"
+                   AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="DictionaryValidationMessage" />
+
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Content="Cancel" Click="Cancel_Click" Style="{StaticResource MuesliSecondaryButtonStyle}"
+                    AutomationProperties.AutomationId="DictionaryCancelButton" />
+            <Button Content="Save" Click="Save_Click" Style="{StaticResource MuesliPrimaryButtonStyle}"
+                    AutomationProperties.AutomationId="DictionarySaveButton" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

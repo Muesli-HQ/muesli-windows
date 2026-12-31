@@ -37,7 +37,8 @@ public static class DictionarySuggestionLedger
 
         var key = Key(observed, replacement);
         if ((settings.DismissedDictionarySuggestionKeys ?? []).Contains(key)) return (null, null);
-        if (dictionary.Any(entry => Key(entry.Phrase, entry.Replacement) == key)) return (null, null);
+        var entries = dictionary.ToList();
+        if (IsAnswered(entries, observed, replacement)) return (null, null);
 
         var existing = (settings.DictionarySuggestions ?? []).FirstOrDefault(item => Key(item.Observed, item.Replacement) == key);
         // The producing rule found for this dictation is kept with the suggestion; an older copy that
@@ -53,6 +54,34 @@ public static class DictionarySuggestionLedger
     }
 
     /// <summary>
+    /// True when the dictionary leaves nothing to suggest: a word already makes this correction, or the
+    /// phrase triggers a voice shortcut, which a word rule could never override.
+    /// </summary>
+    public static bool IsAnswered(IReadOnlyList<DictionaryEntryRecord> dictionary, string observed, string replacement)
+    {
+        var key = Key(observed, replacement);
+        return DictionaryEntryRules.FindShortcut(dictionary, observed) is not null ||
+               dictionary.Any(entry => entry.IsEnabled && entry.Kind == DictionaryEntryKind.Vocabulary &&
+                   (Key(entry.Phrase, entry.Replacement) == key ||
+                    entry.Aliases.Any(alias => Key(alias, DictionaryEntryRules.Target(entry)) == key)));
+    }
+
+    /// <summary>
+    /// True when <paramref name="observed"/> was pasted only as part of a shortcut's saved text. Editing
+    /// a signature after it is inserted says nothing about how a word was heard, so it is no suggestion.
+    /// </summary>
+    public static bool IsShortcutOutput(IEnumerable<DictionaryEntryRecord> dictionary, string observed, string? dictionaryInput)
+    {
+        if (string.IsNullOrWhiteSpace(observed) || string.IsNullOrWhiteSpace(dictionaryInput)) return false;
+        var segments = DictionaryCorrectionService.ApplyForDictation(dictionaryInput, dictionary);
+        if (!segments.Any(segment => segment.IsLiteral)) return false;
+        var pasted = DictationCorrectionMonitorPolicy.CollapsedWhitespace(string.Concat(segments.Select(segment => segment.Text)));
+        return DictionaryCorrectionDetector.ContainsPhrase(pasted, observed) &&
+               !segments.Any(segment => !segment.IsLiteral && DictionaryCorrectionDetector.ContainsPhrase(
+                   DictationCorrectionMonitorPolicy.CollapsedWhitespace(segment.Text), observed));
+    }
+
+    /// <summary>
     /// The dictionary rule that produced <paramref name="observed"/> in this dictation, if it can be
     /// shown from <paramref name="dictionaryInput"/>, the text the dictionary pass actually ran on
     /// (after cleanup and filler removal): the word is not in that input, and exactly one rule both
@@ -63,7 +92,7 @@ public static class DictionarySuggestionLedger
         if (string.IsNullOrWhiteSpace(observed) || string.IsNullOrWhiteSpace(dictionaryInput)) return null;
         if (DictionaryCorrectionDetector.ContainsPhrase(dictionaryInput, observed)) return null;
         var producers = dictionary
-            .Where(entry => Normalize(entry.Replacement) == Normalize(observed))
+            .Where(entry => entry.Kind == DictionaryEntryKind.Vocabulary && Normalize(entry.Replacement) == Normalize(observed))
             .Where(entry => DictionaryCorrectionDetector.ContainsPhrase(DictionaryCorrectionService.Apply(dictionaryInput, [entry]), observed))
             .Take(2)
             .ToList();
@@ -98,6 +127,10 @@ public static class DictionarySuggestionLedger
         if (observed.Length == 0 || replacement.Length == 0 ||
             string.Equals(suggestion.Observed.Trim(), replacement, StringComparison.Ordinal)) return (remaining, null);
 
+        // The phrase became a voice shortcut after the suggestion was made. The shortcut would always
+        // win, and suggestions never touch shortcuts, so there is nothing to add.
+        if (DictionaryEntryRules.FindShortcut(dictionary, suggestion.Observed) is not null) return (remaining, null);
+
         var entries = dictionary.ToList();
         var changed = false;
 
@@ -107,7 +140,7 @@ public static class DictionarySuggestionLedger
         // merely share the output are the user's own and are left alone.
         if (producingRuleId is not null)
         {
-            var index = entries.FindIndex(entry => entry.Id == producingRuleId &&
+            var index = entries.FindIndex(entry => entry.Id == producingRuleId && entry.IsEnabled && entry.Kind == DictionaryEntryKind.Vocabulary &&
                                                    Normalize(entry.Replacement) == observed &&
                                                    Normalize(entry.Phrase) != Normalize(replacement));
             if (index >= 0)
@@ -126,10 +159,25 @@ public static class DictionarySuggestionLedger
         var samePhrase = false;
         for (var index = 0; index < entries.Count; index++)
         {
-            if (DictionaryCorrectionService.PhraseKey(entries[index].Phrase) != phraseKey) continue;
+            if (entries[index].Kind != DictionaryEntryKind.Vocabulary) continue;
+            if (DictionaryCorrectionService.PhraseKey(entries[index].Phrase) != phraseKey)
+            {
+                if (!DictionaryEntryRules.HasAlias(entries[index], suggestion.Observed)) continue;
+                if (entries[index].IsEnabled && DictionaryEntryRules.Target(entries[index]) == replacement) samePhrase = true;
+                else
+                {
+                    // It was listed as a mishearing of another word. It gets its own rule below.
+                    entries[index] = entries[index] with
+                    {
+                        Aliases = entries[index].Aliases.Where(alias => !DictionaryEntryRules.SamePhrase(alias, suggestion.Observed)).ToArray()
+                    };
+                    changed = true;
+                }
+                continue;
+            }
             samePhrase = true;
-            if (entries[index].Replacement == replacement) continue;
-            entries[index] = entries[index] with { Replacement = replacement };
+            if (entries[index].IsEnabled && entries[index].Replacement == replacement) continue;
+            entries[index] = entries[index] with { Replacement = replacement, IsEnabled = true };
             changed = true;
         }
 

@@ -240,24 +240,35 @@ Index `ix_templates_order (sort_order, name)`.
 
 ### `dictionary_entries`
 
-Custom dictionary words and remembered corrections. They are the same kind of row: a rule
-applied to every future transcription by `DictionaryCorrectionService.Apply`.
+Custom words, remembered corrections and voice shortcuts. `kind` tells them apart:
+
+- **`vocabulary`**: words and corrections, applied to every future transcription (dictations, meetings
+  and imported media) by `DictionaryCorrectionService.Apply`, which skips shortcuts.
+- **`shortcut`**: a spoken phrase and the literal text it inserts, applied only to dictations, by
+  `DictionaryCorrectionService.ApplyForDictation`. The whole phrase must match exactly.
+
+Rows from before version 4 are all `vocabulary`. Nothing guesses which of them were meant as shortcuts:
+the user moves them on the Dictionary page.
 
 | Column | Type | Meaning |
 | --- | --- | --- |
 | `id` | TEXT PK | |
-| `phrase` | TEXT | What the recognizer produces. |
+| `phrase` | TEXT | What the recognizer produces: the misheard or preferred spelling of a word, or the phrase that triggers a shortcut. |
 | `phrase_key` | TEXT | `DictionaryCorrectionService.PhraseKey(phrase)`: the matcher's tokens, upper-cased, joined by one space. Two spellings the matcher treats alike share a key. Always write it through `SqliteDictionaryRepository`. |
-| `replacement` | TEXT | What to write instead. Empty means the entry is vocabulary only. |
-| `matching_threshold` | REAL | Jaro-Winkler threshold. The matcher clamps it to 0.85 to 0.98. |
-| `sort_order` | INTEGER | Order shown on the Dictionary page. |
+| `replacement` | TEXT | What to write instead. For a word, empty means `phrase` itself is the preferred spelling. For a shortcut it is literal text, line breaks (LF) included, and empty removes the phrase. |
+| `matching_threshold` | REAL | Jaro-Winkler threshold. The matcher clamps it to 0.85 to 0.98. Not used for shortcuts. |
+| `sort_order` | INTEGER | Order the entries were added in. The first of several matching rules wins. |
+| `kind` | TEXT | Added in version 4. `vocabulary` or `shortcut`. |
+| `aliases_json` | TEXT | Added in version 4. JSON array of other phrases for the same entry: mishearings of a word, or alternate triggers of a shortcut. They match exactly. |
+| `import_source` | TEXT NULL | Added in version 4. The app an entry was imported from, shown on its row. NULL for entries made in Muesli. |
+| `is_enabled` | INTEGER | Added in version 4. 0 keeps an imported entry without using it. |
 
-Index `ix_dictionary_phrase (phrase_key)`.
+Index `ix_dictionary_phrase (phrase_key)`. It covers `phrase`, not the aliases.
 
 A correction made on the Dictations page with "Remember" ticked writes the dictation text, its
 word count, its search document and the dictionary rule in one transaction
 (`SqliteLibraryHistoryAdapter.SaveCorrection`). "Remember" is off by default: a correction
-changes one dictation unless the user asks for a rule.
+changes one dictation unless the user asks for a rule. It never changes a shortcut.
 
 ### `search_documents` and `search_index`
 
@@ -325,7 +336,7 @@ history. The authoritative version is `PRAGMA user_version`.
 ## Versioning
 
 - `PRAGMA user_version` is the schema version. This build writes and expects
-  `PersistenceSchema.CurrentVersion`, which is **3**.
+  `PersistenceSchema.CurrentVersion`, which is **4**.
 - `PRAGMA application_id` is `0x4D534C31` (`MSL1`). It marks a file as a Muesli library.
 - `SchemaMigrator.Migrate` applies every step newer than the file's version, each in its own
   transaction together with its version stamp.
@@ -343,10 +354,12 @@ database to upgrade from.
 | 1 | The initial schema. |
 | 2 | `dictations.app_id` and `dictations.app_name`: the app a dictation was pasted into. Both NULL on existing rows. No index: one on `(app_id, created_at_utc)` slowed date-sorted searches. |
 | 3 | The chat tables, indexes and triggers (`meeting_chat_*`). No existing table changes, but `meetings`, `meeting_notes`, `meeting_transcripts`, `speaker_aliases` and `dictations` gain triggers. |
+| 4 | `dictionary_entries.kind`, `aliases_json`, `import_source` and `is_enabled`. Existing rows become enabled `vocabulary` without aliases and keep every other value. |
 
 Once a build at version 2 has opened a library, v0.1.0 and v0.1.1 refuse it as coming from a newer Muesli.
+In the same way, a library opened at version 4 is refused by builds that expect version 3.
 
-v0.2.0 ships versions 2 and 3, so both are frozen: the next change is version 4.
+v0.2.0 ships versions 2 and 3, so both are frozen. Version 4 is frozen once a release carries it.
 
 ## How to evolve the schema safely
 
@@ -420,7 +433,7 @@ has them and no database simply starts with an empty library.
 | Audio recordings | `<profile>\captures\...` | Large files. Rows hold paths, not audio. |
 | Downloaded models | `%USERPROFILE%\.cache\muesli` | Shared by every build and slot. |
 | API keys and sign-in tokens | Windows Credential Manager | Secrets never go in the database or in JSON. |
-| Dictionary suggestions | Settings (`dictionarySuggestions`) | Pending suggestions, not rules. Accepted ones become `dictionary_entries`. |
+| Dictionary suggestions | Settings (`dictionarySuggestions`) | Pending suggestions, not rules. Accepted ones become `vocabulary` rows in `dictionary_entries`, never shortcuts. |
 | Logs | `<profile>\logs\` | |
 
 ## Safe inspection

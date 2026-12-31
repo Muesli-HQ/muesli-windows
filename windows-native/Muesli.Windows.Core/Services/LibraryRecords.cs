@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Muesli.Windows.Services;
 
 // The records the app passes to and from the library. They are stored in SQLite by
@@ -64,12 +66,50 @@ public sealed record PersistedMeetingFolder(
     string Name,
     string? ParentId = null);
 
+/// <summary>What a dictionary entry does (macOS <c>CustomWord.Kind</c>).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DictionaryEntryKind>))]
+public enum DictionaryEntryKind
+{
+    /// <summary>A spelling to prefer, or a remembered correction. Applies to dictations and meetings.</summary>
+    Vocabulary,
+
+    /// <summary>A spoken phrase that inserts saved text. Applies to dictations only.</summary>
+    Shortcut
+}
+
+/// <summary>
+/// One dictionary row. A vocabulary entry with an empty <see cref="Replacement"/> writes
+/// <see cref="Phrase"/> itself; with one, <see cref="Phrase"/> is what recognition hears and
+/// <see cref="Replacement"/> what is written. A shortcut inserts <see cref="Replacement"/> literally.
+/// </summary>
 public sealed record DictionaryEntryRecord
 {
     public string Id { get; init; } = "";
     public string Phrase { get; init; } = "";
     public string Replacement { get; init; } = "";
+
+    /// <summary>Used by vocabulary only: shortcuts always match whole words exactly.</summary>
     public double MatchingThreshold { get; init; } = 0.85;
+    public DictionaryEntryKind Kind { get; init; } = DictionaryEntryKind.Vocabulary;
+
+    /// <summary>Other ways the phrase is heard or said. Always matched exactly.</summary>
+    public string[] Aliases { get; init => field = value ?? []; } = [];
+
+    /// <summary>The app an entry was imported from (macOS <c>import_source</c>).</summary>
+    public string? ImportSource { get; init; }
+
+    /// <summary>False keeps the entry without applying it (macOS <c>is_enabled</c>).</summary>
+    public bool IsEnabled { get; init; } = true;
+
+    // Arrays compare by reference; two rows with the same aliases are the same row.
+    public bool Equals(DictionaryEntryRecord? other) =>
+        other is not null && Id == other.Id && Phrase == other.Phrase && Replacement == other.Replacement &&
+        MatchingThreshold.Equals(other.MatchingThreshold) && Kind == other.Kind &&
+        ImportSource == other.ImportSource && IsEnabled == other.IsEnabled &&
+        Aliases.SequenceEqual(other.Aliases, StringComparer.Ordinal);
+
+    public override int GetHashCode() =>
+        HashCode.Combine(Id, Phrase, Replacement, MatchingThreshold, Kind, ImportSource, IsEnabled, Aliases.Length);
 }
 
 public sealed record PersistedMeetingTemplate
