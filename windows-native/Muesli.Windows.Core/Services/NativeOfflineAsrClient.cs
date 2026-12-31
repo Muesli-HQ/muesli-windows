@@ -16,6 +16,8 @@ namespace Muesli.Windows.Services;
 /// </summary>
 public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 {
+    /// <summary>Longest audio decoded in one pass. Longer recordings are decoded in pieces.</summary>
+    internal const int MaxChunkSamples = 16000 * 25;
     private static readonly SemaphoreSlim DownloadGate = new(1, 1);
     private readonly TranscriptionModelDefinition _model;
     private readonly SemaphoreSlim _recognizerGate = new(1, 1);
@@ -218,7 +220,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 EnsureRecognizer();
                 var inference = Stopwatch.StartNew();
                 const int sampleRate = 16000;
-                const int chunkSamples = sampleRate * 25;
+                const int chunkSamples = MaxChunkSamples;
                 var texts = new List<string>();
                 var segments = new List<TranscriptSegment>();
                 var timestampModes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

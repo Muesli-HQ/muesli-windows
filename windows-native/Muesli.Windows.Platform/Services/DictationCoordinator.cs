@@ -38,6 +38,12 @@ public sealed class DictationCoordinator : IDisposable
     // A cancelled stop leaves its finish running after the gate is released, so the next
     // dictation must not reset the detector underneath it.
     private Task _pauseDetectorLease = Task.CompletedTask;
+    private HeldDictationTranscriber? _heldTranscriber;
+    // Decodes of discarded held dictations that could not be interrupted; waited for on disposal.
+    private Task _discardedDecodes = Task.CompletedTask;
+
+    /// <summary>Replaced in tests, which must not depend on how much memory this PC has free.</summary>
+    internal Func<ulong?> ReadAvailableMemory { get; init; } = AvailablePhysicalMemory;
 
     public bool IsRecording { get; private set; }
     public bool IsBusy { get; private set; }
@@ -172,14 +178,20 @@ public sealed class DictationCoordinator : IDisposable
         StartAsync(microphoneName, DictationSessionKind.Interactive);
 
     /// <param name="decodeDuringCapture">
-    /// Decode chunks while the microphone is still open. Off by default: a held dictation is
+    /// Decode chunks while the microphone is still open. Off by default: a dictation is
     /// transcribed once, from the finished recording, as on macOS. Hands-free sessions opt in
     /// because they can run for minutes and would otherwise decode it all after the stop.
+    /// </param>
+    /// <param name="decodeWhileHeld">
+    /// For the held shortcut: start on the pieces the decode after release would consist of while
+    /// the user is still speaking (<see cref="HeldDictationTranscriber"/>). Only Cohere Transcribe 2,
+    /// which always runs on the CPU, does this.
     /// </param>
     public async Task StartAsync(
         string? microphoneName,
         DictationSessionKind sessionKind,
-        bool decodeDuringCapture = false)
+        bool decodeDuringCapture = false,
+        bool decodeWhileHeld = false)
     {
         _microphoneName = microphoneName;
         // The global hotkey outlives this coordinator during shutdown. Without this guard every
@@ -208,7 +220,7 @@ public sealed class DictationCoordinator : IDisposable
                 return;
             }
 
-            var availableMemory = AvailablePhysicalMemory();
+            var availableMemory = ReadAvailableMemory();
             _startAvailableMemory = availableMemory;
             if (UsesParakeetFallback(availableMemory))
             {
@@ -241,6 +253,14 @@ public sealed class DictationCoordinator : IDisposable
                 if (detector is not null) _pauseDetectorLease = _rollingTranscriber.DetectorReleased;
                 _audioCaptureService.PcmSamplesAvailable += _rollingTranscriber.Feed;
             }
+            else if (decodeWhileHeld && sessionKind == DictationSessionKind.Interactive &&
+                Volatile.Read(ref _hostedSession) is null &&
+                _transcriptionClient.SelectedModel.Kind == NativeAsrModelKind.CohereTranscribe2)
+            {
+                decodeReason = "held-batch-pieces";
+                _heldTranscriber = new HeldDictationTranscriber(_transcriptionClient);
+                _audioCaptureService.PacketRecorded += _heldTranscriber.Feed;
+            }
             var preCaptureMs = startTimer.ElapsedMilliseconds;
             try
             {
@@ -272,7 +292,11 @@ public sealed class DictationCoordinator : IDisposable
         }
         finally
         {
-            if (!IsRecording) EndPerformanceBoost();
+            if (!IsRecording)
+            {
+                EndPerformanceBoost();
+                DiscardHeldTranscriber();
+            }
             IsBusy = false;
             _gate.Release();
         }
@@ -438,8 +462,11 @@ public sealed class DictationCoordinator : IDisposable
                 var warmupPending = _modelWarmupTask is { IsCompleted: false };
                 _log.Info($"Dictation recognition started. trace={traceId}; model={ModelId}; " +
                     $"warmupPending={warmupPending}");
+                HeldDictationTranscriber? held = null;
                 transcriptionTask = DetachHostedSession() is { } hosted
                     ? TranscribeHostedAsync(hosted, capturedAudio.TranscriptionPath)
+                    : (held = DetachHeldTranscriber()) is not null
+                    ? held.FinishAsync(capturedAudio.TranscriptionPath)
                     : rolling is null
                     ? _transcriptionClient.TranscribeFileAsync("Dictation", capturedAudio.TranscriptionPath, timeWords: false)
                     : rolling.FinishAsync(capturedAudio.TranscriptionPath);
@@ -454,6 +481,7 @@ public sealed class DictationCoordinator : IDisposable
                 }
                 catch (OperationCanceledException) when (linkedCancellation.IsCancellationRequested)
                 {
+                    if (held is not null) _ = held.DiscardAsync();
                     if (!transcriptionTask.IsCompleted)
                     {
                         disposeCapturedAudio = false;
@@ -522,6 +550,7 @@ public sealed class DictationCoordinator : IDisposable
         finally
         {
             if (DetachRollingTranscriber() is { } abandonedRolling) await abandonedRolling.DrainAsync();
+            DiscardHeldTranscriber();
             EndPerformanceBoost();
             IsBusy = false;
             _gate.Release();
@@ -552,6 +581,7 @@ public sealed class DictationCoordinator : IDisposable
         }
         finally
         {
+            DiscardHeldTranscriber();
             EndPerformanceBoost();
             IsBusy = false;
             _gate.Release();
@@ -649,6 +679,27 @@ public sealed class DictationCoordinator : IDisposable
         return rolling;
     }
 
+    private HeldDictationTranscriber? DetachHeldTranscriber()
+    {
+        var held = _heldTranscriber;
+        if (held is not null)
+        {
+            _audioCaptureService.PacketRecorded -= held.Feed;
+            _heldTranscriber = null;
+        }
+        return held;
+    }
+
+    /// <summary>
+    /// Ends a held dictation nobody wants. A decode already running is left to finish by itself:
+    /// waiting would keep the shortcut from starting the next dictation for seconds.
+    /// </summary>
+    private void DiscardHeldTranscriber()
+    {
+        if (DetachHeldTranscriber() is { } held)
+            _discardedDecodes = Task.WhenAll(_discardedDecodes, held.DiscardAsync());
+    }
+
     private static async Task ObserveWarmupAsync(Task<ModelOperationResult> warmup)
     {
         try
@@ -710,9 +761,11 @@ public sealed class DictationCoordinator : IDisposable
         _audioCaptureService.RouteChanged -= OnRouteChanged;
         _audioCaptureService.LevelChanged -= OnLevelChanged;
         DetachRollingTranscriber()?.DrainAsync().GetAwaiter().GetResult();
+        DiscardHeldTranscriber();
         _audioCaptureService.Dispose();
         try
         {
+            _discardedDecodes.GetAwaiter().GetResult();
             _activeTranscriptionTask?.GetAwaiter().GetResult();
             _modelWarmupTask?.GetAwaiter().GetResult();
         }

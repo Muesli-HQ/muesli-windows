@@ -73,6 +73,8 @@ public sealed class AudioCaptureService : IDisposable
     public event EventHandler<MeetingAudioMetrics>? MetricsAvailable;
     public event EventHandler<CaptureFaultedEventArgs>? CaptureFaulted;
     public event EventHandler<LivePcmSamplesEventArgs>? PcmSamplesAvailable;
+    /// <summary>Each packet just as it was written to the recording. The buffer is reused afterwards.</summary>
+    internal event Action<byte[], int, WaveFormat>? PacketRecorded;
 
     public IReadOnlyList<string> ListCaptureDevices()
     {
@@ -542,6 +544,7 @@ public sealed class AudioCaptureService : IDisposable
             return;
         }
 
+        PacketRecorded?.Invoke(buffer, bytesRecorded, format);
         var metrics = AudioBufferMetrics.Measure(
             MeetingAudioChannel.Microphone,
             buffer,
