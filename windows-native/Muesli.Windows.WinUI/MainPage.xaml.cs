@@ -21,6 +21,8 @@ public sealed partial class MainPage : Page
 {
     public MainPageViewModel ViewModel { get; } = new(App.Library);
 
+    internal bool TourVisible => TourOverlay.Visibility == Visibility.Visible;
+
     /// <summary>The sidebar download row, fed by the app-scoped model lifecycle.</summary>
     public SidebarDownloadStatusViewModel Downloads { get; } = new(() => App.Models, () => App.UiDispatcher);
 
