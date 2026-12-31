@@ -87,7 +87,9 @@ internal static class SpeechAudio
         cancellationToken.ThrowIfCancellationRequested();
         if (Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase))
         {
-            using var wav = new WaveFileReader(path);
+            // As in NativeParakeetClient, a cancelled dictation's audio can be deleted while it is converted.
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var wav = new WaveFileReader(stream);
             if (wav.WaveFormat.Encoding is WaveFormatEncoding.Pcm or WaveFormatEncoding.IeeeFloat or WaveFormatEncoding.Extensible)
             {
                 formatDescription = Describe(wav.WaveFormat);

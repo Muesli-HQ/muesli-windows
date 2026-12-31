@@ -29,7 +29,8 @@ public sealed class WinUiDictationContext : IDisposable
     // dictation replaces and disposes.
     private CancellationTokenSource? _plannerSession;
     private IntPtr _pasteTarget;
-    private bool _privateAtStart;
+    // Taken when a dictation starts. Privacy mode on at any moment since then keeps it unsaved.
+    private int _privacyMark;
     private bool _voiceNote;
     private string? _captureTraceId;
     private readonly AuxiliaryCaptureOwnership _auxiliary = new();
@@ -65,7 +66,7 @@ public sealed class WinUiDictationContext : IDisposable
     {
     }
 
-    /// <summary>Takes the recorder, recognizer and gesture state, so tests can run without a microphone, a model or a real key.</summary>
+    /// <summary>Takes the recorder, recognizer, gesture state and paste service, so tests can run without a microphone, a model, a real key or the clipboard.</summary>
     internal WinUiDictationContext(
         WinUiLibraryContext library,
         WinUiSettingsContext settings,
@@ -73,7 +74,8 @@ public sealed class WinUiDictationContext : IDisposable
         DictationCoordinator coordinator,
         IMediaPlaybackControl media,
         Func<bool>? meetingActive = null,
-        DictationHotkeyStateMachine? hotkeyState = null)
+        DictationHotkeyStateMachine? hotkeyState = null,
+        ActiveAppPasteService? paste = null)
     {
         _hotkeyState = hotkeyState ?? new();
         _library = library;
@@ -101,7 +103,7 @@ public sealed class WinUiDictationContext : IDisposable
         _wantedModel = WantedModel(current);
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
-        _paste = new ActiveAppPasteService(
+        _paste = paste ?? new ActiveAppPasteService(
             new Win32ClipboardAdapter(),
             new NativeWindowActivationAdapter(),
             new NativeKeyboardInputAdapter());
@@ -785,7 +787,7 @@ public sealed class WinUiDictationContext : IDisposable
     // Hands-free, which has no bound on its length, decodes while capture is still running; so does
     // any dictation the coordinator starts with little memory free (DictationMemoryPolicy). The held
     // shortcut may start early on the pieces of the decode after release. The rest waits for the stop.
-    private async Task StartAsync(bool shouldPasteToActiveApp, bool decodeDuringCapture = false, bool decodeWhileHeld = false)
+    internal async Task StartAsync(bool shouldPasteToActiveApp, bool decodeDuringCapture = false, bool decodeWhileHeld = false)
     {
 #if MUESLI_STORE
         using var activity = StoreUpdates.Policy.TryEnterWork();
@@ -799,6 +801,9 @@ public sealed class WinUiDictationContext : IDisposable
         _captureTraceId = Guid.NewGuid().ToString("N")[..12];
         _log.Info($"Dictation start requested. trace={_captureTraceId}; source={(shouldPasteToActiveApp ? "shortcut" : "dashboard")}");
         DictationStarting?.Invoke();
+        // As on macOS, a dictation is private if privacy mode is on when it starts or comes on at any
+        // moment before it is saved. Turning the mode off again does not make it saveable.
+        _privacyMark = _settings.PrivacyMark;
         var current = _settings.Load();
         if (!string.Equals(_coordinator.ModelId, current.DictationModelId, StringComparison.OrdinalIgnoreCase))
         {
@@ -836,9 +841,6 @@ public sealed class WinUiDictationContext : IDisposable
         // As on macOS, a meeting's recording never picks up Muesli's own dictation sounds.
         var meetingActive = _meetingActive();
         _coordinator.SoundFeedback.Enabled = current.SoundEnabled && !meetingActive;
-        // macOS captures the privacy state when a dictation begins; turning privacy mode off
-        // mid-dictation does not make this one saveable.
-        _privateAtStart = current.PrivateMode;
         Status = "Listening";
         RaiseChanged();
         try
@@ -932,7 +934,7 @@ public sealed class WinUiDictationContext : IDisposable
         var deliveryClipboardMs = 0L;
         var persisted = false;
         // The bounded latest-dictation audio copy was kept when this capture stopped. If privacy
-        // mode is on by the time this method leaves, by any path, the copy is deleted in finally.
+        // mode was on at any moment before this method leaves, by any path, finally deletes the copy.
         var audioKept = false;
         // Anything that leaves this method without setting an outcome was an unexpected failure.
         var analyticsOutcome = AnalyticsOutcome.Failed;
@@ -952,9 +954,8 @@ public sealed class WinUiDictationContext : IDisposable
         RaiseChanged();
         try
         {
-            // Private if privacy mode was on at the start or is on now (macOS revokes saving the
-            // moment the mode is enabled). A private dictation keeps no audio.
-            var isPrivate = DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
+            // A private dictation keeps no audio.
+            var isPrivate = _settings.WasPrivateSince(_privacyMark);
             // Set before the await: the copy is written before transcription, so an Escape or a
             // failure during transcription must still let finally remove it.
             audioKept = !isPrivate;
@@ -1011,21 +1012,18 @@ public sealed class WinUiDictationContext : IDisposable
             }
 
             stageStarted.Restart();
-            // Checked again here, from the live setting rather than the snapshot taken before
-            // transcription and cleanup: privacy mode switched on at any point until now keeps this
-            // dictation out of history. Its kept audio copy is removed in finally.
-            isPrivate = isPrivate || DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode);
+            // Decided together with the save itself: privacy mode on at any moment until now, even
+            // if it is off again, keeps this dictation out of history. Its kept audio copy is
+            // removed in finally.
             var dictationId = $"dict_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}";
-            if (!isPrivate)
-            {
+            persisted = _settings.SaveUnlessPrivateSince(_privacyMark, () =>
                 _library.History.AppendDictation(new PersistedDictation(
                     dictationId,
                     DateTime.Now,
                     text,
                     result.DurationMs,
-                    hostedText ? HostedDictationTranscriber.ModelLabel(result) : _coordinator.ModelId));
-                persisted = true;
-            }
+                    hostedText ? HostedDictationTranscriber.ModelLabel(result) : _coordinator.ModelId)));
+            isPrivate = !persisted;
             analyticsOutcome = AnalyticsOutcome.Success;
             persistenceMs = stageStarted.ElapsedMilliseconds;
 
@@ -1045,9 +1043,13 @@ public sealed class WinUiDictationContext : IDisposable
                     Status = isPrivate ? DictationPrivacy.InsertedStatus
                         : fellBack ? "Dictation inserted (transcribed on this PC)" : "Dictation inserted";
                     analyticsDelivery = AnalyticsValue.Success;
-                    if (!isPrivate) RecordReceivingApp(dictationId, _pasteTarget);
-                    // As on macOS, no dictionary suggestions are made from a private dictation.
-                    if (!isPrivate) DictationPasted?.Invoke(text, prepared.DictionaryInput, _pasteTarget);
+                    // As on macOS, no dictionary suggestions are made from a private dictation. Asked
+                    // again because privacy mode may have come on while the text was being pasted.
+                    if (!_settings.WasPrivateSince(_privacyMark))
+                    {
+                        RecordReceivingApp(dictationId, _pasteTarget);
+                        DictationPasted?.Invoke(text, prepared.DictionaryInput, _pasteTarget);
+                    }
                 }
                 catch (OperationCanceledException) when (_operationCancellation.IsCancellationRequested)
                 {
@@ -1098,9 +1100,9 @@ public sealed class WinUiDictationContext : IDisposable
             // A stop that never reached the microphone (cancelled or failed first) still gives the
             // audio back; after CaptureEnded this finds nothing left to restore.
             await _quieting.RestoreAsync();
-            // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed): if privacy
-            // mode is on now and this dictation's audio copy was kept, it goes.
-            if (audioKept && DictationPrivacy.IsPrivate(_privateAtStart, _settings.Load().PrivateMode))
+            // Every exit (saved, no speech, nothing left after cleanup, cancelled, failed): if this
+            // dictation's audio copy was kept and privacy mode has been on since it started, it goes.
+            if (audioKept && _settings.WasPrivateSince(_privacyMark))
             {
                 try { _coordinator.DeleteLatestDictationAudio(); }
                 catch (Exception exception) { _log.Error("Could not remove the kept dictation audio.", exception); }

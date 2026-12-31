@@ -297,7 +297,9 @@ public sealed class NativeParakeetClient : ITranscriptionModelSession
         if (IsParakeetReadyWav(filePath))
         {
             preprocessingStarted.Stop();
-            await using var stream = File.OpenRead(filePath);
+            // Open for the whole of inference, which a cancelled dictation does not wait for. Sharing
+            // deletion lets privacy mode remove that dictation's audio straight away.
+            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             return await TranscribeStreamAsync(
                 title,
                 stream,

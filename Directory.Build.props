@@ -5,7 +5,7 @@
       properties directly so assembly metadata and release artifacts cannot drift.
     -->
     <DefineConstants Condition="'$(MuesliStoreManifest)' != '' Or '$(MuesliStoreUpdates)' == 'true'">$(DefineConstants);MUESLI_STORE</DefineConstants>
-    <MuesliVersion>0.2.2</MuesliVersion>
+    <MuesliVersion>0.2.3</MuesliVersion>
     <MuesliReleaseChannel>v1</MuesliReleaseChannel>
     <!--
       Clearly named development publisher used by local builds and the unsigned rehearsal. The
