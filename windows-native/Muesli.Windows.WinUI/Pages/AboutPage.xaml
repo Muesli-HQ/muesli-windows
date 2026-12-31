@@ -154,8 +154,8 @@
                     macOS AboutView "Spread the Word": the share links live on About rather than in
                     the sidebar. Plain callout buttons in accent text.
                 -->
-                <TextBlock Text="SPREAD THE WORD" Style="{StaticResource AboutSectionLabelStyle}" />
-                <Border Style="{StaticResource AboutCardStyle}"
+                <TextBlock x:Name="ShareHeading" Visibility="Collapsed" Text="SPREAD THE WORD" Style="{StaticResource AboutSectionLabelStyle}" />
+                <Border x:Name="ShareCard" Visibility="Collapsed" Style="{StaticResource AboutCardStyle}"
                         AutomationProperties.Name="Spread the word">
                     <Grid Style="{StaticResource AboutRowStyle}" ColumnDefinitions="*,Auto">
                         <TextBlock Text="Share muesli" Style="{StaticResource AboutRowTitleStyle}" VerticalAlignment="Center" />
@@ -168,7 +168,7 @@
                                              Foreground="{ThemeResource MuesliAccentTextBrush}"
                                              AutomationProperties.Name="Post about muesli on X"
                                              AutomationProperties.AutomationId="AboutShareX" />
-                            <HyperlinkButton Content="LinkedIn"
+                            <HyperlinkButton x:Name="LinkedInButton" Content="LinkedIn"
                                              Tag="linkedin"
                                              Click="Share_Click"
                                              FontSize="13"

@@ -31,6 +31,20 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
 
     public MuesliPersistenceStore Store => _store;
 
+    /// <summary>One snapshot of saved activity, without reading any transcript or meeting detail.</summary>
+    public ContributionTotals ReadContributionTotals() => _store.Database.Read(connection =>
+    {
+        using var command = Db.Command(connection, """
+            SELECT (SELECT COALESCE(SUM(word_count), 0) FROM dictations),
+                   (SELECT COUNT(*) FROM meetings WHERE session_state IN ($completed, $notes));
+            """)
+            .Bind("$completed", PersistenceEnums.ToStorage(MeetingSessionState.Completed))
+            .Bind("$notes", PersistenceEnums.ToStorage(MeetingSessionState.NoteOnly));
+        using var reader = command.ExecuteReader();
+        reader.Read();
+        return new ContributionTotals(reader.GetInt64(0), reader.GetInt64(1));
+    });
+
     public IReadOnlyList<SearchHit> Search(SearchQuery query) => _store.Search.Search(query);
 
     public int CountMatches(SearchQuery query) => _store.Search.CountMatches(query);

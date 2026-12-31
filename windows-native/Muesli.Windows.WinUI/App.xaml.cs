@@ -35,6 +35,13 @@ public partial class App : Application
     /// <summary>The local history boundary used by WinUI pages and view-models.</summary>
     public static WinUiLibraryContext Library { get; private set; } = null!;
 
+    internal static ContributionPresenter Contributions { get; private set; } = null!;
+
+    private bool ContributionBlocked() =>
+        _exiting || _onboarding != null || _computerUseConfirmation != null || !_keepAudioQuestion.IsCompleted ||
+        (Window as MainWindow)?.ShellPage?.TourVisible == true;
+
+
     public static IAppDialogService Dialogs { get; private set; } = null!;
 
     public static IClipboardService Clipboard { get; private set; } = null!;
@@ -419,8 +426,10 @@ public partial class App : Application
         // This guard must run even when automatic meeting detection is disabled.
         _meetingDiskMonitor = new System.Threading.Timer(
             _ => MonitorMeetingDiskSpace(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        Contributions = new ContributionPresenter(ContributionBlocked, _log.Info);
         Window.Closed += (_, _) =>
         {
+                Contributions.Stop();
                 _meetingDiskMonitor?.Dispose();
                 _meetingEndMonitor?.Stop();
                 _onboarding?.Close();
@@ -460,6 +469,7 @@ public partial class App : Application
         ApplyMeetingDetection();
         Settings.Changed += (_, _) => DispatcherQueue.TryEnqueue(ApplyMeetingDetection);
         StartFirstRunFlows();
+        Contributions.Start();
         if (Settings.Load().OnboardingCompleted &&
             (currentInstance.GetActivatedEventArgs().Kind == ExtendedActivationKind.StartupTask ||
              Environment.GetCommandLineArgs().Contains("--background") ||
