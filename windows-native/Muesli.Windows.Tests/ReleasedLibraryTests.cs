@@ -47,10 +47,11 @@ public sealed class ReleasedLibraryTests
         }
     }
 
-    // 1 is what v0.1.0 and v0.1.1 wrote. 2 never shipped on its own, but is a step every upgrade passes through.
+    // 1 is what v0.1.0 and v0.1.1 wrote, 3 is v0.2.0. 2 never shipped on its own, but is a step every upgrade passes through.
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
+    [InlineData(3)]
     public async Task AnUpgradedLibraryKeepsItsHistoryAndChatCanUseIt(int releasedVersion)
     {
         using var directory = new TestDirectory();

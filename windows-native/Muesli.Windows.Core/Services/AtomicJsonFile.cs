@@ -3,6 +3,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Muesli.Windows.Services;
 
@@ -80,7 +81,8 @@ public sealed class AtomicJsonFile
     public void Save<T>(
         string path,
         T value,
-        AtomicJsonSaveMode saveMode = AtomicJsonSaveMode.Recoverable)
+        AtomicJsonSaveMode saveMode = AtomicJsonSaveMode.Recoverable,
+        Dictionary<string, JsonElement>? additionalProperties = null)
     {
         path = Path.GetFullPath(path);
         lock (FileLocks.GetOrAdd(path, static _ => new object()))
@@ -93,7 +95,7 @@ public sealed class AtomicJsonFile
 
             try
             {
-                var envelope = new AtomicJsonEnvelope<T>(CurrentSchemaVersion, value);
+                var envelope = new AtomicJsonEnvelope<T>(CurrentSchemaVersion, value) { AdditionalProperties = additionalProperties };
                 var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, JsonOptions));
                 using (var stream = new FileStream(
                            temporaryPath,
@@ -319,4 +321,9 @@ public sealed record AtomicJsonLoadResult<T>(
     bool HadCorruption,
     string? Warning);
 
-public sealed record AtomicJsonEnvelope<T>(int SchemaVersion, T Data);
+public sealed record AtomicJsonEnvelope<T>(int SchemaVersion, T Data)
+{
+    /// <summary>Written beside the data for other programs that read the file. Loading ignores them.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? AdditionalProperties { get; init; }
+}

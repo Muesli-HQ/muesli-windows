@@ -6,6 +6,10 @@ using Muesli.Windows.WinUI.Services;
 
 namespace Muesli.Windows.WinUI.ViewModels;
 
+/// <summary>
+/// The Dictionary page: one list of words and one of voice shortcuts, as on macOS. What may be saved
+/// is decided by <see cref="DictionaryEntryDraft"/> in Core; this type only lists, loads and saves.
+/// </summary>
 public partial class DictionaryPageViewModel(
     WinUiLibraryContext library,
     WinUiSettingsContext settings,
@@ -16,15 +20,11 @@ public partial class DictionaryPageViewModel(
     private readonly DictionaryExchangeService _exchange = new();
     private IReadOnlyList<DictionaryListItem> _allItems = [];
 
+    [ObservableProperty] public partial DictionaryEntryKind Section { get; private set; } = DictionaryEntryKind.Vocabulary;
     [ObservableProperty] public partial IReadOnlyList<DictionaryListItem> Items { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<DictionarySuggestion> Suggestions { get; private set; } = [];
     [ObservableProperty] public partial bool SuggestionsEnabled { get; set; }
     [ObservableProperty] public partial string SearchText { get; set; } = "";
-    [ObservableProperty] public partial string EditingId { get; private set; } = "";
-    [ObservableProperty] public partial string Phrase { get; set; } = "";
-    [ObservableProperty] public partial string Replacement { get; set; } = "";
-    [ObservableProperty] public partial double MatchingThreshold { get; set; } = .85;
-    [ObservableProperty] public partial string ValidationMessage { get; private set; } = "";
     [ObservableProperty] public partial string StatusMessage { get; private set; } = "";
     [ObservableProperty] public partial bool IsStatusOpen { get; set; }
     [ObservableProperty] public partial bool IsStatusError { get; private set; }
@@ -33,54 +33,45 @@ public partial class DictionaryPageViewModel(
     [ObservableProperty] public partial bool HasPreviousPage { get; private set; }
     [ObservableProperty] public partial bool HasNextPage { get; private set; }
 
+    public bool IsWords => Section == DictionaryEntryKind.Vocabulary;
+    public string AddLabel => IsWords ? "Add word" : "Add shortcut";
+    public string SectionDescription => IsWords
+        ? "Names, brands and terms Muesli should spell your way, in dictations, meetings and imported media."
+        : "Say a phrase and Muesli inserts the text you saved. Shortcuts work in dictation only, never in meetings or imported media, and only when the whole phrase matches.";
+
     public bool HasItems => Items.Count > 0;
-    /// <summary>Search only earns its place once the dictionary spans more than one page.</summary>
-    public bool IsSearchUseful => _allItems.Count > PageSize;
-    /// <summary>
-    /// Whether the editor should show its inline validation line. The page-level InfoBar still
-    /// announces the same text, but at 720 DIP the editor sits below the list and off-screen from
-    /// that bar, so a rejected Save had no visible cause next to the field that caused it.
-    /// </summary>
-    public bool HasValidationMessage => ValidationMessage.Length > 0;
+    /// <summary>Search only earns its place once a section spans more than one page.</summary>
+    public bool IsSearchUseful => _allItems.Count(item => item.Entry.Kind == Section) > PageSize;
     /// <summary>
     /// Corrections the monitor noticed and the user has not yet answered. Shown even with the
     /// switch off, as on macOS, so earlier suggestions can still be added or dismissed.
     /// </summary>
     public bool HasSuggestions => Suggestions.Count > 0;
-    public bool IsEditing => !string.IsNullOrWhiteSpace(EditingId);
-    public bool ShowEmptyAddAction => !HasItems && string.IsNullOrWhiteSpace(SearchText);
-    public string EditorTitle => IsEditing ? "Edit dictionary entry" : "Add dictionary entry";
-    public string ThresholdLabel => $"{MatchingThreshold:P0} match";
 
-    // P7-04. The slider's bounds are the matcher's own clamp, not a presentation choice:
-    // DictionaryCorrectionService.ClampThreshold pins every stored value into this range, so the
-    // scale is read from there rather than restated in XAML. Showing the two endpoints is what
-    // makes the default (the minimum) legible instead of looking like a thumb stuck at the left.
-    public double ThresholdMinimum => DictionaryCorrectionService.MinimumThreshold;
-    public double ThresholdMaximum => DictionaryCorrectionService.MaximumThreshold;
-    public string ThresholdMinimumLabel => $"{ThresholdMinimum:P0} · broadest";
-    public string ThresholdMaximumLabel => $"{ThresholdMaximum:P0} · strictest";
-    public string ThresholdHelp =>
-        $"How close a spoken word must score against this phrase before Muesli replaces it. " +
-        $"Muesli matches between {ThresholdMinimum:P0} and {ThresholdMaximum:P0}; words of six " +
-        "characters or fewer are held to a stricter score than this setting, and words of three " +
-        "characters or fewer must match exactly.";
-    public string EmptyStateTitle => string.IsNullOrWhiteSpace(SearchText)
-        ? "No custom dictionary entries yet"
-        : "No dictionary entries match your search";
-    public string EmptyStateInstruction => string.IsNullOrWhiteSpace(SearchText)
-        ? "Add a word or import a versioned JSON dictionary."
-        : "Try a different phrase or clear the search box.";
+    public string EmptyStateTitle => !string.IsNullOrWhiteSpace(SearchText)
+        ? IsWords ? "No words match your search" : "No shortcuts match your search"
+        : IsWords ? "No words yet" : "No shortcuts yet";
+    public string EmptyStateInstruction => !string.IsNullOrWhiteSpace(SearchText)
+        ? "Try a different phrase or clear the search box."
+        : IsWords
+            ? "Add a preferred spelling and any common mishearings."
+            : "Add a spoken phrase and the text it should insert.";
 
     public void Load() => Reload();
 
-    public void Select(DictionaryListItem item)
+    public void ShowSection(DictionaryEntryKind section) => Section = section;
+
+    partial void OnSectionChanged(DictionaryEntryKind value)
     {
-        ValidationMessage = "";
-        EditingId = item.Id;
-        Phrase = item.Phrase;
-        Replacement = item.Replacement;
-        MatchingThreshold = item.MatchingThreshold;
+        PageIndex = 0;
+        // Clearing the search filters the new section; without one it still has to be filled.
+        if (SearchText.Length > 0) SearchText = "";
+        else ApplyFilter();
+        OnPropertyChanged(nameof(IsWords));
+        OnPropertyChanged(nameof(AddLabel));
+        OnPropertyChanged(nameof(SectionDescription));
+        NotifyEmptyState();
+        CloseStatus();
     }
 
     partial void OnSearchTextChanged(string value)
@@ -89,29 +80,11 @@ public partial class DictionaryPageViewModel(
         ApplyFilter();
         NotifyEmptyState();
     }
+
     partial void OnItemsChanged(IReadOnlyList<DictionaryListItem> value)
     {
         OnPropertyChanged(nameof(HasItems));
         NotifyEmptyState();
-    }
-    partial void OnMatchingThresholdChanged(double value) => OnPropertyChanged(nameof(ThresholdLabel));
-    partial void OnValidationMessageChanged(string value) => OnPropertyChanged(nameof(HasValidationMessage));
-    partial void OnPhraseChanged(string value) => ValidationMessage = "";
-    partial void OnEditingIdChanged(string value)
-    {
-        OnPropertyChanged(nameof(EditorTitle));
-        OnPropertyChanged(nameof(IsEditing));
-        DeleteEntryCommand.NotifyCanExecuteChanged();
-    }
-
-    [RelayCommand]
-    private void NewEntry()
-    {
-        ValidationMessage = "";
-        EditingId = "";
-        Phrase = "";
-        Replacement = "";
-        MatchingThreshold = .85;
     }
 
     [RelayCommand]
@@ -135,11 +108,14 @@ public partial class DictionaryPageViewModel(
     {
         if (suggestion is null) return;
         // Same rules as the "Add correction?" card (macOS acceptDictionarySuggestion).
-        var (updated, dictionary) = DictionarySuggestionLedger.Accept(settings.Load(), suggestion, library.LoadDictionary());
+        var current = library.LoadDictionary();
+        var shortcut = DictionaryEntryRules.FindShortcut(current, suggestion.Observed);
+        var (updated, dictionary) = DictionarySuggestionLedger.Accept(settings.Load(), suggestion, current);
         if (dictionary is not null) library.SaveDictionary(dictionary);
         settings.Save(updated);
         Reload();
-        CloseStatus();
+        if (shortcut is null) CloseStatus();
+        else ShowStatus($"“{suggestion.Observed.Trim()}” is a voice shortcut, so no word was added.");
     }
 
     [RelayCommand]
@@ -152,59 +128,90 @@ public partial class DictionaryPageViewModel(
         CloseStatus();
     }
 
-    [RelayCommand]
-    private void SaveEntry()
+    /// <summary>Saves the editor's draft. Returns why it was refused, or null once it is stored.</summary>
+    public string? Save(DictionaryEntryDraft draft, DictionaryEntryRecord? original)
     {
-        var phrase = Phrase.Trim();
-        if (phrase.Length == 0)
+        try
         {
-            Reject("Enter the word or phrase Muesli should recognize.");
-            return;
+            var entries = library.LoadDictionary();
+            var (updated, error) = draft.Save(entries, original);
+            if (updated is null) return error;
+            library.SaveDictionary(updated);
+            Reload();
+            // A new row must be visible, not on another page or hidden by the search.
+            if (original is null) Reveal(updated[^1].Id);
+            CloseStatus();
+            return null;
         }
-        var entries = library.LoadDictionary().ToList();
-        if (entries.Any(entry =>
-                !string.Equals(entry.Id, EditingId, StringComparison.Ordinal) &&
-                string.Equals(entry.Phrase.Trim(), phrase, StringComparison.OrdinalIgnoreCase)))
+        catch (Exception exception)
         {
-            Reject("That phrase already exists in the dictionary.");
-            return;
+            return $"Could not save: {exception.Message}";
         }
-
-        ValidationMessage = "";
-
-        var record = new DictionaryEntryRecord
-        {
-            Id = string.IsNullOrWhiteSpace(EditingId) ? Guid.NewGuid().ToString("N") : EditingId,
-            Phrase = phrase,
-            Replacement = Replacement.Trim(),
-            MatchingThreshold = Math.Clamp(MatchingThreshold, 0, 1)
-        };
-        var index = entries.FindIndex(entry => string.Equals(entry.Id, record.Id, StringComparison.Ordinal));
-        if (index >= 0) entries[index] = record;
-        else entries.Add(record);
-        library.SaveDictionary(entries);
-        EditingId = record.Id;
-        Reload();
-        Select(DictionaryListItem.From(record));
-        CloseStatus();
     }
 
-    [RelayCommand(CanExecute = nameof(CanDeleteEntry))]
-    private async Task DeleteEntryAsync(CancellationToken cancellationToken)
+    [RelayCommand]
+    private async Task DeleteEntryAsync(DictionaryListItem? item, CancellationToken cancellationToken)
     {
-        if (!CanDeleteEntry()) return;
-        var choice = await dialogs.ConfirmAsync(
-            $"Delete '{Phrase.Trim()}' from the dictionary?",
-            "Delete dictionary entry",
-            cancellationToken);
-        if (choice != AppDialogChoice.Primary) return;
-        var entries = library.LoadDictionary()
-            .Where(entry => !string.Equals(entry.Id, EditingId, StringComparison.Ordinal))
-            .ToList();
-        library.SaveDictionary(entries);
-        NewEntry();
-        Reload();
-        CloseStatus();
+        if (item is null) return;
+        var shortcut = item.Entry.Kind == DictionaryEntryKind.Shortcut;
+        try
+        {
+            var choice = await dialogs.ConfirmAsync(
+                shortcut
+                    ? $"Saying “{item.Title}” will no longer insert its saved text."
+                    : $"Muesli will no longer correct to “{item.Title}”.",
+                shortcut ? "Delete shortcut?" : "Delete word?",
+                "Delete",
+                "Cancel",
+                cancellationToken);
+            if (choice != AppDialogChoice.Primary) return;
+            library.SaveDictionary(library.LoadDictionary().Where(entry => entry.Id != item.Entry.Id).ToList());
+            Reload();
+            CloseStatus();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            ShowStatus($"Could not delete “{item.Title}”: {exception.Message}", isError: true);
+        }
+    }
+
+    [RelayCommand]
+    private async Task MoveEntryAsync(DictionaryListItem? item, CancellationToken cancellationToken)
+    {
+        if (item is null) return;
+        var toShortcuts = item.Entry.Kind == DictionaryEntryKind.Vocabulary;
+        var phrase = item.Entry.Phrase.Trim();
+        try
+        {
+            var choice = await dialogs.ConfirmAsync(
+                toShortcuts
+                    ? $"Saying “{phrase}” will insert “{item.Entry.Replacement.Trim()}” in dictation only, and only when the whole phrase matches. Meetings and imported media will no longer be corrected."
+                    : $"“{phrase}” will be corrected to “{item.Entry.Replacement.Trim()}” in dictations, meetings and imported media, including close mishearings.",
+                toShortcuts ? "Move to Shortcuts?" : "Move to Words?",
+                "Move",
+                "Cancel",
+                cancellationToken);
+            if (choice != AppDialogChoice.Primary) return;
+            var (updated, error) = DictionaryEntryDraft.Move(library.LoadDictionary(), item.Entry.Id);
+            if (updated is null)
+            {
+                ShowStatus(error!, isError: true);
+                return;
+            }
+            library.SaveDictionary(updated);
+            Reload();
+            ShowStatus(toShortcuts ? $"“{phrase}” is now in Shortcuts." : $"“{phrase}” is now in Words.");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            ShowStatus($"Could not move “{phrase}”: {exception.Message}", isError: true);
+        }
     }
 
     [RelayCommand]
@@ -213,11 +220,11 @@ public partial class DictionaryPageViewModel(
         try
         {
             var picked = await filePickers.PickSaveFileAsync(
-                new FilePickerRequest("Export dictionary", [".json"], "muesli-dictionary.json"),
+                new FilePickerRequest("Export words and shortcuts", [".json"], "muesli-dictionary.json"),
                 cancellationToken);
             if (picked is null) return;
             _exchange.Export(picked.Path, library.LoadDictionary());
-            ShowStatus($"Dictionary exported to {picked.DisplayName}.");
+            ShowStatus($"Words and shortcuts exported to {picked.DisplayName}.");
         }
         catch (OperationCanceledException)
         {
@@ -234,28 +241,50 @@ public partial class DictionaryPageViewModel(
         try
         {
             var picked = await filePickers.PickOpenFileAsync(
-                new FilePickerRequest("Import dictionary", [".json"]),
+                new FilePickerRequest("Import words and shortcuts", [".json"]),
                 cancellationToken);
             if (picked is null) return;
-            var existing = library.LoadDictionary();
-            var preview = _exchange.PreviewImport(picked.Path, existing);
+            var atReview = library.LoadDictionary().ToArray();
+            var preview = _exchange.PreviewImport(picked.Path, atReview);
             if (!preview.IsValid)
             {
                 ShowStatus(string.Join(" ", preview.Errors), isError: true);
                 return;
             }
 
-            var message = $"Import {preview.Additions.Count:N0} new entries" +
-                          (preview.Conflicts.Count == 0
-                              ? "?"
-                              : $" and replace {preview.Conflicts.Count:N0} conflicting entries?");
-            var choice = await dialogs.ConfirmAsync(message, "Import dictionary preview", cancellationToken);
+            if (preview.Additions.Count + preview.Conflicts.Count == 0)
+            {
+                ShowStatus(preview.Incoming.Count == 0
+                    ? $"{picked.DisplayName} has no words or shortcuts."
+                    : $"Everything in {picked.DisplayName} is already in your dictionary.");
+                return;
+            }
+
+            var message = new List<string>();
+            if (preview.Additions.Count > 0) message.Add($"Add {Counted(preview.Additions)}.");
+            if (preview.Conflicts.Count > 0)
+                message.Add($"Update {Counted(preview.Conflicts.Select(conflict => conflict.Incoming).ToList())} you already have with the file’s version.");
+            if (preview.Ambiguous.Count > 0)
+            {
+                var phrases = string.Join(", ", preview.Ambiguous.Take(3).Select(phrase => $"“{phrase}”")) +
+                              (preview.Ambiguous.Count > 3 ? $" and {preview.Ambiguous.Count - 3:N0} more" : "");
+                message.Add($"More than one entry will use {phrases}. In dictation, the shortcut is used.");
+            }
+
+            var choice = await dialogs.ConfirmAsync(string.Join(" ", message), "Import words and shortcuts?", "Import", "Cancel", cancellationToken);
             if (choice != AppDialogChoice.Primary) return;
-            var merged = DictionaryExchangeService.Merge(existing, preview, replaceConflicts: true);
-            library.SaveDictionary(merged);
-            NewEntry();
+
+            // Apply only the definitions the user reviewed. Do not reread a file that may have
+            // been replaced, or let a suggestion accepted meanwhile become a silent overwrite.
+            var updated = DictionaryExchangeService.MergeReviewed(atReview, library.LoadDictionary(), preview);
+            if (updated is null)
+            {
+                ShowStatus("Your dictionary changed. Review the import again.", isError: true);
+                return;
+            }
+            library.SaveDictionary(updated);
             Reload();
-            ShowStatus($"Imported {preview.Additions.Count + preview.Conflicts.Count:N0} dictionary entries.");
+            ShowStatus($"Imported {Counted(preview.Additions.Concat(preview.Conflicts.Select(conflict => conflict.Incoming)).ToList())}.");
         }
         catch (OperationCanceledException)
         {
@@ -266,12 +295,19 @@ public partial class DictionaryPageViewModel(
         }
     }
 
+    private static string Counted(IReadOnlyList<DictionaryEntryRecord> entries)
+    {
+        var shortcuts = entries.Count(entry => entry.Kind == DictionaryEntryKind.Shortcut);
+        var words = entries.Count - shortcuts;
+        var parts = new List<string>();
+        if (words > 0) parts.Add(words == 1 ? "1 word" : $"{words:N0} words");
+        if (shortcuts > 0) parts.Add(shortcuts == 1 ? "1 shortcut" : $"{shortcuts:N0} shortcuts");
+        return parts.Count == 0 ? "0 entries" : string.Join(" and ", parts);
+    }
+
     private void Reload()
     {
-        _allItems = library.LoadDictionary()
-            .OrderBy(entry => entry.Phrase, StringComparer.CurrentCultureIgnoreCase)
-            .Select(DictionaryListItem.From)
-            .ToList();
+        ReloadEntries();
         // A settings file that carries an explicit "dictionarySuggestions": null defeats the
         // record initialiser on MuesliSettings.DictionarySuggestions (SettingsStore.cs:326), so
         // this used to throw ArgumentNullException out of Load() and take the whole shell down
@@ -283,14 +319,22 @@ public partial class DictionaryPageViewModel(
         SuggestionsEnabled = current.EnableDictionaryCorrectionPrompts;
         _loadingSuggestionsEnabled = false;
         OnPropertyChanged(nameof(HasSuggestions));
+    }
+
+    private void ReloadEntries()
+    {
+        _allItems = library.LoadDictionary()
+            .Select(entry => new DictionaryListItem(entry))
+            .OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
         ApplyFilter();
     }
 
     private bool _loadingSuggestionsEnabled;
 
     /// <summary>
-    /// Picks up suggestions the correction monitor saved while this page stayed loaded, and the
-    /// switch if Settings changed it. The dictionary entries and any half-typed edit are left alone.
+    /// Picks up suggestions the correction monitor saved while this page stayed loaded, a word its
+    /// card added, and the switch if Settings changed it. An open editor keeps what was typed.
     /// </summary>
     public void RefreshSuggestions(MuesliSettings current)
     {
@@ -299,6 +343,15 @@ public partial class DictionaryPageViewModel(
         {
             Suggestions = suggestions;
             OnPropertyChanged(nameof(HasSuggestions));
+            try
+            {
+                ReloadEntries();
+            }
+            catch (Exception exception)
+            {
+                // A bare dispatcher callback: a busy database must not end the app over a list refresh.
+                ShowStatus($"Could not refresh the dictionary: {exception.Message}", isError: true);
+            }
         }
 
         if (SuggestionsEnabled != current.EnableDictionaryCorrectionPrompts)
@@ -328,43 +381,37 @@ public partial class DictionaryPageViewModel(
         }
     }
 
-    private void ApplyFilter()
+    private IReadOnlyList<DictionaryListItem> Filtered()
     {
         var search = SearchText.Trim();
-        var filtered = search.Length == 0
-            ? _allItems
-            : _allItems.Where(item =>
-                    item.Phrase.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-                    item.Replacement.Contains(search, StringComparison.CurrentCultureIgnoreCase))
-                .ToList();
+        return _allItems.Where(item => item.Entry.Kind == Section && item.Matches(search)).ToList();
+    }
+
+    private void Reveal(string id)
+    {
+        SearchText = "";
+        var index = Filtered().ToList().FindIndex(item => item.Entry.Id == id);
+        if (index < 0) return;
+        PageIndex = index / PageSize;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        var filtered = Filtered();
         var pageCount = Math.Max(1, (int)Math.Ceiling(filtered.Count / (double)PageSize));
         PageIndex = Math.Clamp(PageIndex, 0, pageCount - 1);
         Items = filtered.Skip(PageIndex * PageSize).Take(PageSize).ToList();
-        PageLabel = $"Page {PageIndex + 1:N0} of {pageCount:N0} · {filtered.Count:N0} entries";
+        PageLabel = $"Page {PageIndex + 1:N0} of {pageCount:N0} · {filtered.Count:N0} {(IsWords ? "words" : "shortcuts")}";
         HasPreviousPage = PageIndex > 0;
         HasNextPage = PageIndex + 1 < pageCount;
         OnPropertyChanged(nameof(IsSearchUseful));
-        PreviousPageCommand.NotifyCanExecuteChanged();
-        NextPageCommand.NotifyCanExecuteChanged();
     }
-
-    private bool CanDeleteEntry() => !string.IsNullOrWhiteSpace(EditingId);
 
     private void NotifyEmptyState()
     {
         OnPropertyChanged(nameof(EmptyStateTitle));
         OnPropertyChanged(nameof(EmptyStateInstruction));
-        OnPropertyChanged(nameof(ShowEmptyAddAction));
-    }
-
-    /// <summary>
-    /// Refuses a save: the same text is shown inline beside the field and announced on the page's
-    /// status bar, so the reason is visible whether or not the bar is on screen.
-    /// </summary>
-    private void Reject(string message)
-    {
-        ValidationMessage = message;
-        ShowStatus(message, isError: true);
     }
 
     /// <summary>The list shows an edit worked; only a message left from an earlier attempt has to go.</summary>
@@ -378,20 +425,45 @@ public partial class DictionaryPageViewModel(
     }
 }
 
-public sealed record DictionaryListItem(
-    string Id,
-    string Phrase,
-    string Replacement,
-    double MatchingThreshold)
+/// <summary>One row, worded as macOS words it.</summary>
+public sealed record DictionaryListItem(DictionaryEntryRecord Entry)
 {
-    public string ReplacementLabel => string.IsNullOrWhiteSpace(Replacement)
-        ? "Recognize as spoken"
-        : $"Replace with {Replacement}";
-    public string ThresholdLabel => $"{MatchingThreshold:P0} match";
+    private readonly DictionaryEntryDraft _draft = DictionaryEntryDraft.From(Entry);
 
-    public static DictionaryListItem From(DictionaryEntryRecord entry) => new(
-        entry.Id,
-        entry.Phrase,
-        entry.Replacement,
-        entry.MatchingThreshold);
+    private bool IsShortcut => Entry.Kind == DictionaryEntryKind.Shortcut;
+
+    public string Title => _draft.Phrase.Trim();
+
+    public string InsertsLabel => !IsShortcut ? ""
+        : Entry.Replacement.Length == 0 ? "Removes the spoken phrase"
+        : $"Inserts  ·  {Entry.Replacement}";
+    public bool HasInserts => IsShortcut;
+
+    public string AliasesLabel => _draft.Aliases.Count == 0 ? ""
+        : $"{(IsShortcut ? "Also triggered by" : "Also heard as")}  ·  {string.Join(", ", _draft.Aliases.Select(alias => alias.Trim()))}";
+    public bool HasAliases => _draft.Aliases.Count > 0;
+
+    /// <summary>The threshold matching really uses; older and macOS rows can store one outside its range.</summary>
+    public string ThresholdLabel => IsShortcut ? ""
+        : $"{Math.Round(Math.Clamp(Entry.MatchingThreshold, DictionaryCorrectionService.MinimumThreshold, DictionaryCorrectionService.MaximumThreshold) * 100):0}% match";
+    public bool HasThreshold => !IsShortcut;
+
+    public string SourceLabel => $"Imported from {Entry.ImportSource}";
+    public bool HasSource => !string.IsNullOrWhiteSpace(Entry.ImportSource);
+    public bool IsOff => !Entry.IsEnabled;
+
+    public bool CanMove => DictionaryEntryDraft.CanMove(Entry);
+    public string EditName => $"Edit {Title}";
+    public string DeleteName => $"Delete {Title}";
+    public string MoveName => IsShortcut ? $"Move {Title} to Words" : $"Move {Title} to Shortcuts";
+    public string MoveTip => IsShortcut ? "Move to Words" : "Move to Shortcuts";
+
+    public string AutomationName => string.Join(", ", new[]
+    {
+        Title, IsOff ? "off" : "", InsertsLabel, AliasesLabel, ThresholdLabel, HasSource ? SourceLabel : ""
+    }.Where(part => part.Length > 0)).Replace("  ·  ", ": ");
+
+    public bool Matches(string search) => search.Length == 0 ||
+        new[] { Entry.Phrase, Entry.Replacement }.Concat(Entry.Aliases)
+            .Any(text => text.Contains(search, StringComparison.CurrentCultureIgnoreCase));
 }

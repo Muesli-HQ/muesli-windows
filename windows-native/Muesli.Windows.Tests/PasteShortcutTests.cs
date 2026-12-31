@@ -46,6 +46,25 @@ public sealed class PasteShortcutTests
         Assert.Equal(["hello"], keyboard.Typed);
     }
 
+    /// <summary>Shortcut text is stored with LF, which classic Windows edit controls do not show as a new line.</summary>
+    [Theory]
+    [InlineData("Sam\n\n $1\n")]
+    [InlineData("Sam\r\n\r\n $1\r\n")]
+    [InlineData("Sam\r\r $1\r")]
+    public async Task Line_breaks_arrive_as_windows_expects_them(string text)
+    {
+        var (service, clipboard, keyboard) = Create();
+        await service.PasteTextAsync(text, Target);
+        await service.PasteTextAsync(text, Target, default, PasteShortcuts.TypeText);
+
+        Assert.Equal("Sam\r\n\r\n $1\r\n", clipboard.SetTexts.Single());
+        Assert.True(clipboard.Restored, "the converted text is still recognized as Muesli's own");
+        Assert.Equal(["Sam\r\r $1\r"], keyboard.Typed);
+
+        await service.CopyTextAsync(text);
+        Assert.Equal("Sam\r\n\r\n $1\r\n", clipboard.SetTexts[^1]);
+    }
+
     [Theory]
     [InlineData(null, PasteShortcuts.Automatic)]
     [InlineData("", PasteShortcuts.Automatic)]

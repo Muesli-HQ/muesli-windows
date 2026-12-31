@@ -7,6 +7,22 @@ namespace Muesli.Windows.Services.Persistence;
 /// </summary>
 internal static class PersistenceEnums
 {
+    public static string ToStorage(DictionaryEntryKind kind) =>
+        kind switch
+        {
+            DictionaryEntryKind.Vocabulary => "vocabulary",
+            DictionaryEntryKind.Shortcut => "shortcut",
+            _ => throw new PersistenceException($"Unknown dictionary entry kind '{kind}'.")
+        };
+
+    public static DictionaryEntryKind DictionaryKind(string value) =>
+        value switch
+        {
+            "vocabulary" => DictionaryEntryKind.Vocabulary,
+            "shortcut" => DictionaryEntryKind.Shortcut,
+            _ => throw new PersistenceException($"Unknown dictionary entry kind '{value}'.")
+        };
+
     public static string ToStorage(MeetingNoteKind kind) =>
         kind switch
         {

@@ -64,7 +64,7 @@ public sealed partial class DictationCorrectionEditor : UserControl
                 _conflicts = result.Conflicts;
                 ReplaceConflictBox.IsChecked = false;
                 ReplaceConflictBox.Visibility = Visibility.Visible;
-                FeedbackText.Text += "\nCurrent replacement: " + string.Join("; ", _conflicts!.Select(entry => entry.Replacement));
+                FeedbackText.Text += "\nCurrent replacement: " + string.Join("; ", _conflicts!.Select(DictionaryEntryRules.Target));
             }
         }
         finally { _saving = false; }

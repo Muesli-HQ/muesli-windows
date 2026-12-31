@@ -12,79 +12,176 @@ public static partial class DictionaryCorrectionService
     /// <summary>Strictest stored matching threshold the matcher will honour.</summary>
     public const double MaximumThreshold = 0.98;
 
-    public static string Apply(string text, IEnumerable<DictionaryEntryRecord> entries)
+    /// <summary>
+    /// Applies vocabulary only. Meetings, imports and suggestions all come through here, so a voice
+    /// shortcut can never expand in them; dictation uses <see cref="ApplyForDictation"/>.
+    /// </summary>
+    public static string Apply(string text, IEnumerable<DictionaryEntryRecord> entries) =>
+        string.Concat(Run(text, entries, includeShortcuts: false).Select(segment => segment.Text));
+
+    /// <summary>
+    /// Applies shortcuts and vocabulary in one pass over what was said, so no output is ever matched
+    /// again. Inserted shortcut text comes back as its own literal segments: the caller must keep
+    /// their spacing, line breaks and casing.
+    /// </summary>
+    public static IReadOnlyList<DictionaryTextSegment> ApplyForDictation(string text, IEnumerable<DictionaryEntryRecord> entries) =>
+        Run(text, entries, includeShortcuts: true);
+
+    private static IReadOnlyList<DictionaryTextSegment> Run(
+        string text, IEnumerable<DictionaryEntryRecord> source, bool includeShortcuts)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            return text;
+            return [new DictionaryTextSegment(text, false)];
         }
+
+        var entries = source.Where(entry => entry.IsEnabled).ToList();
+        var vocabulary = entries.Where(entry => entry.Kind == DictionaryEntryKind.Vocabulary).ToList();
 
         // An entry with no replacement ("Recognize as spoken") is a vocabulary word: near misses are
         // written as the phrase itself, as macOS seeds muesli -> muesli. Only when the matcher's
         // words spell the whole phrase: C++ tokenizes to "C" and would turn every "C" into C++.
-        var candidates = entries
+        // Aliases match exactly. Among phrases of the same length an exact match beats a near miss.
+        var candidates = vocabulary
             .Where(entry => !string.IsNullOrWhiteSpace(entry.Phrase))
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.Replacement) || IsWholeWords(entry.Phrase.Trim()))
+            .Where(entry => DictionaryEntryRules.IsCorrection(entry) || IsWholeWords(entry.Phrase.Trim()))
             .Select(entry => new Candidate(
-                TokenizePhrase(entry.Phrase),
-                string.IsNullOrWhiteSpace(entry.Replacement) ? entry.Phrase.Trim() : entry.Replacement.Trim(),
-                ClampThreshold(entry.MatchingThreshold)))
-            .Where(candidate => candidate.PhraseTokens.Count > 0)
-            .OrderByDescending(candidate => candidate.PhraseTokens.Count)
-            .ThenByDescending(candidate => candidate.PhraseTokens.Sum(token => token.Length))
+                TokenizePhrase(entry.Phrase), null, DictionaryEntryRules.Target(entry), ClampThreshold(entry.MatchingThreshold)))
+            .Concat(vocabulary.SelectMany(entry => entry.Aliases
+                .Select(alias => (Alias: alias, Exact: ExactPhrase.Create(alias)))
+                .Where(item => item.Exact is not null)
+                .Select(item => new Candidate(TokenizePhrase(item.Alias), item.Exact, DictionaryEntryRules.Target(entry), 1))))
+            .Where(candidate => candidate.PhraseTokens.Count > 0 && candidate.Replacement.Length > 0)
+            .GroupBy(candidate => candidate.PhraseTokens.Count)
+            .OrderByDescending(group => group.Key)
+            .Select(group => group.OrderByDescending(candidate => candidate.PhraseTokens.Sum(token => token.Length)).ToList())
             .ToList();
-        if (candidates.Count == 0)
-        {
-            return text;
-        }
+
+        // Trigger phrases are listed before aliases, so they win if two shortcuts claim one phrase.
+        var shortcuts = includeShortcuts ? entries.Where(entry => entry.Kind == DictionaryEntryKind.Shortcut).ToList() : [];
+        var triggers = new List<Trigger>();
+        foreach (var (phrase, replacement) in shortcuts.Select(entry => (entry.Phrase, entry.Replacement))
+                     .Concat(shortcuts.SelectMany(entry => entry.Aliases.Select(alias => (alias, entry.Replacement)))))
+            if (ExactPhrase.Create(phrase) is { } exact) triggers.Add(new Trigger(exact, replacement));
 
         var matches = WordToken().Matches(text);
-        if (matches.Count == 0)
+        if (matches.Count == 0 || (candidates.Count == 0 && triggers.Count == 0))
         {
-            return text;
+            return [new DictionaryTextSegment(text, false)];
         }
 
+        // Shortcuts are located before any vocabulary is applied: a near miss that begins a word
+        // earlier must not swallow the first word of a trigger that was said exactly.
+        var expansions = FindShortcuts(text, matches, triggers);
+        var segments = new List<DictionaryTextSegment>();
         var output = new System.Text.StringBuilder(text.Length + 16);
         var tokenIndex = 0;
         var sourceOffset = 0;
         while (tokenIndex < matches.Count)
         {
-            Candidate? selected = null;
-            var selectedCount = 0;
-            foreach (var candidate in candidates)
+            if (FindVocabulary(text, matches, tokenIndex, sourceOffset, candidates, expansions) is { } word)
             {
-                var count = candidate.PhraseTokens.Count;
-                if (tokenIndex + count > matches.Count ||
-                    !OnlySeparatorsBetween(text, matches, tokenIndex, count) ||
-                    !MatchesCandidate(matches, tokenIndex, candidate))
-                {
-                    continue;
-                }
-
-                selected = candidate;
-                selectedCount = count;
-                break;
+                output.Append(text, sourceOffset, word.Start - sourceOffset);
+                output.Append(PreserveSimpleCasing(word.Replacement, matches[tokenIndex].Value));
+                sourceOffset = word.End;
             }
-
-            if (selected is null)
+            else if (expansions.Find(item => item.Token == tokenIndex) is { } expansion)
+            {
+                output.Append(text, sourceOffset, expansion.Start - sourceOffset);
+                // An empty expansion removes the spoken phrase; the text around it stays one run.
+                if (expansion.Replacement.Length > 0)
+                {
+                    Flush();
+                    segments.Add(new DictionaryTextSegment(expansion.Replacement, true));
+                }
+                sourceOffset = expansion.End;
+            }
+            else
             {
                 tokenIndex++;
                 continue;
             }
 
-            var first = matches[tokenIndex];
-            var last = matches[tokenIndex + selectedCount - 1];
-            output.Append(text, sourceOffset, first.Index - sourceOffset);
-            output.Append(PreserveSimpleCasing(selected.Replacement, first.Value));
-            sourceOffset = last.Index + last.Length;
-            tokenIndex += selectedCount;
+            while (tokenIndex < matches.Count && matches[tokenIndex].Index < sourceOffset) tokenIndex++;
         }
 
         output.Append(text, sourceOffset, text.Length - sourceOffset);
-        return output.ToString();
+        Flush();
+        return segments;
+
+        void Flush()
+        {
+            if (output.Length > 0) segments.Add(new DictionaryTextSegment(output.ToString(), false));
+            output.Clear();
+        }
     }
 
-    private static bool MatchesCandidate(MatchCollection matches, int start, Candidate candidate)
+    /// <summary>Every trigger that was said, left to right, taking the longest where several begin together.</summary>
+    private static List<TextSpan> FindShortcuts(string text, MatchCollection matches, List<Trigger> triggers)
+    {
+        var found = new List<TextSpan>();
+        if (triggers.Count == 0) return found;
+        var offset = 0;
+        for (var token = 0; token < matches.Count; token++)
+        {
+            if (matches[token].Index < offset) continue;
+            TextSpan? best = null;
+            foreach (var trigger in triggers)
+            {
+                var start = matches[token].Index - trigger.Phrase.FirstWordOffset;
+                if (start >= offset && trigger.Phrase.TryMatch(text, start, out var end) &&
+                    (best is null || end - start > best.Length))
+                    best = new TextSpan(token, start, end, trigger.Replacement);
+            }
+
+            if (best is null) continue;
+            found.Add(best);
+            offset = best.End;
+        }
+
+        return found;
+    }
+
+    private static TextSpan? FindVocabulary(string text, MatchCollection matches, int token, int sourceOffset,
+        List<List<Candidate>> groups, List<TextSpan> expansions)
+    {
+        foreach (var group in groups)
+        {
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var exact = pass == 0;
+                foreach (var candidate in group)
+                {
+                    int start, end;
+                    if (candidate.Alias is { } alias)
+                    {
+                        start = matches[token].Index - alias.FirstWordOffset;
+                        if (!exact || start < sourceOffset || !alias.TryMatch(text, start, out end)) continue;
+                    }
+                    else
+                    {
+                        var count = candidate.PhraseTokens.Count;
+                        if (token + count > matches.Count ||
+                            !OnlySeparatorsBetween(text, matches, token, count) ||
+                            !MatchesCandidate(matches, token, candidate, exact)) continue;
+                        start = matches[token].Index;
+                        end = matches[token + count - 1].Index + matches[token + count - 1].Length;
+                    }
+
+                    var word = new TextSpan(token, start, end, candidate.Replacement);
+                    // A shortcut gives way only to a longer phrase that was itself said exactly
+                    // ("my signature dish" against "my signature").
+                    if (expansions.All(item => item.Start >= word.End || item.End <= word.Start ||
+                                               (exact && item.Start >= word.Start && item.End <= word.End && item.Length < word.Length)))
+                        return word;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MatchesCandidate(MatchCollection matches, int start, Candidate candidate, bool exact)
     {
         for (var offset = 0; offset < candidate.PhraseTokens.Count; offset++)
         {
@@ -95,6 +192,7 @@ public static partial class DictionaryCorrectionService
                 continue;
             }
 
+            if (exact) return false;
             var conservativeThreshold = ConservativeThreshold(expected, candidate.Threshold);
             if (conservativeThreshold >= 1 ||
                 Math.Abs(actual.Length - expected.Length) > 1 ||
@@ -266,5 +364,18 @@ public static partial class DictionaryCorrectionService
     [GeneratedRegex(@"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['\u2019-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*", RegexOptions.CultureInvariant)]
     private static partial Regex WordToken();
 
-    private sealed record Candidate(IReadOnlyList<string> PhraseTokens, string Replacement, double Threshold);
+    internal static Match FirstWord(string phrase) => WordToken().Match(phrase);
+
+    /// <param name="Alias">Set for an alias, which matches as this exact phrase and never by likeness.</param>
+    private sealed record Candidate(IReadOnlyList<string> PhraseTokens, ExactPhrase? Alias, string Replacement, double Threshold);
+
+    private sealed record Trigger(ExactPhrase Phrase, string Replacement);
+
+    private sealed record TextSpan(int Token, int Start, int End, string Replacement)
+    {
+        public int Length => End - Start;
+    }
 }
+
+/// <summary>A run of dictation output. Literal runs are inserted shortcut text and must not be reformatted.</summary>
+public readonly record struct DictionaryTextSegment(string Text, bool IsLiteral);

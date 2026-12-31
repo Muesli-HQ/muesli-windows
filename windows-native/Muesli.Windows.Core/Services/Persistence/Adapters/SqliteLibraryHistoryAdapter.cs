@@ -137,12 +137,28 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
                 return new(DictationCorrectionOutcome.Stale, "This dictation changed or was deleted. Select the text again.");
             if (phraseToRemember is not null)
             {
+                var dictionary = _store.Dictionary.List();
+                // A word rule can never win over a shortcut, so remembering one would silently do nothing.
+                if (DictionaryEntryRules.FindShortcut(dictionary, phraseToRemember) is not null)
+                    return new(DictationCorrectionOutcome.Invalid,
+                        $"“{phraseToRemember.Trim()}” is a voice shortcut. Edit it in Dictionary, or make a one-off edit.");
+                var target = rememberedReplacement!.Trim();
                 var matching = _store.Dictionary.FindPhrase(phraseToRemember);
-                var conflicts = matching.Where(entry => entry.Replacement.Trim() != rememberedReplacement!.Trim()).ToList();
+                var aliasOwners = dictionary.Where(entry => entry.Kind == DictionaryEntryKind.Vocabulary &&
+                    matching.All(match => match.Id != entry.Id) && DictionaryEntryRules.HasAlias(entry, phraseToRemember)).ToList();
+                var otherOwners = aliasOwners.Where(entry => DictionaryEntryRules.Target(entry) != target).ToList();
+                var conflicts = matching.Where(entry => entry.Replacement.Trim() != target).Concat(otherOwners).ToList();
                 if (conflicts.Count > 0 && (confirmedConflicts is null || !conflicts.SequenceEqual(confirmedConflicts)))
                     return new(DictationCorrectionOutcome.Conflict,
                         "This phrase has a different remembered replacement. Confirm replacing it, or make a one-off edit.", conflicts);
-                if (matching.Count != 1 || matching[0].Replacement.Trim() != rememberedReplacement!.Trim())
+                // The phrase leaves the words that listed it as a mishearing; those words stay.
+                foreach (var owner in otherOwners)
+                    _store.Dictionary.Upsert(owner with
+                    {
+                        Aliases = owner.Aliases.Where(alias => !DictionaryEntryRules.SamePhrase(alias, phraseToRemember)).ToArray()
+                    });
+                var alreadyAnAlias = matching.Count == 0 && aliasOwners.Count > otherOwners.Count;
+                if (!alreadyAnAlias && (matching.Count != 1 || matching[0].Replacement.Trim() != target))
                 {
                     var entry = matching.FirstOrDefault() ?? new DictionaryEntryRecord
                     {
@@ -150,7 +166,7 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
                         MatchingThreshold = DictionaryCorrectionService.MaximumThreshold
                     };
                     foreach (var duplicate in matching.Skip(1)) _store.Dictionary.Delete(duplicate.Id);
-                    _store.Dictionary.Upsert(entry with { Replacement = rememberedReplacement!.Trim() });
+                    _store.Dictionary.Upsert(entry with { Replacement = target });
                 }
             }
             if (!TryUpdateDictationText(id, expectedText, replacementText))

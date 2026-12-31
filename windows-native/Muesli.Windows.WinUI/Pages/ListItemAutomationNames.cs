@@ -25,7 +25,7 @@ internal static class ListItemAutomationNames
     {
         TimelineGroup group => Group(group.Name, group.Items.Count),
         DictationGroup group => Group(group.Name, group.Items.Count),
-        DictionaryListItem entry => $"{entry.Phrase}, {entry.ReplacementLabel}, {entry.ThresholdLabel}",
+        DictionaryListItem entry => entry.AutomationName,
         DictionarySuggestion suggestion => $"Suggested correction: {suggestion.Observed} to {suggestion.Replacement}",
         _ => null,
     };

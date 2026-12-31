@@ -46,7 +46,7 @@ public sealed class ActiveAppPasteService
         }
 
         var started = Stopwatch.StartNew();
-        await _clipboard.SetTextAsync(text, cancellationToken);
+        await _clipboard.SetTextAsync(WithLineBreaks(text, "\r\n"), cancellationToken);
         started.Stop();
         return started.ElapsedMilliseconds;
     }
@@ -93,7 +93,7 @@ public sealed class ActiveAppPasteService
             try
             {
                 return await PasteThroughClipboardAsync(
-                    text,
+                    WithLineBreaks(text, "\r\n"),
                     chord,
                     totalStarted,
                     focusStarted.ElapsedMilliseconds,
@@ -111,7 +111,8 @@ public sealed class ActiveAppPasteService
         }
 
         var inputStarted = Stopwatch.StartNew();
-        var directInput = _keyboard.SendText(text);
+        // The Enter key produces CR, so that is the line break a text box expects as typed input.
+        var directInput = _keyboard.SendText(WithLineBreaks(text, "\r"));
         inputStarted.Stop();
         if (directInput.Succeeded)
         {
@@ -128,6 +129,13 @@ public sealed class ActiveAppPasteService
             ? "Windows only accepted part of the transcript input. The transcript was saved in Muesli history and the clipboard was left unchanged."
             : "Windows did not accept the transcript input. The transcript was saved in Muesli history and the clipboard was left unchanged.");
     }
+
+    /// <summary>
+    /// A shortcut's saved text may span lines, stored with LF. Clipboard text on Windows ends lines
+    /// with CRLF; classic edit controls show a bare LF as no line break at all.
+    /// </summary>
+    private static string WithLineBreaks(string text, string lineBreak) =>
+        text.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", lineBreak);
 
     public static bool ShouldRestoreClipboard(string expectedMuesliText, string? currentText) =>
         string.Equals(expectedMuesliText, currentText, StringComparison.Ordinal);

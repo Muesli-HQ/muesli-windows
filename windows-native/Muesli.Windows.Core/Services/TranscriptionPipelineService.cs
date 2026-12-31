@@ -62,8 +62,45 @@ public sealed class TranscriptionPipelineService
         // Canonical shared-core transcript normalization, applied exactly once at the domain
         // boundary. The returned value is what the repository stores and the shell pastes/displays,
         // so all three stay consistent. Cleanup and dictionary passes keep their existing behavior.
-        var corrected = DictionaryCorrectionService.Apply(cleaned, dictionaryEntries);
-        return new PreparedDictationText((_textProcessor ?? TranscriptTextProcessing.Current).NormalizeTranscript(corrected), cleaned);
+        // Text inserted by a voice shortcut is the one exception: it is delivered exactly as saved.
+        var segments = DictionaryCorrectionService.ApplyForDictation(cleaned, dictionaryEntries);
+        return new PreparedDictationText(NormalizeAroundLiterals(segments), cleaned);
+    }
+
+    private string NormalizeAroundLiterals(IReadOnlyList<DictionaryTextSegment> segments)
+    {
+        var processor = _textProcessor ?? TranscriptTextProcessing.Current;
+        if (!segments.Any(segment => segment.IsLiteral))
+        {
+            return processor.NormalizeTranscript(string.Concat(segments.Select(segment => segment.Text)));
+        }
+
+        var output = new System.Text.StringBuilder();
+        for (var index = 0; index < segments.Count; index++)
+        {
+            var text = segments[index].Text;
+            if (segments[index].IsLiteral)
+            {
+                output.Append(text);
+                continue;
+            }
+
+            // One space separates spoken words from inserted text, unless that text brings its own.
+            var before = index > 0 && char.IsWhiteSpace(text[0]) && !char.IsWhiteSpace(segments[index - 1].Text[^1]);
+            var after = index < segments.Count - 1 && char.IsWhiteSpace(text[^1]) && !char.IsWhiteSpace(segments[index + 1].Text[0]);
+            var words = processor.NormalizeTranscript(text);
+            if (words.Length == 0)
+            {
+                if (before && after) output.Append(' ');
+                continue;
+            }
+
+            if (before) output.Append(' ');
+            output.Append(words);
+            if (after) output.Append(' ');
+        }
+
+        return output.ToString();
     }
 
     public async Task<string> PrepareMeetingTranscriptAsync(

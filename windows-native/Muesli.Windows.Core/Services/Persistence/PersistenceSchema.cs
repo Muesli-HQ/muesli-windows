@@ -19,7 +19,7 @@ public sealed record SchemaMigration(int Version, string Description, Action<Sql
 public static class PersistenceSchema
 {
     /// <summary>The schema this build writes and expects.</summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public const string DictationKind = "dictation";
     public const string MeetingKind = "meeting";
@@ -234,7 +234,22 @@ public static class PersistenceSchema
         new SchemaMigration(
             3,
             "Chat: threads, turns, what each answer was written from, and the meeting passage index.",
-            connection => Execute(connection, MeetingChatSchema.Sql))
+            connection => Execute(connection, MeetingChatSchema.Sql)),
+
+        // Every existing row becomes vocabulary, which is what it already was. A long replacement may
+        // have been meant as a text expansion, but only its owner knows that, so nothing is guessed.
+        new SchemaMigration(
+            4,
+            "Dictionary entries are words or voice shortcuts, and may have aliases, a source and an off state.",
+            connection => Execute(connection, """
+                ALTER TABLE dictionary_entries ADD COLUMN kind TEXT NOT NULL DEFAULT 'vocabulary'
+                    CHECK (kind IN ('vocabulary', 'shortcut'));
+                ALTER TABLE dictionary_entries ADD COLUMN aliases_json TEXT NOT NULL DEFAULT '[]'
+                    CHECK (json_valid(aliases_json));
+                ALTER TABLE dictionary_entries ADD COLUMN import_source TEXT NULL;
+                ALTER TABLE dictionary_entries ADD COLUMN is_enabled INTEGER NOT NULL DEFAULT 1
+                    CHECK (is_enabled IN (0, 1));
+                """))
     ];
 
     internal static void Execute(SqliteConnection connection, string sql)
