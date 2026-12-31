@@ -24,9 +24,9 @@ public static class DictionaryEntryRules
     /// <summary>True when the phrase can be said: one of punctuation alone can never match.</summary>
     public static bool IsSpeakable(string? phrase) => ExactPhrase.Create(phrase) is not null;
 
-    /// <summary>The shortcut that this phrase triggers, by its own phrase or by an alias.</summary>
+    /// <summary>The enabled shortcut that this phrase triggers, by its own phrase or by an alias.</summary>
     public static DictionaryEntryRecord? FindShortcut(IEnumerable<DictionaryEntryRecord> entries, string? phrase) =>
-        entries.FirstOrDefault(entry => entry.Kind == DictionaryEntryKind.Shortcut && Claims(entry, phrase));
+        entries.FirstOrDefault(entry => entry.IsEnabled && entry.Kind == DictionaryEntryKind.Shortcut && Claims(entry, phrase));
 
     public static bool Claims(DictionaryEntryRecord entry, string? phrase) =>
         SamePhrase(entry.Phrase, phrase) || HasAlias(entry, phrase);

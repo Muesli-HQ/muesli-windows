@@ -69,7 +69,7 @@ public sealed class OnboardingDraft(MuesliSettings opened)
 
     /// <summary>The choices that setup's checks were made with.</summary>
     public static OnboardingSelection SelectionOf(MuesliSettings settings) =>
-        new(settings.MicrophoneName, settings.DictationModelId, settings.FinalMeetingModelId, settings.LiveMeetingModelId, settings.Hotkey);
+        new(settings.MicrophoneName, settings.DictationModelId, settings.FinalMeetingModelId, settings.LiveMeetingModelId, settings.Hotkey, settings.OnboardingUseCase);
 
     private static (OnboardingSelection, string, string, string, string?, string, bool, bool) Choices(MuesliSettings settings) =>
         (SelectionOf(settings), settings.DictationRecordingMode, settings.UserName, settings.OnboardingUseCase, settings.MeetingMicrophoneName,

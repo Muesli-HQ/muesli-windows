@@ -149,11 +149,16 @@ public static class SetupImportPlan
         if (entry.Kind == DictionaryEntryKind.Shortcut)
         {
             var shortcut = Find(current => Key(current.Phrase) == key && current.Kind == DictionaryEntryKind.Shortcut);
-            return shortcut < 0
-                ? (new SetupImportItem(entry, SetupImportStatus.New), -1)
-                : Output(existing[shortcut]) == entry.Replacement
-                    ? (new SetupImportItem(entry, SetupImportStatus.AlreadyInMuesli), shortcut)
-                    : (new SetupImportItem(entry, SetupImportStatus.ReplacesEntry, Output(existing[shortcut])), shortcut);
+            if (shortcut < 0)
+                return (new SetupImportItem(entry, SetupImportStatus.New), -1);
+
+            var current = existing[shortcut];
+            if (Output(current) != entry.Replacement)
+                return (new SetupImportItem(entry, SetupImportStatus.ReplacesEntry, Output(current)), shortcut);
+
+            // A shortcut can gain a new way to say it without replacing the existing definition.
+            var knownShortcut = entry.Aliases.All(alias => Hears(current, alias));
+            return (new SetupImportItem(entry, knownShortcut ? SetupImportStatus.AlreadyInMuesli : SetupImportStatus.New), shortcut);
         }
 
         // A spelling muesli already hears as something else stays with that entry.

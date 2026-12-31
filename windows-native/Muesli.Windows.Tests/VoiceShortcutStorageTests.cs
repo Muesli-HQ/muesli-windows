@@ -94,12 +94,39 @@ public sealed class VoiceShortcutStorageTests
             "UPDATE dictionary_entries SET kind = 'other' WHERE id = 'word';")));
     }
 
+    [Theory]
+    [InlineData("my signature")]
+    [InlineData("sign off")]
+    public void DisabledShortcutsDoNotBlockCorrectionsOrSuggestions(string phrase)
+    {
+        using var library = new Library(phrase);
+        var disabled = Shortcut with { IsEnabled = false };
+        library.History.SaveDictionary([disabled]);
+        var settings = new MuesliSettings { EnableDictionaryCorrectionPrompts = true };
+        var suggestion = new DictionarySuggestion(phrase, "Sam");
+        Assert.NotNull(DictionarySuggestionLedger.Add(settings, suggestion, [disabled]).Prompt);
+        var accepted = DictionarySuggestionLedger.Accept(settings, suggestion, [disabled]).Dictionary;
+        Assert.NotNull(accepted);
+        Assert.Contains(disabled, accepted);
+        Assert.Contains(accepted, entry => entry.Kind == DictionaryEntryKind.Vocabulary &&
+            entry.Phrase == phrase && entry.Replacement == "Sam");
+
+        Assert.True(library.Correct(phrase, "Sam").Succeeded);
+        var entries = library.History.LoadDictionary();
+        Assert.Contains(disabled, entries);
+        Assert.Contains(entries, entry => entry.Kind == DictionaryEntryKind.Vocabulary &&
+            entry.Phrase == phrase && entry.Replacement == "Sam");
+        Assert.Equal("Sam", Assert.Single(library.History.LoadDictations()).Text);
+        Assert.NotNull(DictionaryEntryRules.Validate(
+            new DictionaryEntryRecord { Id = "draft", Phrase = phrase }, null, [disabled]));
+    }
+
     [Fact]
-    public void RememberingACorrectionNeverChangesAShortcut()
+    public void RememberingACorrectionNeverChangesAnEnabledShortcut()
     {
         using var library = new Library("my signature");
-        library.History.SaveDictionary([Shortcut]);
-        foreach (var shortcut in new[] { Shortcut, Shortcut with { Phrase = "other", Aliases = ["my signature"] } })
+        var active = Shortcut with { IsEnabled = true };
+        foreach (var shortcut in new[] { active, active with { Phrase = "other", Aliases = ["my signature"] } })
         {
             library.History.SaveDictionary([shortcut]);
             var result = library.Correct("my signature", "Sam");

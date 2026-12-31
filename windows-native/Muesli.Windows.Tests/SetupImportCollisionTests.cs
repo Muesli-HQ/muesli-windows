@@ -38,6 +38,24 @@ public sealed class SetupImportCollisionTests
     }
 
     [Fact]
+    public void AnExistingShortcutCanGainAliasesWithoutLosingItsIdOrOtherTriggers()
+    {
+        var current = Shortcut("my signature", "sign off", "end email");
+        var added = Shortcut("my signature", "SIGN OFF", "close email");
+        var item = SetupImportPlan.Review([current], [("Export", [added])])[0][0];
+        Assert.True(item.SelectedByDefault);
+        var merged = SetupImportPlan.Merge([current], [item.Entry]);
+        Assert.Equal((0, 1, 0), (merged.Added, merged.Updated, merged.Skipped));
+        var result = Assert.Single(merged.Entries);
+        Assert.Equal(current.Id, result.Id);
+        Assert.Equal(current.Replacement, result.Replacement);
+        Assert.Equal(new[] { "sign off", "end email", "close email" }, result.Aliases);
+        var again = SetupImportPlan.Review(merged.Entries, [("Export", [added])])[0][0];
+        Assert.Equal(SetupImportStatus.AlreadyInMuesli, again.Status);
+        Assert.Equal(1, SetupImportPlan.Merge(merged.Entries, [added]).Skipped);
+    }
+
+    [Fact]
     public void AnAliasInTheFirstSourcePreventsASecondDefault()
     {
         var first = Shortcut("my signature", "sign off");

@@ -81,6 +81,38 @@ public sealed class Phase12ProductExperienceTests
     }
 
     [Fact]
+    public void Resuming_dictation_keeps_the_test_when_meeting_models_are_unavailable()
+    {
+        var selection = OnboardingDraft.SelectionOf(new MuesliSettings
+        {
+            OnboardingUseCase = OnboardingUseCases.Dictation, DictationModelId = "d",
+            FinalMeetingModelId = "f", LiveMeetingModelId = "live", MicrophoneName = "mic"
+        });
+        var progress = new OnboardingProgress
+        {
+            ModelsVerified = true, PipelineVerified = true, VerifiedMicrophone = "mic", VerifiedDictationModelId = "d"
+        };
+        var result = OnboardingProgressReconciler.Reconcile(progress, selection, id => id == "d", _ => false);
+        Assert.True(result.ModelsVerified);
+        Assert.True(result.PipelineVerified);
+        Assert.Equal(result, OnboardingProgressReconciler.InvalidateForSelectionChange(
+            result, selection, selection with { FinalModelId = "other", LiveModelId = null }));
+        Assert.False(OnboardingProgressReconciler.Reconcile(result, selection, _ => false, _ => false).PipelineVerified);
+        Assert.False(OnboardingProgressReconciler.Reconcile(result,
+            selection with { UseCase = OnboardingUseCases.Everything }, id => id == "d", _ => false).ModelsVerified);
+    }
+
+    [Fact]
+    public void Meetings_only_still_checks_both_meeting_roles_when_dictation_is_unavailable()
+    {
+        var selection = new OnboardingSelection(null, "d", "f", "live", "F8", OnboardingUseCases.Meetings);
+        var progress = new OnboardingProgress { ModelsVerified = true, VerifiedFinalModelId = "f", VerifiedLiveModelId = "live" };
+        Assert.True(OnboardingProgressReconciler.Reconcile(progress, selection, id => id == "f", id => id == "live").ModelsVerified);
+        Assert.False(OnboardingProgressReconciler.Reconcile(progress, selection, _ => true, _ => false).ModelsVerified);
+        Assert.False(OnboardingProgressReconciler.Reconcile(progress, selection, _ => false, _ => true).ModelsVerified);
+    }
+
+    [Fact]
     public void Reconciliation_requires_current_model_lifecycle_readiness()
     {
         var progress = new OnboardingProgress { ModelsVerified = true, PipelineVerified = true, VerifiedMicrophone = "mic", MicrophoneVerified = true, VerifiedDictationModelId = "d", VerifiedFinalModelId = "f" };
