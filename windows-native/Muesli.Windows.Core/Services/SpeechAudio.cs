@@ -136,6 +136,36 @@ internal static class SpeechAudio
         return total == samples.Length ? samples : samples[..total];
     }
 
+    /// <summary>
+    /// Converts a recording while it is still being made to the very samples <see cref="ReadWav"/>
+    /// returns for the finished file. <paramref name="source"/> must block until it can fill a read
+    /// and return less only at the end. Stops early when <paramref name="accept"/> returns false.
+    /// </summary>
+    internal static void ReadLive(IWaveProvider source, Func<float[], bool> accept)
+    {
+        var format = WavFileFormat(StandardFormat(source.WaveFormat));
+        var provider = new WholeFrameProvider(source, format).ToSampleProvider();
+        if (format.Channels == 1 && format.SampleRate == Rate)
+        {
+            var samples = new float[Rate];
+            while (provider.Read(samples, 0, samples.Length) is > 0 and var read && accept(samples[..read])) { }
+            return;
+        }
+
+        var output = new WaveFormat(Rate, 16, 1);
+        using var resampler = Resampler(provider, output);
+        var buffer = new byte[output.AverageBytesPerSecond];
+        while (resampler.Read(buffer, 0, buffer.Length) is > 0 and var read)
+        {
+            var samples = new float[read / sizeof(short)];
+            for (var i = 0; i < samples.Length; i++) samples[i] = BitConverter.ToInt16(buffer, i * sizeof(short)) / 32768f;
+            if (!accept(samples)) return;
+        }
+    }
+
+    private static MediaFoundationResampler Resampler(ISampleProvider input, WaveFormat output) =>
+        new(Mono(input).ToWaveProvider16(), output) { ResamplerQuality = 60 };
+
     private static InvalidDataException EmptyWav(WaveFormat format) =>
         new($"The WAV has no complete audio frames ({Describe(format)}). Check the recording or re-export the file.");
 
@@ -143,10 +173,7 @@ internal static class SpeechAudio
         IProgress<TranscriptionProgress>? progress, CancellationToken cancellationToken)
     {
         var output = new WaveFormat(Rate, 16, 1);
-        using var resampler = new MediaFoundationResampler(Mono(input).ToWaveProvider16(), output)
-        {
-            ResamplerQuality = 60
-        };
+        using var resampler = Resampler(input, output);
         var throttle = new ThrottledTranscriptionProgress(progress);
         var expected = Math.Max(0, (int)Math.Ceiling(duration.TotalSeconds * Rate));
         var samples = new float[Math.Max(expected, Rate)];

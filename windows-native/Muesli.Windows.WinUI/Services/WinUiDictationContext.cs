@@ -702,7 +702,7 @@ public sealed class WinUiDictationContext : IDisposable
 
             case DictationHotkeyAction.StartRecording:
                 StopTimers();
-                await StartAsync(shouldPasteToActiveApp: true);
+                await StartAsync(shouldPasteToActiveApp: true, decodeWhileHeld: true);
                 if (!_coordinator.IsRecording) ReleaseAfterFailedStart();
                 break;
 
@@ -756,10 +756,10 @@ public sealed class WinUiDictationContext : IDisposable
         RaiseChanged();
     }
 
-    // Push-to-talk is transcribed in one pass after release. Hands-free, which has no bound on its
-    // length, decodes while capture is still running; so does any dictation the coordinator
-    // starts with little memory free (DictationMemoryPolicy).
-    private async Task StartAsync(bool shouldPasteToActiveApp, bool decodeDuringCapture = false)
+    // Hands-free, which has no bound on its length, decodes while capture is still running; so does
+    // any dictation the coordinator starts with little memory free (DictationMemoryPolicy). The held
+    // shortcut may start early on the pieces of the decode after release. The rest waits for the stop.
+    private async Task StartAsync(bool shouldPasteToActiveApp, bool decodeDuringCapture = false, bool decodeWhileHeld = false)
     {
 #if MUESLI_STORE
         using var activity = StoreUpdates.Policy.TryEnterWork();
@@ -828,7 +828,9 @@ public sealed class WinUiDictationContext : IDisposable
                 current.MicrophoneName ?? _coordinator.PickPreferredMicrophone(),
                 DictationSessionKind.Interactive,
                 // A hosted provider transcribes this dictation, so nothing is decoded locally meanwhile.
-                decodeDuringCapture && _hostedSession is null);
+                decodeDuringCapture && _hostedSession is null,
+                // Not during a meeting: its live transcription needs the CPU meanwhile.
+                decodeWhileHeld && _hostedSession is null && !meetingActive);
         }
         catch (Exception exception)
         {
