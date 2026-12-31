@@ -74,6 +74,17 @@ public enum TranscriptEditOutcome
     Busy
 }
 
+/// <summary>What became of notes regenerated from a saved transcript.</summary>
+public enum NotesRefreshOutcome
+{
+    Saved,
+
+    /// <summary>The transcript or notes changed while the new notes were written; they were discarded.</summary>
+    MeetingChanged,
+    MeetingNotFound,
+    NoNotes
+}
+
 public enum RetranscriptionOutcome
 {
     CandidateReady,

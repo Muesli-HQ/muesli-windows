@@ -85,6 +85,16 @@ public sealed class TranscriptEditService : IDisposable
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(session);
 
+        // The transcript and the reminder that its notes are out of date change together. Notes
+        // generated from the earlier transcript cannot be saved between the two.
+        lock (MeetingMutationGate(session.MeetingId))
+        {
+            return SaveTranscriptEditUnderGate(session, editedTranscript);
+        }
+    }
+
+    private TranscriptEditResult SaveTranscriptEditUnderGate(TranscriptEditSession session, string editedTranscript)
+    {
         var meeting = _store.Find(session.MeetingId);
         if (meeting is null)
         {
@@ -99,7 +109,10 @@ public sealed class TranscriptEditService : IDisposable
 
         var backup = session.OriginalTranscript ?? "";
         var edited = editedTranscript ?? "";
-        if (string.Equals(backup, edited, StringComparison.Ordinal))
+        // The editor shows speaker names in place of labels and may use other line endings. Saving
+        // that text untouched is not an edit, so it neither rewrites the transcript nor dates the notes.
+        if (SameTranscript(backup, edited) ||
+            SameTranscript(SpeakerAliasService.Apply(backup, session.AliasesSnapshot), edited))
         {
             _edits.TryRemove(session.MeetingId, out _);
             return new TranscriptEditResult
@@ -115,6 +128,8 @@ public sealed class TranscriptEditService : IDisposable
 
         var original = Clone(meeting);
         var updated = WithTranscript(meeting, edited);
+        var requestsResummary = HasGeneratedNotes(meeting);
+        var reminder = requestsResummary ? MarkStaleBeforeSave(session.MeetingId, "transcript-edit") : null;
         try
         {
             _store.Save(updated);
@@ -122,6 +137,7 @@ public sealed class TranscriptEditService : IDisposable
         catch (Exception exception)
         {
             var restored = TryRestore(original);
+            if (restored) UndoStaleMark(session.MeetingId, reminder);
             _log?.Error(
                 $"Transcript save failed. meetingId={session.MeetingId}; restoredFromBackup={restored}",
                 exception);
@@ -141,13 +157,6 @@ public sealed class TranscriptEditService : IDisposable
         }
 
         _edits.TryRemove(session.MeetingId, out _);
-        var requestsResummary = session.HadGeneratedNotes &&
-            !string.Equals(backup, edited, StringComparison.Ordinal);
-        if (requestsResummary)
-        {
-            _candidates.SetGeneratedNotesStale(session.MeetingId, "transcript-edit", _time.GetUtcNow());
-        }
-
         _log?.Info(
             $"Transcript edit saved. meetingId={session.MeetingId}; fingerprint={AppLogService.SensitiveTextFingerprint(edited)}; requestsResummary={requestsResummary}; titleOwned={updated.TitleIsManual}");
         return new TranscriptEditResult
@@ -216,6 +225,66 @@ public sealed class TranscriptEditService : IDisposable
     public bool IsGeneratedNotesStale(string meetingId) => _candidates.IsGeneratedNotesStale(meetingId);
 
     public void ClearGeneratedNotesStale(string meetingId) => _candidates.ClearGeneratedNotesStale(meetingId);
+
+    /// <summary>
+    /// Saves regenerated notes and clears the out-of-date reminder, but only while the meeting still
+    /// has the transcript and notes that <paramref name="source"/> had when generation started.
+    /// Otherwise the result is discarded: a newer edit wins and the reminder stays. Written notes, a
+    /// title the user chose and the folder come from the stored meeting. Usable after disposal,
+    /// because generation can finish after its page has closed.
+    /// </summary>
+    /// <param name="save">Writes the meeting; false when it no longer exists.</param>
+    public NotesRefreshOutcome CommitRegeneratedNotes(
+        PersistedMeeting source,
+        string notes,
+        string templateName,
+        string? title,
+        Func<PersistedMeeting, bool> save,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(save);
+        if (string.IsNullOrWhiteSpace(notes)) return NotesRefreshOutcome.NoNotes;
+
+        lock (MeetingMutationGate(source.Id))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_store.Find(source.Id) is not { } latest) return NotesRefreshOutcome.MeetingNotFound;
+            if (!string.Equals(latest.Transcript ?? "", source.Transcript ?? "", StringComparison.Ordinal) ||
+                !string.Equals(latest.Summary ?? "", source.Summary ?? "", StringComparison.Ordinal))
+            {
+                _log?.Info($"Regenerated notes discarded because the meeting changed meanwhile. meetingId={source.Id}");
+                return NotesRefreshOutcome.MeetingChanged;
+            }
+
+            if (!save(MeetingNotesComposer.ApplyResummarization(latest, notes, templateName, title)))
+            {
+                return NotesRefreshOutcome.MeetingNotFound;
+            }
+
+            try
+            {
+                _candidates.ClearGeneratedNotesStale(source.Id);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // The notes are saved. The reminder stays until the next successful refresh.
+                _log?.Error($"Regenerated notes were saved, but their reminder could not be cleared. meetingId={source.Id}", exception);
+            }
+
+            return NotesRefreshOutcome.Saved;
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> while no transcript edit, accepted candidate or regenerated
+    /// notes can be saved for this meeting. For writers that save notes without this service.
+    /// </summary>
+    public static void RunExclusive(string meetingId, Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        lock (MeetingMutationGate(meetingId)) action();
+    }
 
     public RetranscriptionCandidate? GetPendingCandidate(string meetingId)
     {
@@ -584,6 +653,8 @@ public sealed class TranscriptEditService : IDisposable
                 RemoveFlight(meetingId, activeFlight);
             }
 
+            var requestsResummary = HasGeneratedNotes(original);
+            var reminder = requestsResummary ? MarkStaleBeforeSave(meetingId, "retranscribe-accepted") : null;
             try
             {
                 _store.Save(updated);
@@ -591,6 +662,7 @@ public sealed class TranscriptEditService : IDisposable
             catch (Exception exception)
             {
                 var restored = TryRestore(original);
+                if (restored) UndoStaleMark(meetingId, reminder);
                 var candidateRestored = TryRestoreCandidateScratch(scratch);
                 _log?.Error($"Accepting a retranscription candidate failed. meetingId={meetingId}; restoredFromBackup={restored}", exception);
                 return new RetranscriptionResult
@@ -608,8 +680,7 @@ public sealed class TranscriptEditService : IDisposable
                 };
             }
 
-            var requestsResummary = HasGeneratedNotes(original);
-            Exception? cleanupException = null;
+            var cleanupException = reminder?.Failure;
             try
             {
                 _candidates.Delete(meetingId);
@@ -618,19 +689,6 @@ public sealed class TranscriptEditService : IDisposable
             {
                 cleanupException = exception;
                 _log?.Error($"Accepted retranscription candidate cleanup failed. meetingId={meetingId}", exception);
-            }
-
-            if (requestsResummary)
-            {
-                try
-                {
-                    _candidates.SetGeneratedNotesStale(meetingId, "retranscribe-accepted", _time.GetUtcNow());
-                }
-                catch (Exception exception)
-                {
-                    cleanupException ??= exception;
-                    _log?.Error($"Accepted retranscription stale marker could not be saved. meetingId={meetingId}", exception);
-                }
             }
 
             var cleanupIncomplete = cleanupException is not null;
@@ -851,6 +909,29 @@ public sealed class TranscriptEditService : IDisposable
     public static bool CanRetranscribe(PersistedMeeting meeting, CaptureStorageService? captureStorage = null) =>
         ResolveRetainedAudio(meeting, captureStorage).Kind == AudioResolveKind.Ok;
 
+    /// <summary>Why this meeting cannot be transcribed again, in words for the user, or null when it can.</summary>
+    public static string? WhyCannotRetranscribe(PersistedMeeting meeting, CaptureStorageService? captureStorage = null)
+    {
+        ArgumentNullException.ThrowIfNull(meeting);
+        var audio = ResolveRetainedAudio(meeting, captureStorage);
+        if (audio.Kind == AudioResolveKind.Ok) return null;
+        if (audio.Kind == AudioResolveKind.Corrupt)
+            return "Re-transcription is unavailable because the saved recording is empty.";
+        // A file name here is audio Muesli recorded and kept, never an imported original.
+        if (audio.FileName is not null)
+            return "Re-transcription is unavailable because the saved recording is missing.";
+        if (string.Equals(meeting.SystemCaptureMode, "imported-media", StringComparison.Ordinal))
+            return "Re-transcription is unavailable because Muesli does not keep a copy of imported files. Import the file again to transcribe it again.";
+        return "Re-transcription is unavailable because this meeting has no saved recording.";
+    }
+
+    /// <summary>The same words, whatever the line endings and the space around them.</summary>
+    public static bool SameTranscript(string? first, string? second) =>
+        string.Equals(
+            (first ?? "").ReplaceLineEndings("\n").Trim(),
+            (second ?? "").ReplaceLineEndings("\n").Trim(),
+            StringComparison.Ordinal);
+
     public void Dispose()
     {
         _disposed = true;
@@ -880,6 +961,40 @@ public sealed class TranscriptEditService : IDisposable
         {
             _log?.Error($"Optimistic transcript backup restore failed. meetingId={original.Id}", exception);
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Sets the reminder before the transcript is written, so a crash between the two shows it once
+    /// too often rather than never. A reminder that cannot be written does not cost the user the edit.
+    /// </summary>
+    private StaleMark MarkStaleBeforeSave(string meetingId, string reason)
+    {
+        var existed = false;
+        try
+        {
+            existed = _candidates.IsGeneratedNotesStale(meetingId);
+            _candidates.SetGeneratedNotesStale(meetingId, reason, _time.GetUtcNow());
+            return new StaleMark(existed, null);
+        }
+        catch (Exception exception)
+        {
+            _log?.Error($"The out-of-date notes reminder could not be saved. meetingId={meetingId}; reason={reason}", exception);
+            return new StaleMark(existed, exception);
+        }
+    }
+
+    /// <summary>The transcript was not changed after all: removes a reminder this save had added.</summary>
+    private void UndoStaleMark(string meetingId, StaleMark? mark)
+    {
+        if (mark is null || mark.Existed) return;
+        try
+        {
+            _candidates.ClearGeneratedNotesStale(meetingId);
+        }
+        catch (Exception exception)
+        {
+            _log?.Error($"The out-of-date notes reminder could not be removed. meetingId={meetingId}", exception);
         }
     }
 
@@ -1193,6 +1308,8 @@ public sealed class TranscriptEditService : IDisposable
         };
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+
+    private sealed record StaleMark(bool Existed, Exception? Failure);
 
     private sealed record InFlightRetranscribe(string CandidateId, CancellationTokenSource Cancellation);
 

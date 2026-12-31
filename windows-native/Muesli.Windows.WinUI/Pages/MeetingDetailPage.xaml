@@ -504,7 +504,7 @@
                             Spacing="12"
                             Visibility="{x:Bind BoolToVisibility(ViewModel.ShowNotesContent), Mode=OneWay}">
                     <Grid x:Name="NotesToolbar" ColumnSpacing="10" RowSpacing="8"
-                          Visibility="{x:Bind BoolToVisibility(ViewModel.ShowGeneratedNotes), Mode=OneWay}">
+                          Visibility="{x:Bind BoolToVisibility(ViewModel.ShowSummarySection), Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -542,9 +542,44 @@
                         </Button>
                     </Grid>
 
+                    <!-- The transcript changed after these notes were written. Not closable: it goes when
+                         the notes are refreshed. Text is sent to a provider only by Re-summarize. -->
+                    <InfoBar x:Name="StaleNotesBar"
+                             IsOpen="{x:Bind ViewModel.ShowStaleNotes, Mode=OneWay}"
+                             Visibility="{x:Bind BoolToVisibility(ViewModel.ShowStaleNotes), Mode=OneWay}"
+                             IsClosable="False"
+                             Severity="Warning"
+                             Title="Notes may be out of date"
+                             Message="The transcript changed after these notes were generated. Your own notes are not affected."
+                             AutomationProperties.Name="Notes may be out of date"
+                             AutomationProperties.AutomationId="MeetingStaleNotesBar">
+                        <InfoBar.Content>
+                            <StackPanel Spacing="8" Margin="0,0,0,12">
+                                <TextBlock Text="{x:Bind ViewModel.StaleNotesDetail, Mode=OneWay}"
+                                           Style="{StaticResource MuesliBodyStyle}"
+                                           TextWrapping="Wrap"
+                                           AutomationProperties.AutomationId="MeetingStaleNotesDetail" />
+                                <Button Style="{StaticResource MeetingToolbarButtonStyle}"
+                                        Command="{x:Bind ViewModel.GenerateSummaryCommand}"
+                                        Content="Re-summarize"
+                                        Visibility="{x:Bind BoolToVisibility(ViewModel.CanResummarizeStaleNotes), Mode=OneWay}"
+                                        AutomationProperties.Name="Re-summarize"
+                                        AutomationProperties.HelpText="{x:Bind ViewModel.StaleNotesDetail, Mode=OneWay}"
+                                        AutomationProperties.AutomationId="MeetingResummarizeButton" />
+                                <Button Style="{StaticResource MeetingToolbarButtonStyle}"
+                                        Click="SetUpNotesProvider_Click"
+                                        Content="Set up notes provider"
+                                        Visibility="{x:Bind BoolToVisibility(ViewModel.NeedsNotesProvider), Mode=OneWay}"
+                                        AutomationProperties.Name="Set up notes provider"
+                                        AutomationProperties.HelpText="{x:Bind ViewModel.StaleNotesDetail, Mode=OneWay}"
+                                        AutomationProperties.AutomationId="MeetingSetUpNotesProviderButton" />
+                            </StackPanel>
+                        </InfoBar.Content>
+                    </InfoBar>
+
                     <Border Style="{StaticResource MeetingSectionCardStyle}"
                             AutomationProperties.Name="Meeting summary"
-                            Visibility="{x:Bind BoolToVisibility(ViewModel.ShowGeneratedNotes), Mode=OneWay}"
+                            Visibility="{x:Bind BoolToVisibility(ViewModel.ShowSummarySection), Mode=OneWay}"
                             AutomationProperties.AutomationId="MeetingSummaryCard">
                         <StackPanel Spacing="8">
                             <!-- macOS keeps generated notes editable; edits autosave like My notes. -->
@@ -570,6 +605,7 @@
                     </Border>
 
                     <Border Style="{StaticResource MeetingSectionCardStyle}"
+                            Visibility="{x:Bind BoolToVisibility(ViewModel.ShowYourNotesSection), Mode=OneWay}"
                             AutomationProperties.Name="Private meeting notes"
                             AutomationProperties.AutomationId="MeetingNotesCard">
                         <StackPanel Spacing="8">
@@ -619,8 +655,15 @@
                                 Command="{x:Bind ViewModel.RetranscribeCommand}"
                                 Content="Re-transcribe Audio"
                                 AutomationProperties.Name="Re-transcribe Audio"
+                                AutomationProperties.HelpText="{x:Bind ViewModel.RetranscribeUnavailableReason, Mode=OneWay}"
                                 AutomationProperties.AutomationId="MeetingRetranscribeButton" />
                     </Grid>
+                    <!-- A disabled button cannot say why, so the reason is on the page. -->
+                    <TextBlock Text="{x:Bind ViewModel.RetranscribeUnavailableReason, Mode=OneWay}"
+                               Style="{StaticResource MuesliBodyStyle}"
+                               TextWrapping="Wrap"
+                               Visibility="{x:Bind BoolToVisibility(ViewModel.IsRetranscribeUnavailable), Mode=OneWay}"
+                               AutomationProperties.AutomationId="MeetingRetranscribeUnavailable" />
 
                     <Border Style="{StaticResource MeetingSectionCardStyle}"
                             AutomationProperties.Name="Meeting transcript"

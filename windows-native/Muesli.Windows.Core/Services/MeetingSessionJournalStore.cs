@@ -14,6 +14,13 @@ public sealed record MeetingSessionJournal
     public string Title { get; init; } = "";
     // The immutable baseline makes resume finalization/recovery idempotent, including after a crash during save.
     public PersistedMeeting? ResumedMeeting { get; init; }
+
+    /// <summary>
+    /// The folder a new recording was started in, so it is filed there however it ends, including
+    /// after a crash. Optional: journals without it are saved unfiled, and a folder deleted
+    /// meanwhile counts as none.
+    /// </summary>
+    public string? FolderId { get; init; }
     public DateTimeOffset StartedAtUtc { get; init; }
     public DateTimeOffset UpdatedAtUtc { get; init; }
     public MeetingSessionState State { get; init; } = MeetingSessionState.Preparing;
