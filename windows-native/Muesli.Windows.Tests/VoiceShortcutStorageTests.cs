@@ -121,6 +121,53 @@ public sealed class VoiceShortcutStorageTests
             new DictionaryEntryRecord { Id = "draft", Phrase = phrase }, null, [disabled]));
     }
 
+    [Theory]
+    [InlineData("Muesli")]
+    [InlineData("Musli")]
+    public void ADisabledCorrectionMustActuallyApplyOnceRemembered(string previous)
+    {
+        using var library = new Library("museli");
+        var disabled = Word with { Phrase = "museli", Replacement = previous, Aliases = [], IsEnabled = false };
+        library.History.SaveDictionary([disabled]);
+        var result = library.Correct("museli", "Muesli");
+        if (previous != "Muesli")
+        {
+            Assert.Equal(DictationCorrectionOutcome.Conflict, result.Outcome);
+            Assert.Equal(disabled, Assert.Single(library.History.LoadDictionary()));
+            result = library.Correct("museli", "Muesli", confirmed: result.Conflicts);
+        }
+        Assert.True(result.Succeeded);
+        var saved = library.History.LoadDictionary();
+        Assert.Equal(disabled with { Replacement = "Muesli", IsEnabled = true }, Assert.Single(saved));
+        Assert.Equal("Muesli", DictionaryCorrectionService.Apply("museli", saved));
+        AssertAcceptedSuggestionApplies(disabled);
+    }
+
+    [Fact]
+    public void RememberingADisabledAliasLeavesOtherSpellingsOff()
+    {
+        using var library = new Library("museli");
+        var disabled = Word with { IsEnabled = false, Aliases = ["museli", "another spelling"] };
+        library.History.SaveDictionary([disabled]);
+        Assert.True(library.Correct("museli", "Muesli").Succeeded);
+        var saved = library.History.LoadDictionary();
+        Assert.Contains(disabled with { Aliases = ["another spelling"] }, saved);
+        Assert.Equal("Muesli", DictionaryCorrectionService.Apply("museli", saved));
+        AssertAcceptedSuggestionApplies(disabled);
+    }
+
+    private static void AssertAcceptedSuggestionApplies(DictionaryEntryRecord disabled)
+    {
+        var settings = new MuesliSettings { EnableDictionaryCorrectionPrompts = true };
+        var suggestion = new DictionarySuggestion("museli", "Muesli");
+        Assert.NotNull(DictionarySuggestionLedger.Add(settings, suggestion, [disabled]).Prompt);
+        var accepted = DictionarySuggestionLedger.Accept(settings, suggestion, [disabled]).Dictionary;
+        Assert.NotNull(accepted);
+        Assert.Equal("Muesli", DictionaryCorrectionService.Apply("museli", accepted));
+        if (disabled.Aliases.Length != 0)
+            Assert.Contains(disabled with { Aliases = ["another spelling"] }, accepted);
+    }
+
     [Fact]
     public void RememberingACorrectionNeverChangesAnEnabledShortcut()
     {

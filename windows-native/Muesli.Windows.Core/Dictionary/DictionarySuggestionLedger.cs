@@ -61,7 +61,7 @@ public static class DictionarySuggestionLedger
     {
         var key = Key(observed, replacement);
         return DictionaryEntryRules.FindShortcut(dictionary, observed) is not null ||
-               dictionary.Any(entry => entry.Kind == DictionaryEntryKind.Vocabulary &&
+               dictionary.Any(entry => entry.IsEnabled && entry.Kind == DictionaryEntryKind.Vocabulary &&
                    (Key(entry.Phrase, entry.Replacement) == key ||
                     entry.Aliases.Any(alias => Key(alias, DictionaryEntryRules.Target(entry)) == key)));
     }
@@ -140,7 +140,7 @@ public static class DictionarySuggestionLedger
         // merely share the output are the user's own and are left alone.
         if (producingRuleId is not null)
         {
-            var index = entries.FindIndex(entry => entry.Id == producingRuleId && entry.Kind == DictionaryEntryKind.Vocabulary &&
+            var index = entries.FindIndex(entry => entry.Id == producingRuleId && entry.IsEnabled && entry.Kind == DictionaryEntryKind.Vocabulary &&
                                                    Normalize(entry.Replacement) == observed &&
                                                    Normalize(entry.Phrase) != Normalize(replacement));
             if (index >= 0)
@@ -163,7 +163,7 @@ public static class DictionarySuggestionLedger
             if (DictionaryCorrectionService.PhraseKey(entries[index].Phrase) != phraseKey)
             {
                 if (!DictionaryEntryRules.HasAlias(entries[index], suggestion.Observed)) continue;
-                if (DictionaryEntryRules.Target(entries[index]) == replacement) samePhrase = true;
+                if (entries[index].IsEnabled && DictionaryEntryRules.Target(entries[index]) == replacement) samePhrase = true;
                 else
                 {
                     // It was listed as a mishearing of another word. It gets its own rule below.
@@ -176,8 +176,8 @@ public static class DictionarySuggestionLedger
                 continue;
             }
             samePhrase = true;
-            if (entries[index].Replacement == replacement) continue;
-            entries[index] = entries[index] with { Replacement = replacement };
+            if (entries[index].IsEnabled && entries[index].Replacement == replacement) continue;
+            entries[index] = entries[index] with { Replacement = replacement, IsEnabled = true };
             changed = true;
         }
 
