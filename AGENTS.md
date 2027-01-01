@@ -16,6 +16,14 @@
 - **NEVER auto-push to git unless the user explicitly says "push to git".**
 - The user will review and push manually when ready.
 - Keep changes in the working directory until explicitly approved for commit.
+- Follow the [DCO contribution requirements](CONTRIBUTING.md#developer-certificate-of-origin).
+  For authorized commits, use `git commit --signoff`. Before pushing or merging,
+  verify the author's `Signed-off-by` trailer on every non-merge commit in the PR
+  or check the author's individual remediation. Preserve authorship and never
+  sign for someone else.
+- Use the [pull request template](.github/pull_request_template.md), including
+  validation, contribution rights, third-party sources and licenses, and material
+  AI assistance. Only mark certifications the contributor has confirmed.
 
 ### Shared Windows handoffs
 
