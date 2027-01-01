@@ -299,7 +299,7 @@
                             <Border x:Name="DetailTabWell" Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource MuesliSegmentedContainerStyle}">
                                 <SelectorBar x:Name="DetailTabBar"
                                              SelectionChanged="DetailTabBar_SelectionChanged"
-                                             AutomationProperties.Name="Meeting notes or transcript">
+                                             AutomationProperties.Name="Meeting documents">
                                     <SelectorBarItem x:Name="NotesTabItem"
                                                      Text="Notes"
                                                      IsSelected="True"
@@ -514,7 +514,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock Text="NOTES"
+                        <TextBlock Text="SUMMARY"
                                    Style="{StaticResource MuesliSectionLabelStyle}"
                                    VerticalAlignment="Center"
                                    AutomationProperties.Name="Meeting summary heading" />
@@ -541,41 +541,6 @@
                             </StackPanel>
                         </Button>
                     </Grid>
-
-                    <!-- The transcript changed after these notes were written. Not closable: it goes when
-                         the notes are refreshed. Text is sent to a provider only by Re-summarize. -->
-                    <InfoBar x:Name="StaleNotesBar"
-                             IsOpen="{x:Bind ViewModel.ShowStaleNotes, Mode=OneWay}"
-                             Visibility="{x:Bind BoolToVisibility(ViewModel.ShowStaleNotes), Mode=OneWay}"
-                             IsClosable="False"
-                             Severity="Warning"
-                             Title="Notes may be out of date"
-                             Message="The transcript changed after these notes were generated. Your own notes are not affected."
-                             AutomationProperties.Name="Notes may be out of date"
-                             AutomationProperties.AutomationId="MeetingStaleNotesBar">
-                        <InfoBar.Content>
-                            <StackPanel Spacing="8" Margin="0,0,0,12">
-                                <TextBlock Text="{x:Bind ViewModel.StaleNotesDetail, Mode=OneWay}"
-                                           Style="{StaticResource MuesliBodyStyle}"
-                                           TextWrapping="Wrap"
-                                           AutomationProperties.AutomationId="MeetingStaleNotesDetail" />
-                                <Button Style="{StaticResource MeetingToolbarButtonStyle}"
-                                        Command="{x:Bind ViewModel.GenerateSummaryCommand}"
-                                        Content="Re-summarize"
-                                        Visibility="{x:Bind BoolToVisibility(ViewModel.CanResummarizeStaleNotes), Mode=OneWay}"
-                                        AutomationProperties.Name="Re-summarize"
-                                        AutomationProperties.HelpText="{x:Bind ViewModel.StaleNotesDetail, Mode=OneWay}"
-                                        AutomationProperties.AutomationId="MeetingResummarizeButton" />
-                                <Button Style="{StaticResource MeetingToolbarButtonStyle}"
-                                        Click="SetUpNotesProvider_Click"
-                                        Content="Set up notes provider"
-                                        Visibility="{x:Bind BoolToVisibility(ViewModel.NeedsNotesProvider), Mode=OneWay}"
-                                        AutomationProperties.Name="Set up notes provider"
-                                        AutomationProperties.HelpText="{x:Bind ViewModel.StaleNotesDetail, Mode=OneWay}"
-                                        AutomationProperties.AutomationId="MeetingSetUpNotesProviderButton" />
-                            </StackPanel>
-                        </InfoBar.Content>
-                    </InfoBar>
 
                     <Border Style="{StaticResource MeetingSectionCardStyle}"
                             AutomationProperties.Name="Meeting summary"
@@ -609,7 +574,7 @@
                             AutomationProperties.Name="Private meeting notes"
                             AutomationProperties.AutomationId="MeetingNotesCard">
                         <StackPanel Spacing="8">
-                            <TextBlock Text="My notes" Style="{StaticResource MuesliRowTitleStyle}" />
+                            <TextBlock Text="Your notes" Style="{StaticResource MuesliRowTitleStyle}" />
                             <TextBlock Text="Your own notes. Kept exactly as written when notes are regenerated."
                                        Style="{StaticResource MuesliBodyStyle}"
                                        Foreground="{ThemeResource MuesliTextTertiaryBrush}"

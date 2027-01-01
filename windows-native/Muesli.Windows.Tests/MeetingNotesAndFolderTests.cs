@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Core.Profiles;
 using Muesli.Windows.Services;
 using Muesli.Windows.WinUI.Services;
@@ -107,10 +108,119 @@ public sealed class MeetingNotesAndFolderTests : IDisposable
     private SummaryGenerationResult Resummarize(CancellationToken cancellationToken = default) =>
         Run(() => _detail.GenerateSummaryAsync(Stored(), Template, cancellationToken));
 
-    // ---- Out-of-date notes ----
+    [Theory]
+    [InlineData("", "")]
+    [InlineData(OldNotes, "")]
+    [InlineData("", Written)]
+    [InlineData(OldNotes, Written)]
+    public void CompletedMeetingTabsDoNotDependOnContent(string summary, string manual)
+    {
+        var meeting = AddMeeting() with { Summary = summary, ManualNotes = manual };
+        Assert.True(WinUiMeetingDetailContext.UsesSeparateNotes(meeting));
+        Assert.False(WinUiMeetingDetailContext.UsesSeparateNotes(meeting with { SessionState = MeetingSessionState.Recording }));
+    }
+
+    private TranscriptResummaryAction Ask(TranscriptEditResult result, PromptDialog dialog, CancellationToken token = default) =>
+        Run(() => _detail.ConfirmTranscriptResummaryAsync(result, dialog, token));
 
     [Fact]
-    public void TheReminderSurvivesARestartAndIsClearedOnlyByNewNotes()
+    public void NotNowPreservesTheEditAndDoesNotPromptAgainOnUnchangedSave()
+    {
+        Configure("local");
+        var dialog = new PromptDialog(AppDialogChoice.Cancel);
+        var saved = _detail.SaveTranscript(AddMeeting(), Edited);
+        Assert.Equal(TranscriptResummaryAction.None, Ask(saved, dialog));
+        Assert.Equal(("Re-summarize Notes?", "Re-summarize", "Not Now"), dialog.Labels);
+        Assert.Equal("Your transcript edits may change the generated notes. Re-summarize now to update them from the edited transcript.", dialog.Message);
+        Restart();
+        Assert.Equal((Edited, OldNotes, Written), (Stored().Transcript, Stored().Summary, Stored().ManualNotes));
+        Assert.True(_detail.AreNotesStale(Id));
+        Assert.Equal(TranscriptResummaryAction.None, Ask(_detail.SaveTranscript(Stored(), Edited), dialog));
+        Assert.Equal(1, dialog.Count);
+        Assert.Empty(_provider.Requests);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("## Raw Transcript")]
+    [InlineData("  ## RAW TRANSCRIPT\r\nThe original words.")]
+    public void MissingAndRawFallbackNotesNeverPrompt(string summary)
+    {
+        var meeting = AddMeeting() with { Summary = summary };
+        Assert.True(_library.UpdateMeeting(meeting));
+        var dialog = new PromptDialog(AppDialogChoice.Primary);
+        var result = _detail.SaveTranscript(meeting, Edited);
+        Assert.True(result.AppliedToMeeting);
+        Assert.Equal(TranscriptResummaryAction.None, Ask(result, dialog));
+        Assert.Equal(0, dialog.Count);
+    }
+
+    [Fact]
+    public void OnlyAnExplicitResponseCanRequestRegeneration()
+    {
+        var result = _detail.SaveTranscript(AddMeeting(), Edited);
+        var dialog = new PromptDialog(AppDialogChoice.Primary);
+        Assert.Equal(TranscriptResummaryAction.None, Ask(result with { Succeeded = false }, dialog));
+        Assert.Equal(0, dialog.Count);
+        Assert.Equal(TranscriptResummaryAction.Regenerate, Ask(result, dialog));
+        Assert.Equal(1, dialog.Count);
+        Assert.Empty(_provider.Requests);
+        Resummarize();
+        Assert.Single(_provider.Requests);
+        Assert.Equal(Written, Stored().ManualNotes);
+    }
+
+    [Fact]
+    public void MissingProviderOffersSettingsAndKeepsExistingNotes()
+    {
+        Configure("lmstudio", "");
+        var dialog = new PromptDialog(AppDialogChoice.Primary);
+        var saved = _detail.SaveTranscript(AddMeeting(), Edited);
+        Assert.Equal(TranscriptResummaryAction.Configure, Ask(saved, dialog));
+        Assert.Equal(("Re-summarize Notes?", "Configure LM Studio in Settings…", "Not Now"), dialog.Labels);
+        Assert.Contains("Existing notes are kept.", dialog.Message);
+        Assert.Empty(_provider.Requests);
+        Assert.Equal(OldNotes, Stored().Summary);
+    }
+
+    [Fact]
+    public void CancelledOrSupersededPromptCannotAuthorizeARequest()
+    {
+        var result = _detail.SaveTranscript(AddMeeting(), Edited);
+        using var stop = new CancellationTokenSource();
+        Assert.Equal(TranscriptResummaryAction.None, Ask(result, new PromptDialog(AppDialogChoice.Primary, stop.Cancel), stop.Token));
+        var newer = new PromptDialog(AppDialogChoice.Primary, () => _detail.SaveTranscript(Stored(), "A later edit."));
+        Assert.Equal(TranscriptResummaryAction.None, Ask(result, newer));
+        Assert.Equal("A later edit.", Stored().Transcript);
+        Assert.Empty(_provider.Requests);
+    }
+
+    private sealed class PromptDialog(AppDialogChoice answer, Action? beforeAnswer = null) : IAppDialogService
+    {
+        public int Count { get; private set; }
+        public (string Title, string Primary, string Cancel) Labels { get; private set; }
+        public string Message { get; private set; } = "";
+
+        public Task<AppDialogChoice> ConfirmAsync(string message, string title, string primaryLabel,
+            string cancelLabel, CancellationToken cancellationToken = default)
+        {
+            Count++;
+            Message = message;
+            Labels = (title, primaryLabel, cancelLabel);
+            beforeAnswer?.Invoke();
+            return Task.FromResult(answer);
+        }
+
+        public Task<AppDialogChoice> ConfirmAsync(string message, string title, CancellationToken token) => throw new NotSupportedException();
+        public Task ShowInfoAsync(string message, string title, CancellationToken token) => throw new NotSupportedException();
+        public Task ShowWarningAsync(string message, string title, CancellationToken token) => throw new NotSupportedException();
+    }
+
+    // ---- Internal summary freshness and write safety ----
+
+    [Fact]
+    public void InternalFreshnessMarkerSurvivesRestartWithoutPromptingOrRegenerating()
     {
         var folder = _library.SaveMeetingFolder(null, "Releases");
         MakeStale(folder.Id);
@@ -414,9 +524,13 @@ public sealed class MeetingNotesAndFolderTests : IDisposable
     public void TheMeetingPageKeepsItsAutomationIds()
     {
         var page = Source("Pages", "MeetingDetailPage.xaml") + Source("Pages", "MeetingDetailPage.xaml.cs");
+        Assert.DoesNotContain("MeetingStaleNotesBar", page, StringComparison.Ordinal);
+        var viewModel = Source("ViewModels", "MeetingDetailViewModel.cs");
+        Assert.Contains("HasYourNotesTab = WinUiMeetingDetailContext.UsesSeparateNotes(meeting)", viewModel);
+        Assert.Contains("ConfirmTranscriptResummaryAsync(result,", viewModel);
+        Assert.DoesNotContain("RefreshStaleNotes(", viewModel);
         foreach (var id in new[]
         {
-            "MeetingStaleNotesBar", "MeetingStaleNotesDetail", "MeetingResummarizeButton", "MeetingSetUpNotesProviderButton",
             "MeetingRetranscribeUnavailable", "MeetingNotesTab", "MeetingYourNotesTab", "MeetingTranscriptTab"
         })
             Assert.Contains($"\"{id}\"", page, StringComparison.Ordinal);

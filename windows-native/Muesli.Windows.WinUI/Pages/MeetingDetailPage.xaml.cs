@@ -50,7 +50,6 @@ public sealed partial class MeetingDetailPage : Page
                 SyncTabBar();
             }
         };
-        ViewModel.IsEditingYourNotes = () => ManualNotesEditor.FocusState != FocusState.Unfocused;
         // A folder move or a delete changes what the shell rail's folder rows count. The rail
         // recomputes through the shared builder; this page never counts anything itself.
         ViewModel.LibraryChanged += OnLibraryChanged;
@@ -59,6 +58,7 @@ public sealed partial class MeetingDetailPage : Page
         // toggle. Put focus on the one action the page still offers instead.
         ViewModel.MeetingRemoved += OnMeetingRemoved;
         ViewModel.RecordingStarted += OnRecordingStarted;
+        ViewModel.NotesProviderSetupRequested += OpenNotesSettings;
         Loaded += (_, _) =>
         {
             ApplyResponsiveLayout(ActualWidth);
@@ -72,6 +72,7 @@ public sealed partial class MeetingDetailPage : Page
             ViewModel.LibraryChanged -= OnLibraryChanged;
             ViewModel.MeetingRemoved -= OnMeetingRemoved;
             ViewModel.RecordingStarted -= OnRecordingStarted;
+            ViewModel.NotesProviderSetupRequested -= OpenNotesSettings;
             ViewModel.Dispose();
         };
     }
@@ -179,7 +180,7 @@ public sealed partial class MeetingDetailPage : Page
     private void Waveform_Seeked(object? sender, double fraction) =>
         ViewModel.SeekTo(fraction * ViewModel.PlaybackDurationSeconds);
 
-    // Added between the other two only for a meeting with a summary and written notes.
+    // Completed meetings always have the middle tab, including before the first note.
     private SelectorBarItem? _yourNotesTabItem;
     private bool _syncingTabs;
 
@@ -237,7 +238,7 @@ public sealed partial class MeetingDetailPage : Page
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(NotesTabItem, summary + " tab");
     }
 
-    private void SetUpNotesProvider_Click(object sender, RoutedEventArgs e) =>
+    private void OpenNotesSettings(object? sender, EventArgs e) =>
         (App.Window as MainWindow)?.ShellPage?.OpenSettings("meetings");
 
     private void UpdateStatusSeverity()

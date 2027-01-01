@@ -1,6 +1,9 @@
+using Muesli.Windows.Core.Contracts;
 using Muesli.Windows.Services;
 
 namespace Muesli.Windows.WinUI.Services;
+
+internal enum TranscriptResummaryAction { None, Configure, Regenerate }
 
 /// <summary>
 /// Owns the non-visual meeting-document workflows that need a bounded lifetime: playback,
@@ -33,7 +36,7 @@ public sealed class WinUiMeetingDetailContext : IDisposable
         _playback.StateChanged += (_, args) => PlaybackChanged?.Invoke(this, args);
     }
 
-    /// <summary>Where re-transcription candidates and out-of-date notes reminders are kept.</summary>
+    /// <summary>Where re-transcription candidates and internal summary freshness markers are kept.</summary>
     internal static string RetranscriptionDirectory(Muesli.Windows.Core.Profiles.IMuesliProfilePaths profile) =>
         Path.Combine(profile.DataDirectory, "retranscription");
 
@@ -76,23 +79,58 @@ public sealed class WinUiMeetingDetailContext : IDisposable
     public string? WhyCannotRetranscribe(PersistedMeeting meeting) =>
         TranscriptEditService.WhyCannotRetranscribe(meeting, _captureStorage);
 
-    /// <summary>
-    /// Whether the chosen notes provider can be asked, and what it does with the transcript. Reads
-    /// settings only; nothing is sent.
-    /// </summary>
-    public (bool IsReady, string Disclosure) DescribeNotesProvider()
+    // Windows has always stored manual notes separately. No combined Mac document to migrate.
+    internal static bool UsesSeparateNotes(PersistedMeeting meeting) =>
+        meeting.SessionState == MeetingSessionState.Completed;
+
+    internal (bool IsReady, string Name, string Disclosure) DescribeNotesProvider()
     {
         var settings = _settings.Load();
         var provider = (settings.MeetingSummaryProvider ?? "").Trim().ToLowerInvariant();
+        var remote = SummaryProviderDisclosure.LeavesMachine(
+            provider, settings.OllamaEndpoint, settings.LmStudioEndpoint, settings.CustomLlmEndpoint, settings.OllamaModel);
         return (
             !MeetingSummaryService.IsModelProvider(provider) || SummaryProviderReadiness.CanUse(settings, provider),
-            SummaryProviderDisclosure.DisclosureFor(
-                provider, settings.OllamaEndpoint, settings.LmStudioEndpoint, settings.CustomLlmEndpoint, settings.OllamaModel));
+            SummaryProviderDisclosure.For(provider).DisplayName,
+            remote ? SummaryProviderDisclosure.DisclosureFor(
+                provider, settings.OllamaEndpoint, settings.LmStudioEndpoint, settings.CustomLlmEndpoint, settings.OllamaModel) : "");
+    }
+
+    internal async Task<TranscriptResummaryAction> ConfirmTranscriptResummaryAsync(
+        TranscriptEditResult edit, IAppDialogService dialogs, CancellationToken cancellationToken)
+    {
+        if (!edit.Succeeded || !edit.AppliedToMeeting || !edit.RequestsResummary ||
+            edit.Meeting is not { } meeting || !UsesSeparateNotes(meeting))
+            return TranscriptResummaryAction.None;
+
+        // Match the macOS structured-notes check. A raw transcript fallback is not a summary.
+        var notes = meeting.Summary?.Trim().ReplaceLineEndings("\n");
+        if (string.IsNullOrEmpty(notes) || notes.Equals("## Raw Transcript", StringComparison.OrdinalIgnoreCase) ||
+            notes.StartsWith("## Raw Transcript\n", StringComparison.OrdinalIgnoreCase))
+            return TranscriptResummaryAction.None;
+
+        var provider = DescribeNotesProvider();
+        var action = provider.IsReady ? "Re-summarize" : $"Configure {provider.Name} in Settings…";
+        var message = provider.IsReady
+            ? "Your transcript edits may change the generated notes. Re-summarize now to update them from the edited transcript."
+            : $"Your transcript edits were saved. Configure {provider.Name} to regenerate notes. Existing notes are kept.";
+        if (provider.IsReady && provider.Disclosure.Length > 0) message += "\n\n" + provider.Disclosure;
+
+        var answer = await dialogs.ConfirmAsync(message, "Re-summarize Notes?", action, "Not Now", cancellationToken);
+        if (answer != AppDialogChoice.Primary || cancellationToken.IsCancellationRequested ||
+            Volatile.Read(ref _disposed) != 0) return TranscriptResummaryAction.None;
+        if (!provider.IsReady) return TranscriptResummaryAction.Configure;
+
+        // A response belongs to the saved edit, not a newer transcript or summary.
+        var current = _library.FindMeeting(meeting.Id);
+        if (current?.Transcript != meeting.Transcript || current?.Summary != meeting.Summary ||
+            provider != DescribeNotesProvider()) return TranscriptResummaryAction.None;
+        return TranscriptResummaryAction.Regenerate;
     }
 
     /// <summary>
     /// Generates notes from the saved transcript and saves them if the meeting is still the one they
-    /// were written from. A failed or overtaken run leaves the notes and their out-of-date reminder alone.
+    /// were written from. A failed or overtaken run leaves the notes and the internal freshness marker alone.
     /// </summary>
     public async Task<SummaryGenerationResult> GenerateSummaryAsync(
         PersistedMeeting meeting,
@@ -122,7 +160,7 @@ public sealed class WinUiMeetingDetailContext : IDisposable
             manualNotes: meeting.ManualNotes,
             previousMeetingNotes: _library.Predecessor(meeting.Id) is { } predecessor ? MeetingContinuation.CarriedNotes(predecessor) : null);
         // Out-of-date notes from the chosen provider are not replaced by the simpler local ones when
-        // that provider fails: the user asked for a refresh, and the reminder says it is still due.
+        // that provider fails: the user asked for a refresh of the existing summary.
         if (result.UsedLocalFallback && !string.IsNullOrWhiteSpace(meeting.Summary) && AreNotesStale(meeting.Id))
         {
             throw new InvalidOperationException(

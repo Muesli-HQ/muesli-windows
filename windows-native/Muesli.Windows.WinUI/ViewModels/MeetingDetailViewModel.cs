@@ -68,18 +68,10 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasManualTitle { get; private set; }
     [ObservableProperty] public partial bool HasHealthWarnings { get; private set; }
     [ObservableProperty] public partial bool ShowNotesTab { get; set; } = true;
-    /// <summary>
-    /// The meeting has a summary and the user's own notes, so each has a tab and a long summary does
-    /// not push the writing out of reach. Otherwise both share the Notes tab.
-    /// </summary>
+    /// <summary>Completed meetings keep separate tabs even when either document is empty.</summary>
     [ObservableProperty] public partial bool HasYourNotesTab { get; private set; }
     /// <summary>Which notes are showing when they have separate tabs.</summary>
     [ObservableProperty] public partial bool ShowYourNotes { get; set; }
-    /// <summary>The transcript changed after the notes were generated, and they have not been refreshed.</summary>
-    [ObservableProperty] public partial bool HasStaleNotes { get; private set; }
-    /// <summary>What Re-summarize does with the transcript, or what has to be set up first.</summary>
-    [ObservableProperty] public partial string StaleNotesDetail { get; private set; } = "";
-    [ObservableProperty] public partial bool NeedsNotesProvider { get; private set; }
     /// <summary>Why the audio cannot be transcribed again; empty when it can.</summary>
     [ObservableProperty] public partial string RetranscribeUnavailableReason { get; private set; } = "";
     [ObservableProperty] public partial bool IsWorking { get; private set; }
@@ -117,6 +109,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     /// <summary>Raised when the meeting this page was showing no longer exists.</summary>
     public event EventHandler? MeetingRemoved;
     public event EventHandler? RecordingStarted;
+    public event EventHandler? NotesProviderSetupRequested;
     public string MeetingId => _meeting?.Id ?? "";
     [ObservableProperty] public partial IReadOnlyList<PersistedMeeting> RelatedMeetings { get; private set; } = [];
     public bool HasRelatedMeetings => RelatedMeetings.Count > 0;
@@ -162,9 +155,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     private bool HasTranscriptDraft => _meeting is not null && !TranscriptEditService.SameTranscript(
         Transcript, SpeakerAliasService.Apply(_meeting.Transcript, _meeting.SpeakerAliases));
 
-    /// <summary>Set by the page: whether the user is typing in My notes, which then stay on screen.</summary>
-    public Func<bool>? IsEditingYourNotes { get; set; }
-
     // The generated notes as last loaded into, or saved from, the editor. An edit is a difference
     // from this, never from the stored meeting, which notes written in the background may update.
     private string _shownSummary = "";
@@ -194,7 +184,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         FlushNotes(stored);
         _meeting = _library.FindMeeting(stored.Id) ?? stored;
         ApplyMeeting(_meeting, keepTranscriptDraft: transcriptEdited);
-        UpdateNotesTabs();
     }
 
     /// <summary>
@@ -250,8 +239,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     public bool ShowGeneratedNotes => HasMeeting && _meeting?.SessionState == MeetingSessionState.Completed;
     public bool ShowSummarySection => ShowGeneratedNotes && !(HasYourNotesTab && ShowYourNotes);
     public bool ShowYourNotesSection => !HasYourNotesTab || ShowYourNotes;
-    public bool ShowStaleNotes => ShowSummarySection && HasStaleNotes;
-    public bool CanResummarizeStaleNotes => !NeedsNotesProvider;
     public bool CanRetranscribe => CanWork && !IsRetranscribeUnavailable;
     public bool IsRetranscribeUnavailable => RetranscribeUnavailableReason.Length > 0;
     public bool HasWaveform => WaveformPeaks.Count > 0;
@@ -263,6 +250,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     public void Load(string meetingId)
     {
+        SaveTranscriptCommand.Cancel();
         FlushNotes();
         _meeting = _library.FindMeeting(meetingId);
         HasMeeting = _meeting is not null;
@@ -285,10 +273,9 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
             return;
         }
 
-        HasYourNotesTab = false;
+        ShowNotesTab = true;
         ShowYourNotes = false;
         ApplyMeeting(_meeting);
-        UpdateNotesTabs();
         _notesInBackground = false;
         SyncBackgroundNotes();
         var recovery = _runtime.RecoverCandidate(_meeting.Id);
@@ -306,46 +293,10 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     partial void OnShowYourNotesChanged(bool value) => NotifyPresentation();
 
-    partial void OnHasStaleNotesChanged(bool value) => NotifyPresentation();
-
-    partial void OnNeedsNotesProviderChanged(bool value) => OnPropertyChanged(nameof(CanResummarizeStaleNotes));
-
     partial void OnRetranscribeUnavailableReasonChanged(string value)
     {
         NotifyPresentation();
         RetranscribeCommand.NotifyCanExecuteChanged();
-    }
-
-    /// <summary>
-    /// Reads whether the notes are out of date and what refreshing them involves. Nothing is sent to
-    /// the provider here; that takes the user's Re-summarize.
-    /// </summary>
-    private void RefreshStaleNotes(PersistedMeeting meeting, bool justChanged = false)
-    {
-        var stale = HasGeneratedSummary && meeting.SessionState == MeetingSessionState.Completed &&
-            (justChanged || _runtime.AreNotesStale(meeting.Id));
-        if (stale)
-        {
-            var (ready, disclosure) = _runtime.DescribeNotesProvider();
-            NeedsNotesProvider = !ready;
-            StaleNotesDetail = ready
-                ? disclosure
-                : "The notes provider chosen in Settings is not set up yet. Set it up, then re-summarize.";
-        }
-        HasStaleNotes = stale;
-    }
-
-    /// <summary>
-    /// Gives the written notes their own tab once there is a summary beside them. Decided on opening
-    /// the meeting and when generated notes arrive, never in response to typing, and an editor that is
-    /// being typed in stays on screen.
-    /// </summary>
-    private void UpdateNotesTabs()
-    {
-        if (HasYourNotesTab || !HasGeneratedSummary || !ShowGeneratedNotes || string.IsNullOrWhiteSpace(ManualNotes)) return;
-        // Chosen before the tab exists, so an editor being typed in is never hidden, even briefly.
-        ShowYourNotes = IsEditingYourNotes?.Invoke() == true;
-        HasYourNotesTab = true;
     }
 
     partial void OnShowNotesTabChanged(bool value) => NotifyPresentation();
@@ -482,18 +433,39 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand(CanExecute = nameof(CanWork))]
-    private void SaveTranscript()
+    private async Task SaveTranscriptAsync(CancellationToken cancellationToken)
     {
         if (_meeting is null) return;
+        FlushNotes();
         var result = _runtime.SaveTranscript(WithStoredBackgroundFields(_meeting), Transcript);
-        if (result.Meeting is not null)
+        if (result.Meeting is { } saved)
         {
-            _meeting = result.Meeting;
-            // An edit that was not saved stays in the editor, so it can be tried again.
-            ApplyMeeting(_meeting, keepTranscriptDraft: !result.Succeeded);
-            if (result.GeneratedNotesStale) RefreshStaleNotes(_meeting, justChanged: true);
+            _meeting = saved;
+            ApplyMeeting(saved, keepTranscriptDraft: !result.Succeeded);
         }
-        ShowStatus(result.Status, !result.Succeeded, isWarning: result.GeneratedNotesStale);
+        if (!result.Succeeded)
+        {
+            ShowStatus(result.Status, true);
+            return;
+        }
+
+        // Like macOS, ask once on completion of the edit. Loading a meeting never prompts.
+        ClearStatus();
+        try
+        {
+            var choice = await _runtime.ConfirmTranscriptResummaryAsync(result, _dialogs, cancellationToken);
+            if (cancellationToken.IsCancellationRequested || Volatile.Read(ref _disposed) != 0 ||
+                _meeting?.Id != result.Meeting?.Id) return;
+            if (choice == TranscriptResummaryAction.Configure)
+                NotesProviderSetupRequested?.Invoke(this, EventArgs.Empty);
+            else if (choice == TranscriptResummaryAction.Regenerate && CanGenerateSummary)
+                await GenerateSummaryAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            ShowStatus($"Transcript saved. Could not offer to re-summarize: {exception.Message}", true);
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanGenerateSummary))]
@@ -516,7 +488,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
             if (_meeting is not null)
             {
                 ApplyMeeting(_meeting, keepTranscriptDraft: transcriptEdited);
-                UpdateNotesTabs();
             }
             // The notes appearing is the confirmation. Only say something when the outcome is not
             // what the user asked for: the chosen provider failed and the local fallback wrote them.
@@ -561,7 +532,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         {
             _meeting = result.Meeting;
             ApplyMeeting(_meeting, keepTranscriptDraft: !result.Succeeded);
-            if (result.GeneratedNotesStale) RefreshStaleNotes(_meeting, justChanged: true);
         }
         ClearCandidate();
         ShowStatus(result.Status, !result.Succeeded, isWarning: result.GeneratedNotesStale);
@@ -790,6 +760,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         TitleOwnershipLabel = meeting.TitleIsManual
             ? "Your title · kept when notes are regenerated"
             : "";
+        HasYourNotesTab = WinUiMeetingDetailContext.UsesSeparateNotes(meeting);
         HasGeneratedSummary = !string.IsNullOrWhiteSpace(meeting.Summary);
         _shownSummary = meeting.Summary ?? "";
         Summary = _shownSummary;
@@ -797,7 +768,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         HasTranscriptText = !string.IsNullOrWhiteSpace(Transcript);
         HasSavedTranscript = !string.IsNullOrWhiteSpace(meeting.Transcript);
         ManualNotes = meeting.ManualNotes;
-        RefreshStaleNotes(meeting);
         RetranscribeUnavailableReason = _runtime.WhyCannotRetranscribe(meeting) ?? "";
         HealthWarnings = meeting.HealthWarnings is { Count: > 0 }
             ? meeting.HealthWarnings.Where(warning => !string.IsNullOrWhiteSpace(warning)).ToList()
@@ -949,7 +919,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowGeneratedNotes));
         OnPropertyChanged(nameof(ShowSummarySection));
         OnPropertyChanged(nameof(ShowYourNotesSection));
-        OnPropertyChanged(nameof(ShowStaleNotes));
         OnPropertyChanged(nameof(CanRetranscribe));
         OnPropertyChanged(nameof(IsRetranscribeUnavailable));
         OnPropertyChanged(nameof(IsMissing));
@@ -1000,6 +969,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        SaveTranscriptCommand.Cancel();
         if (Volatile.Read(ref _disposed) == 0) FlushNotes();
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _meetings.Changed -= OnMeetingRuntimeChanged;
