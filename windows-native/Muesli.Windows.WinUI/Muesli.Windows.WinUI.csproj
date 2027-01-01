@@ -158,4 +158,9 @@
     <Exec Command="powershell -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\build-swift-core-bridge.ps1&quot; -OutDir &quot;$(OutDir).&quot; -AppXDir &quot;$(OutDir)AppX&quot; $(_SwiftBridgeRequireArg)"
           IgnoreStandardErrorWarningFormat="true" />
   </Target>
+
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <Content Include="..\Muesli.Windows.Platform\obj\nano-x64\MuesliNanoAvx2.dll" Link="MuesliNanoAvx2.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\licenses\Nano-GGML.txt" Link="licenses\Nano-GGML.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

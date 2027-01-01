@@ -60,7 +60,7 @@ does not replace the applicable license texts in `licenses/` or upstream terms.
 - Source: https://github.com/microsoft/onnxruntime
 - License: MIT.
 - Use: native ONNX model execution redistributed through sherpa-onnx runtime assets, called
-  directly through `Microsoft.ML.OnnxRuntime.Managed` 1.24.4 for Cohere Transcribe 2 Nano.
+  directly through `Microsoft.ML.OnnxRuntime.Managed` 1.24.4 for the Cohere Nano ONNX path.
 - Included text: `licenses/MIT.txt`.
 
 ### Microsoft.Data.Sqlite 10.0.11 and SQLitePCLRaw 2.1.12
@@ -189,6 +189,14 @@ download.
 - Use: multilingual recognition via sherpa-onnx-converted artifacts.
 - Included text: `licenses/Apache-2.0.txt`.
 
+### Cohere Nano GGML runtime
+
+- MuesliNanoAvx2.dll links https://github.com/ggml-org/ggml at
+  2ca32666e16586ff4e8008b8c92f2e534b8e4f51 including the llamafile matrix kernel.
+- The model layout and graph implementation draw on the Cohere v2 port in
+  https://github.com/handy-computer/transcribe.cpp at fcdf11ce.
+- License and attribution for these components are in `licenses/Nano-GGML.txt` (MIT).
+
 ### Cohere Transcribe
 
 - Creator and attribution: Cohere Labs, `CohereLabs/cohere-transcribe-03-2026` and
@@ -197,7 +205,9 @@ download.
   https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
 - License: Apache License 2.0.
 - Use: 14-language recognition via sherpa-onnx-converted artifacts, and for 2.0 Nano the 4-bit ONNX
-  conversion published at https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX.
+  conversion published at https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX
+  or the Q4_K_M GGUF from https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf
+  on compatible x64 CPUs. Model weights are downloaded separately.
 - Included text: `licenses/Apache-2.0.txt`.
 
 ### Local cleanup models (opt-in)

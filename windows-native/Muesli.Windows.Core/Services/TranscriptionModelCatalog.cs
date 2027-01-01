@@ -97,7 +97,7 @@ public static class TranscriptionModelCatalog
         Environment.GetEnvironmentVariable("MUESLI_NATIVE_ASR_CACHE") ??
         Path.Combine(MuesliPathService.UserProfileDirectory, ".cache", "muesli", "native-asr");
 
-    public static IReadOnlyList<TranscriptionModelDefinition> Models { get; } =
+    public static IReadOnlyList<TranscriptionModelDefinition> Models { get; private set; } =
     [
         new(
             DefaultModelId,
@@ -488,6 +488,14 @@ public static class TranscriptionModelCatalog
                 ["LICENSE"] = "3972DC9744F6499F0F9B2DBF76696F2AE7AD8AF9B23DDE66D6AF86C9DFB36986"
             },
             Language: code);
+    }
+
+    // Called once on the application thread, before creating any model clients.
+    internal static void SelectNanoPack(TranscriptionModelDefinition pack)
+    {
+        if (!NanoModelPack.IsGguf(pack))
+            throw new ArgumentException("Expected the pinned Nano GGUF.", nameof(pack));
+        Models = Models.Select(m => m.Id == pack.Id ? pack : m).ToArray();
     }
 
     public static TranscriptionModelDefinition Get(string? modelId)

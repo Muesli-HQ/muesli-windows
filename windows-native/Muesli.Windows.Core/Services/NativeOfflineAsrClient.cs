@@ -23,7 +23,16 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     private readonly TranscriptionModelDefinition _model;
     private readonly SemaphoreSlim _recognizerGate = new(1, 1);
     private OfflineRecognizer? _recognizer;
-    private CohereTranscribe2Recognizer? _cohere2;
+    private ICohereNanoRecognizer? _cohere2;
+    // The Windows host registers this once, before creating the first model session.
+    internal static Func<string, int, ICohereNanoRecognizer>? NanoFactory { private get; set; }
+
+    internal static int NanoThreads(int logicalProcessors) => Math.Clamp(logicalProcessors / 2, 1, 6);
+
+    private bool UsingGgml => _cohere2 is not null && NanoModelPack.IsGguf(_model);
+    private int ActiveThreads => UsingGgml ? NanoThreads(Environment.ProcessorCount) : ThreadCount(_provider);
+    private string ActiveEngine => UsingGgml ? "muesli-ggml" :
+        _recognizer is not null ? "native-sherpa-onnx" : "native-onnxruntime";
     private TinyAsrRecognizer? _tinyAsr;
     private string _provider = "not initialized";
     private long _modelLoadMs;
@@ -45,6 +54,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 
     public bool IsModelVerified => _model.IsCached && TryUseVerificationStamp(VerificationPath);
     private string VerificationPath => Path.Combine(_model.ModelPath, ".muesli-verified.json");
+    internal bool IsGgmlLoaded => UsingGgml;
     private bool IsLoaded => _recognizer is not null || _cohere2 is not null || _tinyAsr is not null;
 
     public async Task<ModelOperationResult> PrepareModelAsync(
@@ -52,7 +62,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        if (!NativeParakeetClient.IsRuntimeAvailable)
+        if (!NanoModelPack.IsGguf(_model) && !NativeParakeetClient.IsRuntimeAvailable)
         {
             return new ModelOperationResult("The native sherpa-onnx runtime is unavailable.", _model.ModelPath);
         }
@@ -119,7 +129,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         IProgress<ModelDownloadProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (!NativeParakeetClient.IsRuntimeAvailable)
+        if (!NanoModelPack.IsGguf(_model) && !NativeParakeetClient.IsRuntimeAvailable)
         {
             return new ModelOperationResult("The native sherpa-onnx runtime is unavailable.", _model.ModelPath);
         }
@@ -152,7 +162,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                         $"Model ID: {_model.Id}",
                         $"Model directory: {_model.ModelPath}",
                         $"Provider: {_provider}",
-                        $"Threads: {ThreadCount(_provider)}",
+                        $"ASR engine: {ActiveEngine}",
+                        $"Threads: {ActiveThreads}",
                         $"Model instance reused: {reused}",
                         $"Initial model load ms: {_modelLoadMs}",
                         $"Warm-up inference ms: {_warmupMs}"));
@@ -250,7 +261,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
 
                     var result = stream?.Result;
                     (string Text, IReadOnlyList<TimedWord>? Words)? transcript =
-                        result is null ? TranscribeDirectly(chunk, language, timeWords) : null;
+                        result is null ? TranscribeDirectly(chunk, language, timeWords,
+                            title == "Dictation", chunk.Length == samples.Length) : null;
                     var words = transcript?.Words;
                     var chunkText = TranscriptionEngineArtifactsFilter.StripControls(transcript?.Text ?? result?.Text, _model.Kind).Trim();
                     if (!string.IsNullOrWhiteSpace(chunkText))
@@ -288,12 +300,12 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     text,
                     string.Join(
                         Environment.NewLine,
-                        $"ASR engine: {(_recognizer is not null ? "native-sherpa-onnx" : "native-onnxruntime")}",
+                        $"ASR engine: {ActiveEngine}",
                         $"Model: {_model.DisplayName}",
                         $"Model ID: {_model.Id}",
                         $"Model directory: {_model.ModelPath}",
                         $"Backend: {_provider}",
-                        $"Threads: {ThreadCount(_provider)}",
+                        $"Threads: {ActiveThreads}",
                         $"Language mode: {language}",
                         $"Model instance reused: {reused}",
                         $"Audio preprocessing: {preprocessing}",
@@ -417,12 +429,21 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
             }
             else
             {
-                _cohere2 = new CohereTranscribe2Recognizer(
-                    FilePath("onnx/encoder_model_q4.onnx"),
-                    FilePath("onnx/decoder_model_merged_q4.onnx"),
-                    FilePath("tokenizer.json"),
-                    FilePath("alignment_tokenizer/tokenizer.json"),
-                    ThreadCount(provider));
+                if (NanoModelPack.IsGguf(_model))
+                {
+                    var factory = NanoFactory ?? throw new PlatformNotSupportedException(
+                        "No compatible Nano runtime is available.");
+                    _cohere2 = factory(FilePath(NanoModelPack.FileName), NanoThreads(Environment.ProcessorCount));
+                }
+                else
+                {
+                    _cohere2 = new CohereTranscribe2Recognizer(
+                        FilePath("onnx/encoder_model_q4.onnx"),
+                        FilePath("onnx/decoder_model_merged_q4.onnx"),
+                        FilePath("tokenizer.json"),
+                        FilePath("alignment_tokenizer/tokenizer.json"),
+                        ThreadCount(provider));
+                }
             }
         }
         catch (Exception exception)
@@ -468,7 +489,8 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         _lastDirectRun = Stopwatch.GetTimestamp();
     }
 
-    private (string Text, IReadOnlyList<TimedWord>? Words) TranscribeDirectly(float[] chunk, string language, bool timeWords)
+    private (string Text, IReadOnlyList<TimedWord>? Words) TranscribeDirectly(
+        float[] chunk, string language, bool timeWords, bool dictation, bool singleChunk)
     {
         if (_shortSpeech.IsKnownToBeSilent(chunk))
         {
@@ -484,7 +506,12 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         }
         else
         {
-            var transcript = _cohere2!.Transcribe(chunk, language, timeWords);
+            // File-backed stop and in-memory dictation both come through here.
+            // Keep the original duration, segment boundaries and timed inference intact.
+            var window = UsingGgml
+                ? NanoDictationWindow.ForRequest(chunk, dictation, timeWords, singleChunk)
+                : Range.All;
+            var transcript = _cohere2!.Transcribe(chunk.AsSpan(window), language, timeWords);
             result = (transcript.Text, transcript.Words);
         }
 

@@ -122,8 +122,7 @@ try {
         "llama.dll",
         "e_sqlite3.dll",
         "THIRD-PARTY-NOTICES.md",
-        "WINDOWS-PRIVACY.md",
-        "licenses/Apache-2.0.txt"
+        "WINDOWS-PRIVACY.md"
     )
     foreach ($runtime in @('coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'System.Private.CoreLib.dll')) {
         if ($entryNames -notcontains $runtime) { $failures.Add("MSIX is not .NET self-contained: missing $runtime") }
@@ -149,6 +148,13 @@ try {
         if (-not $present) {
             $failures.Add("MSIX payload is missing a required entry: $required")
         }
+    }
+
+    foreach ($rootFile in @('MuesliNanoAvx2.dll', 'licenses/Nano-GGML.txt', 'licenses/Apache-2.0.txt')) {
+        if ($entryNames -notcontains $rootFile) { $failures.Add("Missing exact package path $rootFile") }
+    }
+    if (@($entryNames | Where-Object { $_ -like 'licenses/licenses/*' -or $_ -like '*.gguf' }).Count) {
+        $failures.Add("MSIX contains nested licenses or bundled GGUF weights.")
     }
 
     # A win-x64 package must not carry ARM64/x86/foreign runtime binaries.

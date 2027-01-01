@@ -72,7 +72,22 @@ internal static class NemoLogMelFeatures
         return features;
     }
 
-    private static void Normalize(float[] features, int mel)
+    // The Nano SIMD frontend uses private copies of the exact training tables.
+    internal static (double[] Window, double[] Cos, double[] Sin, int[] Ranges, float[] Weights) CopyTables()
+    {
+        var ranges = new int[2 * MelBins];
+        var matrix = new float[MelBins * SpectrumBins];
+        for (int i = 0; i < MelBins; i++)
+        {
+            var (first, weights) = Filters[i];
+            ranges[i * 2] = first;
+            ranges[i * 2 + 1] = first + weights.Length;
+            weights.CopyTo(matrix, i * SpectrumBins + first);
+        }
+        return ([.. Window], [.. Cosines], [.. Sines], ranges, matrix);
+    }
+
+    internal static void Normalize(float[] features, int mel)
     {
         // Measured from the first value, so a constant bin comes out as exactly zero.
         var frames = features.Length / MelBins;

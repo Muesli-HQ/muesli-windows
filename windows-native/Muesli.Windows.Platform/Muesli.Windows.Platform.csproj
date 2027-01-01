@@ -35,4 +35,17 @@
   <ItemGroup Condition="'$(MuesliStoreManifest)' != '' Or '$(MuesliStoreUpdates)' == 'true'">
     <Compile Remove="Services/WindowsUpdateInstaller.cs" />
   </ItemGroup>
+  <!-- Build the same pinned native kernel for normal, Store and development layouts.
+       Keep it out of Core, the CLI, and non-Windows SDK restores. -->
+  <PropertyGroup>
+    <NanoRoot>$(MSBuildProjectDirectory)\..\..\native\cohere-nano</NanoRoot>
+    <NanoBuildScript>$(MSBuildProjectDirectory)\..\..\scripts\build-cohere-nano.ps1</NanoBuildScript>
+    <NanoOutput>$(MSBuildProjectDirectory)\obj\nano-x64</NanoOutput>
+  </PropertyGroup>
+  <Target Name="BuildCohereNano" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' And '$(OS)' == 'Windows_NT'"
+          Inputs="$(NanoBuildScript);$(NanoRoot)\CMakeLists.txt;$(NanoRoot)\nano.cpp;$(NanoRoot)\mel.cpp"
+          Outputs="$(NanoOutput)\MuesliNanoAvx2.dll">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(NanoBuildScript)&quot; -OutputDirectory &quot;$(NanoOutput)&quot;" />
+  </Target>
 </Project>

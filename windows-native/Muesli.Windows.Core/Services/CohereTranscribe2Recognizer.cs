@@ -10,6 +10,11 @@ namespace Muesli.Windows.Services;
 /// <param name="Words">The text's words with their times; null when not asked for or not found.</param>
 internal sealed record CohereTranscript(string Text, IReadOnlyList<TimedWord>? Words);
 
+internal interface ICohereNanoRecognizer : IDisposable
+{
+    CohereTranscript Transcribe(ReadOnlySpan<float> audio, string language, bool timeWords = false);
+}
+
 /// <summary>
 /// Runs Cohere Transcribe 2 Nano on the CPU through the ONNX Runtime library the app already ships.
 /// No released sherpa-onnx build can load this model (support was merged after 2.0.4), so the
@@ -17,7 +22,7 @@ internal sealed record CohereTranscript(string Text, IReadOnlyList<TimedWord>? W
 /// with a key/value cache. The steps match sherpa-onnx's reference script,
 /// <c>scripts/cohere_transcribe/v2/test_onnx.py</c>.
 /// </summary>
-internal sealed class CohereTranscribe2Recognizer : IDisposable
+internal sealed class CohereTranscribe2Recognizer : ICohereNanoRecognizer
 {
     private const int Layers = 4;
     private const int VocabularySize = 16384;

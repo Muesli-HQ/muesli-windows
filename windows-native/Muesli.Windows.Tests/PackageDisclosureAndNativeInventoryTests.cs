@@ -75,6 +75,7 @@ public sealed class PackageDisclosureAndNativeInventoryTests
         Assert.Contains(inventory.Files, file => file.FileName.Equals("sherpa-onnx-c-api.dll", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(inventory.Files, file => file.FileName.Equals("onnxruntime.dll", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(inventory.Files, file => file.FileName.Equals("llama.dll", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(inventory.Files, file => file.FileName.Equals(NanoRuntime.FileName, StringComparison.OrdinalIgnoreCase));
         Assert.Contains(inventory.Files, file => file.FileName.Equals("e_sqlite3.dll", StringComparison.OrdinalIgnoreCase));
     }
 
