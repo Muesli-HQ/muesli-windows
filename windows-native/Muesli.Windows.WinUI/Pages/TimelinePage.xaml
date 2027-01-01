@@ -115,7 +115,7 @@
                 <Grid x:Name="TimelineToolbar" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto" Margin="0,-4,0,-8">
                     <!-- macOS Timeline privacyControl: "Privacy" with eye.slash, then the switch, before the filter. -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                ToolTipService.ToolTip="New dictations are pasted but not saved to history, keep no audio and make no dictionary suggestions. Meetings are still saved, and cloud providers still process requests.">
+                                ToolTipService.ToolTip="New dictations are pasted but not saved to history, keep no audio and make no vocabulary suggestions. Meetings are still saved, and cloud providers still process requests.">
                         <FontIcon Glyph="&#xED1A;" FontSize="12" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                         <TextBlock Text="Privacy" FontFamily="{StaticResource MuesliFontFamilyMedium}" FontSize="12" VerticalAlignment="Center" />
                         <ToggleSwitch x:Name="PrivacyToggle"

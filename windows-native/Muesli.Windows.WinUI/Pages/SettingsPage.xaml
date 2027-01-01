@@ -401,9 +401,9 @@
                                 <StackPanel MinWidth="0">
                                     <TextBlock Text="Library on this PC" Style="{StaticResource RowTitleStyle}" />
                                     <!-- The platform limitation that used to occupy a whole Sync tab, stated once in
-                                         the section it describes. The permission list above carries the matching
-                                         "Calendar / iPhone sync - Not available" row. -->
-                                    <TextBlock Text="Your dictations, meetings and recordings stay on this PC. They are kept when you uninstall Muesli and found again when you reinstall it."
+                                         the section it describes. It is not a permission, so it is not in the
+                                         permission list above. -->
+                                    <TextBlock Text="Your dictations, meetings and recordings stay on this PC. They are kept when you uninstall Muesli and found again when you reinstall it. Calendar and iPhone sync are not available on Windows."
                                                Style="{StaticResource RowHelpStyle}"
                                                AutomationProperties.AutomationId="LocalOnlyLibraryNotice" />
                                     <TextBlock Text="{x:Bind ViewModel.LibraryPath}"
@@ -601,13 +601,13 @@
                             <Border Style="{StaticResource DividerStyle}" />
                             <Grid ColumnDefinitions="*,Auto" Padding="16,10" ColumnSpacing="16">
                                 <StackPanel MinWidth="0">
-                                    <TextBlock Text="Dictionary suggestions" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Vocabulary suggestions" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock Text="Suggests words from your corrections. Briefly reads focused app text after dictation." Style="{StaticResource RowHelpStyle}" />
                                 </StackPanel>
                                 <ToggleSwitch Grid.Column="1"
                                               Style="{StaticResource SettingsToggleStyle}"
                                               IsOn="{x:Bind ViewModel.EnableDictionaryCorrectionPrompts, Mode=TwoWay}"
-                                              AutomationProperties.Name="Dictionary suggestions"
+                                              AutomationProperties.Name="Vocabulary suggestions"
                                               AutomationProperties.AutomationId="DictionarySuggestionsSettingToggle" />
                             </Grid>
                         </StackPanel>

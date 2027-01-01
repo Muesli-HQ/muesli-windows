@@ -162,6 +162,7 @@ public sealed partial class DictationsPage : Page
         ActualThemeChanged += (_, _) =>
         {
             UpdateSortPill();
+            UpdateFilterPills();
             Bindings.Update();
         };
         Unloaded += (_, _) =>
@@ -171,12 +172,17 @@ public sealed partial class DictationsPage : Page
             _correctionFlyout?.Hide();
             ViewModel.Dispose();
         };
-        ViewModel.PropertyChanged += (_, _) => UpdateEmptyState();
+        ViewModel.PropertyChanged += (_, args) =>
+        {
+            UpdateEmptyState();
+            if (args.PropertyName is nameof(ViewModel.AppFilterLabel) or nameof(ViewModel.DateFilterLabel)) UpdateFilterPills();
+        };
         Loaded += (_, _) =>
         {
             ApplyResponsiveLayout(ActualWidth);
             UpdateEmptyState();
             UpdateSortPill();
+            UpdateFilterPills();
         };
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
     }
@@ -221,13 +227,63 @@ public sealed partial class DictationsPage : Page
         var oldest = ViewModel.SortIndex == 1;
         NewestFirstItem.IsChecked = !oldest;
         OldestFirstItem.IsChecked = oldest;
-        SortLabel.Visibility = oldest ? Visibility.Visible : Visibility.Collapsed;
-        var tone = ThemeBrushes.Get(oldest ? "MuesliAccentBrush" : "MuesliTextTertiaryBrush");
-        SortIcon.Foreground = tone;
-        SortLabel.Foreground = tone;
-        if (oldest) SortButton.Background = ThemeBrushes.Get("MuesliAccentMutedBrush");
-        else SortButton.ClearValue(Control.BackgroundProperty);
+        ApplyPillTone(SortButton, SortIcon, SortLabel, oldest);
     }
+
+    private static void ApplyPillTone(Button button, FontIcon icon, TextBlock label, bool active)
+    {
+        label.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        var tone = ThemeBrushes.Get(active ? "MuesliAccentBrush" : "MuesliTextTertiaryBrush");
+        icon.Foreground = tone;
+        label.Foreground = tone;
+        if (active) button.Background = ThemeBrushes.Get("MuesliAccentMutedBrush");
+        else button.ClearValue(Control.BackgroundProperty);
+    }
+
+    /// <summary>The filters look like the sort. The choice is always in the accessible name, since the default shows only an icon.</summary>
+    private void UpdateFilterPills()
+    {
+        AppFilterText.Text = ViewModel.AppFilterLabel;
+        DateFilterText.Text = ViewModel.DateFilterLabel;
+        AutomationProperties.SetName(AppFilterButton, $"Filter by app: {ViewModel.AppFilterLabel}");
+        AutomationProperties.SetName(DateFilterButton, $"Filter by date: {ViewModel.DateFilterLabel}");
+        ApplyPillTone(AppFilterButton, AppFilterIcon, AppFilterText, ViewModel.SelectedAppId is not null);
+        ApplyPillTone(DateFilterButton, DateFilterIcon, DateFilterText, ViewModel.SelectedDateRange != DictationDateRange.AllTime);
+    }
+
+    // Click runs before the menu opens, so it lists the history as it is then.
+    private void AppFilter_Click(object sender, RoutedEventArgs e)
+    {
+        AppFilterFlyout.Items.Clear();
+        AddChoice(AppFilterFlyout, DictationHistoryFilter.AllApps, "DictationsAppChoice_All", ViewModel.SelectedAppId is null, () => ViewModel.ChooseApp(null));
+        if (ViewModel.AppChoices.Count > 0) AppFilterFlyout.Items.Add(new MenuFlyoutSeparator());
+        foreach (var app in ViewModel.AppChoices)
+            AddChoice(AppFilterFlyout, app.Name, $"DictationsAppChoice_{app.Id}", ViewModel.SelectedAppId == app.Id, () => ViewModel.ChooseApp(app.Id));
+    }
+
+    private void DateFilter_Click(object sender, RoutedEventArgs e)
+    {
+        DateFilterFlyout.Items.Clear();
+        foreach (var range in ViewModel.DateChoices)
+            AddChoice(DateFilterFlyout, DictationHistoryFilter.Label(range), $"DictationsDateChoice_{range}", ViewModel.SelectedDateRange == range, () => ViewModel.ChooseDateRange(range));
+    }
+
+    private static void AddChoice(MenuFlyout menu, string text, string automationId, bool isChecked, Action choose)
+    {
+        var item = new ToggleMenuFlyoutItem { Text = text, IsChecked = isChecked };
+        AutomationProperties.SetAutomationId(item, automationId);
+        item.Click += (_, _) => choose();
+        menu.Items.Add(item);
+    }
+
+    private void ClearFilters_Click(object sender, RoutedEventArgs e)
+    {
+        // The button disappears with the filters, so keyboard focus moves to the filter beside it first.
+        if (ClearFiltersButton.FocusState is var focus and not FocusState.Unfocused) AppFilterButton.Focus(focus);
+        ViewModel.ClearFiltersCommand.Execute(null);
+    }
+
+    public static Visibility HasText(string text) => BoolToVisibility(text.Length > 0);
 
     /// <summary>
     /// P2-04: the shell passes its nav tag ("dictations") when the rail navigates here, and a
@@ -239,7 +295,7 @@ public sealed partial class DictationsPage : Page
     {
         base.OnNavigatedTo(e);
         var id = e.Parameter as string;
-        _pendingRevealId = ViewModel.Contains(id) ? id : null;
+        _pendingRevealId = ViewModel.Reveal(id) ? id : null;
     }
 
     private void UpdateEmptyState()
@@ -250,6 +306,13 @@ public sealed partial class DictationsPage : Page
 
         // The list is rebuilt on every reload, so the tracked selection owner is stale.
         _selectedRowList = null;
+
+        if (ViewModel.HasNoFilterResults)
+        {
+            EmptyStateTitle.Text = "No matching dictations";
+            EmptyStateBody.Text = "Try another app or time range, or clear the filters.";
+            return;
+        }
 
         EmptyStateTitle.Text = "No dictations yet";
         // macOS dictationStartPrompt: "Hold F8 to dictate", or "Press …" when the shortcut toggles.

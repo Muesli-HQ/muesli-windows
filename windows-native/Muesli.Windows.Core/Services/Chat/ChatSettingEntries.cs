@@ -151,9 +151,10 @@ internal static class ChatSettingEntries
         {
             About = "hint label hover", Aliases = ["show_hotkey_hover"]
         },
-        Toggle("live_waveform_on_hover", "Show the live waveform on hover", Meetings, s => s.ShowLiveWaveformOnHover, (s, v) => s with { ShowLiveWaveformOnHover = v }) with
+        Toggle("live_waveform_on_hover", "Show transcript on hover", Meetings, s => s.ShowLiveWaveformOnHover, (s, v) => s with { ShowLiveWaveformOnHover = v }) with
         {
-            About = "meeting indicator"
+            // The id is the name this setting had first. Saved chats use it, so it stays.
+            About = "meeting indicator pill live waveform", Aliases = ["show_transcript_on_hover", "transcript_on_hover", "Show transcript on hover"]
         },
         new("recording_mode", "Dictation recording mode", Shortcuts)
         {
@@ -218,9 +219,9 @@ internal static class ChatSettingEntries
         Microphone("dictation_microphone", "Dictation microphone", Dictation, s => s.MicrophoneName, (s, v) => s with { MicrophoneName = v }) with { Applies = NextDictation },
         // Blank is Automatic. Null would inherit the dictation microphone.
         Microphone("meeting_microphone", "Meeting microphone", Meetings, s => s.MeetingMicrophoneName ?? s.MicrophoneName, (s, v) => s with { MeetingMicrophoneName = v ?? "" }) with { Applies = NextMeeting },
-        Toggle("dictionary_suggestions", "Suggest dictionary words from corrections", Dictation, s => s.EnableDictionaryCorrectionPrompts, (s, v) => s with { EnableDictionaryCorrectionPrompts = v }) with
+        Toggle("dictionary_suggestions", "Suggest vocabulary words from corrections", Dictation, s => s.EnableDictionaryCorrectionPrompts, (s, v) => s with { EnableDictionaryCorrectionPrompts = v }) with
         {
-            About = "vocabulary learn spelling", Applies = NextDictation,
+            About = "dictionary learn spelling", Aliases = ["vocabulary_suggestions", "Vocabulary suggestions", "Dictionary suggestions"], Applies = NextDictation,
             Effect = (s, _) => s is { EnableDictionaryCorrectionPrompts: true, PrivateMode: true } ? "Paused while privacy mode is on." : null
         },
         Toggle("transcript_cleanup", "Clean up transcripts on this PC", Dictation, s => s.EnableLocalCleanup, (s, v) => s with { EnableLocalCleanup = v }) with

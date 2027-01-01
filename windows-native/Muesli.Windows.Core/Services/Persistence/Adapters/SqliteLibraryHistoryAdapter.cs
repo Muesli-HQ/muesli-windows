@@ -155,7 +155,7 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
                 // A word rule can never win over a shortcut, so remembering one would silently do nothing.
                 if (DictionaryEntryRules.FindShortcut(dictionary, phraseToRemember) is not null)
                     return new(DictationCorrectionOutcome.Invalid,
-                        $"“{phraseToRemember.Trim()}” is a voice shortcut. Edit it in Dictionary, or make a one-off edit.");
+                        $"“{phraseToRemember.Trim()}” is a voice shortcut. Edit it in Vocabulary, or make a one-off edit.");
                 var target = rememberedReplacement!.Trim();
                 var matching = _store.Dictionary.FindPhrase(phraseToRemember);
                 var aliasOwners = dictionary.Where(entry => entry.Kind == DictionaryEntryKind.Vocabulary &&
@@ -189,8 +189,8 @@ public sealed class SqliteLibraryHistoryAdapter : ILibraryHistoryAdapter, ILibra
                 throw new PersistenceException("The dictation changed during its correction transaction.");
             transaction.Commit();
             return new(DictationCorrectionOutcome.Saved, phraseToRemember is null
-                ? "Dictation corrected. No dictionary entry was changed."
-                : "Dictation corrected and correction remembered. Manage it in Dictionary.");
+                ? "Dictation corrected. No vocabulary entry was changed."
+                : "Dictation corrected and correction remembered. Manage it in Vocabulary.");
         }
         catch (Exception exception) when (exception is PersistenceException or Microsoft.Data.Sqlite.SqliteException or IOException)
         {

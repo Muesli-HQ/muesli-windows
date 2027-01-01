@@ -47,7 +47,7 @@
 
                 <!-- macOS header: title, Import and Export. Both cover words and shortcuts. -->
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                    <TextBlock Text="Dictionary" Style="{StaticResource MuesliPageTitleStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="Vocabulary" Style="{StaticResource MuesliPageTitleStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <Button Style="{StaticResource DictionaryHeaderButtonStyle}"
                                 Command="{x:Bind ViewModel.ImportCommand}"
@@ -77,7 +77,7 @@
                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="12">
                         <Border Style="{StaticResource MuesliSegmentedContainerStyle}" HorizontalAlignment="Left" VerticalAlignment="Center">
                             <SelectorBar x:Name="SectionBar" SelectionChanged="SectionBar_SelectionChanged"
-                                         AutomationProperties.Name="Dictionary section"
+                                         AutomationProperties.Name="Vocabulary section"
                                          AutomationProperties.AutomationId="DictionarySectionPicker">
                                 <SelectorBarItem x:Name="WordsTab" Text="Words" IsSelected="True"
                                                  AutomationProperties.Name="Words" AutomationProperties.AutomationId="DictionaryWordsTab" />
@@ -89,10 +89,10 @@
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,4,0"
                                         Visibility="{x:Bind local:DictionaryPage.BoolToVisibility(ViewModel.IsWords), Mode=OneWay}"
                                         ToolTipService.ToolTip="Briefly reads focused app text after dictation to detect corrections.">
-                                <TextBlock Text="Dictionary suggestions" FontSize="12" Foreground="{ThemeResource MuesliTextSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="Vocabulary suggestions" FontSize="12" Foreground="{ThemeResource MuesliTextSecondaryBrush}" VerticalAlignment="Center" />
                                 <ToggleSwitch IsOn="{x:Bind ViewModel.SuggestionsEnabled, Mode=TwoWay}"
                                               OnContent="" OffContent="" MinWidth="0" Width="44" VerticalAlignment="Center"
-                                              AutomationProperties.Name="Dictionary suggestions"
+                                              AutomationProperties.Name="Vocabulary suggestions"
                                               AutomationProperties.AutomationId="DictionarySuggestionsToggle" />
                             </StackPanel>
                             <Button Style="{StaticResource DictionaryHeaderButtonStyle}"
@@ -182,7 +182,7 @@
                                  Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  PlaceholderText="Search"
                                  CornerRadius="6" FontSize="13" MinHeight="30" Padding="30,5,9,5" HorizontalAlignment="Stretch"
-                                 AutomationProperties.Name="Search dictionary"
+                                 AutomationProperties.Name="Search vocabulary"
                                  AutomationProperties.AutomationId="DictionarySearchBox" />
                         <FontIcon Glyph="&#xE721;" FontSize="12" Margin="10,0,0,0" IsHitTestVisible="False"
                                   Foreground="{ThemeResource MuesliTextTertiaryBrush}" VerticalAlignment="Center" />
@@ -271,14 +271,14 @@
                                 <Button Grid.Column="1" Command="{x:Bind ViewModel.PreviousPageCommand}"
                                         IsEnabled="{x:Bind ViewModel.HasPreviousPage, Mode=OneWay}"
                                         Style="{StaticResource DictionaryIconButtonStyle}"
-                                        AutomationProperties.Name="Previous dictionary page"
+                                        AutomationProperties.Name="Previous vocabulary page"
                                         AutomationProperties.AutomationId="DictionaryPreviousPage">
                                     <FontIcon Glyph="&#xE76B;" FontSize="11" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                                 </Button>
                                 <Button Grid.Column="2" Command="{x:Bind ViewModel.NextPageCommand}"
                                         IsEnabled="{x:Bind ViewModel.HasNextPage, Mode=OneWay}"
                                         Style="{StaticResource DictionaryIconButtonStyle}"
-                                        AutomationProperties.Name="Next dictionary page"
+                                        AutomationProperties.Name="Next vocabulary page"
                                         AutomationProperties.AutomationId="DictionaryNextPage">
                                     <FontIcon Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource MuesliTextSecondaryBrush}" />
                                 </Button>

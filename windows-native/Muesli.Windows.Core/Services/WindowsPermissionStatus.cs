@@ -4,7 +4,8 @@ public sealed record WindowsPermissionRow(string Name, string Status, bool Grant
 
 /// <summary>
 /// Windows-native permission copy. macOS Accessibility, Input Monitoring, and Screen Recording
-/// labels are not reused; each row names the actual Windows capability or an honest absence.
+/// labels are not reused; each row names an actual Windows capability. Features Windows does not have,
+/// such as calendar and iPhone sync, are not permissions: Settings, General, Data and storage says so.
 /// </summary>
 public static class WindowsPermissionStatus
 {
@@ -32,12 +33,7 @@ public static class WindowsPermissionStatus
                 "System audio",
                 "Reported per meeting",
                 true,
-                "Meetings use process-tree loopback when Windows allows it, otherwise a disclosed render-endpoint fallback, or they record microphone only."),
-            new(
-                "Calendar / iPhone sync",
-                "Not available",
-                false,
-                "EventKit, Google Calendar OAuth, and iCloud text sync are excluded on Windows.")
+                "Meetings use process-tree loopback when Windows allows it, otherwise a disclosed render-endpoint fallback, or they record microphone only.")
         ];
     }
 }

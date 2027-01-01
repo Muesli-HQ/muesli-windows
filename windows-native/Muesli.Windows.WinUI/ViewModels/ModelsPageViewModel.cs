@@ -32,6 +32,8 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     private readonly IUiDispatcher _dispatcher;
     private readonly IAppDialogService _dialogs;
     private readonly Dictionary<string, ModelFamilyCardItem> _families = new(StringComparer.Ordinal);
+    /// <summary>Every card of the current tab. <see cref="Items"/> is what the search leaves of them.</summary>
+    private IReadOnlyList<ModelFamilyCardItem> _cards = [];
     private bool _resetVariantSelection = true;
 
     public ModelsPageViewModel(
@@ -109,6 +111,18 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     public bool IsCleanupCategory => CategoryIndex == 2;
     public bool HasItems => Items.Count > 0;
 
+    /// <summary>
+    /// The Dictation tab's local search. The other tabs show everything, and the text is still there on return.
+    /// It only decides which cards are shown.
+    /// </summary>
+    [ObservableProperty] public partial string SearchText { get; set; } = "";
+    public bool CanSearch => CategoryIndex == 0;
+    public bool HasSearchText => SearchText.Length > 0;
+    /// <summary>The search hides every card. An empty catalog is a different state.</summary>
+    public bool HasNoSearchResults => !IsCleanupCategory && Items.Count == 0 && _cards.Count > 0;
+    public bool HasNoModels => !IsCleanupCategory && _cards.Count == 0;
+    public string NoSearchResultsTitle => $"No models match “{SearchText.Trim()}”";
+
     public string RoleDescription => RoleIndex == 0
         ? "Choose the model used for push-to-talk dictation."
         : "Choose the final model used for recordings and imported meetings.";
@@ -138,6 +152,28 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
 
     partial void OnItemsChanged(IReadOnlyList<ModelFamilyCardItem> value) =>
         OnPropertyChanged(nameof(HasItems));
+
+    partial void OnSearchTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasSearchText));
+        ApplySearch();
+    }
+
+    [RelayCommand]
+    private void ClearSearch() => SearchText = "";
+
+    /// <summary>Filters the loaded cards. Nothing is read from disk or saved, so it is safe on every key press.</summary>
+    private void ApplySearch()
+    {
+        var search = new ModelSearch(CanSearch ? SearchText : "");
+        var shown = _cards.Where(card => card.ApplySearch(search)).ToList();
+        foreach (var card in shown) card.RestoreSelection();
+        if (!Items.SequenceEqual(shown)) Items = shown;
+        OnPropertyChanged(nameof(CanSearch));
+        OnPropertyChanged(nameof(HasNoSearchResults));
+        OnPropertyChanged(nameof(HasNoModels));
+        OnPropertyChanged(nameof(NoSearchResultsTitle));
+    }
 
     [RelayCommand]
     private void Refresh() => Reload();
@@ -222,7 +258,8 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
         if (CategoryIndex == 2)
         {
             ReloadCleanup();
-            if (Items.Count > 0) Items = [];
+            _cards = [];
+            ApplySearch();
             return;
         }
 
@@ -256,7 +293,8 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
             ordered.Add(family);
         }
 
-        if (!Items.SequenceEqual(ordered)) Items = ordered;
+        _cards = ordered;
+        ApplySearch();
         if (linger > TimeSpan.Zero) ScheduleReload(linger);
     }
 
@@ -410,6 +448,7 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
     private readonly Action<ModelFamilyCardItem, TinyAsrLanguage> _languageChosen;
     private List<ModelVariantItem> _variants = [];
     private TinyAsrLanguage? _selectedLanguage;
+    private ModelVariantItem? _lastVariant;
 
     internal ModelFamilyCardItem(ModelFamilyDescriptor descriptor, Action<ModelFamilyCardItem, TinyAsrLanguage> languageChosen)
     {
@@ -468,9 +507,9 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
     /// A single-variant family has nothing to choose between, so the card shows that model's own
     /// summary in the header and does not repeat it under the (absent) picker.
     /// </summary>
-    public string FamilySummary => HasVariantPicker || HasLanguagePicker
+    public string FamilySummary => _matchingOptions ?? (HasVariantPicker || HasLanguagePicker
         ? _descriptor.Summary
-        : SelectedVariant?.Summary ?? _descriptor.Summary;
+        : SelectedVariant?.Summary ?? _descriptor.Summary);
 
     public string VariantDescription => HasVariantPicker ? SelectedVariant?.Summary ?? "" : "";
     public bool HasVariantDescription => !string.IsNullOrWhiteSpace(VariantDescription);
@@ -499,8 +538,36 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
         }
     }
 
+    private string? _matchingOptions;
+
+    // Explain why a family appears even when its picker still shows a different variant.
+    // Keep the picker and the actions on the card tied to the user's actual selection.
+    internal bool ApplySearch(ModelSearch search)
+    {
+        var matches = search.IsEmpty
+            ? _variants
+            : _variants.Where(variant => search.Matches(FamilyLabel, variant.Model)).ToList();
+        string? caption = null;
+        if (matches.Count > 0 && matches.Count < _variants.Count)
+        {
+            var label = HasLanguagePicker
+                ? (matches.Count == 1 ? "Matching language pack" : "Matching language packs")
+                : (matches.Count == 1 ? "Matching variant" : "Matching variants");
+            caption = $"{label} · {string.Join(", ", matches.Select(variant => variant.DisplayName))}";
+        }
+        SetProperty(ref _matchingOptions, caption, nameof(FamilySummary));
+        return matches.Count > 0;
+    }
+
+    /// <summary>A picker can clear its selection when the search removes its card. The card comes back as it was.</summary>
+    internal void RestoreSelection()
+    {
+        if (SelectedVariant is null && _lastVariant is { } last && _variants.Contains(last)) SelectedVariant = last;
+    }
+
     partial void OnSelectedVariantChanged(ModelVariantItem? value)
     {
+        if (value is not null) _lastVariant = value;
         OnPropertyChanged(nameof(FamilySummary));
         OnPropertyChanged(nameof(VariantDescription));
         OnPropertyChanged(nameof(HasVariantDescription));
@@ -538,6 +605,7 @@ public sealed partial class ModelFamilyCardItem : ObservableObject
 
         var membershipChanged = !_variants.SequenceEqual(rebuilt);
         _variants = rebuilt;
+        RestoreSelection();
         if (membershipChanged)
         {
             OnPropertyChanged(nameof(Variants));
@@ -604,6 +672,8 @@ public sealed partial class ModelVariantItem : ObservableObject
         SizeLabel = model.SizeLabel;
         SelectedLanguageCode = ModelLanguageSupport.Normalize(model, TranscriptionLanguageSelection.Resolve(model));
     }
+
+    internal TranscriptionModelDefinition Model => _model;
 
     public string Id { get; }
     public string DisplayName { get; }

@@ -46,6 +46,21 @@ public sealed partial class ModelsPage : Page
         ViewModel.SetLanguage(card.SelectedVariant, option.Code);
     }
 
+    /// <summary>Escape clears the search. In an empty field it is left to the page.</summary>
+    private void ModelSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key != global::Windows.System.VirtualKey.Escape || !ViewModel.HasSearchText) return;
+        ViewModel.ClearSearchCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void ClearModelSearch_Click(object sender, RoutedEventArgs e)
+    {
+        // Both clear buttons disappear with the search, so typing continues in the field.
+        ModelSearchBox.Focus(FocusState.Programmatic);
+        ViewModel.ClearSearchCommand.Execute(null);
+    }
+
     private void CategoryBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         if (sender.SelectedItem is SelectorBarItem { Tag: string tag } && int.TryParse(tag, out var index))
@@ -76,9 +91,7 @@ public sealed partial class ModelsPage : Page
         };
         ModelsPanel.Visibility = ViewModel.IsCleanupCategory ? Visibility.Collapsed : Visibility.Visible;
         CleanupPanel.Visibility = ViewModel.IsCleanupCategory ? Visibility.Visible : Visibility.Collapsed;
-        EmptyState.Visibility = !ViewModel.IsCleanupCategory && !ViewModel.HasItems
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        EmptyState.Visibility = BoolToVisibility(ViewModel.HasNoModels);
         ModelList.Visibility = !ViewModel.IsCleanupCategory && ViewModel.HasItems
             ? Visibility.Visible
             : Visibility.Collapsed;
