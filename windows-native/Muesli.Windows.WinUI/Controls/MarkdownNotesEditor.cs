@@ -38,6 +38,20 @@ public sealed class MarkdownNotesEditor : RichEditBox
         Loaded += (_, _) => Render(_published);
     }
 
+    private bool _awaitingRender;
+
+    /// <summary>
+    /// An editor on a tab that is not showing gets its template only when the tab is opened, long after
+    /// Loaded. Its text is rendered again then, and nothing is published in between, for the same reason.
+    /// </summary>
+    protected override void OnApplyTemplate()
+    {
+        base.OnApplyTemplate();
+        if (!IsLoaded) return;
+        _awaitingRender = true;
+        if (!DispatcherQueue.TryEnqueue(() => { _awaitingRender = false; Render(_published); })) _awaitingRender = false;
+    }
+
     private static void MarkdownChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
         var editor = (MarkdownNotesEditor)sender;
@@ -90,7 +104,7 @@ public sealed class MarkdownNotesEditor : RichEditBox
 
     private void Publish()
     {
-        if (_applying || IsReadOnly || !IsLoaded) return;
+        if (_applying || _awaitingRender || IsReadOnly || !IsLoaded) return;
         try { PromoteTypedMarkdown(); }
         catch (RegexMatchTimeoutException) { /* Preserve literal writing if a paragraph exceeds the formatting budget. */ }
         var markdown = ReadMarkdown();

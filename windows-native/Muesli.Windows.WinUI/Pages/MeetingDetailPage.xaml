@@ -299,7 +299,7 @@
                             <Border x:Name="DetailTabWell" Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource MuesliSegmentedContainerStyle}">
                                 <SelectorBar x:Name="DetailTabBar"
                                              SelectionChanged="DetailTabBar_SelectionChanged"
-                                             AutomationProperties.Name="Meeting notes or transcript">
+                                             AutomationProperties.Name="Meeting documents">
                                     <SelectorBarItem x:Name="NotesTabItem"
                                                      Text="Notes"
                                                      IsSelected="True"
@@ -504,7 +504,7 @@
                             Spacing="12"
                             Visibility="{x:Bind BoolToVisibility(ViewModel.ShowNotesContent), Mode=OneWay}">
                     <Grid x:Name="NotesToolbar" ColumnSpacing="10" RowSpacing="8"
-                          Visibility="{x:Bind BoolToVisibility(ViewModel.ShowGeneratedNotes), Mode=OneWay}">
+                          Visibility="{x:Bind BoolToVisibility(ViewModel.ShowSummarySection), Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -514,7 +514,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock Text="NOTES"
+                        <TextBlock Text="SUMMARY"
                                    Style="{StaticResource MuesliSectionLabelStyle}"
                                    VerticalAlignment="Center"
                                    AutomationProperties.Name="Meeting summary heading" />
@@ -544,7 +544,7 @@
 
                     <Border Style="{StaticResource MeetingSectionCardStyle}"
                             AutomationProperties.Name="Meeting summary"
-                            Visibility="{x:Bind BoolToVisibility(ViewModel.ShowGeneratedNotes), Mode=OneWay}"
+                            Visibility="{x:Bind BoolToVisibility(ViewModel.ShowSummarySection), Mode=OneWay}"
                             AutomationProperties.AutomationId="MeetingSummaryCard">
                         <StackPanel Spacing="8">
                             <!-- macOS keeps generated notes editable; edits autosave like My notes. -->
@@ -570,10 +570,11 @@
                     </Border>
 
                     <Border Style="{StaticResource MeetingSectionCardStyle}"
+                            Visibility="{x:Bind BoolToVisibility(ViewModel.ShowYourNotesSection), Mode=OneWay}"
                             AutomationProperties.Name="Private meeting notes"
                             AutomationProperties.AutomationId="MeetingNotesCard">
                         <StackPanel Spacing="8">
-                            <TextBlock Text="My notes" Style="{StaticResource MuesliRowTitleStyle}" />
+                            <TextBlock Text="Your notes" Style="{StaticResource MuesliRowTitleStyle}" />
                             <TextBlock Text="Your own notes. Kept exactly as written when notes are regenerated."
                                        Style="{StaticResource MuesliBodyStyle}"
                                        Foreground="{ThemeResource MuesliTextTertiaryBrush}"
@@ -619,8 +620,15 @@
                                 Command="{x:Bind ViewModel.RetranscribeCommand}"
                                 Content="Re-transcribe Audio"
                                 AutomationProperties.Name="Re-transcribe Audio"
+                                AutomationProperties.HelpText="{x:Bind ViewModel.RetranscribeUnavailableReason, Mode=OneWay}"
                                 AutomationProperties.AutomationId="MeetingRetranscribeButton" />
                     </Grid>
+                    <!-- A disabled button cannot say why, so the reason is on the page. -->
+                    <TextBlock Text="{x:Bind ViewModel.RetranscribeUnavailableReason, Mode=OneWay}"
+                               Style="{StaticResource MuesliBodyStyle}"
+                               TextWrapping="Wrap"
+                               Visibility="{x:Bind BoolToVisibility(ViewModel.IsRetranscribeUnavailable), Mode=OneWay}"
+                               AutomationProperties.AutomationId="MeetingRetranscribeUnavailable" />
 
                     <Border Style="{StaticResource MeetingSectionCardStyle}"
                             AutomationProperties.Name="Meeting transcript"

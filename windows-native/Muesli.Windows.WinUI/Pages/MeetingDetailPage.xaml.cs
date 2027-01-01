@@ -41,7 +41,11 @@ public sealed partial class MeetingDetailPage : Page
                 if (ViewModel.IsPlaying) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRenderingFrame;
             }
 
-            if (args.PropertyName is nameof(ViewModel.ShowNotesTab) or null or "")
+            if (args.PropertyName is nameof(ViewModel.ShowNotesTab)
+                or nameof(ViewModel.HasYourNotesTab)
+                or nameof(ViewModel.ShowYourNotes)
+                or null
+                or "")
             {
                 SyncTabBar();
             }
@@ -54,6 +58,7 @@ public sealed partial class MeetingDetailPage : Page
         // toggle. Put focus on the one action the page still offers instead.
         ViewModel.MeetingRemoved += OnMeetingRemoved;
         ViewModel.RecordingStarted += OnRecordingStarted;
+        ViewModel.NotesProviderSetupRequested += OpenNotesSettings;
         Loaded += (_, _) =>
         {
             ApplyResponsiveLayout(ActualWidth);
@@ -67,6 +72,7 @@ public sealed partial class MeetingDetailPage : Page
             ViewModel.LibraryChanged -= OnLibraryChanged;
             ViewModel.MeetingRemoved -= OnMeetingRemoved;
             ViewModel.RecordingStarted -= OnRecordingStarted;
+            ViewModel.NotesProviderSetupRequested -= OpenNotesSettings;
             ViewModel.Dispose();
         };
     }
@@ -137,6 +143,7 @@ public sealed partial class MeetingDetailPage : Page
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 ViewModel.ShowNotesTab = !target.ShowsTranscript;
+                ViewModel.ShowYourNotes = ViewModel.HasYourNotesTab && citation.Kind == MeetingChatSourceKind.ManualNotes;
                 SyncTabBar();
                 UpdateLayout();
                 if (index is { } message) SavedTranscriptFeed.Reveal(message);
@@ -173,19 +180,66 @@ public sealed partial class MeetingDetailPage : Page
     private void Waveform_Seeked(object? sender, double fraction) =>
         ViewModel.SeekTo(fraction * ViewModel.PlaybackDurationSeconds);
 
+    // Completed meetings always have the middle tab, including before the first note.
+    private SelectorBarItem? _yourNotesTabItem;
+    private bool _syncingTabs;
+
     private void DetailTabBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        ViewModel.ShowNotesTab = sender.SelectedItem == NotesTabItem;
+        if (_syncingTabs) return;
+        var selected = sender.SelectedItem;
+        // Two properties describe one choice; the bar already shows it.
+        _syncingTabs = true;
+        try
+        {
+            ViewModel.ShowYourNotes = selected is not null && selected == _yourNotesTabItem;
+            ViewModel.ShowNotesTab = selected is not null && selected != TranscriptTabItem;
+        }
+        finally { _syncingTabs = false; }
     }
 
     private void SyncTabBar()
     {
-        var desired = ViewModel.ShowNotesTab ? NotesTabItem : TranscriptTabItem;
-        if (DetailTabBar.SelectedItem != desired)
+        if (_syncingTabs) return;
+        _syncingTabs = true;
+        try
         {
-            DetailTabBar.SelectedItem = desired;
+            ArrangeNotesTabs();
+            var desired = !ViewModel.ShowNotesTab ? TranscriptTabItem
+                : ViewModel.ShowYourNotes && _yourNotesTabItem is not null ? _yourNotesTabItem
+                : NotesTabItem;
+            if (DetailTabBar.SelectedItem != desired)
+            {
+                DetailTabBar.SelectedItem = desired;
+            }
         }
+        finally { _syncingTabs = false; }
     }
+
+    /// <summary>Notes and Transcript, or Summary, Your notes and Transcript.</summary>
+    private void ArrangeNotesTabs()
+    {
+        if (ViewModel.HasYourNotesTab == _yourNotesTabItem is not null) return;
+        if (ViewModel.HasYourNotesTab)
+        {
+            _yourNotesTabItem = new SelectorBarItem { Text = "Your notes" };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_yourNotesTabItem, "Your notes tab");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_yourNotesTabItem, "MeetingYourNotesTab");
+            DetailTabBar.Items.Insert(1, _yourNotesTabItem);
+        }
+        else
+        {
+            DetailTabBar.Items.Remove(_yourNotesTabItem);
+            _yourNotesTabItem = null;
+        }
+
+        var summary = ViewModel.HasYourNotesTab ? "Summary" : "Notes";
+        NotesTabItem.Text = summary;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(NotesTabItem, summary + " tab");
+    }
+
+    private void OpenNotesSettings(object? sender, EventArgs e) =>
+        (App.Window as MainWindow)?.ShellPage?.OpenSettings("meetings");
 
     private void UpdateStatusSeverity()
     {

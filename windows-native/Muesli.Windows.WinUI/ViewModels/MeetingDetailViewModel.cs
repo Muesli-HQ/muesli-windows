@@ -68,6 +68,12 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasManualTitle { get; private set; }
     [ObservableProperty] public partial bool HasHealthWarnings { get; private set; }
     [ObservableProperty] public partial bool ShowNotesTab { get; set; } = true;
+    /// <summary>Completed meetings keep separate tabs even when either document is empty.</summary>
+    [ObservableProperty] public partial bool HasYourNotesTab { get; private set; }
+    /// <summary>Which notes are showing when they have separate tabs.</summary>
+    [ObservableProperty] public partial bool ShowYourNotes { get; set; }
+    /// <summary>Why the audio cannot be transcribed again; empty when it can.</summary>
+    [ObservableProperty] public partial string RetranscribeUnavailableReason { get; private set; } = "";
     [ObservableProperty] public partial bool IsWorking { get; private set; }
     [ObservableProperty] public partial double WorkProgress { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<string> HealthWarnings { get; private set; } = [];
@@ -103,6 +109,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     /// <summary>Raised when the meeting this page was showing no longer exists.</summary>
     public event EventHandler? MeetingRemoved;
     public event EventHandler? RecordingStarted;
+    public event EventHandler? NotesProviderSetupRequested;
     public string MeetingId => _meeting?.Id ?? "";
     [ObservableProperty] public partial IReadOnlyList<PersistedMeeting> RelatedMeetings { get; private set; } = [];
     public bool HasRelatedMeetings => RelatedMeetings.Count > 0;
@@ -142,6 +149,11 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     });
 
     private bool _notesInBackground;
+    private bool _generatingNotes;
+
+    /// <summary>The transcript editor holds changes that are not saved yet.</summary>
+    private bool HasTranscriptDraft => _meeting is not null && !TranscriptEditService.SameTranscript(
+        Transcript, SpeakerAliasService.Apply(_meeting.Transcript, _meeting.SpeakerAliases));
 
     // The generated notes as last loaded into, or saved from, the editor. An edit is a difference
     // from this, never from the stored meeting, which notes written in the background may update.
@@ -155,7 +167,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     /// </summary>
     private void SyncBackgroundNotes()
     {
-        if (_meeting is null) return;
+        // Notes this page asked for are shown by the command that waits for them.
+        if (_meeting is null || _generatingNotes) return;
         var writing = _meetings.IsWritingNotes(_meeting.Id);
         if (writing == _notesInBackground) return;
         _notesInBackground = writing;
@@ -167,7 +180,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
         SetWorking(false);
         if (_library.FindMeeting(_meeting.Id) is not { } stored) return;
-        var transcriptEdited = Transcript != SpeakerAliasService.Apply(_meeting.Transcript, _meeting.SpeakerAliases);
+        var transcriptEdited = HasTranscriptDraft;
         FlushNotes(stored);
         _meeting = _library.FindMeeting(stored.Id) ?? stored;
         ApplyMeeting(_meeting, keepTranscriptDraft: transcriptEdited);
@@ -186,6 +199,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         ApplyAutomationDiagnostics(_meeting);
         PlaybackTracks = _runtime.GetTracks(_meeting);
         HasRecording = PlaybackTracks.Count > 0;
+        RetranscribeUnavailableReason = _runtime.WhyCannotRetranscribe(_meeting) ?? "";
         if (SelectedPlaybackTrack is null || !PlaybackTracks.Any(track => track.Path == SelectedPlaybackTrack.Path))
             SelectedPlaybackTrack = PlaybackTracks.FirstOrDefault();
         RefreshWaveform();
@@ -223,6 +237,10 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     public bool ShowTranscriptTab => HasMeeting && !ShowNotesTab;
     public bool ShowNotesContent => HasMeeting && ShowNotesTab;
     public bool ShowGeneratedNotes => HasMeeting && _meeting?.SessionState == MeetingSessionState.Completed;
+    public bool ShowSummarySection => ShowGeneratedNotes && !(HasYourNotesTab && ShowYourNotes);
+    public bool ShowYourNotesSection => !HasYourNotesTab || ShowYourNotes;
+    public bool CanRetranscribe => CanWork && !IsRetranscribeUnavailable;
+    public bool IsRetranscribeUnavailable => RetranscribeUnavailableReason.Length > 0;
     public bool HasWaveform => WaveformPeaks.Count > 0;
     public double PlaybackProgress => PlaybackDurationSeconds > 0 ? PlaybackSeconds / PlaybackDurationSeconds : 0;
     public string PlayPauseGlyph => IsPlaying ? "\uE769" : "\uE768";
@@ -232,6 +250,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     public void Load(string meetingId)
     {
+        SaveTranscriptCommand.Cancel();
         FlushNotes();
         _meeting = _library.FindMeeting(meetingId);
         HasMeeting = _meeting is not null;
@@ -254,6 +273,8 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
             return;
         }
 
+        ShowNotesTab = true;
+        ShowYourNotes = false;
         ApplyMeeting(_meeting);
         _notesInBackground = false;
         SyncBackgroundNotes();
@@ -268,12 +289,17 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     partial void OnHasMeetingChanged(bool value) => NotifyPresentation();
 
-    partial void OnShowNotesTabChanged(bool value)
+    partial void OnHasYourNotesTabChanged(bool value) => NotifyPresentation();
+
+    partial void OnShowYourNotesChanged(bool value) => NotifyPresentation();
+
+    partial void OnRetranscribeUnavailableReasonChanged(string value)
     {
         NotifyPresentation();
-        OnPropertyChanged(nameof(CopyHint));
-        OnPropertyChanged(nameof(ExportCurrentLabel));
+        RetranscribeCommand.NotifyCanExecuteChanged();
     }
+
+    partial void OnShowNotesTabChanged(bool value) => NotifyPresentation();
 
     /// <summary>
     /// Generated notes are read-only while notes are being generated, which replaces them: typing
@@ -293,11 +319,18 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsTitleReadOnly));
     }
 
-    /// <summary>macOS "Copy" copies whichever document is showing, Notes or Transcript.</summary>
-    public string CopyHint => ShowNotesTab ? "Copy notes" : "Copy transcript";
+    private MeetingNotesSection CurrentNotesSection => !HasYourNotesTab ? MeetingNotesSection.Combined
+        : ShowYourNotes ? MeetingNotesSection.Personal : MeetingNotesSection.Summary;
 
-    /// <summary>macOS names the first Export item after the document that is showing.</summary>
-    public string ExportCurrentLabel => ShowNotesTab ? "Export Notes" : "Export Transcript";
+    private string CurrentDocumentName => !ShowNotesTab ? "Transcript" : CurrentNotesSection switch
+    {
+        MeetingNotesSection.Personal => "Your notes",
+        MeetingNotesSection.Summary => "Summary",
+        _ => "Notes"
+    };
+
+    public string CopyHint => $"Copy {CurrentDocumentName.ToLowerInvariant()}";
+    public string ExportCurrentLabel => $"Export {CurrentDocumentName}";
 
     partial void OnManualNotesChanged(string value)
     {
@@ -400,16 +433,39 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand(CanExecute = nameof(CanWork))]
-    private void SaveTranscript()
+    private async Task SaveTranscriptAsync(CancellationToken cancellationToken)
     {
         if (_meeting is null) return;
+        FlushNotes();
         var result = _runtime.SaveTranscript(WithStoredBackgroundFields(_meeting), Transcript);
-        if (result.Meeting is not null)
+        if (result.Meeting is { } saved)
         {
-            _meeting = result.Meeting;
-            ApplyMeeting(_meeting);
+            _meeting = saved;
+            ApplyMeeting(saved, keepTranscriptDraft: !result.Succeeded);
         }
-        ShowStatus(result.Status, !result.Succeeded);
+        if (!result.Succeeded)
+        {
+            ShowStatus(result.Status, true);
+            return;
+        }
+
+        // Like macOS, ask once on completion of the edit. Loading a meeting never prompts.
+        ClearStatus();
+        try
+        {
+            var choice = await _runtime.ConfirmTranscriptResummaryAsync(result, _dialogs, cancellationToken);
+            if (cancellationToken.IsCancellationRequested || Volatile.Read(ref _disposed) != 0 ||
+                _meeting?.Id != result.Meeting?.Id) return;
+            if (choice == TranscriptResummaryAction.Configure)
+                NotesProviderSetupRequested?.Invoke(this, EventArgs.Empty);
+            else if (choice == TranscriptResummaryAction.Regenerate && CanGenerateSummary)
+                await GenerateSummaryAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            ShowStatus($"Transcript saved. Could not offer to re-summarize: {exception.Message}", true);
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanGenerateSummary))]
@@ -419,12 +475,20 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         // Generate from what is on screen: save notes typed in the last moment first.
         FlushNotes();
         if (_meeting is null) return;
+        _generatingNotes = true;
         SetWorking(true, "Generating meeting notes…");
+        using var run = _meetings.BeginRequestedNotes(_meeting.Id);
         try
         {
             var result = await _runtime.GenerateSummaryAsync(WithStoredBackgroundFields(_meeting), SelectedTemplate, cancellationToken);
+            // The page was closed meanwhile. The notes are saved, and a page open now loads them itself.
+            if (Volatile.Read(ref _disposed) != 0) return;
+            var transcriptEdited = HasTranscriptDraft;
             _meeting = _library.FindMeeting(_meeting.Id);
-            if (_meeting is not null) ApplyMeeting(_meeting);
+            if (_meeting is not null)
+            {
+                ApplyMeeting(_meeting, keepTranscriptDraft: transcriptEdited);
+            }
             // The notes appearing is the confirmation. Only say something when the outcome is not
             // what the user asked for: the chosen provider failed and the local fallback wrote them.
             if (result.UsedLocalFallback && result.SafeFailureReason is not null)
@@ -434,10 +498,14 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) { ShowStatus("Summary generation cancelled."); }
         catch (Exception exception) { ShowStatus($"Could not generate notes: {exception.Message}", true); }
-        finally { SetWorking(false); }
+        finally
+        {
+            _generatingNotes = false;
+            SetWorking(false);
+        }
     }
 
-    [RelayCommand(CanExecute = nameof(CanWork))]
+    [RelayCommand(CanExecute = nameof(CanRetranscribe))]
     private async Task RetranscribeAsync(CancellationToken cancellationToken)
     {
         if (_meeting is null) return;
@@ -463,10 +531,10 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         if (result.Meeting is not null)
         {
             _meeting = result.Meeting;
-            ApplyMeeting(_meeting);
+            ApplyMeeting(_meeting, keepTranscriptDraft: !result.Succeeded);
         }
         ClearCandidate();
-        ShowStatus(result.Status, !result.Succeeded);
+        ShowStatus(result.Status, !result.Succeeded, isWarning: result.GeneratedNotesStale);
     }
 
     [RelayCommand]
@@ -478,7 +546,6 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         ShowStatus(result.Status, !result.Succeeded);
     }
 
-    /// <summary>The document that is showing: Notes (generated notes and My notes) or Transcript.</summary>
     private MeetingExportMode CurrentDocument => ShowNotesTab ? MeetingExportMode.Notes : MeetingExportMode.Transcript;
 
     [RelayCommand]
@@ -486,17 +553,17 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
     {
         if (_meeting is null) return;
         var mode = CurrentDocument;
-        var what = mode == MeetingExportMode.Notes ? "notes" : "transcript";
+        var what = CurrentDocumentName;
         try
         {
             // macOS copies the showing document, unsaved edits included, under the export metadata
             // header (title, date, duration, words).
             await _clipboard.SetTextAsync(MeetingExportFormatter.BuildVisibleDocument(
-                CurrentExportItem(), mode, _meeting.SpeakerAliases), cancellationToken);
-            ShowStatus(mode == MeetingExportMode.Notes ? "Notes copied to the clipboard." : "Transcript copied to the clipboard.");
+                CurrentExportItem(), mode, _meeting.SpeakerAliases, CurrentNotesSection), cancellationToken);
+            ShowStatus($"{what} copied to the clipboard.");
         }
         catch (OperationCanceledException) { }
-        catch (Exception exception) { ShowStatus($"Could not copy the {what}: {WinUiClipboardService.DescribeFailure(exception)}", true); }
+        catch (Exception exception) { ShowStatus($"Could not copy {what.ToLowerInvariant()}: {WinUiClipboardService.DescribeFailure(exception)}", true); }
     }
 
     [RelayCommand]
@@ -510,18 +577,21 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         if (_meeting is null) return;
         try
         {
+            // Capture the active tab and its data together, before the asynchronous picker.
             var model = CurrentExportItem();
+            var section = CurrentNotesSection;
+            var aliases = _meeting.SpeakerAliases;
             var suggestedName = Path.ChangeExtension(MeetingExportFormatter.SuggestFilename(model, mode), ".md");
             var pickerTitle = mode switch
             {
-                MeetingExportMode.Notes => "Export notes",
+                MeetingExportMode.Notes => ExportCurrentLabel,
                 MeetingExportMode.Transcript => "Export transcript",
                 _ => "Export meeting"
             };
             var picked = await _filePickers.PickSaveFileAsync(
                 new FilePickerRequest(pickerTitle, MeetingDocumentWriter.ExportExtensions, suggestedName), cancellationToken);
             if (picked is null) return;
-            var markdown = MeetingExportFormatter.BuildMarkdown(model, mode, _meeting.SpeakerAliases);
+            var markdown = MeetingExportFormatter.BuildMarkdown(model, mode, aliases, section);
             await Task.Run(() => MeetingDocumentWriter.Write(markdown, picked.Path), cancellationToken);
             // Like macOS, the export opens in the user's default app; that is the confirmation. The
             // status line is only the fallback for when nothing on this PC can open the file.
@@ -690,6 +760,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         TitleOwnershipLabel = meeting.TitleIsManual
             ? "Your title · kept when notes are regenerated"
             : "";
+        HasYourNotesTab = WinUiMeetingDetailContext.UsesSeparateNotes(meeting);
         HasGeneratedSummary = !string.IsNullOrWhiteSpace(meeting.Summary);
         _shownSummary = meeting.Summary ?? "";
         Summary = _shownSummary;
@@ -697,6 +768,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
         HasTranscriptText = !string.IsNullOrWhiteSpace(Transcript);
         HasSavedTranscript = !string.IsNullOrWhiteSpace(meeting.Transcript);
         ManualNotes = meeting.ManualNotes;
+        RetranscribeUnavailableReason = _runtime.WhyCannotRetranscribe(meeting) ?? "";
         HealthWarnings = meeting.HealthWarnings is { Count: > 0 }
             ? meeting.HealthWarnings.Where(warning => !string.IsNullOrWhiteSpace(warning)).ToList()
             : [];
@@ -842,7 +914,13 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     private void NotifyPresentation()
     {
+        OnPropertyChanged(nameof(CopyHint));
+        OnPropertyChanged(nameof(ExportCurrentLabel));
         OnPropertyChanged(nameof(ShowGeneratedNotes));
+        OnPropertyChanged(nameof(ShowSummarySection));
+        OnPropertyChanged(nameof(ShowYourNotesSection));
+        OnPropertyChanged(nameof(CanRetranscribe));
+        OnPropertyChanged(nameof(IsRetranscribeUnavailable));
         OnPropertyChanged(nameof(IsMissing));
         OnPropertyChanged(nameof(ShowTranscriptTab));
         OnPropertyChanged(nameof(ShowNotesContent));
@@ -891,6 +969,7 @@ public partial class MeetingDetailViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        SaveTranscriptCommand.Cancel();
         if (Volatile.Read(ref _disposed) == 0) FlushNotes();
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _meetings.Changed -= OnMeetingRuntimeChanged;

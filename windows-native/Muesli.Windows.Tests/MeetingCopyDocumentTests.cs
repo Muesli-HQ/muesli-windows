@@ -18,6 +18,38 @@ public sealed class MeetingCopyDocumentTests
         SessionState: MeetingSessionState.Completed,
         ManualNotes: "Owner: Priya");
 
+    [Theory]
+    [InlineData(MeetingNotesSection.Summary, "Decisions", "Owner: Priya")]
+    [InlineData(MeetingNotesSection.Personal, "Owner: Priya", "Decisions")]
+    public void SplitTabsCopyAndExportOnlyTheVisibleSection(MeetingNotesSection section, string shown, string hidden)
+    {
+        var meeting = Meeting("## Decisions");
+        var copy = MeetingExportFormatter.BuildVisibleDocument(meeting, MeetingExportMode.Notes, section: section);
+        var export = MeetingExportFormatter.BuildMarkdown(meeting, MeetingExportMode.Notes, section: section);
+        Assert.Equal(copy, export);
+        Assert.Contains(shown, copy);
+        Assert.DoesNotContain(hidden, copy);
+        Assert.DoesNotContain("secret launch date", copy);
+
+        var full = MeetingExportFormatter.BuildMarkdown(meeting, MeetingExportMode.FullMeeting, section: section);
+        Assert.Contains(shown, full);
+        Assert.Contains(hidden, full);
+        Assert.Contains("secret launch date", full);
+    }
+
+    [Theory]
+    [InlineData(MeetingNotesSection.Summary)]
+    [InlineData(MeetingNotesSection.Personal)]
+    public void EmptyEditsNeverFallBackToAnotherTab(MeetingNotesSection section)
+    {
+        var meeting = section == MeetingNotesSection.Summary ? Meeting("") : Meeting("Decisions") with { ManualNotes = "" };
+        var export = MeetingExportFormatter.BuildMarkdown(meeting, MeetingExportMode.Notes, section: section);
+        Assert.DoesNotContain("Owner: Priya", export);
+        Assert.DoesNotContain("Decisions", export);
+        Assert.DoesNotContain("secret launch date", export);
+        Assert.Equal(export, MeetingExportFormatter.BuildVisibleDocument(meeting, MeetingExportMode.Notes, section: section));
+    }
+
     [Fact]
     public void CopyingNotesWithoutGeneratedNotesTakesOnlyMyNotes()
     {

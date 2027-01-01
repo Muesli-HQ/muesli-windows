@@ -43,7 +43,9 @@ public sealed class WinUiMeetingContext : IDisposable
     // Keep-audio choices waiting for their meeting's notes; quitting finishes the answered ones.
     private readonly List<(Task<bool> Answer, Task Applied)> _recordingChoices = new();
 
-    public WinUiMeetingContext(WinUiLibraryContext library, WinUiSettingsContext? settings = null, IUiDispatcher? dispatcher = null)
+    /// <param name="transcription">Replaces the speech engine in tests; the app always uses its own.</param>
+    public WinUiMeetingContext(WinUiLibraryContext library, WinUiSettingsContext? settings = null, IUiDispatcher? dispatcher = null,
+        NativeTranscriptionClient? transcription = null)
     {
         _library = library;
         _settingsContext = settings ?? new WinUiSettingsContext(library);
@@ -51,7 +53,7 @@ public sealed class WinUiMeetingContext : IDisposable
         _dispatcher = dispatcher;
         _cleanup = new NativeTextCleanupService(_log);
         _pipeline = new TranscriptionPipelineService(_cleanup, _log);
-        _transcription = new NativeTranscriptionClient(_settings.FinalMeetingModelId);
+        _transcription = transcription ?? new NativeTranscriptionClient(_settings.FinalMeetingModelId);
         _coordinator = new MeetingRecordingCoordinator(_transcription, _log, gapAudioDirectory: MeetingGapAudio.DirectoryIn(library.Profile));
         _coordinator.StateChanged += (_, _) =>
         {
@@ -111,13 +113,44 @@ public sealed class WinUiMeetingContext : IDisposable
 
     public bool IsRecording => _coordinator.IsRecording;
 
-    /// <summary>Whether this meeting's notes are being written after its Stop or recovery.</summary>
+    /// <summary>
+    /// Whether this meeting's notes are being written, after its Stop or recovery or because the user
+    /// asked for them again from its page.
+    /// </summary>
     public bool IsWritingNotes(string meetingId)
     {
-        lock (_notesGate) return _writingNotes.Exists(run => run.MeetingId == meetingId);
+        lock (_notesGate)
+            return _writingNotes.Exists(run => run.MeetingId == meetingId) || _requestedNotes.Contains(meetingId);
     }
 
-    /// <summary>Whether any meeting's notes are still being written.</summary>
+    // Meetings whose notes the user asked for again. They go on after their page is closed, so a page
+    // opened meanwhile must know. Quitting does not wait for them: the earlier notes are still saved.
+    private readonly List<string> _requestedNotes = [];
+
+    /// <summary>
+    /// Marks a meeting's notes as being written at the user's request until the result is disposed.
+    /// Meanwhile it cannot be resumed, and another page showing it waits for the result.
+    /// </summary>
+    public IDisposable BeginRequestedNotes(string meetingId)
+    {
+        lock (_notesGate) _requestedNotes.Add(meetingId);
+        RaiseChanged();
+        return new RequestedNotes(this, meetingId);
+    }
+
+    private sealed class RequestedNotes(WinUiMeetingContext owner, string meetingId) : IDisposable
+    {
+        private int _ended;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _ended, 1) != 0) return;
+            lock (owner._notesGate) owner._requestedNotes.Remove(meetingId);
+            if (Volatile.Read(ref owner._disposed) == 0) owner.RaiseChanged();
+        }
+    }
+
+    /// <summary>Whether any meeting's notes are still being written after a Stop, recovery or import.</summary>
     public bool HasNotesInProgress
     {
         get { lock (_notesGate) return _writingNotes.Count > 0; }
@@ -190,7 +223,7 @@ public sealed class WinUiMeetingContext : IDisposable
         var meeting = _library.FindMeeting(ActiveMeetingId) ?? new PersistedMeeting
         {
             SchemaVersion = PersistedMeeting.CurrentSchemaVersion,
-            Id = ActiveMeetingId, Title = _title, CreatedAt = _startedAt,
+            Id = ActiveMeetingId, Title = _title, CreatedAt = _startedAt, FolderId = _coordinator.FolderId,
             ModelProfile = _settings.FinalMeetingModelId, SessionState = State
         };
         try { SaveMeeting(MeetingNotesComposer.ApplyManualNotes(meeting, ManualNotes)); }
@@ -230,16 +263,17 @@ public sealed class WinUiMeetingContext : IDisposable
     /// <summary>macOS starts a Quick Note as "Meeting"; the real title is generated when it is saved.</summary>
     public const string QuickNoteTitle = "Meeting";
 
-    public Task StartQuickNoteAsync(CancellationToken cancellationToken = default) =>
-        StartMeetingAsync(QuickNoteTitle, null, cancellationToken);
+    /// <param name="folderId">The folder to file the note in; none when it is started outside a folder.</param>
+    public Task StartQuickNoteAsync(CancellationToken cancellationToken = default, string? folderId = null) =>
+        StartMeetingAsync(QuickNoteTitle, null, cancellationToken, folderId);
 
-    public Task StartMeetingAsync(string title, int? processId, CancellationToken cancellationToken = default) =>
+    public Task StartMeetingAsync(string title, int? processId, CancellationToken cancellationToken = default, string? folderId = null) =>
         RunOperationAsync(async () =>
         {
             if (IsRecording || IsPaused) throw new InvalidOperationException("A meeting is already active.");
             await RefreshSettingsAsync(cancellationToken);
             _title = title;
-            await StartCoreAsync(processId, cancellationToken);
+            await StartCoreAsync(processId, cancellationToken, folderId: folderId);
             return true;
         }, starting: true);
 
@@ -283,7 +317,7 @@ public sealed class WinUiMeetingContext : IDisposable
         return true;
     }, starting: true);
 
-    private async Task StartCoreAsync(int? processId, CancellationToken cancellationToken, PersistedMeeting? resumedMeeting = null)
+    private async Task StartCoreAsync(int? processId, CancellationToken cancellationToken, PersistedMeeting? resumedMeeting = null, string? folderId = null)
     {
         ThrowIfDisposed();
         // Fail before opening either audio channel. The final model writes the transcript, or fills
@@ -316,7 +350,8 @@ public sealed class WinUiMeetingContext : IDisposable
             targetProcessId: processId,
             cancellationToken: cancellationToken,
             liveConfiguration: liveConfiguration,
-            resumedMeeting: resumedMeeting);
+            resumedMeeting: resumedMeeting,
+            folderId: folderId);
         ActiveMeetingId = resumedMeeting?.Id ?? start.MeetingId;
         if (resumedMeeting is not null) ManualNotes = resumedMeeting.ManualNotes;
         _ = TakeRecordingAttempt()?.Finish(AnalyticsOutcome.Cancelled);
@@ -686,16 +721,18 @@ public sealed class WinUiMeetingContext : IDisposable
         return Task.FromResult(true);
     });
 
+    /// <param name="folderId">The folder to file the import in; none when it is started outside a folder.</param>
     public Task<PersistedMeeting> ImportAsync(
         string sourcePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default) => RunOperationAsync(async () =>
+        CancellationToken cancellationToken = default,
+        string? folderId = null) => RunOperationAsync(async () =>
         {
             if (IsRecording || IsPaused) throw new InvalidOperationException("Finish the active meeting before importing media.");
             await RefreshSettingsAsync(cancellationToken);
             return await ReportAsync(
                 App.Telemetry?.Begin(AnalyticsFeature.Workflow, (AnalyticsField.Feature, AnalyticsValue.Imported)),
-                () => ImportCoreAsync(sourcePath, progress, cancellationToken));
+                () => ImportCoreAsync(sourcePath, progress, cancellationToken, folderId));
         });
 
     /// <summary>Reports the one terminal outcome of a recording or an import. Never the content.</summary>
@@ -736,7 +773,8 @@ public sealed class WinUiMeetingContext : IDisposable
     private async Task<PersistedMeeting> ImportCoreAsync(
         string sourcePath,
         IProgress<TranscriptionProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? folderId = null)
     {
         ThrowIfDisposed();
         if (!MediaImportFormats.IsSupported(sourcePath))
@@ -763,6 +801,7 @@ public sealed class WinUiMeetingContext : IDisposable
             Summary = "",
             SourcePath = Path.GetFullPath(sourcePath),
             ModelProfile = _transcription.ModelId,
+            FolderId = folderId,
             WordCount = CountWords(transcript),
             SessionState = MeetingSessionState.Completed,
             SystemCaptureMode = "imported-media",
@@ -824,6 +863,8 @@ public sealed class WinUiMeetingContext : IDisposable
                 new[] { result.MicAudioPath, result.SystemAudioPath }
                     .Where(path => !string.IsNullOrWhiteSpace(path))),
             ModelProfile = _transcription.ModelId,
+            // Only until the meeting has a saved row, whose folder the user may have changed since.
+            FolderId = _coordinator.FolderId,
             WordCount = CountWords(transcript),
             HealthWarnings = result.HealthWarnings ?? [],
             SessionState = result.SessionState,
@@ -895,9 +936,17 @@ public sealed class WinUiMeetingContext : IDisposable
             _library.LoadDictionary(),
             cancellationToken,
             removeFillerWords: settings.RemoveFillerWords);
-        if (_library.FindMeeting(meeting.Id) is not { } beforeCleanup) return meeting;
-        meeting = beforeCleanup with { Transcript = transcript, WordCount = CountWords(transcript) };
-        SaveMeeting(meeting);
+        PersistedMeeting? cleaned = null;
+        TranscriptEditService.RunExclusive(meeting.Id, () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_library.FindMeeting(meeting.Id) is not { } current ||
+                current.Transcript != meeting.Transcript || current.Summary != meeting.Summary) return;
+            cleaned = current with { Transcript = transcript, WordCount = CountWords(transcript) };
+            SaveMeeting(cleaned);
+        });
+        if (cleaned is null) return _library.FindMeeting(meeting.Id) ?? meeting;
+        meeting = cleaned;
         var summarySettings = settings;
         var template = _library.LoadMeetingTemplates().FirstOrDefault(item =>
             string.Equals(item.Name, summarySettings.MeetingSummaryTemplate, StringComparison.OrdinalIgnoreCase));
@@ -915,17 +964,31 @@ public sealed class WinUiMeetingContext : IDisposable
             previousMeetingNotes: _library.Predecessor(meeting.Id) is { } predecessor ? MeetingContinuation.CarriedNotes(predecessor) : null);
         // Title/notes generation can take minutes; apply generated fields onto the latest saved copy
         // so a title, notes, or folder edited meanwhile in the detail page are not overwritten.
-        if (_library.FindMeeting(meeting.Id) is not { } latest)
+        PersistedMeeting? saved = null;
+        TranscriptEditService.RunExclusive(meeting.Id, () =>
         {
-            _log.Info("Meeting notes discarded: the meeting was deleted while they were written.");
-            return meeting;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_library.FindMeeting(meeting.Id) is not { } latest) return;
+            // A delayed background reply must respect the same edits as an explicit refresh.
+            // Local fallback is useful for new recordings but must never replace existing notes.
+            if (latest.Transcript != meeting.Transcript || latest.Summary != meeting.Summary ||
+                string.IsNullOrWhiteSpace(result.Summary) ||
+                (result.UsedLocalFallback && !string.IsNullOrWhiteSpace(latest.Summary)))
+                return;
+            saved = MeetingNotesComposer.ApplyResummarization(
+                latest,
+                result.Summary,
+                settings.MeetingSummaryTemplate,
+                generatedTitle);
+            SaveMeeting(saved);
+            // A resumed meeting can still carry the reminder that its earlier notes were out of date.
+            if (!result.UsedLocalFallback) ClearStaleNotesReminder(saved.Id);
+        });
+        if (saved is not { } finalized)
+        {
+            _log.Info("Skipped a background summary that no longer applies.");
+            return _library.FindMeeting(meeting.Id) ?? meeting;
         }
-        var finalized = MeetingNotesComposer.ApplyResummarization(
-            latest,
-            result.Summary,
-            settings.MeetingSummaryTemplate,
-            generatedTitle);
-        SaveMeeting(finalized);
         // Ended before the notice, so View Notes opens a page that is no longer waiting.
         EndNotes(run);
         RaiseMeetingCompleted(finalized);
@@ -948,6 +1011,18 @@ public sealed class WinUiMeetingContext : IDisposable
             SaveMeeting(finalized);
         }
         return finalized;
+    }
+
+    private void ClearStaleNotesReminder(string meetingId)
+    {
+        var directory = WinUiMeetingDetailContext.RetranscriptionDirectory(_library.Profile);
+        if (!Directory.Exists(directory)) return;
+        try { new RetranscriptionCandidateStore(directory).ClearGeneratedNotesStale(meetingId); }
+        catch (Exception exception)
+        {
+            // The notes are saved; the page only asks for them once more.
+            _log.Error("The out-of-date notes reminder could not be cleared.", exception);
+        }
     }
 
     private static string BuildLiveText(LiveTranscriptSnapshot snapshot)

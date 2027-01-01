@@ -848,6 +848,158 @@ public sealed class TranscriptEditServiceTests
         Assert.Equal("Priya", loaded.SpeakerAliases["Speaker 1"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFailedSaveLeavesTheStaleReminderAsItWas(bool alreadyStale)
+    {
+        using var directory = new TestDirectory();
+        var inner = new MemoryTranscriptMeetingStore();
+        inner.Save(Meeting());
+        using var service = CreateService(new FailingTranscriptStore(inner) { FailWhenTranscriptEquals = EditedTranscript }, directory.Path);
+        if (alreadyStale) new RetranscriptionCandidateStore(directory.Path).SetGeneratedNotesStale("meet_1", "test", DateTimeOffset.UtcNow);
+
+        var result = service.SaveTranscriptEdit(service.BeginTranscriptEdit("meet_1").Session!, EditedTranscript);
+
+        Assert.Equal(TranscriptEditOutcome.SaveFailed, result.Outcome);
+        Assert.Equal(alreadyStale, service.IsGeneratedNotesStale("meet_1"));
+    }
+
+    [Fact]
+    public void AnEditIsSavedEvenWhenItsReminderCannotBe()
+    {
+        using var harness = Harness();
+        // A folder where the reminder belongs makes writing it fail.
+        Directory.CreateDirectory(Path.Combine(harness.ScratchDirectory, "meet_1-notes-stale.json"));
+
+        var result = harness.Service.SaveTranscriptEdit(harness.Service.BeginTranscriptEdit("meet_1").Session!, EditedTranscript);
+
+        Assert.True(result.Succeeded);
+        Assert.True(result.GeneratedNotesStale);
+        Assert.Equal(EditedTranscript, harness.Store.Find("meet_1")!.Transcript);
+    }
+
+    [Fact]
+    public void SavingTheTextAsShownIsNotAnEdit()
+    {
+        const string transcript = "Speaker 1: hello\nYou: hi";
+        using var harness = Harness();
+        harness.Store.Save(Meeting() with { Transcript = transcript });
+
+        // As the editor shows it: the speaker's name, and Windows line endings.
+        var result = harness.Service.SaveTranscriptEdit(
+            harness.Service.BeginTranscriptEdit("meet_1").Session!, "Priya: hello\r\nYou: hi\r\n");
+
+        Assert.Equal(TranscriptEditOutcome.Unchanged, result.Outcome);
+        Assert.Equal(transcript, harness.Store.Find("meet_1")!.Transcript);
+        Assert.False(harness.Service.IsGeneratedNotesStale("meet_1"));
+    }
+
+    [Fact]
+    public void RegeneratedNotesAreNotSavedOverANewerTranscriptOrNewerNotes()
+    {
+        using var harness = Harness();
+        var beforeEdit = harness.Store.Find("meet_1")!;
+        harness.Service.SaveTranscriptEdit(harness.Service.BeginTranscriptEdit("meet_1").Session!, EditedTranscript);
+
+        Assert.Equal(NotesRefreshOutcome.MeetingChanged, Commit(harness, beforeEdit, "from the old transcript"));
+        Assert.Equal(GeneratedNotes, harness.Store.Find("meet_1")!.Summary);
+        Assert.True(harness.Service.IsGeneratedNotesStale("meet_1"));
+
+        var beforeNotes = harness.Store.Find("meet_1")!;
+        harness.Store.Save(beforeNotes with { Summary = "edited by hand" });
+        Assert.Equal(NotesRefreshOutcome.MeetingChanged, Commit(harness, beforeNotes, "from before the notes edit"));
+        Assert.Equal("edited by hand", harness.Store.Find("meet_1")!.Summary);
+        Assert.True(harness.Service.IsGeneratedNotesStale("meet_1"));
+
+        Assert.Equal(NotesRefreshOutcome.Saved, Commit(harness, harness.Store.Find("meet_1")!, "fresh"));
+        var refreshed = harness.Store.Find("meet_1")!;
+        Assert.Equal("fresh", refreshed.Summary);
+        Assert.Equal(EditedTranscript, refreshed.Transcript);
+        Assert.Equal(ManualNotes, refreshed.ManualNotes);
+        Assert.Equal(ManualTitle, refreshed.Title);
+        Assert.False(harness.Service.IsGeneratedNotesStale("meet_1"));
+    }
+
+    [Fact]
+    public void ARefreshThatSavesNothingKeepsTheReminder()
+    {
+        using var harness = Harness();
+        harness.Service.SaveTranscriptEdit(harness.Service.BeginTranscriptEdit("meet_1").Session!, EditedTranscript);
+        var source = harness.Store.Find("meet_1")!;
+
+        Assert.Equal(NotesRefreshOutcome.NoNotes, Commit(harness, source, "  "));
+        Assert.Equal(NotesRefreshOutcome.MeetingNotFound,
+            harness.Service.CommitRegeneratedNotes(source, "fresh", "", null, _ => false));
+        Assert.Throws<IOException>(() =>
+            harness.Service.CommitRegeneratedNotes(source, "fresh", "", null, _ => throw new IOException("disk full")));
+        Assert.Throws<OperationCanceledException>(() => harness.Service.CommitRegeneratedNotes(
+            source, "fresh", "", null, meeting => { harness.Store.Save(meeting); return true; }, new CancellationToken(canceled: true)));
+
+        Assert.Equal(GeneratedNotes, harness.Store.Find("meet_1")!.Summary);
+        Assert.True(harness.Service.IsGeneratedNotesStale("meet_1"));
+    }
+
+    [Fact]
+    public async Task AnEditMadeWhileNotesAreBeingSavedWaitsAndIsStillFlagged()
+    {
+        using var harness = Harness();
+        using var otherPage = CreateService(harness.Store, harness.ScratchDirectory);
+        var source = harness.Store.Find("meet_1")!;
+        using var saving = new ManualResetEventSlim();
+        using var finishSaving = new ManualResetEventSlim();
+        var commit = Task.Run(() => harness.Service.CommitRegeneratedNotes(source, "fresh", "", null, meeting =>
+        {
+            saving.Set();
+            Assert.True(finishSaving.Wait(TimeSpan.FromSeconds(10)));
+            harness.Store.Save(meeting);
+            return true;
+        }));
+        Assert.True(saving.Wait(TimeSpan.FromSeconds(10)));
+
+        var session = otherPage.BeginTranscriptEdit("meet_1").Session!;
+        var edit = Task.Run(() => otherPage.SaveTranscriptEdit(session, EditedTranscript));
+        await Task.Delay(100);
+        Assert.False(edit.IsCompleted);
+        finishSaving.Set();
+
+        Assert.Equal(NotesRefreshOutcome.Saved, await commit);
+        Assert.True((await edit).AppliedToMeeting);
+        var meeting = harness.Store.Find("meet_1")!;
+        Assert.Equal(EditedTranscript, meeting.Transcript);
+        Assert.Equal("fresh", meeting.Summary);
+        Assert.True(otherPage.IsGeneratedNotesStale("meet_1"));
+    }
+
+    [Fact]
+    public void TheReasonAMeetingCannotBeTranscribedAgainIsSpecific()
+    {
+        using var directory = new TestDirectory();
+        var capture = new CaptureStorageService(directory.Path);
+        var owned = Path.Combine(directory.Path, "recordings", "meet_1", "microphone.wav");
+        var imported = directory.File("call.mp4");
+        File.WriteAllBytes(imported, [1, 2, 3]);
+
+        Assert.Contains("no saved recording", TranscriptEditService.WhyCannotRetranscribe(Meeting(), capture));
+        Assert.Contains("missing", TranscriptEditService.WhyCannotRetranscribe(Meeting(owned), capture));
+        Assert.Contains("does not keep a copy of imported files", TranscriptEditService.WhyCannotRetranscribe(
+            Meeting() with { SourcePath = imported, SystemCaptureMode = "imported-media" }, capture));
+
+        Directory.CreateDirectory(Path.GetDirectoryName(owned)!);
+        File.WriteAllBytes(owned, []);
+        Assert.Contains("empty", TranscriptEditService.WhyCannotRetranscribe(Meeting(owned), capture));
+        File.WriteAllBytes(owned, [1, 2, 3]);
+        Assert.Null(TranscriptEditService.WhyCannotRetranscribe(Meeting(owned), capture));
+        Assert.True(TranscriptEditService.CanRetranscribe(Meeting(owned), capture));
+    }
+
+    private static NotesRefreshOutcome Commit(HarnessScope harness, PersistedMeeting source, string notes) =>
+        harness.Service.CommitRegeneratedNotes(source, notes, "", "Generated title", meeting =>
+        {
+            harness.Store.Save(meeting);
+            return true;
+        });
+
     private static void AssertNoLeak(CollectingDiagnostics log, string? audioPath)
     {
         Assert.NotEmpty(log.Messages);

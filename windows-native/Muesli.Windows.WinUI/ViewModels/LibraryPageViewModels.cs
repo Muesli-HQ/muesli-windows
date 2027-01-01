@@ -588,6 +588,9 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string SelectedFolderId { get; private set; } = "";
 
+    /// <summary>The folder a meeting created here goes into; null under All Meetings.</summary>
+    private string? CurrentFolderId => string.IsNullOrWhiteSpace(SelectedFolderId) ? null : SelectedFolderId;
+
     public bool IsActive => IsRecording || IsBusy || IsPaused;
     public bool CanStart => !IsActive && !IsImporting;
     public bool CanStop => (IsRecording || IsPaused) && !IsBusy;
@@ -675,10 +678,12 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task StartQuickNoteAsync(CancellationToken cancellationToken)
     {
+        // Read now: the user can open another folder while the recording starts.
+        var folderId = CurrentFolderId;
         try
         {
             MeetingStatus = "Meeting transcription will start shortly.";
-            await _meetingRuntime.StartQuickNoteAsync(cancellationToken);
+            await _meetingRuntime.StartQuickNoteAsync(cancellationToken, folderId);
             MeetingStatus = "Ready";
         }
         catch (Exception exception)
@@ -781,6 +786,8 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task ImportAudioAsync(CancellationToken cancellationToken)
     {
+        // Read now: the user can open another folder while the picker or the transcription runs.
+        var folderId = CurrentFolderId;
         try
         {
             var picked = await _filePickers.PickOpenFileAsync(
@@ -799,7 +806,7 @@ public partial class MeetingsPageViewModel : ObservableObject, IDisposable
                     ? "Decoding imported media…"
                     : "Transcribing imported media…";
             });
-            await _meetingRuntime.ImportAsync(picked.Path, progress, cancellationToken);
+            await _meetingRuntime.ImportAsync(picked.Path, progress, cancellationToken, folderId);
             Reload();
             MeetingStatus = "Imported meeting saved";
         }

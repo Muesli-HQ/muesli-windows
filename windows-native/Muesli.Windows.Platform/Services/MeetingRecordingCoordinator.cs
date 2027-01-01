@@ -77,6 +77,9 @@ public sealed class MeetingRecordingCoordinator : IDisposable
     public bool IsRecording => State is MeetingSessionState.Recording or MeetingSessionState.DegradedRecording;
     public bool IsBusy => State is MeetingSessionState.Preparing or MeetingSessionState.Stopping or MeetingSessionState.Finalizing;
     public PersistedMeeting? ResumedMeeting => _journal?.ResumedMeeting;
+
+    /// <summary>The folder this new recording was started in; null for none and for a resumed meeting.</summary>
+    public string? FolderId => _journal?.FolderId;
     public MeetingEndSuggestionTracker EndSuggestions => _capture.EndSuggestions;
 
     /// <summary>Live capture levels; silent whenever nothing is being captured.</summary>
@@ -110,7 +113,8 @@ public sealed class MeetingRecordingCoordinator : IDisposable
         int? targetProcessId = null,
         CancellationToken cancellationToken = default,
         LiveTranscriptionConfiguration? liveConfiguration = null,
-        PersistedMeeting? resumedMeeting = null)
+        PersistedMeeting? resumedMeeting = null,
+        string? folderId = null)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -147,7 +151,12 @@ public sealed class MeetingRecordingCoordinator : IDisposable
                 _targetProcessId,
                 liveConfiguration?.ModelId,
                 liveConfiguration?.OwnershipMode);
-            _journal = _journal with { ResumedMeeting = resumedMeeting };
+            _journal = _journal with
+            {
+                ResumedMeeting = resumedMeeting,
+                // A resumed meeting stays in the folder it is already in.
+                FolderId = resumedMeeting is not null || string.IsNullOrWhiteSpace(folderId) ? null : folderId
+            };
             _persistence.Save(_journal);
             _lifecycleCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             _capture.Prepare(_startedAt, resolvedMicrophone, _targetProcessId, _liveConfiguration, resetLiveResult: true);
