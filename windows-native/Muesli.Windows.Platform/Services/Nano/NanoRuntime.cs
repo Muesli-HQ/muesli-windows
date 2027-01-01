@@ -44,8 +44,18 @@ public static class NanoRuntime
             log($"Cohere Nano GGML ready. variant=Avx2 workers={threads} reusedVerification={nano.ReusedVerification} verificationMs={nano.VerificationMs:F2}");
             return nano;
         };
-        var adopted = File.Exists(NanoModelPack.Preference(profile));
-        if (!NanoModelPack.KeepLegacyForSession(selected, selected && !adopted && TranscriptionModelReadiness.IsVerified(legacy), adopted))
+        bool useGguf;
+        try
+        {
+            useGguf = NanoModelPack.UseGgufForSession(profile, selected,
+                () => TranscriptionModelReadiness.IsVerified(legacy));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"Nano profile preference unavailable ({ex.GetType().Name}). Keeping ONNX for this session.");
+            return;
+        }
+        if (useGguf)
         {
             TranscriptionModelCatalog.SelectNanoPack(pack);
             log("Cohere Nano GGML enabled for compatible x64 CPU.");

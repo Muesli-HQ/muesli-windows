@@ -36,8 +36,15 @@ internal static class NanoModelPack
     // launch would rediscover another lane's ONNX cache and undo the user's deletion.
     internal static string Preference(string profile) => Path.Combine(profile, ".nano-gguf-v1");
 
-    internal static bool KeepLegacyForSession(bool selected, bool legacyReady, bool adopted) =>
-        selected && legacyReady && !adopted;
+    // Decide once per profile, even if Nano is first selected later in this session.
+    // Only the upgrade path waits for a successful probe before recording adoption.
+    internal static bool UseGgufForSession(string profile, bool selected, Func<bool> legacyReady)
+    {
+        if (File.Exists(Preference(profile))) return true;
+        if (selected && legacyReady()) return false;
+        MarkAdopted(profile);
+        return true;
+    }
 
     internal static async Task StageAsync(TranscriptionModelDefinition target, string profile,
         Func<CancellationToken, Task> installAndProbe, CancellationToken token)
@@ -49,10 +56,12 @@ internal static class NanoModelPack
         MarkAdopted(profile);
     }
 
-    internal static void MarkAdopted(string profile)
+    private static void MarkAdopted(string profile)
     {
         string path = Preference(profile);
-        if (!File.Exists(path))
-            File.WriteAllText(path, Digest);
+        if (File.Exists(path)) return;
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var writer = new StreamWriter(stream);
+        writer.Write(Digest);
     }
 }

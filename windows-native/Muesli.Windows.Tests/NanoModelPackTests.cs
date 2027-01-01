@@ -35,7 +35,35 @@ public sealed class NanoModelPackTests
     [InlineData(true, false, false, false)]
     [InlineData(true, true, true, false)]
     public void OnlyAnExistingSelectionNeedsStaging(bool selected, bool ready, bool adopted, bool defer)
-        => Assert.Equal(defer, NanoModelPack.KeepLegacyForSession(selected, ready, adopted));
+    {
+        using var profile = new TestDirectory();
+        var marker = NanoModelPack.Preference(profile.Path);
+        if (adopted) File.WriteAllText(marker, NanoModelPack.Digest);
+        Assert.Equal(!defer, NanoModelPack.UseGgufForSession(profile.Path, selected, () => ready));
+        Assert.Equal(!defer, File.Exists(marker));
+    }
+
+    [Fact]
+    public void SelectingNanoLaterAndDeletingGgufNeverRestagesFromRetainedOnnx()
+    {
+        using var profile = new TestDirectory();
+        using var cache = new TestDirectory();
+        var legacy = Path.Combine(cache.Path, "onnx");
+        Directory.CreateDirectory(legacy);
+        bool HasLegacy() => Directory.Exists(legacy);
+        Assert.True(NanoModelPack.UseGgufForSession(profile.Path, false, HasLegacy));
+
+        var gguf = Path.Combine(cache.Path, NanoModelPack.Folder);
+        Directory.CreateDirectory(gguf);
+        File.WriteAllText(Path.Combine(gguf, NanoModelPack.FileName), "fixture");
+        Directory.Delete(gguf, recursive: true);
+
+        Assert.True(HasLegacy());
+        Assert.True(NanoModelPack.UseGgufForSession(profile.Path, true,
+            () => throw new InvalidOperationException("An adopted profile must skip legacy discovery.")));
+        Assert.False(Directory.Exists(gguf));
+        Assert.Equal(NanoModelPack.Digest, File.ReadAllText(NanoModelPack.Preference(profile.Path)));
+    }
 
     [Fact]
     public async Task RolloutRequiresSuccessfulProbeAndHonorsCancellation()
