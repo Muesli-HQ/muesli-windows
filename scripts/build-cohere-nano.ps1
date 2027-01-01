@@ -10,6 +10,17 @@ $llvm = 'llvm-mingw-20261215-ucrt-x86_64'
 $cmake = 'cmake-3.31.8-windows-x86_64'
 $null = New-Item -ItemType Directory -Force -Path $cache,$OutputDirectory
 
+# MSBuild can start Windows PowerShell with the calling pwsh process's module
+# path. Use the built-in .NET stream API so clean builds need no utility module.
+function Get-NanoArchiveDigest([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Get-PinnedTool([string]$Url, [string]$Hash) {
     $target = Join-Path $cache $Hash.Substring(0, 16)
     if (Test-Path -LiteralPath "$target\.verified") { return $target }
@@ -18,7 +29,7 @@ function Get-PinnedTool([string]$Url, [string]$Hash) {
     try {
         $archive = Join-Path $tmp 'archive'
         & curl.exe --fail --location --silent --show-error --retry 3 --proto '=https' --output $archive $Url
-        if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $Hash) {
+        if ($LASTEXITCODE -or (Get-NanoArchiveDigest $archive) -ne $Hash) {
             throw "Download or SHA-256 verification failed for $Url"
         }
         $null = New-Item "$tmp\files" -ItemType Directory
