@@ -36,7 +36,7 @@ public sealed record SetupImportItem(DictionaryEntryRecord Entry, SetupImportSta
     {
         SetupImportStatus.AlreadyInMuesli => "Already in muesli",
         SetupImportStatus.ReplacesEntry => $"Replaces muesli entry (→ {SetupImportPlan.OneLine(Other)})",
-        SetupImportStatus.SpokenConflict => "Already used in Dictionary. Edit that entry first.",
+        SetupImportStatus.SpokenConflict => "Already used in Vocabulary. Edit that entry first.",
         SetupImportStatus.Duplicate => $"Also in {Other}",
         SetupImportStatus.ConflictsWithSource => $"Conflicts with {Other}",
         _ => ""

@@ -251,6 +251,175 @@ namespace Muesli.Windows.Tests
             Assert.Equal("Ukrainian", Card.SelectedLanguage!.Label);
         }
 
+        private string[] Search(string text)
+        {
+            _app.Page.SearchText = text;
+            return [.. _app.Page.Items.Select(card => card.Key)];
+        }
+
+        [Fact]
+        public void SearchNamesTheMatchingChoiceWithoutSwitchingThePicker()
+        {
+            Choose("Thai");
+            var initial = Card.FamilySummary;
+            var saved = Saved;
+            Search("uk");
+            Assert.Contains("Ukrainian", Card.FamilySummary);
+            Assert.Contains("Parakeet v3", _app.Page.Items.Single(card => card.Key == "parakeet").FamilySummary);
+            Assert.Equal("Thai", Card.SelectedLanguage!.Label);
+            Search("tinyasr");
+            Assert.Equal(initial, Card.FamilySummary);
+            Search("Ukrainian");
+            Search("");
+            Assert.Equal(initial, Card.FamilySummary);
+            Assert.Same(saved, Saved);
+        }
+
+        [Theory]
+        [InlineData("Russian")]
+        [InlineData("ukrainian")]
+        [InlineData("RU")]
+        [InlineData("uk")]
+        [InlineData("Russian Ukrainian")]
+        public void RussianAndUkrainianFindTheOneTinyAsrCard(string query)
+        {
+            Assert.Single(Search(query), "tinyasr");
+            Assert.False(_app.Page.HasNoSearchResults);
+        }
+
+        [Theory]
+        [InlineData("tiny asr", "tinyasr")]
+        [InlineData("TINYASR", "tinyasr")]
+        [InlineData("wHiSpEr", "whisper")]
+        [InlineData("parakeet unified", "parakeet")]
+        [InlineData("cohere nano", "cohere-transcribe")]
+        [InlineData("Qwén3", "qwen3-asr")]
+        [InlineData("Kyrgyz", "tinyasr")]
+        [InlineData("yue", "sensevoice")]
+        public void AFamilyAModelOrALanguageFindsItsCard(string query, string card) => Assert.Contains(card, Search(query));
+
+        [Theory]
+        [InlineData("Ukrainian", "parakeet tinyasr")]
+        [InlineData("uk", "parakeet tinyasr")]
+        [InlineData("Russian", "parakeet qwen3-asr tinyasr whisper")]
+        [InlineData("Hindi", "qwen3-asr whisper")]
+        [InlineData("hi", "qwen3-asr whisper")]
+        [InlineData("fa", "qwen3-asr")]
+        [InlineData("tr", "qwen3-asr")]
+        [InlineData("Maltese", "parakeet")]
+        public void ALanguageShowsTheCardsThatHaveItAndLeavesEachAsItWas(string query, string cards)
+        {
+            Choose("Thai");
+            var saved = Saved;
+            var before = _app.Page.Items.Select(card => (card.Key, card.SelectedVariant, card.SelectedLanguage, Code: card.SelectedVariant!.SelectedLanguageCode)).ToList();
+
+            Assert.Equal(cards.Split(' '), Search(query).Order());
+            // Parakeet v3 has the language; the card still shows the variant it did, with no language to pick.
+            Assert.Equal(before.Where(card => cards.Split(' ').Contains(card.Key)),
+                _app.Page.Items.Select(card => (card.Key, card.SelectedVariant, card.SelectedLanguage, Code: card.SelectedVariant!.SelectedLanguageCode)));
+            Search("");
+
+            Assert.Equal(before, _app.Page.Items.Select(card => (card.Key, card.SelectedVariant, card.SelectedLanguage, Code: card.SelectedVariant!.SelectedLanguageCode)));
+            foreach (var id in new[] { "parakeet-v3", "qwen3-asr-0.6b-int8" })
+                Assert.False(_app.Page.Items.SelectMany(card => card.Variants).Single(variant => variant.Id == id).IsLanguageSelectable);
+            Assert.Same(saved, Saved);
+            Assert.Empty(_downloads.Prepared);
+        }
+
+        [Fact]
+        public void SearchingChangesNoModelLanguageOrDownload()
+        {
+            _downloads.Installed.UnionWith(["tinyasr-en", Pack]);
+            Use("tinyasr-en");
+            Choose("Thai");
+            var whisper = _app.Page.Items.Single(card => card.Key == "whisper");
+            whisper.SelectedVariant = whisper.Variants[^1];
+            var (saved, thai, variant, cards) = (Saved, Shown, whisper.SelectedVariant, _app.Page.Items);
+
+            foreach (var query in new[] { "Russian", "German", "whisper", "zzz", "" })
+            {
+                Search(query);
+                // A picker clears its selection when its card leaves the list.
+                if (!_app.Page.Items.Contains(whisper)) whisper.SelectedVariant = null;
+            }
+
+            Assert.Equal(cards, _app.Page.Items);
+            Assert.Same(saved, Saved);
+            Assert.Same(thai, Shown);
+            Assert.Equal("Thai", Card.SelectedLanguage!.Label);
+            Assert.Same(variant, whisper.SelectedVariant);
+            Assert.Empty(_downloads.Prepared);
+        }
+
+        [Fact]
+        public async Task ResultsStayThroughRefreshesDownloadsAndSettingsChanges()
+        {
+            Assert.Equal(["tinyasr"], Search("Kazakh"));
+            var results = _app.Page.Items;
+
+            for (var tick = 0; tick < 3; tick++) _app.Page.RefreshCommand.Execute(null);
+            Assert.Same(results, _app.Page.Items);
+
+            Choose("Kazakh");
+            await _app.Page.PrepareCommand.ExecuteAsync(Shown);
+            _app.Page.SetActiveCommand.Execute(Shown);
+
+            Assert.Equal("Kazakh", _app.Page.SearchText);
+            Assert.Same(results, _app.Page.Items);
+            Assert.True(Shown.IsActive);
+        }
+
+        [Fact]
+        public void TheOtherTabsShowEverythingAndTheSearchIsThereOnReturn()
+        {
+            var all = _app.Page.Items.Select(card => card.Key).ToArray();
+            Search("Ukrainian");
+
+            _app.Page.CategoryIndex = 1;
+            Assert.False(_app.Page.CanSearch);
+            Assert.Equal(all, _app.Page.Items.Select(card => card.Key));
+
+            _app.Page.CategoryIndex = 2;
+            Assert.False(_app.Page.CanSearch);
+            Assert.False(_app.Page.HasNoSearchResults);
+            Assert.False(_app.Page.HasNoModels);
+
+            _app.Page.CategoryIndex = 0;
+            Assert.True(_app.Page.CanSearch);
+            Assert.Equal("Ukrainian", _app.Page.SearchText);
+            Assert.Equal(["tinyasr"], _app.Page.Items.Select(card => card.Key).Where(key => key == "tinyasr"));
+            Assert.True(_app.Page.Items.Count < all.Length);
+        }
+
+        [Fact]
+        public void NoResultsSaysSoAndClearBringsTheCardsBack()
+        {
+            var all = _app.Page.Items.Select(card => card.Key).ToArray();
+
+            Assert.Empty(Search(" klingon "));
+            Assert.True(_app.Page.HasNoSearchResults);
+            Assert.False(_app.Page.HasNoModels);
+            Assert.Equal("No models match “klingon”", _app.Page.NoSearchResultsTitle);
+
+            _app.Page.ClearSearchCommand.Execute(null);
+            Assert.Equal("", _app.Page.SearchText);
+            Assert.False(_app.Page.HasSearchText);
+            Assert.False(_app.Page.HasNoSearchResults);
+            Assert.Equal(all, _app.Page.Items.Select(card => card.Key));
+        }
+
+        [Fact]
+        public void ThePageHasItsSearchAboveTheCards()
+        {
+            var page = File.ReadAllText(TestRepositoryLayout.Combine("windows-native", "Muesli.Windows.WinUI", "Pages", "ModelsPage.xaml"));
+            var search = page.IndexOf("AutomationId=\"ModelsSearchBox\"", StringComparison.Ordinal);
+            Assert.InRange(search, 0, page.IndexOf("x:Name=\"ModelList\"", StringComparison.Ordinal));
+            Assert.Contains("PlaceholderText=\"Search models or languages\"", page);
+            Assert.Contains("ViewModel.CanSearch", page);
+            foreach (var id in new[] { "ModelsSearchClear", "ModelsNoSearchResults", "ModelsNoResultsClear" })
+                Assert.Contains($"AutomationId=\"{id}\"", page);
+        }
+
         /// <summary>The app's own objects over one profile folder. A second one over the same folder is a restart.</summary>
         private sealed class App : IDisposable
         {

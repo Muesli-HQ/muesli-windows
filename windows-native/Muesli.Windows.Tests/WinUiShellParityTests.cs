@@ -128,8 +128,57 @@ public sealed class WinUiShellParityTests
         Assert.Contains(rows, row => row.Name == "Microphone" && row.Granted);
         Assert.DoesNotContain(rows, row => row.Name.Contains("Accessibility", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(rows, row => row.Name.Contains("Input Monitoring", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(rows, row => row.Name.Contains("Calendar", StringComparison.OrdinalIgnoreCase) && !row.Granted);
+        // Calendar and iPhone sync do not exist here, so nothing can be granted. The limit is still stated,
+        // with the library it is about.
+        Assert.DoesNotContain(rows, row => $"{row.Name} {row.Help}".Contains("Calendar", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(rows, row => $"{row.Name} {row.Help}".Contains("iPhone", StringComparison.OrdinalIgnoreCase));
+        Assert.All(rows, row => Assert.True(row.Granted, row.Name));
+        Assert.Matches(
+            "Calendar and iPhone sync are not available on Windows\\.\"[^>]*AutomationId=\"LocalOnlyLibraryNotice\"",
+            WinUi("Pages", "SettingsPage.xaml"));
+        // A permission that is really missing is still reported as missing.
+        Assert.Contains(WindowsPermissionStatus.Build(true, false, "Denied", ""), row => row.Name == "Microphone" && !row.Granted);
     }
+
+    [Fact]
+    public void TheVocabularyPageHasTheMacNameAndKeepsItsRouteAndIds()
+    {
+        var shell = WinUi("MainPage.xaml");
+        Assert.Contains("Text=\"Vocabulary\"", shell);
+        Assert.Contains("AutomationProperties.Name=\"Navigate to Vocabulary\"", shell);
+        Assert.Contains("Tag=\"dictionary\"", shell);
+        Assert.Contains("AutomationId=\"NavDictionary\"", shell);
+
+        var page = WinUi("Pages", "DictionaryPage.xaml");
+        Assert.Contains("Text=\"Vocabulary\" Style=\"{StaticResource MuesliPageTitleStyle}\"", page);
+        Assert.Contains("AutomationId=\"DictionarySuggestionsToggle\"", page);
+        Assert.Contains("AutomationId=\"DictionarySearchBox\"", page);
+
+        var settings = WinUi("Pages", "SettingsPage.xaml");
+        Assert.Contains("Text=\"Vocabulary suggestions\"", settings);
+        Assert.Contains("AutomationId=\"DictionarySuggestionsSettingToggle\"", settings);
+
+        // No label, tooltip or spoken name on these surfaces still uses the old word.
+        foreach (var xaml in new[]
+                 {
+                     shell, page, settings, WinUi("Pages", "TimelinePage.xaml"),
+                     WinUi("Controls", "DictationCorrectionEditor.xaml"), WinUi("DictionarySuggestionPromptWindow.xaml")
+                 })
+        {
+            Assert.DoesNotMatch("(?i)\\b(Text|Content|Header|PlaceholderText|ToolTipService\\.ToolTip|AutomationProperties\\.Name)=\"[^\"{]*dictionary", xaml);
+        }
+    }
+
+    [Fact]
+    public void AnEmptyChatMentionsBothMenus()
+    {
+        var placeholder = System.Text.RegularExpressions.Regex.Match(WinUi("Controls", "MeetingChatView.xaml"), "PlaceholderText=\"([^\"]*)\"").Groups[1].Value;
+        Assert.Contains("@ for meetings", placeholder);
+        Assert.Contains("/ for skills", placeholder);
+    }
+
+    private static string WinUi(params string[] path) =>
+        File.ReadAllText(Path.Combine([FindRepositoryRoot(), "windows-native", "Muesli.Windows.WinUI", .. path]));
 
     [Fact]
     public void WinUiShellXamlTracksMacOsReferenceSurfacesWithoutInventedIphoneSources()

@@ -147,7 +147,8 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     private readonly IAppDialogService _dialogs;
     private readonly WinUiDictationContext _dictation;
     private readonly IUiDispatcher _dispatcher;
-    private IReadOnlyList<DictationListItem> _allItems = [];
+    private readonly DictationHistoryFilter _filter = new();
+    private IReadOnlyList<PersistedDictation> _allItems = [];
 
     public DictationsPageViewModel(
         WinUiLibraryContext library,
@@ -214,6 +215,51 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     public string ResultCountLabel =>
         $"{Items.Count:N0} {(Items.Count == 1 ? "dictation" : "dictations")}";
 
+    public IReadOnlyList<DictationAppChoice> AppChoices => _filter.Apps;
+    public string? SelectedAppId => _filter.App?.Id;
+    public string AppFilterLabel => _filter.AppLabel;
+    public IReadOnlyList<DictationDateRange> DateChoices => _filter.DateRanges;
+    public DictationDateRange SelectedDateRange => _filter.DateRange;
+    public string DateFilterLabel => _filter.DateLabel;
+    public bool IsFiltered => _filter.IsActive;
+    /// <summary>The history has dictations and the filters hide all of them.</summary>
+    public bool HasNoFilterResults => IsFiltered && Items.Count == 0 && _allItems.Count > 0;
+
+    /// <summary>
+    /// Count, words and pace of the filtered dictations. The cards above stay all-time, and a streak is left out:
+    /// for one app or a few weeks it would only look like a broken one.
+    /// </summary>
+    [ObservableProperty]
+    public partial string FilterSummary { get; private set; } = "";
+
+    public void ChooseApp(string? appId)
+    {
+        _filter.ChooseApp(appId);
+        ApplyFilterAndSort();
+    }
+
+    public void ChooseDateRange(DictationDateRange range)
+    {
+        _filter.ChooseDateRange(range);
+        ApplyFilterAndSort();
+    }
+
+    /// <summary>Shows the whole history again. The sort order hides nothing, so it stays.</summary>
+    [RelayCommand]
+    private void ClearFilters()
+    {
+        _filter.Clear();
+        ApplyFilterAndSort();
+    }
+
+    /// <summary>A dictation opened from another page is always shown, even when the filters would hide it.</summary>
+    public bool Reveal(string? id)
+    {
+        if (!Contains(id)) return false;
+        if (!Items.Any(item => string.Equals(item.Id, id, StringComparison.Ordinal))) ClearFilters();
+        return true;
+    }
+
     /// <summary>
     /// True when <paramref name="id"/> names a dictation currently in this profile's history.
     /// The page uses it to tell a real record id (handed over by a Timeline row activation) from
@@ -232,6 +278,7 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
         if (!result.Succeeded) return result;
         var corrected = selection.SourceText.Remove(selection.Start, selection.Length).Insert(selection.Start, replacement);
         _allItems = _allItems.Select(item => item.Id == selection.DictationId ? item with { Text = corrected } : item).ToList();
+        _filter.Load(_allItems, DateTime.Now);
         ApplyFilterAndSort();
         try { Reload(); }
         catch
@@ -343,7 +390,8 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     private void Reload()
     {
         var snapshot = _library.ReadSnapshot();
-        _allItems = snapshot.Dictations.Select(DictationListItem.From).ToList();
+        _allItems = snapshot.Dictations;
+        _filter.Load(_allItems, DateTime.Now);
         DictationWordsLabel = snapshot.DictationWords.ToString("N0");
         CurrentStreakLabel = snapshot.CurrentStreak.ToString("N0");
         // P2-01: the pace is read from the shared snapshot calculation rather than recomputed
@@ -355,17 +403,14 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Sort order only. P2-05 removed this page's own search field in favour of the shell's
-    /// single search entry point, so the text predicate that used to live here went with it.
-    /// Ordering is unchanged.
+    /// App, date and sort order. P2-05 removed this page's own search field in favour of the shell's
+    /// single search entry point, so there is no text predicate here.
     /// </summary>
     private void ApplyFilterAndSort()
     {
-        IEnumerable<DictationListItem> query = _allItems;
-
-        Items = SortIndex == 1
-            ? query.OrderBy(item => item.Timestamp).ToList()
-            : query.OrderByDescending(item => item.Timestamp).ToList();
+        var shown = _filter.Apply(DateTime.Now, oldestFirst: SortIndex == 1);
+        Items = shown.Select(DictationListItem.From).ToList();
+        FilterSummary = _filter.IsActive && shown.Count > 0 ? DictationHistoryFilter.Measure(shown).Summary : "";
 
         Groups = Items
             .GroupBy(item => item.Timestamp.ToLocalTime().Date)
@@ -373,6 +418,11 @@ public partial class DictationsPageViewModel : ObservableObject, IDisposable
                 FormatDateHeading(group.Key),
                 group.ToList()))
             .ToList();
+
+        OnPropertyChanged(nameof(AppFilterLabel));
+        OnPropertyChanged(nameof(DateFilterLabel));
+        OnPropertyChanged(nameof(IsFiltered));
+        OnPropertyChanged(nameof(HasNoFilterResults));
     }
 
     private static string FormatDateHeading(DateTime date)
