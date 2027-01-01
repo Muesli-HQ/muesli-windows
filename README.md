@@ -253,6 +253,8 @@ Muesli is built around local-only processing. Concretely:
 
 Issues and pull requests are welcome. For larger changes, open an issue first to discuss the Windows architecture and product parity.
 
+Read the [contribution guide](CONTRIBUTING.md) before your first commit. Sign off every non-merge commit with `git commit --signoff` under the [Developer Certificate of Origin](DCO). Disclose third-party materials and material AI assistance in the pull request.
+
 Priority areas include visual polish, meeting detection reliability, physical audio-device qualification, optional NVIDIA acceleration, and code signing. Reusable nonvisual behavior belongs in Core or Platform; follow the existing WinUI/XAML patterns for the app.
 
 Before opening a PR, build and run the tests, launch the packaged dashboard, and inspect fresh logs. Packaging changes also need the relevant MSIX smoke checks.
@@ -272,4 +274,4 @@ Before opening a PR, build and run the tests, launch the packaged dashboard, and
 
 ## License
 
-MIT License — free for personal and commercial use.
+[MIT License](https://opensource.org/license/mit) — free for personal and commercial use.

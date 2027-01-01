@@ -8,6 +8,17 @@ Shared behavior belongs in `Muesli.Windows.Core` or `Muesli.Windows.Platform`. T
 owns active pages, view models, dialogs, activation, and packaged Windows App SDK integration.
 There is no Python worker in the shipping runtime.
 
+## Contributions
+
+- Follow the [DCO contribution requirements](CONTRIBUTING.md#developer-certificate-of-origin).
+  For authorized commits, use `git commit --signoff`. Before pushing or merging,
+  verify the author's `Signed-off-by` trailer on every non-merge commit in the PR
+  or check the author's individual remediation. Preserve authorship and never
+  sign for someone else.
+- Use the [pull request template](.github/pull_request_template.md), including
+  validation, contribution rights, third-party sources and licenses, and material
+  AI assistance. Only mark certifications the contributor has confirmed.
+
 ## Shared Windows handoffs
 
 For maintainers with the private context checkout, Codex and Claude use the same
