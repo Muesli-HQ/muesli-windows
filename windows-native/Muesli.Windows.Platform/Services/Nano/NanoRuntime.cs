@@ -63,26 +63,31 @@ public static class NanoRuntime
         }
 
         // Keep the working ONNX session while staging its replacement. Another installed
-        // package may still use those files. Keep that shared cache intact.
-        _ = Task.Run(async () =>
+        // package may still use those files. Keep that shared cache intact. Deleting Nano stops
+        // this work here; in another process, the missing ONNX install does.
+        NanoModelPack.MigratingProfile = profile;
+        _ = NanoStaging.Start(async stop =>
         {
             try
             {
                 await NanoModelPack.StageAsync(pack, profile, async cancellation =>
                 {
-                    using var client = new NativeOfflineAsrClient(pack);
+                    using var client = new NativeOfflineAsrClient(pack)
+                    {
+                        StillWanted = () => TranscriptionModelReadiness.IsVerified(legacy)
+                    };
                     await client.PrepareModelAsync(cancellationToken: cancellation);
                     cancellation.ThrowIfCancellationRequested();
                     if (!client.IsModelVerified) throw new InvalidDataException("Missing verified GGUF.");
                     await client.InitializeAsync();
                     if (!client.IsGgmlLoaded) throw new InvalidOperationException("Nano probe failed.");
-                }, token);
+                }, stop);
                 log("Cohere Nano GGML staged and warmed for next launch.");
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                log($"Nano GGUF preparation deferred ({ex.GetType().Name}). ONNX remains available.");
+                log($"Nano GGUF preparation deferred ({ex.GetType().Name}). This session stays on ONNX.");
             }
         }, token);
     }

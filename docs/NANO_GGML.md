@@ -19,7 +19,34 @@ cache directory. The app package contains no weights. An existing verified ONNX 
 can keep transcribing while Muesli prepares and warms the new model. A per-profile
 marker enables the switch at the next launch. A cancelled or failed probe leaves that
 selection on ONNX. Existing ONNX files remain available to other installs and may
-occupy disk alongside GGUF. Removing the GGUF leaves the adoption marker in place.
+occupy disk alongside GGUF.
+
+The model manager treats both formats as one model. Its size counts the installed and
+unfinished-download folders of each. Deleting Nano removes all of them from the shared
+cache after a confirmation that names both formats, on ONNX-only processors too. Other Muesli
+installs using the same Windows account may share that cache. An upgrade alone never removes
+the ONNX files.
+
+* Deletion first stops this process's background preparation and waits for it to end. It
+  then takes the setup lock, which both formats share because it is named after the model ID.
+* A preparation waiting for that lock in another process checks the ONNX install again once
+  it holds the lock, and stops if the install is gone. One that is already downloading there
+  finishes first, and the deletion then removes its files.
+* Verification stamps are removed before the weights. If a deletion is interrupted or a file
+  is in use, the rest is not an install, so no later launch stages from it. The model manager
+  reports the failure and the bytes left, and Delete can be used again.
+* Adoption markers stay. Links are removed without touching what they point to.
+
+Nothing is downloaded again after a deletion until the user asks. Download then fetches the
+format the current session uses, and the runtime does not change before the next launch.
+
+If that download completes in a session that is still on ONNX while it upgrades, the
+profile's marker file records it, in place of the adoption. The next launch then uses the
+verified ONNX files, even if Nano is not selected, and prepares the GGUF as in any upgrade.
+A successful upgrade or another deletion turns the marker back into an adoption, and so does
+a launch that finds no verified ONNX install. ONNX files that another install put in the
+shared cache are not recorded, so they never undo an adoption or a deletion. An unfinished
+ONNX download is not recorded either.
 
 The loader checks the expected length and SHA-256 before opening a memory-mapped graph.
 It can reuse a user-protected verification receipt for the same file identity and change

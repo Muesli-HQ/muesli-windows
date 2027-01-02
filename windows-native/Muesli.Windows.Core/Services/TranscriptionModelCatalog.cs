@@ -69,6 +69,12 @@ public sealed record TranscriptionModelDefinition(
         : Path.Combine(TranscriptionModelCatalog.ModelCacheDirectory, DirectoryName);
     /// <summary>Where a paused or unfinished download keeps its bytes: ".{model folder}.resume" beside the model.</summary>
     public string ResumePath => Path.Combine(Path.GetDirectoryName(ModelPath)!, $".{Path.GetFileName(ModelPath)}.resume");
+    /// <summary>
+    /// Nano's ONNX and GGUF files share one model ID. A session uses one of them, but the size on disk and
+    /// a deletion cover both, including on a processor that only runs ONNX.
+    /// </summary>
+    public bool HasTwoFormats =>
+        Id == TranscriptionModelCatalog.RecommendedModelId && Kind == NativeAsrModelKind.CohereTranscribe2;
     public bool IsCached => RequiredFiles.All(relativePath => File.Exists(Path.Combine(ModelPath, relativePath)));
     public override string ToString() => PickerLabel;
 }
@@ -455,6 +461,12 @@ public static class TranscriptionModelCatalog
             Language: "ru",
             PinnedFileBaseUrl: "https://huggingface.co/istupakov/tinyasr-onnx/resolve/0581053930cfdbe9fa4b5ba105046b0f258f5e70")
     ];
+
+    /// <summary>
+    /// Nano's original format, still known after <see cref="SelectNanoPack"/> replaces its entry. Keep this
+    /// below <see cref="Models"/>: static initializers run in order.
+    /// </summary>
+    internal static TranscriptionModelDefinition NanoOnnx { get; } = Models.First(model => model.Id == RecommendedModelId);
 
     /// <summary>
     /// One of sherpa-onnx's TinyASR exports. Each has a single language. The archive's folder is kept

@@ -52,8 +52,16 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         _model = model;
     }
 
+    internal const string VerificationStampName = ".muesli-verified.json";
+
+    /// <summary>
+    /// For a background install: asked once the setup lock is held, before anything is written. Another
+    /// Muesli process may have deleted the model while this one waited for the lock.
+    /// </summary>
+    internal Func<bool>? StillWanted { get; init; }
+
     public bool IsModelVerified => _model.IsCached && TryUseVerificationStamp(VerificationPath);
-    private string VerificationPath => Path.Combine(_model.ModelPath, ".muesli-verified.json");
+    private string VerificationPath => Path.Combine(_model.ModelPath, VerificationStampName);
     internal bool IsGgmlLoaded => UsingGgml;
     private bool IsLoaded => _recognizer is not null || _cohere2 is not null || _tinyAsr is not null;
 
@@ -89,6 +97,12 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
     public async Task DeleteModelAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
+        if (_model.HasTwoFormats)
+        {
+            // Before the locks: staging holds them while it downloads.
+            await NanoStaging.StopAsync(cancellationToken);
+        }
+
         await _recognizerGate.WaitAsync(cancellationToken);
         try
         {
@@ -102,6 +116,13 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                     Path.Combine(TranscriptionModelCatalog.ModelCacheDirectory, $".muesli-{_model.Id}-setup.lock"),
                     TimeSpan.FromMinutes(30),
                     cancellationToken);
+                if (_model.HasTwoFormats)
+                {
+                    // Both formats use this lock, because it is named after the model ID.
+                    NanoModelPack.DeleteFiles(_model);
+                    return;
+                }
+
                 if (Directory.Exists(_model.ModelPath))
                 {
                     Directory.Delete(_model.ModelPath, recursive: true);
@@ -653,6 +674,11 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
                 Path.Combine(TranscriptionModelCatalog.ModelCacheDirectory, $".muesli-{_model.Id}-setup.lock"),
                 TimeSpan.FromMinutes(30),
                 cancellationToken);
+            if (StillWanted?.Invoke() == false)
+            {
+                throw new InvalidOperationException($"{_model.DisplayName} was deleted before its setup started.");
+            }
+
             ModelSetupArtifactCleaner.Cleanup(TranscriptionModelCatalog.ModelCacheDirectory, _model.DirectoryName);
             var verificationPath = VerificationPath;
             PruneUnusedWhisperWeights(_model.ModelPath);
@@ -854,7 +880,7 @@ public sealed class NativeOfflineAsrClient : ITranscriptionModelSession
         => HasValidVerificationStamp(_model, path);
 
     internal static bool HasValidVerificationStamp(TranscriptionModelDefinition model)
-        => HasValidVerificationStamp(model, Path.Combine(model.ModelPath, ".muesli-verified.json"));
+        => HasValidVerificationStamp(model, Path.Combine(model.ModelPath, VerificationStampName));
 
     private static bool HasValidVerificationStamp(TranscriptionModelDefinition model, string path)
     {
