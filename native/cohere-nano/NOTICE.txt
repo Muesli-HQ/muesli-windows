@@ -1,0 +1,1 @@
+See ../../licenses/Nano-GGML.txt for the GGML, llamafile and transcribe.cpp notices distributed with this backend.

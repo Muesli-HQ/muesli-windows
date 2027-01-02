@@ -132,6 +132,35 @@ namespace Muesli.Windows.Tests
         }
 
         [Fact]
+        public async Task NanoFilesThisSessionCannotUseAreShownAndDeletedOnlyAfterNamingBothCopies()
+        {
+            const string nano = TranscriptionModelCatalog.RecommendedModelId;
+            _downloads.Unusable[nano] = 2048;
+            Use(nano);
+            Use("parakeet-v3", forMeetings: true);
+            var item = _app.Page.Items.SelectMany(card => card.Variants).Single(variant => variant.Id == nano);
+            Assert.False(item.CanDelete);
+            await _app.Page.DeleteCommand.ExecuteAsync(item);
+            Assert.Null(_app.Dialogs.Confirmed);
+
+            Use("parakeet-v3");
+            Assert.Equal((true, true, false), (item.CanDelete, item.CanPrepare, item.CanSetActive));
+            Assert.Contains("2 KB on disk", item.SizeCaption);
+            Assert.Contains("2 KB", item.StateNote);
+
+            await _app.Page.DeleteCommand.ExecuteAsync(item);
+
+            Assert.Contains("ONNX and GGUF files and any unfinished downloads", _app.Dialogs.Confirmed);
+            Assert.Contains("Other Muesli installs using this account may share them", _app.Dialogs.Confirmed);
+            Assert.Equal((false, false), (item.CanDelete, item.HasStateNote));
+
+            _downloads.Installed.Add("tinyasr-en");
+            _app.Page.RefreshCommand.Execute(null);
+            await _app.Page.DeleteCommand.ExecuteAsync(Shown);
+            Assert.DoesNotContain("GGUF", _app.Dialogs.Confirmed);
+        }
+
+        [Fact]
         public void AnotherDownloadedLanguageTakesOverWhereTinyAsrIsInUse()
         {
             _downloads.Installed.UnionWith(["tinyasr-en", "tinyasr-de"]);
@@ -430,9 +459,10 @@ namespace Muesli.Windows.Tests
                 _library = new WinUiLibraryContext(MuesliProfilePaths.Isolated(path));
                 Settings = new WinUiSettingsContext(_library, new InMemorySecretStore());
                 Models = new WinUiModelsContext(_library, Settings, selected => new TranscriptionModelLifecycleService(downloads, selected));
-                Page = new ModelsPageViewModel(Models, Settings, new Inline(), new Yes());
+                Page = new ModelsPageViewModel(Models, Settings, new Inline(), Dialogs);
             }
 
+            public Yes Dialogs { get; } = new();
             public WinUiSettingsContext Settings { get; }
             public WinUiModelsContext Models { get; }
             public ModelsPageViewModel Page { get; }
@@ -451,7 +481,10 @@ namespace Muesli.Windows.Tests
             public List<string> Prepared { get; } = [];
             public bool RuntimeAvailable => true;
             public bool IsVerified(TranscriptionModelDefinition model) => Installed.Contains(model.Id);
-            public long DiskSizeBytes(TranscriptionModelDefinition model) => IsVerified(model) ? 1024 : 0;
+            /// <summary>Bytes on disk that do not make a model ready.</summary>
+            public Dictionary<string, long> Unusable { get; } = [];
+            public long DiskSizeBytes(TranscriptionModelDefinition model) =>
+                IsVerified(model) ? 1024 : Unusable.GetValueOrDefault(model.Id);
 
             public Task PrepareAsync(TranscriptionModelDefinition model, IProgress<ModelDownloadProgress>? progress, CancellationToken cancellationToken)
             {
@@ -465,6 +498,7 @@ namespace Muesli.Windows.Tests
             public Task DeleteAsync(TranscriptionModelDefinition model, CancellationToken cancellationToken)
             {
                 Installed.Remove(model.Id);
+                Unusable.Remove(model.Id);
                 return Task.CompletedTask;
             }
         }
@@ -480,7 +514,12 @@ namespace Muesli.Windows.Tests
         {
             public Task ShowInfoAsync(string message, string title, CancellationToken cancellationToken = default) => Task.CompletedTask;
             public Task ShowWarningAsync(string message, string title, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task<AppDialogChoice> ConfirmAsync(string message, string title, CancellationToken cancellationToken = default) => Task.FromResult(AppDialogChoice.Primary);
+            public string? Confirmed { get; private set; }
+            public Task<AppDialogChoice> ConfirmAsync(string message, string title, CancellationToken cancellationToken = default)
+            {
+                Confirmed = message;
+                return Task.FromResult(AppDialogChoice.Primary);
+            }
         }
     }
 }

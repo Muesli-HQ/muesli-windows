@@ -66,6 +66,17 @@
       ]
     },
     {
+      "id": "muesli-cohere-nano",
+      "source": "Muesli Windows CPU adapter with statically linked ggml-org/ggml",
+      "version": "2ca32666e16586ff4e8008b8c92f2e534b8e4f51",
+      "license": "MIT",
+      "licenseFile": "licenses/Nano-GGML.txt",
+      "noticesHeading": "Cohere Nano GGML runtime",
+      "allowedInPublicWinX64": true,
+      "requiredInPublicWinX64": true,
+      "nativeFiles": [ "MuesliNanoAvx2.dll" ]
+    },
+    {
       "id": "sqlite-e-sqlite3",
       "source": "NuGet SQLitePCLRaw.lib.e_sqlite3 via Microsoft.Data.Sqlite 10.0.11",
       "version": "2.1.12",

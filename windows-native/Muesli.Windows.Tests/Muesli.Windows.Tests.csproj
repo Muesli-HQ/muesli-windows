@@ -61,4 +61,8 @@
     <Compile Include="..\Muesli.Windows.WinUI\ViewModels\ShortcutsPageViewModel.cs" Link="WinUi\ShortcutsPageViewModel.cs" />
     <Compile Include="..\Muesli.Windows.WinUI\ViewModels\SetupImportViewModel.cs" Link="WinUi\SetupImportViewModel.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <Content Include="..\Muesli.Windows.Platform\obj\nano-x64\MuesliNanoAvx2.dll" Link="MuesliNanoAvx2.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\licenses\Nano-GGML.txt" Link="licenses\Nano-GGML.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

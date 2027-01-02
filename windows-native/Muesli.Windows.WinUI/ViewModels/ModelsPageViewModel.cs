@@ -225,9 +225,11 @@ public partial class ModelsPageViewModel : ObservableObject, IDisposable
     private async Task DeleteAsync(ModelVariantItem? item, CancellationToken cancellationToken)
     {
         if (item is null || item.IsSelectedForAnyRole) return;
-        // macOS ModelsView wording.
+        // macOS ModelsView wording, except for the model that is stored in two formats.
         var choice = await _dialogs.ConfirmAsync(
-            "The downloaded model files will be removed from this PC. You can download the model again later.",
+            item.Model.HasTwoFormats
+                ? "The downloaded ONNX and GGUF files and any unfinished downloads will be removed. Other Muesli installs using this account may share them. You can download the model again later."
+                : "The downloaded model files will be removed from this PC. You can download the model again later.",
             $"Delete \"{item.DisplayName}\"?",
             cancellationToken);
         if (choice != AppDialogChoice.Primary) return;
@@ -825,6 +827,9 @@ public sealed partial class ModelVariantItem : ObservableObject
             $"{DisplayName} could not be loaded. The next dictation tries again. If it still fails, choose another model, then delete this one and download it again.",
         _ when IsSelectedForAnyRole && HasFilesOnDisk && !CanDelete && !IsBusy =>
             $"In use for {SelectedRoleLabel}, so it can't be deleted. Choose another model for that first.",
+        // The other format, or part of a download from an earlier session.
+        TranscriptionModelStatus.Missing when _model.HasTwoFormats && CanDelete && !IsPaused =>
+            $"Not ready to use, but its files still take up {DiskSize}. Delete them to free the space, or download the model to use it.",
         _ => ""
     };
 

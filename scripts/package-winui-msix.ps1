@@ -220,7 +220,12 @@ function Rebuild-MsixPayload {
         }
         $licenseSource = Join-Path $RepoRoot 'licenses'
         if (Test-Path -LiteralPath $licenseSource) {
-            Copy-Item -LiteralPath $licenseSource -Destination (Join-Path $scratch 'licenses') -Recurse -Force
+            # The project can already stage individual licenses for development layouts.
+            # Merge the contents so the public package has a single licenses directory.
+            $licenseTarget = Join-Path $scratch 'licenses'
+            New-Item -ItemType Directory -Path $licenseTarget -Force | Out-Null
+            Get-ChildItem -LiteralPath $licenseSource -Force |
+                Copy-Item -Destination $licenseTarget -Recurse -Force
         }
 
         foreach ($source in Get-VcRuntimeSources) {

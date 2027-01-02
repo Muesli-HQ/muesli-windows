@@ -112,6 +112,8 @@ public partial class App : Application
     public static nint WindowHandle =>
         WinRT.Interop.WindowNative.GetWindowHandle(Window);
 
+    private readonly CancellationTokenSource _nanoSetup = new();
+
     /// <summary>
     /// Initializes the singleton application object.
     /// </summary>
@@ -254,6 +256,10 @@ public partial class App : Application
             TelemetryHttp);
         Telemetry = telemetry;
         ExecutionProviderService.Configure(startupSettings.ExecutionProvider);
+        NanoRuntime.Configure(Library.Profile.RootDirectory, message => _log.Info(message), _nanoSetup.Token,
+            startupSettings.OnboardingCompleted &&
+            (startupSettings.DictationModelId == TranscriptionModelCatalog.RecommendedModelId ||
+             startupSettings.FinalMeetingModelId == TranscriptionModelCatalog.RecommendedModelId));
         NativeTextCleanupService.Configure(startupSettings.CleanupModelId);
         Themes.AccentPalette.Apply(startupSettings.RecordingColorHex);
         Startup = new WinUiStartupRegistrationService();
@@ -732,6 +738,7 @@ public partial class App : Application
     {
         if (_exiting) return;
         _exiting = true;
+        _nanoSetup.Cancel();
         try
         {
             if (Meetings.IsBusy)

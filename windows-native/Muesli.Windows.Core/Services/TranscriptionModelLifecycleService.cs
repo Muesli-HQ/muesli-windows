@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.IO.Enumeration;
+using Muesli.Windows.Services.Persistence;
 
 namespace Muesli.Windows.Services;
 
@@ -70,19 +72,25 @@ internal sealed class NativeTranscriptionModelOperations : ITranscriptionModelOp
     public Task PrepareAsync(
         TranscriptionModelDefinition model,
         IProgress<ModelDownloadProgress>? progress,
-        CancellationToken cancellationToken) => Task.Run(async () =>
+        CancellationToken cancellationToken)
     {
-        if (model.Kind == NativeAsrModelKind.Parakeet)
+        // Preparing a model that is already installed is not a download.
+        var downloadsNano = model.HasTwoFormats && !IsVerified(model);
+        return Task.Run(async () =>
         {
-            using var client = new NativeParakeetClient();
-            await client.PrepareModelAsync(progress, cancellationToken);
-        }
-        else
-        {
-            using var client = new NativeOfflineAsrClient(model);
-            await client.PrepareModelAsync(progress, cancellationToken);
-        }
-    }, cancellationToken);
+            if (model.Kind == NativeAsrModelKind.Parakeet)
+            {
+                using var client = new NativeParakeetClient();
+                await client.PrepareModelAsync(progress, cancellationToken);
+            }
+            else
+            {
+                using var client = new NativeOfflineAsrClient(model);
+                await client.PrepareModelAsync(progress, cancellationToken);
+                if (downloadsNano) NanoModelPack.RememberOnnxDownload(model);
+            }
+        }, cancellationToken);
+    }
 
     public Task VerifyAsync(
         TranscriptionModelDefinition model,
@@ -119,9 +127,14 @@ internal sealed class NativeTranscriptionModelOperations : ITranscriptionModelOp
         }, cancellationToken);
     }
 
-    /// <summary>Installed files plus a paused download's saved bytes, so a paused model can be deleted.</summary>
+    /// <summary>
+    /// Installed files plus a paused download's saved bytes, so a paused model can be deleted. Nano counts
+    /// both of its formats: what this reports is what a deletion removes.
+    /// </summary>
     public long DiskSizeBytes(TranscriptionModelDefinition model) =>
-        FolderBytes(model.ModelPath) + FolderBytes(model.ResumePath);
+        NanoModelPack.Folders(model)
+            .Where(folder => !model.HasTwoFormats || !LibraryFiles.IsLinkedDirectory(folder))
+            .Sum(FolderBytes);
 
     private static long FolderBytes(string path)
     {
@@ -130,7 +143,15 @@ internal sealed class NativeTranscriptionModelOperations : ITranscriptionModelOp
             return 0;
         }
 
-        return Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)
+        // Files behind a link inside the folder are not the model's, and a deletion leaves them.
+        return new FileSystemEnumerable<string>(
+                path,
+                (ref FileSystemEntry entry) => entry.ToFullPath(),
+                new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory,
+                ShouldRecursePredicate = (ref FileSystemEntry entry) => !LibraryFiles.IsLink(entry.Attributes)
+            }
             .Select(file => new FileInfo(file))
             .Where(file => file.Exists)
             .Sum(file => file.Length);

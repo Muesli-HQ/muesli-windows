@@ -24,6 +24,20 @@ internal sealed class CohereWordAligner
     private readonly Dictionary<string, int> _labels = [];
     private readonly Dictionary<(string Left, string Right), int> _merges = [];
 
+    internal CohereWordAligner(IReadOnlyList<string> labels, IEnumerable<string> merges)
+    {
+        for (int index = 0; index < labels.Count; index++) _labels.Add(labels[index], index);
+        foreach (var rule in merges)
+        {
+            int space = rule.IndexOf(' ');
+            if (space <= 0 || space == rule.Length - 1) throw new InvalidDataException("Invalid BPE pair.");
+            // The GGUF includes the decoder merge table. Restrict it to pieces that
+            // exist in the CTC vocabulary, preserving the original rank order.
+            var pair = (rule[..space], rule[(space + 1)..]);
+            if (_labels.ContainsKey(pair.Item1 + pair.Item2)) _merges.TryAdd(pair, _merges.Count);
+        }
+    }
+
     public CohereWordAligner(string tokenizerPath)
     {
         using var stream = File.OpenRead(tokenizerPath);

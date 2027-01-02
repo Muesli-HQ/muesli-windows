@@ -84,6 +84,7 @@ Install [Muesli: Voice & Meeting Notes](https://apps.microsoft.com/detail/9nl9x2
 - Windows x64: Windows 10 22H2 (build 19045) or a current serviced Windows 11 release. Process-targeted loopback requires build 20348 or newer.
 - The .NET SDK pinned in [global.json](global.json), currently **10.0.400**.
 - **WinApp CLI 0.6 or newer** for packaged activation.
+- Internet access on the first build to fetch the [pinned GGML sources and build tools](docs/NANO_GGML.md).
 - Developer Mode or an appropriate sideloading policy for development package registration.
 
 From a Windows PowerShell session:
@@ -146,7 +147,7 @@ Dictation owns one warm recognizer. Recorded meetings and audio imports share an
 | App | C#, .NET 10, WinUI 3, XAML, Inter |
 | Packaging and activation | MSIX, Windows App SDK, WinApp CLI |
 | Audio | NAudio WASAPI microphone capture, process-tree loopback, disclosed endpoint-loopback fallback |
-| Offline ASR | Native sherpa-onnx with ONNX models; packaged CPU provider by default |
+| Offline ASR | [Muesli GGML](docs/NANO_GGML.md) for Cohere Transcribe 2 Nano on compatible x64 AVX2 CPUs, ONNX Runtime for other Nano installations, and sherpa-onnx for supported models |
 | Live ASR and voice activity | Nemotron 3.5 and native Silero VAD via sherpa-onnx |
 | Speaker diarization | Native sherpa-onnx ONNX models |
 | Transcript cleanup | LLamaSharp / llama.cpp with local GGUF models |
